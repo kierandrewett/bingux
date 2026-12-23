@@ -1129,7 +1129,12 @@ impl Core {
                 "name": s.name, "x": s.x, "y": s.y, "width": s.width, "height": s.height,
             })).collect::<Vec<_>>(),
             "region": region,
-            "window": request.window,
+            "window": request.window.and_then(|id| {
+                tool.windows()
+                    .iter()
+                    .find(|window| window.id == id)
+                    .map(|window| window.toplevel_id.clone())
+            }),
             "frozen": (!frozen.token.is_empty()).then(|| serde_json::json!({"token": frozen.token, "images": images})),
             "cursor": o.cursor,
             "copy": o.copy,

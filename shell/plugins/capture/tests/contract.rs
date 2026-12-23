@@ -194,6 +194,7 @@ fn setup(kinds: &[&str], outputs: &[Spec<'_>]) -> Setup {
                 height: 300.0,
                 title: "A window".to_owned(),
                 app_id: "org.example.App".to_owned(),
+                toplevel_id: "gnoblin-0000000000000007".to_owned(),
             }]
         }),
         Box::new(Listener(Rc::clone(&told))),
@@ -1017,4 +1018,20 @@ fn a_desktop_request_starts_the_worker_at_once_with_every_output_and_no_selector
         result["message"],
         "Screenshot needs a compositor that can capture"
     );
+}
+
+#[test]
+fn a_window_capture_names_the_window_by_its_toplevel_identifier() {
+    let mut s = one_output();
+    s.core.set_option("target", "window");
+    s.core.open();
+    s.rig.turn();
+    let toolbar = cards(&s.rig)[1];
+    tap(&s.rig, toolbar, "Tab");
+    s.rig.turn();
+    tap(&s.rig, toolbar, "Return");
+    s.rig.turn();
+    let body = s.script.borrow().started[0].clone();
+    assert_eq!(body["target"], "window");
+    assert_eq!(body["window"], "gnoblin-0000000000000007");
 }

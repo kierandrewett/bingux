@@ -50,6 +50,9 @@ pub struct Window {
     pub title: String,
     /// Its application's id, possibly empty.
     pub app_id: String,
+    /// The identifier it has on the compositor's toplevel list (`gnoblin-` and sixteen hex digits), which names it to a capture;
+    /// empty when the compositor did not say.
+    pub toplevel_id: String,
 }
 
 /// What the compositor and the system can do for a capture (`capabilities`).
@@ -600,6 +603,7 @@ mod tests {
             height,
             title: format!("w{id}"),
             app_id: String::new(),
+            toplevel_id: format!("gnoblin-{id:016x}"),
         }
     }
 

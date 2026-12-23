@@ -91,20 +91,34 @@ def status(session: Session) -> dict:
     return found
 
 
+def wait_phase(session: Session, wanted: tuple[str, ...], timeout: float) -> dict:
+    """Waits for one of the tool's phases; a failure or a timeout says what the tool held."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        now = status(session)
+        if now["state"] in wanted:
+            return now
+        if now["state"] == "error":
+            raise AssertionError(f"the capture failed: {now['result']!r}")
+        time.sleep(0.25)
+    raise AssertionError(f"the tool did not reach {wanted} in {timeout:.0f} s: {status(session)}")
+
+
 def bar_strip(session: Session) -> np.ndarray:
     return session.capture().pixels[:BAR, :, :3].astype(int)
 
 
-def changed_box(before: np.ndarray, after: np.ndarray, tolerance: int = 12):
-    difference = np.abs(before - after).max(axis=-1) > tolerance
-    rows, columns = np.where(difference)
-    if rows.size == 0:
+def red_columns(strip: np.ndarray) -> tuple[int, int] | None:
+    """The columns of the recording indicator: its fill is a strong red, which nothing else in the bar is."""
+    red = (strip[..., 0] > 150) & (strip[..., 1] < 90) & (strip[..., 2] < 90)
+    columns = np.where(red.sum(axis=0) >= 8)[0]
+    if columns.size == 0:
         return None
-    return int(columns.min()), int(rows.min()), int(columns.max()) + 1, int(rows.max()) + 1
+    return int(columns.min()), int(columns.max()) + 1
 
 
 def test_a_recording_shows_in_the_bar_counts_up_and_a_press_on_it_stops_and_saves(session):
-    blank = bar_strip(session)
+    assert red_columns(bar_strip(session)) is None, "no indicator before a capture"
     session.gnoblinctl(
         "plugin", "call", "capture::configure",
         json.dumps({"kind": "recording", "target": "screen", "directory": "/tmp/clips", "fps": 15, "maxHeight": 720, "copy": False}),
@@ -115,23 +129,23 @@ def test_a_recording_shows_in_the_bar_counts_up_and_a_press_on_it_stops_and_save
     )
     time.sleep(1.0)
     session.key("Return", settle=0.5)
-    session.wait_until(lambda: status(session)["state"] == "recording", 60, "the recording to start")
+    wait_phase(session, ("recording",), 60)
     time.sleep(2.2)
     first = session.screenshot("recording-1").pixels[:BAR, :, :3].astype(int)
-    box = changed_box(blank, first)
-    assert box is not None, "the bar shows the indicator"
-    assert box[0] > 960, f"in the right zone: {box}"
+    columns = red_columns(first)
+    assert columns is not None, "the bar shows the indicator"
+    assert columns[0] > 960, f"in the right zone: {columns}"
     time.sleep(2.2)
     second = session.screenshot("recording-2").pixels[:BAR, :, :3].astype(int)
-    assert changed_box(first, second) is not None, "the time counts up"
+    assert np.abs(first[:, columns[0] : columns[1]] - second[:, columns[0] : columns[1]]).max() > 12, (
+        "the time counts up"
+    )
     # A press on the indicator stops the recording.
-    x, y = (box[0] + box[2]) // 2, BAR // 2
-    session.click(x, y, settle=0.5)
-    session.wait_until(lambda: status(session)["state"] in ("finalizing", "saved"), 30, "the stop")
-    session.wait_until(lambda: status(session)["state"] == "saved", 60, "the recording to be saved")
+    session.click((columns[0] + columns[1]) // 2, BAR // 2, settle=0.5)
+    wait_phase(session, ("finalizing", "saved"), 30)
+    wait_phase(session, ("saved",), 60)
     saved = Path(status(session)["saved"])
     video = session.root / "tmp" / "clips" / saved.name
     assert video.read_bytes()[4:8] == b"ftyp", "an MP4 file"
     time.sleep(1.0)
-    after = bar_strip(session)
-    assert np.abs(after[:, box[0] : box[2]] - blank[:, box[0] : box[2]]).max() <= 12, "the indicator is gone"
+    assert red_columns(bar_strip(session)) is None, "the indicator is gone"

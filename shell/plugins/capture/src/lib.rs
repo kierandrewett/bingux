@@ -156,6 +156,22 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
         }
         Ok(clients)
     };
+    // The tree's window nodes carry the identifier a capture names a window by; the client's `id` is the node's number.
+    let toplevels: std::collections::HashMap<u64, String> = g
+        .host()
+        .windows()
+        .map(|nodes| {
+            nodes
+                .iter()
+                .map(|node| {
+                    (
+                        node.id().0,
+                        node.get_text("toplevel_id").unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     match listed() {
         Ok(clients) => clients
             .iter()
@@ -170,8 +186,10 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
                 if width <= 0.0 || height <= 0.0 {
                     return None;
                 }
+                let id: u64 = client.id().ok()?.parse().ok()?;
                 Some(Window {
-                    id: client.id().ok()?.parse().ok()?,
+                    id,
+                    toplevel_id: toplevels.get(&id).cloned().unwrap_or_default(),
                     x: client.x().unwrap_or(0.0),
                     y: client.y().unwrap_or(0.0),
                     width,

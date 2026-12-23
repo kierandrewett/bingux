@@ -18,6 +18,7 @@ Differences from the QML shell that remain, each with its reason:
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -309,8 +310,16 @@ def configure(session: Session, **changes) -> dict:
 
 
 def wait_state(session: Session, state: str, timeout: float = 30) -> dict:
-    session.wait_until(lambda: status(session)["state"] == state, timeout, f"the tool to be {state}")
-    return status(session)
+    """Waits for the tool's phase; a timeout says what the tool held, so a failed capture shows its reason."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        now = status(session)
+        if now["state"] == state:
+            return now
+        if now["state"] == "error":
+            raise AssertionError(f"the capture failed instead of reaching {state}: {now['result']!r} {now['saved']!r}")
+        time.sleep(0.25)
+    raise AssertionError(f"the tool did not reach {state} in {timeout:.0f} s: {status(session)}")
 
 
 def show_pattern(session: Session, tools) -> dict:
@@ -360,8 +369,9 @@ def test_a_region_screenshot_is_saved_with_the_pixels_of_the_screen_and_copied_a
     seen = notifications(session)
     x, y = int(window["x"]) + 20, int(window["y"]) + 30
     region = {"x": x, "y": y, "width": 240, "height": 160}
-    configure(session, directory=SHOTS, copy=True, region=region)
     opened_over_picture(session)
+    configure(session, directory=SHOTS, copy=True, region=region)
+    time.sleep(0.5)
     session.screenshot("selector")
     session.key("Return", settle=0.5)
     state = wait_state(session, "saved")
@@ -459,12 +469,12 @@ def test_a_recording_starts_and_the_shortcut_stops_and_saves_it(start, tools):
     data = video.read_bytes()
     assert name.endswith(".mp4") and data[4:8] == b"ftyp", "an MP4 file"
     assert len(data) > 2000
-    done = subprocess.run(["gst-discoverer-1.0", str(video)], capture_output=True, text=True, timeout=60)
-    if done.returncode == 0:
-        assert (
-            "video codec" in done.stdout.lower() or "h.264" in done.stdout.lower() or "h264" in done.stdout.lower()
-        ), done.stdout
-        assert "1280 x 720" in done.stdout.replace("x", " x ").replace("  ", " ") or "1280" in done.stdout, done.stdout
+    probe = shutil.which("gst-discoverer-1.0")
+    if probe:
+        done = subprocess.run([probe, str(video)], capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert "h.264" in done.stdout.lower() or "h264" in done.stdout.lower(), done.stdout
+        assert "1280" in done.stdout and "720" in done.stdout, done.stdout
 
 
 def test_a_capture_that_cannot_be_taken_says_why_and_the_tool_goes_back_to_idle(start, tools):
