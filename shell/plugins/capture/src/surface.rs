@@ -25,7 +25,7 @@ use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::style::DeskMotion;
 
 use crate::layout::{self, Card, Tween};
-use crate::options::{Backend, Kind, Options, Target};
+use crate::options::{Kind, Options, Target};
 use crate::region::{Handle as RegionHandle, Region};
 use crate::state::{Escape, Press, State};
 use crate::store::Store;
@@ -42,10 +42,6 @@ pub fn live_preview(reason: &str) -> String {
         format!("Live preview · {reason}")
     }
 }
-
-/// What the toolbar says when the preferences ask for the capture route this tool does not have.
-pub const NO_PORTAL: &str =
-    "The Desktop portal backend is not available: choose Automatic in the capture settings";
 
 /// What the exports refuse with while a capture is under way (`CaptureTool.qml`: `beginInteractiveRequest`, the IPC's `show`, and
 /// `configureOptions`).
@@ -90,7 +86,6 @@ fn options_view(tool: &Tool) -> CaptureOptionsView {
         fps: text("fps"),
         max_height: text("maxHeight"),
         encoder: text("encoder"),
-        backend: text("backend"),
         advanced: tool.advanced(),
     }
 }
@@ -1086,13 +1081,6 @@ impl Core {
 
     /// The shutter, or Return.
     pub fn take(self: &Rc<Self>) {
-        // The capture backend that goes through the desktop portal is not here: the preference is kept, and the shutter says so.
-        let portal = self.tool.borrow().options.backend == Backend::Portal;
-        if portal && self.tool.borrow().shutter_enabled() {
-            self.tool.borrow_mut().set_message(NO_PORTAL);
-            self.publish();
-            return;
-        }
         let request = self.tool.borrow_mut().take();
         match request {
             Some(request) => {

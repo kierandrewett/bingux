@@ -48,8 +48,10 @@ not a crashed desktop. The same program types the emoji picker's choice (`emoji.
 The ScreenCast portal is the route a sandboxed app has, and the worker could use it for recordings, but for this tool it is the worse
 one: Gnoblin asks the user before every share when the caller has no app ID (`docs/guides/desktop-services.md:87`), which a shell's own
 screenshot key would hit every time; the Screenshot portal has no region or window; and a PipeWire client in the worker would be one
-more dependency to get the same frames the compositor already hands over. The preference "Capture backend: Desktop portal" (kept in
-the preferences file) has no route behind it, and the shutter says so (`NO_PORTAL`).
+more dependency to get the same frames the compositor already hands over. The QML's preference "Capture backend: Desktop portal" is
+therefore not offered here: it had no route behind it, so choosing it made every capture fail. This is a gap, not a decision: when the
+tool can record through the ScreenCast portal (a window or a screen picked by the compositor's own picker), the choice can come back.
+A `capture.ini` that names it is read like any file with a key this tool does not have, and the key is dropped at the next write.
 
 ### The worker
 
@@ -84,7 +86,7 @@ hidden name first and renamed when whole.
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Capture of an output with a transform (rotated, flipped) | the compositor sends the frame's `transform`; the worker does not undo it                                                                                                                                 | the worker refuses with a message ("This output is rotated or flipped…") instead of saving a picture that is turned |
 | A window that is not on top                              | a window source is the window's rectangle of the composed output (`capture_shared.rs:1280`, `docs/guides/desktop-services.md:117`): a window over it shows in the overlap, a window under it is not there | as Gnoblin does it; the saved window is what is on the screen in its rectangle                                      |
-| The Desktop portal capture backend                       | "Why not the portal"                                                                                                                                                                                      | the choice is kept; the shutter says it has no route                                                                |
+| The Desktop portal capture backend                       | "Why not the portal"                                                                                                                                                                                      | not offered: the preference has no route behind it, so it is not a choice (a gap)                                   |
 
 ## Surface
 
@@ -190,9 +192,9 @@ A press on the toolbar's background (which drags it) counts too, where the QML's
 
 ## Data
 
-| What        | Where                                                                       | Notes                                                                                                     |
-| ----------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Preferences | `$BINGUX_CAPTURE_SETTINGS_PATH`, else `$XDG_CONFIG_HOME/bingux/capture.ini` | `[capture]`, the thirteen keys the QML's Qt settings wrote, other sections left alone, written atomically |
+| What        | Where                                                                       | Notes                                                                                                                                |
+| ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Preferences | `$BINGUX_CAPTURE_SETTINGS_PATH`, else `$XDG_CONFIG_HOME/bingux/capture.ini` | `[capture]`, the twelve keys of the QML's thirteen that this tool has (not `backend`), other sections left alone, written atomically |
 
 ## Exports and events
 

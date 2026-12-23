@@ -632,8 +632,6 @@ pub struct CaptureOptionsView {
     pub max_height: String,
     /// `auto` or `cpu`.
     pub encoder: String,
-    /// `auto` or `portal`.
-    pub backend: String,
     /// Whether Advanced is open.
     pub advanced: bool,
 }
@@ -654,7 +652,6 @@ impl Default for CaptureOptionsView {
             fps: "30".to_owned(),
             max_height: "1080".to_owned(),
             encoder: "auto".to_owned(),
-            backend: "auto".to_owned(),
             advanced: false,
         }
     }
@@ -680,10 +677,12 @@ pub fn capture_settings_height(options: &CaptureOptionsView) -> f32 {
         rows.push(choice);
     }
     rows.push(64.0);
-    rows.push(48.0);
-    if options.advanced {
-        let count = if video { 4.0 } else { 1.0 };
-        rows.push(count * choice + (count - 1.0) * 12.0);
+    // The Advanced row is a recording's: the rate, the height and the encoder.
+    if video {
+        rows.push(48.0);
+        if options.advanced {
+            rows.push(3.0 * choice + 2.0 * 12.0);
+        }
     }
     rows.iter().sum::<f32>() + (rows.len() as f32 - 1.0) * 12.0 + 32.0
 }
@@ -1588,7 +1587,8 @@ impl Component for OptionsPage {
             action: None,
             on_press: Some(actions.on_advanced.clone()),
         };
-        let advanced = options.advanced.then(|| {
+        // The Advanced row holds a recording's choices (rate, height, encoder); a screenshot has none.
+        let advanced = (options.advanced && video).then(|| {
             rect()
                 .tw(&tokens, &[flex_col(), gap(S3), w_full()])
                 .maybe_child(video.then(|| {
@@ -1634,17 +1634,6 @@ impl Component for OptionsPage {
                         &actions.on_option,
                     )
                 }))
-                .child(choice(
-                    &tokens,
-                    i18n_id!("ui-capture-backend"),
-                    "backend",
-                    &[
-                        ("auto", i18n_id!("ui-capture-automatic")),
-                        ("portal", i18n_id!("ui-capture-portal")),
-                    ],
-                    &options.backend,
-                    &actions.on_option,
-                ))
         });
 
         let column = rect()
@@ -1693,7 +1682,7 @@ impl Component for OptionsPage {
                 )
             }))
             .child(folder)
-            .child(advanced_row)
+            .maybe_child(video.then_some(advanced_row))
             .maybe_child(advanced);
         // 16 px in, with the 14 px that the scroll bar's gutter keeps (`width: parent.width - 14`).
         ScrollView::new()

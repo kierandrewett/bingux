@@ -321,7 +321,7 @@ impl Tool {
 
     /// `directWindowPicker`: windows are chosen on the selector with the pointer.
     pub fn direct_window_picker(&self) -> bool {
-        self.capabilities.window_picker && self.options.backend == crate::options::Backend::Auto
+        self.capabilities.window_picker
     }
 
     /// Whether the window target can be chosen on the toolbar: the QML disables it while a request is served, and when the

@@ -190,7 +190,7 @@ def test_escape_goes_back_from_the_settings_and_then_closes(start):
     session.click(1086, 1016)
     session.wait_until(lambda: status(session)["optionsOpen"], 10, "the settings page")
     card = settle_card(session, 360)
-    assert card["width"] == 360 and 440 <= card["height"] <= 470, card
+    assert card["width"] == 360 and 380 <= card["height"] <= 410, card
     assert card["y"] + card["height"] == 1080 - 24, "the card ends 24 px above the bottom"
     session.screenshot("settings")
     session.key("Escape", settle=0.5)

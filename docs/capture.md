@@ -30,8 +30,8 @@ resizes over 180 ms. Controls fade between pages. Reduced-motion mode skips the
 transition.
 
 Recording settings provide separate System audio and Microphone switches. Both
-default to off. Microphone capture uses the default input device. Encoder and capture
-backend choices are under Advanced.
+default to off. Microphone capture uses the default input device. The frame rate, the height limit and the encoder
+choices of a recording are under Advanced; a screenshot has no Advanced row.
 
 Screenshot settings hide video options. Image quality appears only for JPEG. Save to
 opens a folder chooser; Reset restores the default output folder.
@@ -90,8 +90,7 @@ settings or run `gnoblinctl plugin call capture::configure '{"copy": false}'`.
 
 System audio records the desktop output, Microphone records the default input, and
 Both records both sources. Automatic encoding tries a supported hardware encoder
-before falling back to CPU encoding. The Portal backend has no route behind it: the
-preference is kept in the file, and the shutter says to choose Automatic.
+before falling back to CPU encoding. The QML's Desktop portal backend choice is not offered: it had no route behind it.
 
 Return and keypad Enter activate Capture after a toolbar control takes focus.
 While settings are open, Enter remains available to settings controls.

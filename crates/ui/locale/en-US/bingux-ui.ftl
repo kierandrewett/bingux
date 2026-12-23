@@ -2531,12 +2531,10 @@ ui-capture-height-1080 = 1080p
 ui-capture-height-1440 = 1440p
 ui-capture-height-2160 = 4K
 ui-capture-height-native = Native
-# How a recording is encoded, and the choices of it and of the capture backend.
+# How a recording is encoded, and the choices of it.
 ui-capture-encoder = Encoding
 ui-capture-automatic = Automatic
 ui-capture-software = Software
-ui-capture-backend = Capture backend
-ui-capture-portal = Desktop portal
 
 ## Notifications (the toast and the history centre)
 

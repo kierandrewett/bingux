@@ -1,6 +1,7 @@
 //! The capture preferences and their file: `CaptureTool.qml:78-95`, `CaptureOptions.js`.
 //!
-//! The thirteen settings of the QML's `Settings { category: "capture" }`, kept in
+//! The twelve settings of the QML's `Settings { category: "capture" }` that this tool has (the QML's thirteenth, the capture backend, is
+//! not here: see "The Desktop portal backend" in `design/surfaces/capture.md`), kept in
 //! `$BINGUX_CAPTURE_SETTINGS_PATH` or `$XDG_CONFIG_HOME/bingux/capture.ini` (else `~/.config/bingux/capture.ini`), section `[capture]`,
 //! in the INI form Qt wrote, so a file the QML tool wrote is read as it is. A value that is not one of the choices is the default.
 
@@ -70,15 +71,6 @@ pub enum Encoder {
     Cpu,
 }
 
-/// How the pixels are asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
-    /// The desktop's own.
-    Auto,
-    /// The desktop portal.
-    Portal,
-}
-
 /// The settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -106,8 +98,6 @@ pub struct Options {
     pub directory: String,
     /// `encoder`.
     pub encoder: Encoder,
-    /// `backend`.
-    pub backend: Backend,
 }
 
 impl Default for Options {
@@ -125,7 +115,6 @@ impl Default for Options {
             format: Format::Png,
             directory: String::new(),
             encoder: Encoder::Auto,
-            backend: Backend::Auto,
         }
     }
 }
@@ -152,7 +141,6 @@ names!(Quality { Compact => "compact", Balanced => "balanced", High => "high" })
 names!(Audio { None => "none", System => "system", Microphone => "microphone", Both => "both" });
 names!(Format { Png => "png", Jpeg => "jpeg" });
 names!(Encoder { Auto => "auto", Cpu => "cpu" });
-names!(Backend { Auto => "auto", Portal => "portal" });
 
 /// The delays the options accept; the toolbar offers Off, 3, 5 and 10.
 pub const DELAYS: [u32; 6] = [0, 1, 2, 3, 5, 10];
@@ -197,7 +185,6 @@ impl Options {
             "quality" => self.quality = Quality::parse(value).ok_or_else(bad)?,
             "audio" => self.audio = Audio::parse(value).ok_or_else(bad)?,
             "format" => self.format = Format::parse(value).ok_or_else(bad)?,
-            "backend" => self.backend = Backend::parse(value).ok_or_else(bad)?,
             "encoder" => self.encoder = Encoder::parse(value).ok_or_else(bad)?,
             "cursor" => self.cursor = flag()?,
             "copy" => self.copy = flag()?,
@@ -232,13 +219,12 @@ impl Options {
             "format" => self.format.name().to_owned(),
             "directory" => self.directory.clone(),
             "encoder" => self.encoder.name().to_owned(),
-            "backend" => self.backend.name().to_owned(),
             _ => return None,
         })
     }
 
     /// Every key, in the order the file has them.
-    pub const KEYS: [&'static str; 13] = [
+    pub const KEYS: [&'static str; 12] = [
         "kind",
         "target",
         "cursor",
@@ -251,7 +237,6 @@ impl Options {
         "format",
         "directory",
         "encoder",
-        "backend",
     ];
 
     /// The settings of the `[capture]` section of `text`: what is wrong or missing stays the default.

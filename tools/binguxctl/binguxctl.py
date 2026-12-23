@@ -13,7 +13,7 @@ import sys
 
 CAPTURE_REQUEST_ACTIONS = ("request", "result", "cancel-request")
 CAPTURE_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
-CAPTURE_OPTION_KEYS = ("fps", "delay", "quality", "audio", "format", "encoder", "backend", "cursor", "copy")
+CAPTURE_OPTION_KEYS = ("fps", "delay", "quality", "audio", "format", "encoder", "cursor", "copy")
 PANEL_ACTIONS = ("open", "close", "toggle", "status")
 TIMEOUT = 10
 
@@ -70,7 +70,6 @@ def parser():
     capture.add_argument("--audio", choices=["none", "system", "microphone", "both"])
     capture.add_argument("--format", choices=["png", "jpeg"])
     capture.add_argument("--encoder", choices=["auto", "cpu"])
-    capture.add_argument("--backend", choices=["auto", "portal"])
     capture.add_argument("--output", help="Output directory")
     capture.add_argument("--cursor", action=argparse.BooleanOptionalAction, default=None)
     capture.add_argument("--copy", action=argparse.BooleanOptionalAction, default=None)

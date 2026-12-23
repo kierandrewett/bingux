@@ -415,7 +415,7 @@ fn the_card_grows_to_the_settings_page_over_180_ms_and_the_close_button_follows(
     let (toolbar, close) = (nodes[1], nodes[2]);
     let (x, y, width, height) = rect(&s.rig, toolbar);
     assert_eq!(width, 360.0);
-    assert!((440.0..=470.0).contains(&height), "{height}");
+    assert!((380.0..=410.0).contains(&height), "{height}");
     assert_eq!(x, 780.0);
     assert!(
         (y + height - (1080.0 - 24.0)).abs() < 0.1,
@@ -782,22 +782,24 @@ fn a_failed_capture_says_why_and_a_cancelled_one_is_idle() {
 }
 
 #[test]
-fn the_portal_backend_is_refused_on_the_shutter_with_a_line_at_the_top() {
+fn there_is_no_desktop_portal_choice_and_the_shutter_takes() {
     let mut s = one_output();
+    // The QML's `backend` preference has no route behind it here, so it is not a preference: a request for it is refused and left
+    // out of what the tool reports, and nothing makes the shutter refuse.
     s.core.set_option("backend", "portal");
+    assert_eq!(
+        s.told.borrow().warnings,
+        ["capture: Unknown capture option: backend"]
+    );
+    let options: serde_json::Value = serde_json::from_str(&s.core.options_json()).unwrap();
+    assert!(options.get("backend").is_none());
+    assert_eq!(options.as_object().unwrap().len(), 12);
     s.core.open();
     s.rig.turn();
     let toolbar = cards(&s.rig)[1];
     tap(&s.rig, toolbar, "Return");
     s.rig.turn();
-    assert!(s.core.is_open());
-    assert!(s.script.borrow().started.is_empty());
-    assert!(
-        status(&s)["message"]
-            .as_str()
-            .unwrap()
-            .contains("Desktop portal")
-    );
+    assert_eq!(s.script.borrow().started.len(), 1);
 }
 
 #[test]

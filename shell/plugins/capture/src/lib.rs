@@ -22,7 +22,7 @@
 //! | `capture::request_interactive` / `request_desktop` / `request_result` / `request_cancel` | export | the portal backend's screenshot requests: an ID in, JSON out (`design/surfaces/capture.md`) |
 //! | `capture::take`              | export    | presses the shutter of an open, ready selector; answers `{"ok":true}` or `{"ok":false,"error"}` |
 //! | `capture::stop`              | export    | finishes a recording (or cancels a countdown); takes the time the pointer came onto the stop control, in ms, or nothing |
-//! | `capture::options`           | export    | JSON: the thirteen preferences                                                              |
+//! | `capture::options`           | export    | JSON: the twelve preferences                                                                |
 //! | `capture::configure`         | export    | takes JSON text of preferences and a `region`; checked whole, then applied; answers the status or `{"error"}` |
 //! | `capture::show`              | export    | takes a `kind` and a `target`, and opens                                                    |
 //! | `bingux.capture.take`        | event out | a capture was asked for: the request as JSON (never, while `ready` is false)                |
@@ -260,7 +260,7 @@ fn parse_configure(text: &str) -> Result<Changes, String> {
                 region = Some(parse_region(value)?);
                 continue;
             }
-            "kind" | "target" | "format" | "quality" | "audio" | "backend" | "encoder" => value
+            "kind" | "target" | "format" | "quality" | "audio" | "encoder" => value
                 .as_str()
                 .ok_or_else(|| format!("Invalid {key}"))?
                 .to_owned(),

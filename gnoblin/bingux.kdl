@@ -103,8 +103,8 @@ switcher {
 
 // The capture tool (Alt+S): the selector over every output, its toolbar and the settings page. It takes no setting here. A screenshot,
 // a recording and the picture the selector freezes are made by `bingux-shell-client`, a program the plugin starts (a plugin cannot be a
-// Wayland client of its own compositor); the `prefix` says where it is installed. The Desktop portal backend of the settings has no
-// route, and an output that is rotated is refused with a message (design/surfaces/capture.md). `capture` is Gnoblin's own section
+// Wayland client of its own compositor); the `prefix` says where it is installed. The settings page has no Desktop portal backend
+// choice (design/surfaces/capture.md). `capture` is Gnoblin's own section
 // for how a capture treats secure layers, so the plugin's block is `bingux-capture`.
 bingux-capture {
     path "/usr/lib/bingux/plugins/libbingux_shell_capture.so"

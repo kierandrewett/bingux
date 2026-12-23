@@ -7014,20 +7014,30 @@ fn the_capture_toolbar_has_three_80_px_targets_a_76_by_32_pill_a_48_px_shutter_a
 fn the_capture_settings_page_has_its_rows_at_the_qml_heights() {
     const EPS: f32 = 0.51;
     let screenshot = capture_settings_height(&CaptureOptionsView::default());
-    // 36 + 96 + 2 choices + 64 + 48, 5 gaps of 12 and 32 of padding: the spec reads 455 with its 59 px choices.
-    assert!((screenshot - 455.0).abs() < 3.0, "{screenshot}");
+    // 36 + 96 + 2 choices + 64, 4 gaps of 12 and 32 of padding: the spec reads 395 with its 59 px choices.
+    assert!((screenshot - 395.0).abs() < 3.0, "{screenshot}");
     let recording = capture_settings_height(&CaptureOptionsView {
         video: true,
         audio_available: true,
         ..CaptureOptionsView::default()
     });
     assert!((recording - 518.0).abs() < 5.0, "{recording}");
-    assert!(
+    assert_eq!(
         capture_settings_height(&CaptureOptionsView {
             advanced: true,
             ..CaptureOptionsView::default()
-        }) > screenshot + 50.0,
-        "Advanced adds a choice"
+        }),
+        screenshot,
+        "a screenshot has nothing to open under Advanced"
+    );
+    assert!(
+        capture_settings_height(&CaptureOptionsView {
+            video: true,
+            audio_available: true,
+            advanced: true,
+            ..CaptureOptionsView::default()
+        }) > recording + 150.0,
+        "Advanced adds a recording's three choices"
     );
     for (scheme, flat, scale) in LOOKS {
         let mut shot = render_bare_scaled(
@@ -7047,7 +7057,10 @@ fn the_capture_settings_page_has_its_rows_at_the_qml_heights() {
         assert!((area("CapturePointer").height() - 48.0).abs() < EPS);
         assert!((area("CaptureCopy").height() - 48.0).abs() < EPS);
         assert!((area("CaptureSaveFolder").height() - 64.0).abs() < EPS);
-        assert!((area("CaptureAdvanced").height() - 48.0).abs() < EPS);
+        assert!(
+            named_area(&tree, "CaptureAdvanced").is_none(),
+            "Advanced holds a recording's choices, so a screenshot has no such row"
+        );
         assert!(
             named_area(&tree, "CaptureSystemAudio").is_none(),
             "the sound switches are a recording's"
@@ -7074,6 +7087,14 @@ fn the_capture_settings_page_has_its_rows_at_the_qml_heights() {
     assert!(
         named_area(&tree, "CaptureCopy").is_none(),
         "the clipboard is a screenshot's"
+    );
+    assert!(
+        (named_area(&tree, "CaptureAdvanced")
+            .expect("a recording has an Advanced row")
+            .height()
+            - 48.0)
+            .abs()
+            < EPS
     );
     shot.show("recording");
 }
