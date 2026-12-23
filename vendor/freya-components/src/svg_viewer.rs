@@ -1,4 +1,8 @@
-use std::{cell::RefCell, rc::Rc, sync::LazyLock};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::LazyLock,
+};
 
 use anyhow::Context;
 use async_lock::Semaphore;
@@ -16,6 +20,20 @@ use crate::{
 
 /// Limit the amount of SVGs rasterized in parallel.
 static RASTER_LIMIT: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+
+thread_local! {
+    static RASTERS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn begin_raster() {
+    RASTERS.with(|count| count.set(count.get() + 1));
+}
+
+/// How many rasterizations of an SVG, by a viewer or [`warm_svg`], the calling thread has begun (one per picture that is
+/// made, whether it is made on a worker or in place). A count for tests: a picture made twice shows in it.
+pub fn rasterizations_begun() -> usize {
+    RASTERS.with(Cell::get)
+}
 
 /// Color and stroke overrides applied to an SVG before it is rasterized.
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -108,6 +126,7 @@ pub fn warm_svg(source: impl Into<ImageSource>, logical: f32, fill: Color) {
     if !asset_cacher.reserve(&asset_config) {
         return;
     }
+    begin_raster();
     spawn_in_window(async move {
         let result = match source.bytes().await {
             Ok(bytes) => {
@@ -338,6 +357,7 @@ impl Component for SvgViewer {
                 if self.async_rasterization || self.source.is_remote() {
                     let source = self.source.clone();
                     let asset_config = asset_config.clone();
+                    begin_raster();
                     spawn_in_window(async move {
                         let result = match source.bytes().await {
                             Ok(bytes) => {
@@ -353,7 +373,10 @@ impl Component for SvgViewer {
                         .source
                         .clone()
                         .fetch()
-                        .and_then(|bytes| rasterize_bytes(&bytes, target, style));
+                        .and_then(|bytes| {
+                            begin_raster();
+                            rasterize_bytes(&bytes, target, style)
+                        });
                     store_raster(asset_cacher, asset_config.clone(), result);
                 }
             }
@@ -390,16 +413,19 @@ impl Component for SvgViewer {
                 }
                 picture(handle)
             }
-            Asset::Error(err) => match &self.error_renderer {
-                Some(renderer) => renderer.call(err),
-                None => err.into(),
-            },
+            Asset::Error(err) => {
+                // A raster that failed leaves the last picture up, as one that is still being made does: a viewer that
+                // keeps its previous picture shows the error only when it never had one.
+                match self.keep_previous.then(|| last.borrow().clone()).flatten() {
+                    Some(handle) => picture(handle),
+                    None => match &self.error_renderer {
+                        Some(renderer) => renderer.call(err),
+                        None => err.into(),
+                    },
+                }
+            }
             Asset::Pending | Asset::Loading => {
-                let previous = if self.keep_previous {
-                    last.borrow().clone()
-                } else {
-                    None
-                };
+                let previous = self.keep_previous.then(|| last.borrow().clone()).flatten();
                 match previous {
                     Some(handle) => picture(handle),
                     None => rect()

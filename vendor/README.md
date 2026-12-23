@@ -228,6 +228,14 @@ colour)` rasterises an SVG on a worker into the asset cache under the key an
   of rasterising the same icon again. Bingux's `icons::warm` uses it to have
   the sidebar and header icons ready for the first frame.
 
+- `freya-components/src/svg_viewer.rs`: `SvgViewer::keep_previous(true)`: the viewer goes on drawing the last picture that was
+  ready while the next one (the same viewer with another source or size) is being rasterised, and when that raster fails,
+  instead of an empty box or the error. Upstream swaps the picture for the loader (or an empty box with `show_loader(false)`)
+  at every change, so a picture that changes every second and is rasterised on a worker blinked once per change (Bingux's
+  metric graphs). The viewer holds the picture, which is not reachable from outside it, so the behaviour cannot sit in
+  `MetricGraph`. Also `rasterizations_begun()`: how many rasterisations the calling thread has begun, a count for tests
+  (a picture made twice shows in it).
+
 - `freya-animation/src/hook.rs`: an animation tick adds at most 34 ms to the
   animation's clock, and the first tick adds nothing. Upstream adds the whole
   wall time since the animation started, which includes the frame that
