@@ -24,6 +24,7 @@ use super::snapshot::{Kind, Node, Snapshot, describe};
 /// `design/rules.json`), one registration point: see `checks/mod.rs`.
 #[path = "checks/mod.rs"]
 mod checks;
+#[cfg(feature = "testing")]
 pub use checks::parity_checks::Metric;
 
 /// The accuracy of the measurements, in logical pixels. Insets that differ
@@ -135,6 +136,7 @@ impl Rule {
     }
 
     /// The rule's key in the lint's output and its allowlist.
+    #[cfg(feature = "testing")]
     pub fn key(self) -> &'static str {
         match self {
             Rule::UnevenPadding => "uneven-padding",
@@ -329,21 +331,25 @@ pub fn check(snapshot: &Snapshot) -> Vec<Finding> {
 /// The named insets of each component class of the frame, for the parity
 /// pass of `scripts/layout-lint.py` (`--parity`), which compares the desktop
 /// and the phone capture of a page.
+#[cfg(feature = "testing")]
 pub fn metrics(snapshot: &Snapshot) -> Vec<Metric> {
     checks::parity_checks::metrics(&Context::new(snapshot))
 }
 
 /// How far a mirrored box may be from the reflection of where it was, in
 /// logical pixels: the rounding of two layouts.
+#[cfg(feature = "testing")]
 pub const MIRROR_TOLERANCE: f32 = 1.0;
 
 /// The same for the left edge and the width of a text: a string is shaped again in a paragraph
 /// that reads from the right, and its trailing `.` or a `/` in a path, which have no direction of
 /// their own, take the paragraph's and start a run of their own, so the same words can come out a
 /// pixel or two wider or narrower. A text that is really misplaced is further off than this.
+#[cfg(feature = "testing")]
 pub const MIRROR_TEXT_TOLERANCE: f32 = 2.5;
 
 /// One node of a [`Structure`].
+#[cfg(feature = "testing")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirrorNode {
     /// The name the tree shows for the node.
@@ -358,12 +364,14 @@ pub struct MirrorNode {
 
 /// The shape of a rendered tree, kept from one render to compare with another:
 /// every node's title and box in preorder, and the window's width.
+#[cfg(feature = "testing")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Structure {
     pub window: f32,
     pub nodes: Vec<MirrorNode>,
 }
 
+#[cfg(feature = "testing")]
 impl Structure {
     pub fn of(snapshot: &Snapshot) -> Self {
         let index: HashMap<u64, usize> = snapshot
@@ -443,6 +451,7 @@ impl Structure {
 /// another name) is reported as one finding on the first node that differs.
 /// Things that are meant to keep their place (a clock, a media control, a
 /// number line) are allowed by the lint's list, as for every other rule.
+#[cfg(feature = "testing")]
 pub fn direction_asymmetric(ltr: &Structure, rtl: &Snapshot) -> Vec<Finding> {
     let cx = Context::new(rtl);
     let here = Structure::of(rtl);

@@ -131,16 +131,6 @@ pub enum Severity {
     Info,
 }
 
-impl Severity {
-    pub fn label(self) -> &'static str {
-        match self {
-            Severity::Error => "Error",
-            Severity::Warning => "Warning",
-            Severity::Info => "Info",
-        }
-    }
-}
-
 /// One thing wrong with the window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Issue {

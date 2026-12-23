@@ -12,6 +12,7 @@ use super::{Box4, Context, Finding, Node, Rule, border_box, is_visible};
 
 mod align_checks;
 mod inset_checks;
+#[cfg(feature = "testing")]
 pub(super) mod parity_checks;
 mod scale_checks;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub(super) fn run(cx: &Context, out: &mut Vec<Finding>) {
 }
 
 /// The rules of this module, in the order the tab lists them.
+#[cfg(test)]
 pub(super) const RULES: [Rule; 8] = [
     Rule::InsetAsymmetry,
     Rule::TrailingInset,
@@ -46,6 +48,7 @@ pub(super) const RULES: [Rule; 8] = [
 
 /// What a rule of this module says about itself.
 pub(super) struct Meta {
+    #[cfg(feature = "testing")]
     pub key: &'static str,
     pub label: &'static str,
     /// The rule IDs of `design/rules.json` it enforces.
@@ -57,6 +60,7 @@ pub(super) struct Meta {
 pub(super) fn meta(rule: Rule) -> Meta {
     match rule {
         Rule::InsetAsymmetry => Meta {
+            #[cfg(feature = "testing")]
             key: "inset-asymmetry",
             label: "Inset asymmetry",
             ids: "SP-01",
@@ -64,6 +68,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Give both sides one inset token, take the extra space off the heavier side, or (if the box leads on purpose) allow it with the reason.",
         },
         Rule::TrailingInset => Meta {
+            #[cfg(feature = "testing")]
             key: "trailing-inset",
             label: "Trailing inset",
             ids: "SP-02, AL-09, SP-12, SZ-12",
@@ -71,6 +76,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Size the control to the box less twice one inset (Dim::RowButton, Dim::InlineButton, NOTICE_BUTTON) and set the end inset to the same token (ROW_INSET, SWITCH_INSET, FIELD_INSET, NOTICE_PAD).",
         },
         Rule::ColumnAligned => Meta {
+            #[cfg(feature = "testing")]
             key: "column-aligned",
             label: "Column not aligned",
             ids: "AL-01, SZ-05",
@@ -78,6 +84,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Build the row from the shared component (SidebarRow, Row) and give the controls one width token.",
         },
         Rule::ListRowInset => Meta {
+            #[cfg(feature = "testing")]
             key: "list-row-inset",
             label: "List row inset",
             ids: "SP-09, SP-10",
@@ -85,6 +92,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Set the row's side padding to NAV_INSET (the space above and below its icon), or give the file row its own token and allow it with the reason.",
         },
         Rule::FieldTextStart => Meta {
+            #[cfg(feature = "testing")]
             key: "field-text-start",
             label: "Field text start",
             ids: "AL-03, SF-01",
@@ -92,6 +100,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Use the shared text field's leading slot (IconSlot) and take any padding off the text that is not the slot's gap.",
         },
         Rule::HeaderMeasure => Meta {
+            #[cfg(feature = "testing")]
             key: "header-measure",
             label: "Header measure",
             ids: "AL-04, SZ-02",
@@ -99,6 +108,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Do not size a header's buttons by hand (HEADER_BUTTON), and give the title the whole bar to centre in.",
         },
         Rule::RadiusConcentric => Meta {
+            #[cfg(feature = "testing")]
             key: "radius-concentric",
             label: "Radius not concentric",
             ids: "BR-01, BR-02",
@@ -106,6 +116,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
             fix: "Set the radius with Radius::nested(inset) from the outer box's radius, take the round radius off the button face, or (a capsule by design) list the component in PILLS with the reason.",
         },
         Rule::OffScale => Meta {
+            #[cfg(feature = "testing")]
             key: "off-scale-spacing",
             label: "Off-scale spacing",
             ids: "SP-15, SP-21",
@@ -114,6 +125,7 @@ pub(super) fn meta(rule: Rule) -> Meta {
         },
         // Only the rules of this module are asked.
         _ => Meta {
+            #[cfg(feature = "testing")]
             key: "",
             label: "",
             ids: "",
@@ -150,16 +162,16 @@ pub(super) struct Exempt {
     /// A component name that must be the node's own or one of the components
     /// it is built in.
     pub component: &'static str,
-    pub reason: &'static str,
 }
 
 /// Where a rule does not apply by design. A finding in a component listed
 /// here is not reported at all (the lint's own allowlist,
 /// `ALLOWED` in `scripts/layout-lint.py`, is for one capture at a time).
 pub(super) const EXEMPT: &[Exempt] = &[Exempt {
+    // The header rail's side inset is 8 px (the list edge) while its 36 px buttons sit in a 48 px bar, 6 px above
+    // and below: design/rules.md padding model, "Header bar".
     rule: Rule::TrailingInset,
     component: "HeaderBar",
-    reason: "The header rail's side inset is 8 px (the list edge) while its 36 px buttons sit in a 48 px bar, 6 px above and below: design/rules.md padding model, 'Header bar'.",
 }];
 
 /// Whether `rule` leaves `node` alone, by a component the node is built in.
