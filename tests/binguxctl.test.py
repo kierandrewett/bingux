@@ -189,6 +189,22 @@ class Routing(unittest.TestCase):
         self.assertEqual((status, json.loads(out)["version"]), (0, 1))
         self.assertEqual(fake.calls()[-1], ("controls::layout-snapshot", []))
 
+    def test_windows_menu_sends_the_payload_the_window_menu_request_has(self):
+        fake = FakeGnoblinctl({"window-tools::menu": '{"ok":true}'})
+        status, out, _ = run(["windows", "menu", "42", "120", "80.5"], fake)
+        self.assertEqual((status, out), (0, '{"ok":true}\n'))
+        name, arguments = fake.calls()[-1]
+        self.assertEqual(name, "window-tools::menu")
+        self.assertEqual(json.loads(arguments[0]), {"menu_type": "wm", "window_id": "42", "x": 120.0, "y": 80.5})
+        self.assertEqual(run(["windows", "menu", "42"], fake)[0], 2)
+        self.assertEqual(run(["windows", "close", "42", "1", "2"], fake)[0], 2)
+
+    def test_the_old_shells_window_menu_ipc_is_the_window_tools_export(self):
+        fake = FakeGnoblinctl({"window-tools::menu": '{"ok":true}'})
+        payload = '{"menu_type":"wm","window_id":"7","x":1,"y":2}'
+        self.assertEqual(run(["ipc", "shell", "windowMenu", payload], fake)[:2], (0, '{"ok":true}\n'))
+        self.assertEqual(fake.calls()[-1], ("window-tools::menu", [payload]))
+
     def test_dnd_reports_and_sets_through_the_notifications_export(self):
         fake = FakeGnoblinctl(
             {

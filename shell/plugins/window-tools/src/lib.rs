@@ -295,6 +295,12 @@ fn listen(g: &Gnoblin, tools: &Rc<Tools>, desktop: &dyn Desktop) -> gnoblin::Res
             ))
         })?;
     }
+    {
+        let tools = Rc::clone(tools);
+        host.export("window-tools::menu", move |args| {
+            Ok(Val::Text(tools.request_menu(&arg_text(args, 0))))
+        })?;
+    }
     Ok(())
 }
 

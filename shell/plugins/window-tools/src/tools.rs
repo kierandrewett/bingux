@@ -216,12 +216,18 @@ impl Tools {
 
     /// The compositor asked for the menu of `window` at the global point (`x`, `y`).
     pub fn open_menu(&self, window: u64, x: f64, y: f64) {
-        let Some(info) = self.desktop.info(window) else {
-            return;
-        };
-        let Some(carrier) = self.output_at(x, y) else {
-            return;
-        };
+        let _ = self.show_menu(window, x, y);
+    }
+
+    /// Opens the menu of `window` at the global point (`x`, `y`), or says why it cannot (`WindowMenu.openNativeRequest`).
+    fn show_menu(&self, window: u64, x: f64, y: f64) -> Result<(), &'static str> {
+        let info = self
+            .desktop
+            .info(window)
+            .ok_or("The requested window no longer exists")?;
+        let carrier = self
+            .output_at(x, y)
+            .ok_or("The requested window-menu screen is no longer available")?;
         let rows = rows::rows(&info.facts, &info.outputs);
         let tools = self.me();
         let output = carrier.output().clone();
@@ -231,6 +237,39 @@ impl Tools {
             rows,
             choose: Rc::new(move |action| tools.chosen(window, action)),
         });
+        Ok(())
+    }
+
+    /// `window-tools::menu PAYLOAD`: the window menu for a JSON request, as the compositor's own request is made
+    /// (`WindowMenu.openNativeRequest`, `shell.qml:407`). The payload has `menu_type` (`wm`; `app` closes the menu and opens
+    /// none), `window_id` (the compositor's id, as text), `x` and `y` (the global point) and, optionally, `menu_context`.
+    /// Answers `{"ok":true}` or `{"ok":false,"error":TEXT}`.
+    pub fn request_menu(&self, payload: &str) -> String {
+        let fail = |error: &str| serde_json::json!({ "ok": false, "error": error }).to_string();
+        let Ok(request) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return fail("The window-menu request is not JSON");
+        };
+        match request["menu_type"].as_str() {
+            Some("app") => {
+                // The compositor's own request for an application's menu: no window menu, and none stays open.
+                self.close_menu();
+                return serde_json::json!({ "ok": true }).to_string();
+            }
+            Some("wm") => {}
+            _ => return fail("Invalid window-menu request"),
+        }
+        let window = request["window_id"]
+            .as_str()
+            .and_then(|id| id.parse::<u64>().ok());
+        let (Some(window), Some(x), Some(y)) =
+            (window, request["x"].as_f64(), request["y"].as_f64())
+        else {
+            return fail("Invalid window-menu request");
+        };
+        match self.show_menu(window, x, y) {
+            Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+            Err(error) => fail(error),
+        }
     }
 
     /// Another plugin's panel opened: the window menu goes.

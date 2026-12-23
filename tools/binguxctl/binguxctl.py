@@ -113,13 +113,16 @@ def parser():
     media.add_argument("--player", default="", help="Exact player ID from media list")
     for name, actions in (
         ("dock", ["list", "pin", "unpin", "move", "launch", "activate"]),
-        ("windows", ["list", "activate", "minimize", "restore", "close"]),
+        ("windows", ["list", "activate", "minimize", "restore", "close", "menu"]),
     ):
         control = commands.add_parser(name, help=f"Control {name} by ID")
         control.add_argument("action", nargs="?", default="list", choices=actions)
         control.add_argument("id", nargs="?")
         if name == "dock":
             control.add_argument("position", nargs="?", type=int)
+        if name == "windows":
+            control.add_argument("x", nargs="?", type=float, help="menu: the global x of the point the menu opens at")
+            control.add_argument("y", nargs="?", type=float, help="menu: the global y of the point the menu opens at")
     search = commands.add_parser("search", help="Control search or set its query")
     search.add_argument("action", nargs="?", default="open", choices=["open", "close", "toggle", "status", "query"])
     search.add_argument("text", nargs="*")
@@ -811,6 +814,13 @@ def run_command(session, args, cli):
     if command == "windows":
         if (action == "list") != (args.id is None):
             cli.error("An item ID is required for actions and omitted for list")
+        if action == "menu":
+            if args.x is None or args.y is None:
+                cli.error("windows menu requires the window ID and the global X and Y of the point it opens at")
+            payload = {"menu_type": "wm", "window_id": args.id, "x": args.x, "y": args.y}
+            return session.call_json("window-tools::menu", json.dumps(payload))
+        if args.x is not None or args.y is not None:
+            cli.error("Only windows menu takes a position")
         return window_command(session, args)
     if command == "dock":
         if (action == "list") != (args.id is None):
@@ -934,6 +944,8 @@ LEGACY_IPC = {
     ("shortcuts", "cancelRequest"): ("window-tools::shortcuts", ["cancel"], True),
     # The layout the session runs with, as the Quickshell shell's `shell layoutSnapshot` answered it.
     ("shell", "layoutSnapshot"): ("controls::layout-snapshot", [], True),
+    # The window menu for a JSON request: menu_type, window_id, x, y and menu_context.
+    ("shell", "windowMenu"): ("window-tools::menu", [], True),
 }
 
 

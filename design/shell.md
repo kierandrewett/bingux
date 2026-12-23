@@ -320,23 +320,14 @@ client `shell/greeter`; both draw with the `bingux_ui::desktop::session_*` compo
 Behaviours of the QML that no plugin or client has and no page above or in `design/surfaces` records as a gap or a decision
 (found while checking each claim against the code on `feat/shell-plugins`; this change does not port them):
 
-- **The layout snapshot and the one-time layout import.** `shell.qml:47-60` builds a snapshot of the bar, dock, control centre and
-  sidebar layout, `shell.qml:61-66` hands it to `BinguxPreferences.importDesktop` (that is `bingux-config import-layout`) once when
-  `layoutVersion` or `controlLayout` is missing from `bingux.toml`, and the IPC `shell layoutSnapshot` (`shell.qml:436-437`) returns
-  it. No plugin builds or imports a snapshot; `design/surfaces/control-centre.md` (section 7) describes the QML's import without
-  saying that it is gone. A person whose layout was only ever saved by the old shell keeps it unmigrated.
 - **The dock's measured top edge.** `Dock.qml:446` (`dockTopFromBottom`) feeds the OSD (`shell.qml:565,598`), the notification
   surface, the control centre, search (`shell.qml:211`, which is 0 while the dock is hidden) and the workspace change card
   (`shell.qml:355`). No plugin publishes it: the OSD and the search take a `dock-clearance` setting (default 104), the workspace
   change label takes the same key, the control centre `DOCK_ROOM` (`shell/plugins/control-centre/src/placement.rs:15`) and the sidebar
   `DOCK_CLEARANCE` (`shell/plugins/sidebar/src/geometry.rs:34`) constants. A dock that has another height (the icon size) or is hidden
   does not move them. `design/surfaces/osd.md` records it for the OSD only.
-- **A separate horizontal wheel on a table.** `HorizontalWheelScroll.qml:1-23` exists because a Qt `Flickable` ignores a mouse's
-  separate horizontal wheel unless told its orientation; `DataTable.qml`, `PreviewDatabase.qml`, `PreviewMedia.qml` and
-  `SearchPreview.qml` use it. The bingux-ui table scrolls sideways, but nothing in the repository tests that wheel.
-- **`shell windowMenu`.** `shell.qml:407` opens the window menu for a JSON payload over IPC. `window-tools` opens it only for the
-  compositor's `menu` request and `Alt+space`, and `binguxctl` has no command for it. Nothing in the repository calls the IPC, so it
-  has no user path today.
+
+Ported since: the layout snapshot and one-time import (`control-centre` `import.rs`, which owns it because it writes `control_layout`; the dock answers `dock::layout` and the sidebar `sidebar::status` for their parts; `controls::layout-snapshot`, `binguxctl ipc shell layoutSnapshot`); the separate horizontal wheel on a table (tests in `crates/ui/src/desktop/tests.rs`, and `hscroll` in the session's virtual pointer); `shell windowMenu` (`window-tools::menu`, `binguxctl windows menu ID X Y`, `binguxctl ipc shell windowMenu PAYLOAD`; the QML handler called a `showRequest` that no file defined, so the payload fields are those of `WindowMenu.openNativeRequest`). The session manager's requests are in `control-centre` `bsm.rs`.
 
 ## Testing
 

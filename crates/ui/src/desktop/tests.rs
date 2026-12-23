@@ -6709,3 +6709,110 @@ fn the_lock_screen_darkens_a_picture_towards_the_bottom() {
         colour_to_hex(bottom)
     );
 }
+
+// ---- The table and a mouse's separate horizontal wheel -----------------------
+
+/// A table of three columns of `width` px each in a viewport of 600 px.
+fn wheel_table(width: f32) -> Element {
+    let columns = vec![DeskColumn::fixed(width); 3];
+    let headings = ["Alpha", "Beta", "Gamma"]
+        .into_iter()
+        .map(|label| DeskHeading {
+            label: label.to_owned(),
+            sorted: false,
+        })
+        .collect();
+    desk_table(
+        Rc::new(vec!["r1".to_owned(), "r2".to_owned()]),
+        columns,
+        |row: &String| row.clone(),
+        |row, _| {
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|suffix| label().text(format!("{row} {suffix}")).into())
+                .collect()
+        },
+    )
+    .headings(headings)
+    .into_element()
+}
+
+fn wide_table() -> Element {
+    wheel_table(300.0)
+}
+
+fn narrow_table() -> Element {
+    wheel_table(100.0)
+}
+
+const WHEEL_AT: (f64, f64) = (300.0, 100.0);
+
+fn wheel(shot: &mut Shot, dx: f64, dy: f64, times: usize) {
+    for _ in 0..times {
+        shot.shot.runner().scroll(WHEEL_AT, (dx, dy));
+        shot.shot.settle(Duration::from_millis(100));
+    }
+}
+
+fn left_of(shot: &mut Shot, text: &str) -> f32 {
+    area_of(&shot.tree(), None, Some(text)).min_x()
+}
+
+/// `HorizontalWheelScroll.qml`: a mouse's separate horizontal wheel moves a table that is wider than its viewport sideways, the
+/// heading row and the rows together, and stops at both ends.
+#[test]
+fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "table-wheel",
+            wide_table,
+            (600.0, 240.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let (heading, cell) = (left_of(&mut shot, "Alpha"), left_of(&mut shot, "r1 a"));
+        assert!(
+            left_of(&mut shot, "Gamma") > 590.0,
+            "the third column starts out of the 600 px viewport"
+        );
+        // The wheel turned to the right: the view moves right and the content left.
+        wheel(&mut shot, -50.0, 0.0, 2);
+        let moved = heading - left_of(&mut shot, "Alpha");
+        assert!(moved > 20.0, "the table moved sideways: {moved}");
+        assert!(
+            ((cell - left_of(&mut shot, "r1 a")) - moved).abs() < 1.0,
+            "the rows move with the headings"
+        );
+        shot.show("sideways");
+        // As far as it goes: 900 px of columns in 600 px.
+        wheel(&mut shot, -50.0, 0.0, 30);
+        let end = heading - left_of(&mut shot, "Alpha");
+        assert!(
+            (end - 300.0).abs() < 1.0,
+            "it stops at the far edge, 300 px along: {end}"
+        );
+        // And back to the origin.
+        wheel(&mut shot, 50.0, 0.0, 40);
+        assert!(
+            (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
+            "it stops at the origin"
+        );
+    }
+}
+
+/// `HorizontalWheelScroll.qml:12-15`: a table that fits has no sideways travel, so the wheel moves nothing.
+#[test]
+fn the_horizontal_wheel_moves_nothing_when_the_columns_fit() {
+    let mut shot = render(
+        "table-wheel-fits",
+        narrow_table,
+        (600.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let before = left_of(&mut shot, "Alpha");
+    wheel(&mut shot, -50.0, 0.0, 5);
+    assert_eq!(left_of(&mut shot, "Alpha"), before);
+}
