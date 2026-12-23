@@ -153,13 +153,14 @@ pub fn text_width(text: &str, style: TextStyle) -> f32 {
     measure_text(text, style)
 }
 
-/// How many lines `text` takes in `style` laid out `width` px wide, at most `most`: what a wrapping label of that width
-/// draws, for a layout of your own that has to know the height before the label exists (a menu sizes its card from its rows).
-/// Text that is empty takes no lines.
-pub fn text_lines(text: &str, style: TextStyle, width: f32, most: usize) -> usize {
+/// How tall `text` is in `style` laid out `width` px wide, at most `most` lines: the height a wrapping label of that width
+/// takes, for a layout of your own that has to know it before the label exists (a menu sizes its card from its rows). It is
+/// laid out as the label is, with the style's leading as the line height, so it is the text engine's whole-pixel line pitch
+/// and not the font size times the leading. Text that is empty takes no room.
+pub fn text_height(text: &str, style: TextStyle, width: f32, most: usize) -> f32 {
     let text = &*crate::stress::localise(text);
     if text.is_empty() {
-        return 0;
+        return 0.0;
     }
     let size = scaled_size(style, 1.0);
     let key = StyleKey::of(style, size);
@@ -170,12 +171,18 @@ pub fn text_lines(text: &str, style: TextStyle, width: f32, most: usize) -> usiz
         let measured = all
             .entry(key)
             .or_insert_with(|| measured_style(style, size));
-        let mut builder = ParagraphBuilder::new(&measured.paragraph, fonts);
-        builder.push_style(&measured.text);
+        let mut spaced = measured.text.clone();
+        spaced.set_height_override(true);
+        spaced.set_height(style.leading);
+        let mut paragraph_style = measured.paragraph.clone();
+        paragraph_style.set_text_style(&spaced);
+        paragraph_style.set_max_lines(most.max(1));
+        let mut builder = ParagraphBuilder::new(&paragraph_style, fonts);
+        builder.push_style(&spaced);
         builder.add_text(text);
         let mut paragraph = builder.build();
         paragraph.layout(width.max(1.0));
-        paragraph.line_number().clamp(1, most.max(1))
+        paragraph.height()
     })
 }
 

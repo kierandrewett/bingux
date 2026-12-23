@@ -33,6 +33,9 @@ pub fn system_file() -> PathBuf {
 /// The desk, once the first of the two panels has been shown.
 type Slot = Rc<OnceCell<Rc<Desk>>>;
 
+/// A timer of the monitor: how often it runs, in ms, and what it does to the desk.
+type Timer = (u32, fn(&Desk));
+
 /// What the panels' views ask of the sidebar.
 struct Link {
     desk: Slot,
@@ -170,7 +173,7 @@ impl Panes {
         let _ = self.desk.set(Rc::clone(&desk));
         // The timers the QML has: the chart's end moves every two seconds, the Services page reads again every ten, and the
         // calendar looks for a new day every thirty.
-        let timers: [(u32, fn(&Desk)); 3] = [
+        let timers: [Timer; 3] = [
             (desk::TICK_MS, |desk| desk.tick(desk::now_ms())),
             (desk::SERVICES_MS, |desk| desk.refresh_services(true)),
             (desk::ROLLOVER_MS, |desk| desk.roll_over(desk::now_ms())),

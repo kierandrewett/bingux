@@ -94,20 +94,22 @@ mod tests {
 
     #[test]
     fn a_layout_chooses_the_panels_and_their_order() {
-        let mut desktop = Desktop::default();
-        desktop.layout = Some(
-            [(
-                "sidebar".to_owned(),
-                vec![
-                    "tasks".to_owned(),
-                    "bogus".to_owned(),
-                    "terminal".to_owned(),
-                ],
-            )]
-            .into(),
-        );
-        desktop.sidebar_edge = Some("top".to_owned());
-        desktop.sidebar = false;
+        let desktop = Desktop {
+            layout: Some(
+                [(
+                    "sidebar".to_owned(),
+                    vec![
+                        "tasks".to_owned(),
+                        "bogus".to_owned(),
+                        "terminal".to_owned(),
+                    ],
+                )]
+                .into(),
+            ),
+            sidebar_edge: Some("top".to_owned()),
+            sidebar: false,
+            ..Desktop::default()
+        };
         let prefs = Prefs::from_desktop(&desktop);
         assert_eq!(prefs.panels, [Panel::Tasks, Panel::Terminal]);
         assert_eq!(prefs.edge, Some(Edge::Top));
@@ -116,8 +118,10 @@ mod tests {
 
     #[test]
     fn an_edge_that_is_not_one_is_no_choice() {
-        let mut desktop = Desktop::default();
-        desktop.sidebar_edge = Some(String::new());
+        let mut desktop = Desktop {
+            sidebar_edge: Some(String::new()),
+            ..Desktop::default()
+        };
         assert_eq!(Prefs::from_desktop(&desktop).edge, None);
         desktop.sidebar_edge = Some("bottom".to_owned());
         assert_eq!(Prefs::from_desktop(&desktop).edge, None);
