@@ -240,7 +240,9 @@ ends, and the folder is emptied when the plugin starts.
 - The close button cannot be reached with Tab. The QML's is in the toolbar's window, so Tab walks to it. Here it is a card of its own, and the
   keyboard is the toolbar's: the plugin cannot tell from outside the tree that Tab left its last button, so it cannot hand the keyboard over.
 - The bar's recording indicator (the countdown, "Starting…", the time, "Saving…" and the stop) is the top bar's: it follows `bingux.capture.state` and a press on it
-  calls `capture::stop` (`shell/plugins/top-bar/src/recording.rs`). The hover-trim mark is not passed: the bar's press sends no time.
+  calls `capture::stop` (`shell/plugins/top-bar/src/recording.rs`). While the pointer rests on the indicator of a recording the worker can cut
+  (`cleanStop` in the status), the bar keeps the time it came and the recording's elapsed text, says "Stop at M:SS · Trim this hover and click"
+  in the tooltip, and passes the time to `capture::stop`, which leaves it in `NAME.stop` for the worker's trim.
 - Multi-output toolbars with different scales were not drawn at fractional scales.
 - What "What Gnoblin lacks" lists.
 

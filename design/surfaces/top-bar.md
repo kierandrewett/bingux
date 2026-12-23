@@ -43,7 +43,8 @@ The contract is in `design/shell.md`. The bar emits `bingux.panel.request` for t
 Centre panels (their owners open them under the control's rectangle), and listens to `bingux.panel.opened` and `closed` to
 show the selected look of its controls, to `bingux.notifications.count` for the bell and to `bingux.notifications.archived`
 for the badge pulse. The recording indicator follows `bingux.capture.state` (the capture plugin's status as JSON: `state`, `countdown`,
-`started`), counts the seconds itself, and a press on it calls the export `capture::stop` (`src/recording.rs`).
+`started`, `cleanStop`), counts the seconds itself, and a press on it calls the export `capture::stop` (`src/recording.rs`) with the time the
+pointer came onto the indicator when the recording can be trimmed (`cleanStop`), which its tooltip says.
 
 | Event                           | From                          | Arguments                                  |
 | ------------------------------- | ----------------------------- | ------------------------------------------ |

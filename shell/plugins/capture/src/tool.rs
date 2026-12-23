@@ -66,6 +66,8 @@ pub struct Capabilities {
     pub window_picker: bool,
     /// Whether sound can be recorded.
     pub audio: bool,
+    /// Whether the end of a recording that the stop itself made can be cut (`cleanStop`).
+    pub clean_stop: bool,
 }
 
 /// What a capture is asked to take (`capture` command of the worker: `kind`, `target`, `screen`, `region`, `windowId` and the settings).

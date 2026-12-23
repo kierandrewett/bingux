@@ -14,7 +14,7 @@ use bingux_ui::embed::view::WritableUtils;
 use gnoblin::services::Val;
 use gnoblin::{Host, LogLevel};
 
-use crate::model::{Capture, Hub};
+use crate::model::{Capture, Hub, StopHover};
 
 /// The plugin event the capture plugin emits when the capture's phase changes.
 pub const STATE_EVENT: &str = "bingux.capture.state";
@@ -44,7 +44,8 @@ pub fn read(status: &str, now: f64) -> Option<(Capture, f64)> {
             state: state.to_owned(),
             countdown: u32::try_from(value["countdown"].as_u64().unwrap_or(0)).unwrap_or(0),
             elapsed,
-            clean_stop: false,
+            clean_stop: value["cleanStop"].as_bool().unwrap_or(false),
+            hover: None,
         },
         started,
     ))
@@ -56,12 +57,46 @@ fn now_seconds() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-fn write(hub: &Hub, next: Capture) {
+fn now_ms() -> i64 {
+    (now_seconds() * 1000.0) as i64
+}
+
+fn set(hub: &Hub, next: Capture) {
     let mut state = hub.model.capture;
     if *state.peek() != next {
         state.set(next);
         hub.wake();
     }
+}
+
+/// What the capture plugin said, kept with the hover the pointer made on the indicator: a hover belongs to one recording, so it
+/// goes when a recording starts or ends (`onIsRecordingChanged: hoveredAt = 0`).
+fn with_hover(previous: &Capture, mut next: Capture) -> Capture {
+    if previous.recording() == next.recording() {
+        next.hover.clone_from(&previous.hover);
+    }
+    next
+}
+
+fn write(hub: &Hub, next: Capture) {
+    let previous = hub.model.capture.peek().clone();
+    set(hub, with_hover(&previous, next));
+}
+
+/// The hover the pointer makes on the indicator: on a recording that can be trimmed, the time it came is what a stop cuts the
+/// recording at and the tooltip says so (`hoveredAt = hovered && capture.recording && capture.cleanStop ? Date.now() : 0`).
+fn hovered(capture: &Capture, entered: bool, now_ms: i64) -> Option<StopHover> {
+    (entered && capture.recording() && capture.clean_stop).then(|| StopHover {
+        at_ms: now_ms,
+        time: capture.elapsed.clone(),
+    })
+}
+
+/// The pointer came onto the indicator or left it.
+pub fn hover(hub: &Hub, entered: bool) {
+    let mut next = hub.model.capture.peek().clone();
+    next.hover = hovered(&next, entered, now_ms());
+    set(hub, next);
 }
 
 /// Follows the capture plugin: the indicator takes its phase from each event and counts the seconds between them.
@@ -148,5 +183,78 @@ mod tests {
             assert!(!capture.busy(), "{state}");
         }
         assert!(read("not json", 0.0).is_none());
+    }
+
+    fn recording(clean_stop: bool) -> Capture {
+        read(
+            &format!(r#"{{"state":"recording","started":1000.0,"cleanStop":{clean_stop}}}"#),
+            1075.0,
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn the_worker_telling_it_can_cut_makes_the_recording_trimmable() {
+        assert!(recording(true).clean_stop);
+        assert!(!recording(false).clean_stop);
+        assert!(!read(r#"{"state":"recording"}"#, 0.0).unwrap().0.clean_stop);
+    }
+
+    #[test]
+    fn a_hover_on_a_trimmable_recording_keeps_the_time_and_the_elapsed_text() {
+        let capture = recording(true);
+        assert_eq!(
+            hovered(&capture, true, 1_075_000),
+            Some(StopHover {
+                at_ms: 1_075_000,
+                time: "1:15".to_owned()
+            })
+        );
+        assert_eq!(
+            hovered(&capture, false, 1_075_000),
+            None,
+            "it ends with the hover"
+        );
+        assert_eq!(
+            hovered(&recording(false), true, 1_075_000),
+            None,
+            "a worker that cannot cut leaves the stop plain"
+        );
+        let (countdown, _) = read(
+            r#"{"state":"countdown","countdown":3,"cleanStop":true}"#,
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(
+            hovered(&countdown, true, 5),
+            None,
+            "only a recording is trimmed"
+        );
+    }
+
+    #[test]
+    fn the_hover_stays_through_the_seconds_of_a_recording_and_goes_when_it_ends() {
+        let mut held = recording(true);
+        held.hover = hovered(&held, true, 1_075_000);
+        let later = read(
+            r#"{"state":"recording","started":1000.0,"cleanStop":true}"#,
+            1100.0,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(with_hover(&held, later).hover, held.hover);
+        let finalizing = read(r#"{"state":"finalizing","cleanStop":true}"#, 1100.0)
+            .unwrap()
+            .0;
+        assert_eq!(with_hover(&held, finalizing).hover, None);
+        let mut idle = Capture::default();
+        idle.hover = None;
+        let again = recording(true);
+        assert_eq!(
+            with_hover(&idle, again).hover,
+            None,
+            "a new recording starts without one"
+        );
     }
 }

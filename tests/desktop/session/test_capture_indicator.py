@@ -34,8 +34,7 @@ def binaries(plugin_stack):
     return bar, capture, client
 
 
-@pytest.fixture
-def session(request, plugin_stack, artifact_root, binaries):
+def start_session(request, plugin_stack, artifact_root, binaries, programs=None):
     bar, capture, client = binaries
     label = f"capture-indicator-{request.node.name}"
     started = Session(
@@ -50,6 +49,7 @@ def session(request, plugin_stack, artifact_root, binaries):
         ),
         services=(),
         env={"BINGUX_SHELL_CLIENT": str(client), "BINGUX_CAPTURE_SETTINGS_PATH": "/tmp/capture.ini"},
+        programs=programs or {},
     )
     started.start()
     started.wait_until(lambda: plugin_state(started, "top-bar") == "running", 30, "the top bar")
@@ -58,6 +58,34 @@ def session(request, plugin_stack, artifact_root, binaries):
     started.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
     started.relayout()
     time.sleep(1.5)
+    return started
+
+
+@pytest.fixture
+def session(request, plugin_stack, artifact_root, binaries):
+    started = start_session(request, plugin_stack, artifact_root, binaries)
+    yield started
+    started.stop()
+    started.assert_ended()
+
+
+# A stand-in for the program that cuts the end of a recording, which the worker offers the trim for when it finds one: it writes
+# what it was asked to /tmp/ffmpeg.args and copies the recording unchanged.
+FFMPEG = """#!/bin/sh
+echo "$@" >> /tmp/ffmpeg.args
+previous=""
+for argument in "$@"; do
+    [ "$previous" = "-i" ] && input="$argument"
+    previous="$argument"
+    output="$argument"
+done
+cp "$input" "$output"
+"""
+
+
+@pytest.fixture
+def trimming_session(request, plugin_stack, artifact_root, binaries):
+    started = start_session(request, plugin_stack, artifact_root, binaries, programs={"ffmpeg": FFMPEG})
     yield started
     started.stop()
     started.assert_ended()
@@ -149,3 +177,36 @@ def test_a_recording_shows_in_the_bar_counts_up_and_a_press_on_it_stops_and_save
     assert video.read_bytes()[4:8] == b"ftyp", "an MP4 file"
     time.sleep(1.0)
     assert red_columns(bar_strip(session)) is None, "the indicator is gone"
+
+
+def test_a_stop_after_resting_on_the_indicator_trims_the_recording_to_the_hover(trimming_session):
+    session = trimming_session
+    assert status(session)["cleanStop"], "the worker found a program to cut with"
+    session.gnoblinctl(
+        "plugin", "call", "capture::configure",
+        json.dumps({"kind": "recording", "target": "screen", "directory": "/tmp/clips", "fps": 15, "maxHeight": 720, "copy": False}),
+    )  # fmt: skip
+    session.key("Alt_L", "s", settle=0.3)
+    session.wait_until(
+        lambda: status(session)["opened"] and status(session)["picture"], 20, "the selector over its picture"
+    )
+    time.sleep(1.0)
+    session.key("Return", settle=0.5)
+    wait_phase(session, ("recording",), 60)
+    time.sleep(2.2)
+    columns = red_columns(bar_strip(session))
+    assert columns is not None, "the bar shows the indicator"
+    x = (columns[0] + columns[1]) // 2
+    before = time.time()
+    session.move(x, BAR // 2)
+    after = time.time()
+    time.sleep(3.0)  # the recording goes on under the resting pointer
+    session.click(settle=0.5)
+    wait_phase(session, ("saved",), 90)
+    started = status(session)["started"]
+    arguments = (session.root / "tmp" / "ffmpeg.args").read_text().split()
+    cut = float(arguments[arguments.index("-t") + 1])
+    assert before - started - 0.5 <= cut <= after - started + 0.5, (
+        f"the recording is cut where the pointer came onto the indicator ({before - started:.2f} to {after - started:.2f} s), not "
+        f"where it was pressed ({cut:.2f} s)"
+    )

@@ -19,6 +19,8 @@ pub struct Found {
     pub window: bool,
     /// Sound can be recorded.
     pub audio: bool,
+    /// The end of a recording that the stop itself made can be cut (`cleanStop`).
+    pub clean_stop: bool,
     /// Why not, when `ready` is false.
     pub reason: String,
 }
@@ -137,6 +139,7 @@ pub fn parse_found(text: &str) -> Found {
         ready: flag("ready"),
         window: flag("window"),
         audio: flag("audio"),
+        clean_stop: flag("cleanStop"),
         reason: value["reason"].as_str().unwrap_or_default().to_owned(),
     }
 }
@@ -243,15 +246,22 @@ mod tests {
 
     #[test]
     fn what_the_session_can_capture_is_read_from_the_last_line() {
-        let found = parse_found("noise\n{\"ready\":true,\"window\":true,\"audio\":false}\n");
+        let found = parse_found(
+            "noise\n{\"ready\":true,\"window\":true,\"audio\":false,\"cleanStop\":true}\n",
+        );
         assert_eq!(
             found,
             Found {
                 ready: true,
                 window: true,
                 audio: false,
+                clean_stop: true,
                 reason: String::new()
             }
+        );
+        assert!(
+            !parse_found(r#"{"ready":true}"#).clean_stop,
+            "a worker that does not say can not cut"
         );
         let no = parse_found(r#"{"ready":false,"reason":"The compositor does not offer wl_shm"}"#);
         assert!(!no.ready && no.reason.contains("wl_shm"));

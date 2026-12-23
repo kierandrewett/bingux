@@ -99,6 +99,7 @@ fn ready() -> Found {
         ready: true,
         window: true,
         audio: true,
+        clean_stop: true,
         reason: String::new(),
     }
 }
@@ -675,6 +676,15 @@ fn a_recording_follows_the_workers_phases_and_the_shortcut_stops_it() {
     assert_eq!(state["state"], "recording");
     assert_eq!(state["started"], 1700.0);
     assert_eq!(state["recordingRegion"]["width"], 300.0);
+    assert_eq!(
+        state["cleanStop"], true,
+        "the bar is told the worker can cut a recording at the pointer's hover"
+    );
+    assert_eq!(
+        s.told.borrow().phases.last().unwrap()["cleanStop"],
+        true,
+        "and so is the event it listens to"
+    );
     s.core.shortcut();
     assert_eq!(
         s.script.borrow().stops.len(),

@@ -402,6 +402,7 @@ impl Core {
                 window: found.window,
                 window_picker: found.window,
                 audio: found.audio,
+                clean_stop: found.clean_stop,
             };
         }
         match generation {
@@ -1650,6 +1651,7 @@ impl Core {
             "state": state_name(tool.state()),
             "optionsOpen": tool.options_open(),
             "ready": tool.capabilities.ready,
+            "cleanStop": tool.capabilities.clean_stop,
             "kind": o.get("kind"),
             "target": o.get("target"),
             "screen": screen.map(|s| s.name.clone()),

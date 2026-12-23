@@ -479,6 +479,10 @@ impl Actions for Plugin {
     }
 
     fn hover(&self, slot: Slot, entered: bool) {
+        if slot == Slot::Capture {
+            // The hover time is what a stop trims the recording to, and the tooltip below says so.
+            crate::recording::hover(&self.hub, entered);
+        }
         if !entered {
             self.tooltips.release(slot);
             return;
