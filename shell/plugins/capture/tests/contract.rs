@@ -1047,3 +1047,30 @@ fn a_window_capture_names_the_window_by_its_toplevel_identifier() {
     assert_eq!(body["target"], "window");
     assert_eq!(body["window"], "gnoblin-0000000000000007");
 }
+
+#[test]
+fn a_click_on_a_window_takes_the_capture_and_a_click_on_no_window_does_not() {
+    let mut s = one_output();
+    s.core.set_option("target", "window");
+    s.core.open();
+    s.rig.turn();
+    let selector = cards(&s.rig)[0];
+    // The window of the list is at 100, 100 and 400 by 300: this is beside it.
+    press(&s.rig, selector, 1500.0, 900.0);
+    release(&s.rig, selector, 1500.0, 900.0);
+    s.rig.turn();
+    assert!(s.core.is_open(), "a click on no window takes nothing");
+    assert!(s.script.borrow().started.is_empty());
+    press(&s.rig, selector, 150.0, 150.0);
+    s.rig.turn();
+    assert!(
+        s.script.borrow().started.is_empty(),
+        "the press alone does not"
+    );
+    release(&s.rig, selector, 150.0, 150.0);
+    s.rig.turn();
+    assert!(!s.core.is_open(), "the selector goes with the capture");
+    let body = s.script.borrow().started[0].clone();
+    assert_eq!(body["target"], "window");
+    assert_eq!(body["window"], "gnoblin-0000000000000007");
+}

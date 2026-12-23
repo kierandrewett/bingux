@@ -1070,6 +1070,17 @@ impl Core {
         }
     }
 
+    /// A press on the selector of output `screen` ended at `(x, y)`. With the window target a click on a window takes the capture
+    /// (`onClicked: { root.hoverWindow(...); if (root.selectedWindow) root.take(); }`, `CaptureTool.qml:771-777`).
+    fn click(self: &Rc<Self>, screen: usize, x: f64, y: f64) {
+        let chosen = self.tool.borrow_mut().click(screen, x, y);
+        if chosen {
+            self.take();
+        } else {
+            self.publish();
+        }
+    }
+
     /// Starts the worker on a capture. The frozen pictures go with it and are removed when it ends.
     fn launch(self: &Rc<Self>, request: &TakeRequest) {
         let held = std::mem::take(&mut *self.frozen.borrow_mut());
@@ -1822,16 +1833,22 @@ impl Content for OverlayContent {
                 self.at = Some((*x, *y));
                 if *pressed {
                     self.core.tool.borrow_mut().press(self.screen, *x, *y);
+                    self.core.publish();
                 } else {
                     self.core.tool.borrow_mut().release();
+                    self.core.click(self.screen, *x, *y);
                 }
-                self.core.publish();
             }
             Input::Touch { phase, x, y, .. } => {
                 match phase {
                     TouchPhase::Down => self.core.tool.borrow_mut().press(self.screen, *x, *y),
                     TouchPhase::Move => self.core.tool.borrow_mut().moved(self.screen, *x, *y),
-                    TouchPhase::Up | TouchPhase::Cancel => self.core.tool.borrow_mut().release(),
+                    TouchPhase::Up => {
+                        self.core.tool.borrow_mut().release();
+                        self.core.click(self.screen, *x, *y);
+                        return;
+                    }
+                    TouchPhase::Cancel => self.core.tool.borrow_mut().release(),
                 }
                 self.core.publish();
             }

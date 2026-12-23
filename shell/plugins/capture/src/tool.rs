@@ -510,6 +510,17 @@ impl Tool {
         self.drag = Drag::None;
     }
 
+    /// A press on the selector ended where it began, over output `screen` at `(x, y)` (`selectionDrag.onClicked`): with the window
+    /// target and the direct picker the window under the pointer is chosen. Returns whether there is one, which is the capture the
+    /// click asks for.
+    pub fn click(&mut self, screen: usize, x: f64, y: f64) -> bool {
+        if self.options.target != Target::Window || !self.direct_window_picker() {
+            return false;
+        }
+        self.hover_window(screen, x, y);
+        self.selected.is_some()
+    }
+
     /// The pointer left the selector of an output.
     pub fn left(&mut self) {
         if self.drag == Drag::None {
@@ -741,6 +752,29 @@ mod tests {
         assert_eq!(tool.active(), 1);
         tool.moved(1, 900.0, 600.0);
         assert_eq!(tool.selected_window(), None);
+    }
+
+    #[test]
+    fn a_click_chooses_the_window_under_it_and_asks_for_the_capture_only_over_one() {
+        let mut tool = tool();
+        tool.options.target = Target::Window;
+        tool.capabilities.window_picker = true;
+        tool.set_windows(vec![window(1, 100.0, 100.0, 400.0, 300.0)]);
+        assert!(tool.click(0, 150.0, 150.0), "a window is under the pointer");
+        assert_eq!(tool.selected_window().map(|w| w.id), Some(1));
+        assert!(!tool.click(0, 900.0, 600.0), "no window there: no capture");
+        assert_eq!(tool.selected_window(), None);
+        tool.options.target = Target::Region;
+        assert!(
+            !tool.click(0, 150.0, 150.0),
+            "only the window target takes a click"
+        );
+        tool.options.target = Target::Window;
+        tool.capabilities.window_picker = false;
+        assert!(
+            !tool.click(0, 150.0, 150.0),
+            "and only with the direct picker"
+        );
     }
 
     #[test]
