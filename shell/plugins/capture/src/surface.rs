@@ -70,7 +70,7 @@ fn options_view(tool: &Tool) -> CaptureOptionsView {
     let o = &tool.options;
     let text = |key: &str| o.get(key).unwrap_or_default();
     CaptureOptionsView {
-        video: o.kind == Kind::Recording,
+        video: tool.kind() == Kind::Recording,
         audio_available: tool.capabilities.audio,
         audio: text("audio"),
         cursor: o.cursor,
@@ -180,8 +180,6 @@ pub struct Core {
     /// The requests of the portal backend, and the one that runs.
     requests: RefCell<Vec<RequestEntry>>,
     active_request: RefCell<String>,
-    /// The kind and target the preferences had before a request made the tool a screenshot of a region or a screen.
-    restore: Cell<Option<(Kind, Target)>>,
     /// The frozen pictures the selector shows.
     frozen: RefCell<Frozen>,
     /// The frozen pictures the running capture was given: they go when it ends.
@@ -241,7 +239,6 @@ impl Core {
             progress: RefCell::new(Progress::default()),
             requests: RefCell::new(Vec::new()),
             active_request: RefCell::new(String::new()),
-            restore: Cell::new(None),
             frozen: RefCell::new(Frozen::default()),
             held: RefCell::new(Frozen::default()),
             preparing: Cell::new(0),
@@ -674,13 +671,13 @@ impl Core {
     fn toolbar_view(&self, output: &OutputInfo, now: Instant) -> CaptureToolbarView {
         let tool = self.tool.borrow();
         CaptureToolbarView {
-            target: ui_target(tool.options.target),
-            kind: match tool.options.kind {
+            target: ui_target(tool.target()),
+            kind: match tool.kind() {
                 Kind::Screenshot => CaptureKind::Screenshot,
                 Kind::Recording => CaptureKind::Recording,
             },
             window_enabled: tool.window_enabled(),
-            kind_enabled: true,
+            kind_enabled: tool.kind_enabled(),
             ready: tool.capabilities.ready,
             shutter_enabled: tool.shutter_enabled(),
             cursor: tool.options.cursor,
@@ -708,7 +705,7 @@ impl Core {
             return CaptureOverlayView {
                 size: (0.0, 0.0),
                 active: false,
-                target: ui_target(tool.options.target),
+                target: ui_target(tool.target()),
                 region: CaptureRect::default(),
                 window: None,
                 top: 0.0,
@@ -725,7 +722,7 @@ impl Core {
                 CaptureRect::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
             });
         // The chosen window, cut to this output (`captureWindowHighlight`).
-        let window = (tool.options.target == Target::Window && tool.direct_window_picker())
+        let window = (tool.target() == Target::Window && tool.direct_window_picker())
             .then(|| tool.selected_window())
             .flatten()
             .map(|window| {
@@ -747,7 +744,7 @@ impl Core {
         CaptureOverlayView {
             size: (screen.width as f32, screen.height as f32),
             active,
-            target: ui_target(tool.options.target),
+            target: ui_target(tool.target()),
             region,
             window,
             top: self.bar_room(index),
@@ -1112,7 +1109,6 @@ impl Core {
         let requested = !self.active_request.borrow().is_empty();
         if requested {
             // A request of the portal backend is a PNG of a region or a screen that goes nowhere but its file.
-            options.kind = Kind::Screenshot;
             options.cursor = false;
             options.copy = false;
             options.delay = 0;
@@ -1377,11 +1373,7 @@ impl Core {
         if id.is_empty() {
             return;
         }
-        if let Some((kind, target)) = self.restore.take() {
-            let mut tool = self.tool.borrow_mut();
-            tool.options.kind = kind;
-            tool.options.target = target;
-        }
+        self.tool.borrow_mut().set_requesting(false);
         self.remember_request(&id, state, path, message);
     }
 
@@ -1403,15 +1395,7 @@ impl Core {
         }
         *self.active_request.borrow_mut() = id.to_owned();
         self.remember_request(id, "pending", "", "");
-        {
-            let mut tool = self.tool.borrow_mut();
-            self.restore
-                .set(Some((tool.options.kind, tool.options.target)));
-            tool.options.kind = Kind::Screenshot;
-            if tool.options.target == Target::Window {
-                tool.options.target = Target::Region;
-            }
-        }
+        self.tool.borrow_mut().set_requesting(true);
         self.open();
         Self::answer(None)
     }
@@ -1426,6 +1410,7 @@ impl Core {
         }
         *self.active_request.borrow_mut() = id.to_owned();
         self.remember_request(id, "pending", "", "");
+        self.tool.borrow_mut().set_requesting(true);
         let body = serde_json::json!({
             "kind": "screenshot",
             "target": "screen",
@@ -1499,7 +1484,7 @@ impl Core {
                 tool.selected_window().is_some(),
             )
         };
-        let target_window = self.tool.borrow().options.target == Target::Window;
+        let target_window = self.tool.borrow().target() == Target::Window;
         if !opened || !ready || busy {
             return Self::answer(Some("Open the capture selector before taking a capture"));
         }

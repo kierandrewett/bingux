@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bingux_shell_capture::options::Options;
+use bingux_shell_capture::store::Store;
 use bingux_shell_capture::surface::{Carrier, Core, Outside};
 use bingux_shell_capture::tool::{TakeRequest, Tool, Window};
 use bingux_shell_capture::worker::{Event, Found, Frozen, Job, Worker};
@@ -150,6 +151,11 @@ fn caps(kinds: &[&str]) -> Caps {
 type Spec<'a> = (u64, &'a str, (f64, f64, f64, f64), f64);
 
 fn setup(kinds: &[&str], outputs: &[Spec<'_>]) -> Setup {
+    setup_with(kinds, outputs, None)
+}
+
+/// `setup`, with the preferences kept in `store`.
+fn setup_with(kinds: &[&str], outputs: &[Spec<'_>], store: Option<Store>) -> Setup {
     let mut rig = Rig::with_kinds(outputs, kinds);
     let known: Rc<RefCell<Vec<OutputInfo>>> = Rc::default();
     let mut spec = SurfaceSpec::new(
@@ -180,7 +186,7 @@ fn setup(kinds: &[&str], outputs: &[Spec<'_>]) -> Setup {
     let core = Core::new(
         rig.shell.handle(),
         Tool::new(Options::default()),
-        None,
+        store,
         known,
         Box::new(move || {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
@@ -947,9 +953,14 @@ fn an_interactive_request_opens_the_selector_takes_a_private_png_and_answers_wit
     s.rig.turn();
     assert!(s.core.is_open());
     assert_eq!(
-        s.core.tool().options.kind.name(),
+        s.core.tool().kind().name(),
         "screenshot",
         "a request is a screenshot whatever the preferences say"
+    );
+    assert_eq!(
+        s.core.tool().options.kind.name(),
+        "recording",
+        "and the preferences are left as they are"
     );
     assert_eq!(answer(&s.core.request_result("r1"))["state"], "pending");
     assert_eq!(
@@ -986,9 +997,9 @@ fn an_interactive_request_opens_the_selector_takes_a_private_png_and_answers_wit
     assert_eq!(result["state"], "saved");
     assert_eq!(result["path"], "/tmp/bingux-screenshot-1a2b3c.png");
     assert_eq!(
-        s.core.tool().options.kind.name(),
+        s.core.tool().kind().name(),
         "recording",
-        "the preferences are back as they were"
+        "the preferences show again when the request is over"
     );
     assert_eq!(answer(&s.core.request_result("nope"))["state"], "unknown");
 }
@@ -1083,4 +1094,35 @@ fn a_click_on_a_window_takes_the_capture_and_a_click_on_no_window_does_not() {
     let body = s.script.borrow().started[0].clone();
     assert_eq!(body["target"], "window");
     assert_eq!(body["window"], "gnoblin-0000000000000007");
+}
+
+#[test]
+fn a_request_leaves_the_preferences_file_as_the_user_left_it() {
+    let dir = std::env::temp_dir().join(format!("bingux-capture-request-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::at(dir.join("capture.ini"));
+    let mut s = setup_with(
+        &GPU_KINDS,
+        &[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)],
+        Some(store.clone()),
+    );
+    s.core.set_option("kind", "recording");
+    s.core.set_option("target", "window");
+    s.core.request_interactive("r1");
+    s.rig.turn();
+    assert_eq!(s.core.tool().kind().name(), "screenshot");
+    assert_eq!(s.core.tool().target().name(), "region");
+    // Any click of the toolbar that saves the preferences, while the request is up.
+    s.core.set_option("cursor", "true");
+    let saved = store.load();
+    assert_eq!(
+        (saved.kind.name(), saved.target.name(), saved.cursor),
+        ("recording", "window", true),
+        "the file has the preferences, not what the request shows"
+    );
+    let status = answer(&s.core.status());
+    assert_eq!(status["kind"], "recording", "and the status says the same");
+    assert_eq!(status["target"], "window");
+    s.core.close();
+    let _ = std::fs::remove_dir_all(&dir);
 }

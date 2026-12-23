@@ -143,6 +143,9 @@ pub struct Tool {
     /// Whether a button of the toolbar holds the keyboard, which stops the arrows from moving the region (the QML's arrows reach the
     /// region only while the toolbar's root item has the focus).
     button_focus: bool,
+    /// Whether a request of the portal backend is being served (`requesting`): the tool then shows a screenshot of a region or a
+    /// screen whatever the preferences say, and does not change them.
+    requesting: bool,
 }
 
 impl Tool {
@@ -163,6 +166,7 @@ impl Tool {
             windows: Vec::new(),
             selected: None,
             button_focus: false,
+            requesting: false,
         }
     }
 
@@ -238,10 +242,33 @@ impl Tool {
         self.active
     }
 
-    /// The target as the tool treats it: a request that asks for a picture takes a region for a window, which a request has no use
-    /// for. Always the preference here: the tool has no request mode (`design/surfaces/capture.md`).
+    /// The target as the tool treats it (`captureTarget`): the preference, but a region for a window while a request is served,
+    /// which a request has no use for. The preference itself is left as it is.
     pub fn target(&self) -> Target {
-        self.options.target
+        if self.requesting && self.options.target == Target::Window {
+            Target::Region
+        } else {
+            self.options.target
+        }
+    }
+
+    /// The kind as the tool treats it (`captureKind`): the preference, but a screenshot while a request is served.
+    pub fn kind(&self) -> Kind {
+        if self.requesting {
+            Kind::Screenshot
+        } else {
+            self.options.kind
+        }
+    }
+
+    /// Whether a request of the portal backend is being served.
+    pub fn requesting(&self) -> bool {
+        self.requesting
+    }
+
+    /// A request began (`activeRequest` set) or ended.
+    pub fn set_requesting(&mut self, requesting: bool) {
+        self.requesting = requesting;
     }
 
     /// The region, in the active output's own pixels.
@@ -294,17 +321,22 @@ impl Tool {
         self.capabilities.window_picker && self.options.backend == crate::options::Backend::Auto
     }
 
-    /// Whether the window target can be chosen on the toolbar: the QML disables it only when the recorder is up and cannot capture
-    /// windows.
+    /// Whether the window target can be chosen on the toolbar: the QML disables it while a request is served, and when the
+    /// recorder is up and cannot capture windows (`CaptureTool.qml:1186`).
     pub fn window_enabled(&self) -> bool {
-        !self.capabilities.ready || self.capabilities.window
+        !self.requesting && (!self.capabilities.ready || self.capabilities.window)
+    }
+
+    /// Whether the mode can be chosen on the toolbar: not while a request is served (`CaptureTool.qml:1245`).
+    pub fn kind_enabled(&self) -> bool {
+        !self.requesting
     }
 
     /// Whether the shutter can be pressed (`CaptureTool.qml:1281`).
     pub fn shutter_enabled(&self) -> bool {
         self.capabilities.ready
             && !self.state.busy()
-            && (self.options.target != Target::Window
+            && (self.target() != Target::Window
                 || (self.capabilities.window
                     && (!self.direct_window_picker() || self.selected.is_some())))
     }
@@ -382,18 +414,23 @@ impl Tool {
             return None;
         }
         let screen = self.screens.get(self.active)?;
-        let region = match self.options.target {
+        let region = match self.target() {
             Target::Region => self
                 .region
                 .map(|r| Region::new(screen.x + r.x, screen.y + r.y, r.width, r.height)),
             Target::Screen => Some(Region::new(screen.x, screen.y, screen.width, screen.height)),
             Target::Window => None,
         };
+        let mut options = self.options.clone();
+        options.kind = self.kind();
+        options.target = self.target();
         let request = TakeRequest {
-            options: self.options.clone(),
+            options,
             screen: screen.name.clone(),
             region,
-            window: self.selected,
+            window: (self.target() == Target::Window)
+                .then_some(self.selected)
+                .flatten(),
         };
         self.panel = Panel::Closed;
         self.state = State::Countdown;
@@ -408,7 +445,7 @@ impl Tool {
     /// An arrow key (`Keys.onPressed`): the region moves by 1 px, or 10 with Shift, when the target is a region and the toolbar's root
     /// item has the keyboard. Returns whether it moved.
     pub fn nudge(&mut self, dx: f64, dy: f64) -> bool {
-        if self.options.target != Target::Region || self.button_focus || !self.opened() {
+        if self.target() != Target::Region || self.button_focus || !self.opened() {
             return false;
         }
         let (Some(region), Some(screen)) = (self.region, self.screens.get(self.active)) else {
@@ -427,7 +464,7 @@ impl Tool {
         // A press on any output makes it the active one, and the toolbar follows.
         let was = self.active;
         self.active = screen;
-        match self.options.target {
+        match self.target() {
             Target::Region => {
                 let extent = self.screens[screen].extent();
                 let current = (screen == was).then_some(self.region).flatten();
@@ -471,7 +508,7 @@ impl Tool {
                 self.region = Some(initial.resized(extent, Handle::ALL[index], origin, (x, y)));
             }
             Drag::None => {
-                if self.options.target == Target::Region && screen == self.active {
+                if self.target() == Target::Region && screen == self.active {
                     self.hover = self.region.and_then(|region| match region.hit(x, y) {
                         Hit::Handle(index) => Some(index),
                         _ => None,
@@ -493,7 +530,7 @@ impl Tool {
             Drag::Draw(..) => return Pointer::Crosshair,
             Drag::None => {}
         }
-        if self.options.target != Target::Region {
+        if self.target() != Target::Region {
             return Pointer::Arrow;
         }
         match self
@@ -516,7 +553,7 @@ impl Tool {
     /// target and the direct picker the window under the pointer is chosen. Returns whether there is one, which is the capture the
     /// click asks for.
     pub fn click(&mut self, screen: usize, x: f64, y: f64) -> bool {
-        if self.options.target != Target::Window || !self.direct_window_picker() {
+        if self.target() != Target::Window || !self.direct_window_picker() {
             return false;
         }
         self.hover_window(screen, x, y);
@@ -532,7 +569,7 @@ impl Tool {
 
     /// `hoverWindow`: with the window target and the direct picker, the window under the pointer is the chosen one.
     pub fn hover_window(&mut self, screen: usize, x: f64, y: f64) {
-        if self.options.target != Target::Window || !self.direct_window_picker() {
+        if self.target() != Target::Window || !self.direct_window_picker() {
             return;
         }
         let Some(output) = self.screens.get(screen) else {
@@ -574,13 +611,13 @@ impl Tool {
     /// Tab and Shift+Tab are the tool's while the window target with the direct picker is up and the settings are not.
     pub fn tab_cycles_windows(&self) -> bool {
         self.panel == Panel::Toolbar
-            && self.options.target == Target::Window
+            && self.target() == Target::Window
             && self.direct_window_picker()
     }
 
     /// Whether the kind of capture is a recording.
     pub fn recording(&self) -> bool {
-        self.options.kind == Kind::Recording
+        self.kind() == Kind::Recording
     }
 }
 
@@ -777,6 +814,55 @@ mod tests {
             !tool.click(0, 150.0, 150.0),
             "and only with the direct picker"
         );
+    }
+
+    #[test]
+    fn a_request_is_a_screenshot_of_a_region_or_a_screen_and_leaves_the_preferences_alone() {
+        let mut tool = tool();
+        tool.capabilities = Capabilities {
+            ready: true,
+            window: true,
+            window_picker: true,
+            ..Capabilities::default()
+        };
+        tool.options.kind = Kind::Recording;
+        tool.options.target = Target::Window;
+        assert!(tool.window_enabled() && tool.kind_enabled());
+        assert_eq!(tool.kind(), Kind::Recording);
+        tool.set_requesting(true);
+        assert_eq!(tool.kind(), Kind::Screenshot);
+        assert_eq!(tool.target(), Target::Region, "a window is a region here");
+        assert!(
+            !tool.window_enabled() && !tool.kind_enabled(),
+            "the toolbar cannot choose the window or the mode meanwhile"
+        );
+        assert_eq!(
+            (tool.options.kind, tool.options.target),
+            (Kind::Recording, Target::Window),
+            "the preferences are not touched"
+        );
+        // A press draws a region, which the window target would not have.
+        tool.press(0, 100.0, 100.0);
+        tool.moved(0, 300.0, 250.0);
+        tool.release();
+        assert_eq!(tool.region(), Some(Region::new(100.0, 100.0, 200.0, 150.0)));
+        let request = tool.take().expect("a region on a ready recorder");
+        assert_eq!(request.options.kind, Kind::Screenshot);
+        assert_eq!(request.options.target, Target::Region);
+        assert_eq!(request.window, None);
+        assert_eq!(
+            (tool.options.kind, tool.options.target),
+            (Kind::Recording, Target::Window)
+        );
+        tool.set_requesting(false);
+        assert_eq!(
+            (tool.kind(), tool.target()),
+            (Kind::Recording, Target::Window)
+        );
+        // A screen stays a screen.
+        tool.options.target = Target::Screen;
+        tool.set_requesting(true);
+        assert_eq!(tool.target(), Target::Screen);
     }
 
     #[test]
