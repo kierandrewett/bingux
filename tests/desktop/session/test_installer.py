@@ -282,7 +282,7 @@ def start(request, plugin_stack, artifact_root, library):
             desktop="plugins",
             config=config,
             services=(),
-            home_files=backdrop.HOME_FILES,
+            home_files=home_files(),
         )
         session.start()
         for program, script in (
@@ -334,6 +334,16 @@ def plugin_state(session: Session, name: str) -> str | None:
     return next((row for row in rows if row["name"] == name), {}).get("state")
 
 
+def home_files() -> dict:
+    """The solid picture the tests look at; with `BINGUX_INSTALLER_WALLPAPER` (a PNG) the reference session's wallpaper, so the glass
+    behind the card reads the same picture as in the parity shots."""
+    files = dict(backdrop.HOME_FILES)
+    picture = os.environ.get("BINGUX_INSTALLER_WALLPAPER")
+    if picture:
+        files[backdrop.PICTURE] = Path(picture).read_bytes()
+    return files
+
+
 def show_the_wallpaper(session: Session, timeout: float = 30.0) -> None:
     """Points the wallpaper at the solid picture and waits until the left edge of the output shows it. `backdrop.show` looks at the
     middle, which the card covers; here the picture is darkened by the scrim (black at 0.18), so the red channel is what is read."""
@@ -343,6 +353,8 @@ def show_the_wallpaper(session: Session, timeout: float = 30.0) -> None:
 
     def shown():
         shot = session.capture()
+        if os.environ.get("BINGUX_INSTALLER_WALLPAPER"):
+            return int(shot.pixels[540, 40, 2]) > 30
         return int(shot.pixels[540, 40, 0]) > 140
 
     session.wait_until(shown, timeout, "the solid wallpaper", interval=0.4)
@@ -424,7 +436,7 @@ def to_summary(session: Session, hostname: str) -> None:
     field(session, "Computer name", hostname, below=44)
     session.key("Return")
     on_page(session, "Disk", name="disk")
-    press_text(session, "QEMU")
+    press_text(session, "/dev/vda")
     session.key("Return")
     on_page(session, "Storage", name="storage")
     session.key("Return")
@@ -506,7 +518,7 @@ def test_partition_by_hand_adds_the_partitions_page_after_the_disk(start):
     field(session, "Computer name", "inst-box", below=44)
     session.key("Return")
     on_page(session, "Disk")
-    press_text(session, "QEMU")
+    press_text(session, "/dev/vda")
     press_text(session, "Partition by hand")
     session.key("Return")
     on_page(session, "Partitions", name="partitions")
@@ -588,14 +600,14 @@ def test_every_page_and_state_is_kept_as_a_picture(start):
     select_all_and_type(session, "paused")
     session.key("Return")
     on_page(session, "Disk")
-    session.wait_until(lambda: session.capture().find_text("QEMU", box=CARD) is not None, 20, "the disks to list")
+    session.wait_until(lambda: session.capture().find_text("/dev/vda", box=CARD) is not None, 20, "the disks to list")
     shoot(session, "11-disk-nothing-chosen")
     press_text(session, "Samsung")
     shoot(session, "12-disk-other-os-warning")
     press_text(session, "Install alongside")
     press_text(session, "Shrink /dev/sda2")
     shoot(session, "13-disk-alongside")
-    press_text(session, "QEMU")
+    press_text(session, "/dev/vda")
     shoot(session, "14-disk-erase-selected")
     press_text(session, "Partition by hand")
     shoot(session, "15-disk-manual")
