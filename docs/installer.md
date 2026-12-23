@@ -4,9 +4,11 @@ The live ISO boots into the Bingux installer. It asks a few questions, erases
 the disk you pick, copies the live system onto it and installs the boot loader.
 Nothing is written to a disk until you confirm on the summary page.
 
-The installer runs on the same Gnoblin compositor as the desktop. The
-screenshots below come from a headless run against a fake daemon, so the
-disk and account values are placeholders.
+The installer is a Gnoblin plugin (`libbingux_shell_installer.so`) that draws
+one card over the live session's wallpaper, with the same components as the
+desktop shell. It talks to a root daemon on a socket and does nothing to a disk
+itself. The screenshots below come from a headless session run against a fake
+daemon, so the disk and account values are placeholders.
 
 ## Before you start
 
@@ -22,21 +24,25 @@ disk and account values are placeholders.
 The installer goes through these pages in order. Use **Back** to change an
 earlier answer before the install starts.
 
-| Page       | What you choose                                                                                                             |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Welcome    | The language for the installer and the installed system, or **Try Bingux** to use the live desktop without touching a disk. |
-| Keyboard   | The keyboard layout.                                                                                                        |
-| Network    | Whether the machine is online.                                                                                              |
-| Timezone   | The timezone for the clock.                                                                                                 |
-| Disk       | The disk, and how to use it.                                                                                                |
-| Partitions | Manual partitioning only: keep, format or create each partition.                                                            |
-| Storage    | Root file system, swap and encryption.                                                                                      |
-| Account    | Your account, an optional root password and automatic login.                                                                |
-| Hostname   | The machine name.                                                                                                           |
-| Summary    | Every choice, and the confirm toggle for the erase.                                                                         |
-| Progress   | The install phases as they run.                                                                                             |
-| Error      | Why an install stopped, with the log.                                                                                       |
-| Finished   | **Keep trying Bingux** or **Restart**.                                                                                      |
+| Page          | What you choose                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Welcome       | The language for the installer and the installed system, or **Try Bingux** to use the live desktop without touching a disk. |
+| Keyboard      | The keyboard layout, and a box to try it in.                                                                                |
+| Network       | Whether the machine is online, and a Wi-Fi network to join.                                                                 |
+| Time zone     | The time zone for the clock.                                                                                                |
+| Computer name | The machine name.                                                                                                           |
+| Disk          | The disk, and how to use it.                                                                                                |
+| Partitions    | Manual partitioning only: keep, format or create each partition.                                                            |
+| Storage       | Root file system, swap and encryption.                                                                                      |
+| Account       | Your account, an optional root password and automatic login.                                                                |
+| Summary       | Every choice, and the confirm toggle for the erase.                                                                         |
+| Progress      | The install phases as they run.                                                                                             |
+| Error         | Why an install stopped, with the log.                                                                                       |
+| Finished      | **Keep trying Bingux** or **Restart**.                                                                                      |
+
+**Return** takes the page's main button when it is on, and **Escape** is the back
+button, wherever the keyboard focus is in the card. A text field keeps Return for
+itself; on the computer name it goes on.
 
 ### Welcome
 
@@ -58,12 +64,19 @@ The layout is used by the installer and written to the installed system.
 Shows the connection state. Connecting enables time sync, and the installed
 system can fetch updates from the Bingux OS repository.
 
-### Timezone
+### Time zone
 
-![Installer timezone page](images/installer-timezone.webp)
+![Installer time zone page](images/installer-timezone.webp)
 
 The timezone sets the local clock. Time sync (`systemd-timesyncd`) is on by
 default.
+
+### Computer name
+
+![Installer hostname page](images/installer-hostname.webp)
+
+Letters, digits and hyphens, one label of at most 63 characters. The name shows
+on the network and in the terminal.
 
 ### Disk
 
@@ -142,13 +155,6 @@ encryption for your firmware, the toggle says so and stays off.
 - **Log in automatically** starts this user's Gnoblin session at boot. The
   greeter stays the default session, so signing out shows the login screen
   again.
-
-### Hostname
-
-![Installer hostname page](images/installer-hostname.webp)
-
-Letters, digits and hyphens, one label of at most 63 characters. The name shows
-on the network and in the terminal.
 
 ### Summary
 
@@ -293,11 +299,13 @@ every error code.
 ## Testing
 
 ```sh
-tests/installer-shots.py       # renders every page to build/installer-shots
-tests/installer-ui.py          # drives the pages against a fake daemon
-tests/live-session.test.py     # the installer and live-desktop switch
-tests/distro-install.py        # installs onto a virtual disk and boots it
+cargo test --manifest-path crates/ui/Cargo.toml --features testing --lib kiosk   # the card components, 1x and 2x, both looks
+cargo test --manifest-path shell/Cargo.toml -p bingux-shell-installer             # the wizard and the plugin on a fake daemon
+tests/desktop/session/test_installer.py                                           # the whole wizard in a headless Gnoblin
+tests/live-session.test.py                                                        # the installer and live-desktop switch
+tests/distro-install.py                                                           # installs onto a virtual disk and boots it
 ```
 
-The screenshots on this page are the `installer-shots.py` output, converted to
-WebP.
+The session test walks the wizard with the virtual keyboard and pointer on the
+software and the GLES renderers: every page to Finished, a failed install, and
+Cancel. The screenshots on this page are from it, converted to WebP.

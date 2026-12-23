@@ -199,10 +199,10 @@ tests/distro-install.py   # install to a virtual disk, boot it, sign in
 tests/distro-branding.py [--iso ISO] [--root DIR]   # no "Arch" in names the user sees
 ```
 
-Screenshots for the docs come from `tests/installer-shots.py` (written to
-`build/installer-shots`, or `BINGUX_INSTALLER_SHOTS`), `tests/greeter-ui.py`
-(`build/kiosk-shots`, or `BINGUX_GREETER_SHOTS`). Convert the PNGs to webp before
-committing them under `docs/images/`.
+Screenshots for the docs come from `tests/desktop/session/test_installer.py` (run with
+`BINGUX_INSTALLER_SHOTS` set to a directory: each page's card is saved there) and
+`tests/greeter-ui.py` (`build/kiosk-shots`, or `BINGUX_GREETER_SHOTS`). Convert the PNGs
+to webp before committing them under `docs/images/`.
 
 Both start QEMU headless (KVM when `/dev/kvm` is writable), press keys and
 take screenshots through the QEMU monitor, and write their results to

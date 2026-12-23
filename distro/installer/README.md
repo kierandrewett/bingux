@@ -1,6 +1,6 @@
 # bingux-installer
 
-Disk installer backend for the Bingux OS live ISO. Two console scripts:
+Disk installer for the Bingux OS live ISO: the backend, and the wizard that drives it. The backend is two console scripts:
 
 - `bingux-installer-daemon`: root daemon, socket-activated on `/run/bingux-installer.sock`.
 - `bingux-installer`: client CLI (`probe`, `version`, `install --plan FILE|-`, `cancel`).
@@ -9,16 +9,25 @@ Disk installer backend for the Bingux OS live ISO. Two console scripts:
 
 The live image's greetd `initial_session` runs `bingux-live-session` as the
 `live` account, so it boots straight into the installer. The session loop runs one
-Gnoblin compositor at a time: the installer (`gnoblin/installer.lua`, which
-autostarts `bingux-installer-ui`) or the normal live desktop.
+Gnoblin compositor at a time: the installer (`gnoblin/installer.kdl`) or the
+normal live desktop.
 
 - `bingux-live-switch installer` opens the installer. `bingux-live-switch live`
   is "Try Bingux": it stops the installer and opens the live desktop.
 - The desktop entry `bingux-install-live` runs `bingux-live-switch installer`.
 - Exiting the compositor with no pending switch ends the login, and greetd shows
   the greeter as usual.
-- `bingux-installer-ui` runs `InstallerShell.qml` from `/usr/lib/bingux/bingux-installer.sxa`,
-  packed by `scripts/pack-shell.py` from `shell/bingux` with `installer/shell` overlaid.
+
+The wizard is the Gnoblin plugin `shell/plugins/installer` (`libbingux_shell_installer.so`).
+`installer.kdl` loads it with the wallpaper and the top bar, and names the daemon's
+socket; `gnoblinctl config validate` checks the file. The plugin draws one card on
+the primary output and talks to the daemon on a worker thread, one request per
+connection: `probe` at the start and each time the Disk page opens, `install` with
+the plan, and `cancel` on a connection of its own. `nmcli`, `bingux-live-switch` and
+`systemctl reboot` run as child processes. Its pages, geometry, motion and the
+differences from the Quickshell installer it replaced are in
+`design/surfaces/installer.md`; the pages as the user sees them are in
+`docs/installer.md`.
 
 `tests/live-session.test.py` runs the loop and switch against a fake compositor.
 
