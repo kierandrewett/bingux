@@ -187,7 +187,8 @@ def osd_bottom(session: Session, blank: np.ndarray) -> int:
     """The foot of the OSD's card (its 1 px outline included), read from the screen above the dock's room."""
     _, _, width, height = session.size
     call(session, "osd::show", "audio-volume-high-symbolic", "Speakers", "0.8", "1.0")
-    region = (width // 2 - 220, height - 330, width // 2 + 220, height - 100)
+    # Down to the dock's own rows (it is the same in both pictures): a card over a dock of 32 ends 96 up, inside the 100 the old bound left.
+    region = (width // 2 - 220, height - 330, width // 2 + 220, height - 40)
     box = None
 
     def up() -> bool:
@@ -304,8 +305,9 @@ def test_the_osd_search_and_the_cards_keep_clear_of_the_dock_as_its_edge_moves(s
     session.wait_until(
         lambda: not session.capture().is_blank(region, spread=6), 30, "the dock to be drawn", interval=0.5
     )
+    # One notification for each of 40 applications: a group of one is a row, so the history's list is tall enough to stop at the dock.
     for index in range(40):
-        notify(session, f"Note {index}", "Files")
+        notify(session, f"Note {index}", f"App{index}")
     time.sleep(1.5)
     # The toasts are up for a moment (every card is measured against a screen with none of them).
     toasts = (width - 440, 0, width, height - 110)
