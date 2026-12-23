@@ -447,6 +447,20 @@ def test_the_note_is_typed_and_kept_in_the_file(start):
     )
 
 
+def test_a_note_typed_just_before_the_session_ends_is_in_its_file(start):
+    """The writer's thread dies with the compositor's process, which ends as soon as the plugin thread has returned: the plugin's
+    shutdown hook waits for what is queued, so a note typed a moment before logout is kept. The session stops with no wait for the
+    file, and the file is read once everything in the session has ended."""
+    session = start()
+    show(session, "notes")
+    session.click(PANEL_LEFT + 200, 200)
+    text = "typed just before the session ends"
+    session.type(text, settle=0.05)
+    notes = "home/.config/bingux/sidebar-notes.ini"
+    left = session.stop(read=(notes,))
+    assert text in (left[notes] or ""), f"the note file after the session ended: {left[notes]!r}"
+
+
 def region_ink(session: Session, box=VIEW):
     return session.capture().content_box(box, pad=0)
 

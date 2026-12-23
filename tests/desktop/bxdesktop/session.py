@@ -705,7 +705,7 @@ class Session:
         """Host PIDs of the live processes in the session's PID namespace, except its init (bwrap's reaper)."""
         return [pid for pid in processes_in_namespace(self.namespaces.get("pid")) if pid != self._inner_pid]
 
-    def stop(self) -> None:
+    def stop(self, read: tuple[str, ...] = ()) -> dict[str, str | None]:
         """End everything in the session, collect its logs, remove its root. Safe to call twice.
 
         Ending is ordered, and every wait has a deadline of `STOP_GRACE` seconds:
@@ -720,9 +720,13 @@ class Session:
         What step 3 had to kill did not end when asked. It is a process a test left behind, and `leftover` and
         `leftover_report` hold it; the fixtures fail the test on them through `assert_ended`. The session is gone
         either way, and a stopped client does not keep its PID namespace alive.
+
+        `read` names files of the session's root (`home/.config/bingux/sidebar-notes.ini`): they are read once everything in it has
+        ended, the compositor's exit included, and returned by name (`None` for a file that is not there), since `stop` removes the
+        root. It is how a test asks what the end of the session left on disk.
         """
         if getattr(self, "root", None) is None:
-            return
+            return {}
         if self._pointer is not None:
             self._pointer.close()
             self._pointer = None
@@ -796,9 +800,15 @@ class Session:
         self.leftover_report += [f"{line} (survived SIGKILL)" for line in survived.values()]
         self._killed = {}
         self._collect_logs()
+        # What the session left behind, read after everything in it has ended and before its root goes.
+        left = {
+            name: (self.root / name).read_text(errors="replace") if (self.root / name).is_file() else None
+            for name in read
+        }
         shutil.rmtree(self.root, ignore_errors=True)
         self.root = None  # type: ignore[assignment]
         self._bwrap = None
+        return left
 
     def assert_ended(self) -> None:
         """Fail, after `stop`, when a process did not end when the session was asked to (see `stop`)."""

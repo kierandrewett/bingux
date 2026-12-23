@@ -95,6 +95,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     bingux_shell_host::on_shutdown(|| {
         DND.with(|dnd| dnd.borrow_mut().take());
         ACTIVE.with(|active| active.borrow_mut().take());
+        // A switch of Do Not Disturb just before the session ends is a `gsettings` child still being started by a thread that dies
+        // with the process: it is made first. Nothing in flight, nothing to wait for.
+        service::dnd::finish_within(bingux_shell_host::SHUTDOWN_WAIT);
     });
     let installing = Rc::clone(&hub);
     let (followed_live, followed_hub, followed_g) = (live.clone(), Rc::clone(&hub), g.clone());
