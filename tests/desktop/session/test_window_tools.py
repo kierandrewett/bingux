@@ -139,17 +139,24 @@ def open_terminal(session: Session, name: str = "files"):
         10,
         f"{name} to take focus",
     )
-    # The title bar is `bingux-window-frames`'s: the window has none until the plugin has made its frame, which waits for the
-    # plugin's fonts on a busy machine. Clicking where it will be would press on the terminal.
+    # The title bar is `bingux-window-frames`'s: the window has none until the plugin has made its frame and its bar's root has been
+    # laid out, which waits for the plugin's fonts on a busy machine. Clicking where it will be would press on the terminal, or on
+    # the desktop above it.
     session.wait_until(lambda: framed(session, client), 60, f"the frame of {name}")
     time.sleep(0.5)
     return client
 
 
 def framed(session: Session, client) -> bool:
-    """Whether `bingux-window-frames` holds a frame for the window (its `window-frames::status` lists one per window)."""
+    """Whether `bingux-window-frames` holds a frame for the window and has put its bar above the window's content. Its
+    `window-frames::status` lists a frame as soon as it is made, but the bar of a root that was made while the plugin's fonts were
+    still loading has no height until the root has been laid out, and its node is placed when it has."""
     frames = json.loads(call(session, "window-frames::status")).get("frames", [])
-    return any(frame["app_id"] == client.window["app_id"] for frame in frames)
+    frame = next((frame for frame in frames if frame["app_id"] == client.window["app_id"]), None)
+    if frame is None or not frame["bar"]:
+        return False
+    chrome, bar = frame["chrome"], frame["bar"]
+    return chrome > 0 and bar["y"] == -chrome and bar["height"] == chrome
 
 
 def window_now(session: Session, client) -> dict:
