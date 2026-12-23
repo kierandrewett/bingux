@@ -99,7 +99,7 @@ pub use graph::{
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
-pub use media_card::{MediaAction, MediaCard, MediaState, media_card};
+pub use media_card::{CompactMediaAction, CompactMediaCard, CompactMediaState, compact_media_card};
 pub use menu::{
     DeskMenu, DeskMenuAt, DeskMenuCard, DeskMenuItem, DeskRowButton, MenuLayout, MenuMotion,
     RevealOrigin, RowGlyph, SAFE_AREA, desk_menu, desk_menu_card, desk_menu_content,

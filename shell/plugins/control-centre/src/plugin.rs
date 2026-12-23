@@ -30,7 +30,7 @@ use crate::model::{Hub, Model, Page, SessionAction};
 use crate::placement;
 use crate::prefs;
 use crate::sources::{self, Services, Sources};
-use crate::ui::{Actions, Ctx, MediaAction, Root};
+use crate::ui::{Actions, CompactMediaAction, Ctx, Root};
 use crate::work::{self, Change, Tx};
 
 /// How often the network link is read (`SystemIndicators.qml:171`).
@@ -1274,7 +1274,7 @@ impl Actions for Plugin {
         }
     }
 
-    fn media(&self, action: MediaAction) {
+    fn media(&self, action: CompactMediaAction) {
         let services = self.services.borrow();
         let id = self
             .model
@@ -1283,7 +1283,7 @@ impl Actions for Plugin {
             .player()
             .map(|player| player.id.clone());
         match action {
-            MediaAction::Player(step) => {
+            CompactMediaAction::Player(step) => {
                 let data = self.model.data.peek().clone();
                 let count = data.players.len();
                 if count > 0 {
@@ -1304,19 +1304,19 @@ impl Actions for Plugin {
                     return;
                 };
                 match other {
-                    MediaAction::PlayPause => {
+                    CompactMediaAction::PlayPause => {
                         let _ = player.toggle();
                     }
-                    MediaAction::Previous => {
+                    CompactMediaAction::Previous => {
                         let _ = player.previous();
                     }
-                    MediaAction::Next => {
+                    CompactMediaAction::Next => {
                         let _ = player.next();
                     }
-                    MediaAction::Seek(position) => {
+                    CompactMediaAction::Seek(position) => {
                         let _ = player.set_position(position);
                     }
-                    MediaAction::Player(_) => {}
+                    CompactMediaAction::Player(_) => {}
                 }
             }
         }

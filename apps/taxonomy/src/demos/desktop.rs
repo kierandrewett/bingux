@@ -1064,13 +1064,14 @@ pub const TABLE: &[Spec] = &[Spec::live("Header, rows, a selection and a menu", 
 pub const MEDIA_CARD: &[Spec] = &[
     Spec::live("Nothing playing", || {
         on_stage(card(vec![
-            media_card(MediaState::default(), |_: MediaAction| {}).into_element(),
+            compact_media_card(CompactMediaState::default(), |_: CompactMediaAction| {})
+                .into_element(),
         ]))
     }),
     Spec::live("Playing", || {
         on_stage(card(vec![
-            media_card(
-                MediaState {
+            compact_media_card(
+                CompactMediaState {
                     title: "A track".to_owned(),
                     artist: "An artist".to_owned(),
                     identity: "Music".to_owned(),
@@ -1081,9 +1082,9 @@ pub const MEDIA_CARD: &[Spec] = &[
                     can_previous: true,
                     can_next: true,
                     can_seek: true,
-                    ..MediaState::default()
+                    ..CompactMediaState::default()
                 },
-                |_: MediaAction| {},
+                |_: CompactMediaAction| {},
             )
             .players(2, 0)
             .into_element(),

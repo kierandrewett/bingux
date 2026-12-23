@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub use bingux_ui::desktop::MediaAction;
+pub use bingux_ui::desktop::CompactMediaAction;
 use bingux_ui::desktop::{
     StateMessage, StateTone, desk_icon_button, seek_slider, segment_rail, state_message,
 };
@@ -70,7 +70,7 @@ pub trait Actions {
     /// Choose a session action to confirm, or go back to the list with `None`.
     fn session_choose(&self, action: Option<SessionAction>);
     fn session_run(&self, action: SessionAction);
-    fn media(&self, action: MediaAction);
+    fn media(&self, action: CompactMediaAction);
     /// Close the card.
     fn close(&self);
 }

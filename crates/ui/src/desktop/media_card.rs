@@ -24,7 +24,7 @@ use crate::typography::{Ink, TextStyle};
 
 /// What the card asks of the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MediaAction {
+pub enum CompactMediaAction {
     PlayPause,
     Previous,
     Next,
@@ -36,7 +36,7 @@ pub enum MediaAction {
 
 /// What the player shows.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MediaState {
+pub struct CompactMediaState {
     pub title: String,
     pub artist: String,
     /// The player's name: the title's stand-in when it plays nothing, and the selector's label.
@@ -52,8 +52,11 @@ pub struct MediaState {
 }
 
 /// The card for `state`; `on_action` hears what was pressed.
-pub fn media_card(state: MediaState, on_action: impl Into<EventHandler<MediaAction>>) -> MediaCard {
-    MediaCard {
+pub fn compact_media_card(
+    state: CompactMediaState,
+    on_action: impl Into<EventHandler<CompactMediaAction>>,
+) -> CompactMediaCard {
+    CompactMediaCard {
         state,
         players: 0,
         index: 0,
@@ -61,16 +64,16 @@ pub fn media_card(state: MediaState, on_action: impl Into<EventHandler<MediaActi
     }
 }
 
-/// See [`media_card`].
+/// See [`compact_media_card`].
 #[derive(PartialEq)]
-pub struct MediaCard {
-    state: MediaState,
+pub struct CompactMediaCard {
+    state: CompactMediaState,
     players: usize,
     index: usize,
-    on_action: EventHandler<MediaAction>,
+    on_action: EventHandler<CompactMediaAction>,
 }
 
-impl MediaCard {
+impl CompactMediaCard {
     /// How many players there are and which one is shown (`playerOptions`): more than one adds the selector row.
     pub fn players(mut self, count: usize, index: usize) -> Self {
         self.players = count;
@@ -195,7 +198,7 @@ fn seconds(value: i64) -> String {
     format_time(value as f64)
 }
 
-impl Component for MediaCard {
+impl Component for CompactMediaCard {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let mut expanded = use_state(|| false);
@@ -214,11 +217,11 @@ impl Component for MediaCard {
         } else {
             "Music and audio".to_owned()
         };
-        let send = |action: MediaAction| {
+        let send = |action: CompactMediaAction| {
             let on_action = self.on_action.clone();
             move |()| on_action.call(action)
         };
-        let button = |icon: &str, label: &str, action: MediaAction, enabled: bool| Round {
+        let button = |icon: &str, label: &str, action: CompactMediaAction, enabled: bool| Round {
             icon: icon.to_owned(),
             label: label.to_owned(),
             side: 40.0,
@@ -273,7 +276,7 @@ impl Component for MediaCard {
             .map(|length| {
                 let on_action = self.on_action.clone();
                 seek_slider(state.position.min(length), move |value: f64| {
-                    on_action.call(MediaAction::Seek(value));
+                    on_action.call(CompactMediaAction::Seek(value));
                 })
                 .range(0.0, length)
                 .label("Position")
@@ -300,7 +303,7 @@ impl Component for MediaCard {
             .child(button(
                 "media-skip-backward-symbolic",
                 "Previous",
-                MediaAction::Previous,
+                CompactMediaAction::Previous,
                 state.can_previous,
             ))
             .child(Round {
@@ -314,12 +317,12 @@ impl Component for MediaCard {
                 side: 40.0,
                 primary: true,
                 enabled: state.can_play,
-                on_press: EventHandler::new(send(MediaAction::PlayPause)),
+                on_press: EventHandler::new(send(CompactMediaAction::PlayPause)),
             })
             .child(button(
                 "media-skip-forward-symbolic",
                 "Next",
-                MediaAction::Next,
+                CompactMediaAction::Next,
                 state.can_next,
             ))
             .child(
@@ -344,7 +347,7 @@ impl Component for MediaCard {
                     side: 32.0,
                     primary: false,
                     enabled: true,
-                    on_press: EventHandler::new(send(MediaAction::Player(-1))),
+                    on_press: EventHandler::new(send(CompactMediaAction::Player(-1))),
                 })
                 .child(
                     rect()
@@ -364,7 +367,7 @@ impl Component for MediaCard {
                     side: 32.0,
                     primary: false,
                     enabled: true,
-                    on_press: EventHandler::new(send(MediaAction::Player(1))),
+                    on_press: EventHandler::new(send(CompactMediaAction::Player(1))),
                 })
         });
         let big_art = expanded().then(|| {
@@ -374,7 +377,7 @@ impl Component for MediaCard {
                 .child(artwork(state.art.clone(), title.clone()).side(360.0))
         });
         rect()
-            .component("MediaCard")
+            .component("CompactMediaCard")
             .width(Size::fill())
             .padding(12.0)
             .spacing(8.0)

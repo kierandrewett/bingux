@@ -7,7 +7,8 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    ControlRow, MediaState, RowShape, control_row, desk_button, desk_icon_button, media_card,
+    CompactMediaState, ControlRow, RowShape, compact_media_card, control_row, desk_button,
+    desk_icon_button,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::style::Dim;
@@ -245,7 +246,7 @@ fn media(data: &Data, actions: &Rc<dyn Actions>) -> Element {
     let act = Rc::clone(actions);
     let state = data
         .player()
-        .map(|player| MediaState {
+        .map(|player| CompactMediaState {
             title: player.title.clone(),
             artist: player.artist.clone(),
             identity: player.identity.clone(),
@@ -268,7 +269,7 @@ fn media(data: &Data, actions: &Rc<dyn Actions>) -> Element {
                 .position(|player| player.id == selected.id)
         })
         .unwrap_or(0);
-    media_card(state, move |action| act.media(action))
+    compact_media_card(state, move |action| act.media(action))
         .players(players, index)
         .into_element()
 }

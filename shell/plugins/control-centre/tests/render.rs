@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_control_centre::model::*;
 use bingux_shell_control_centre::plugin::Card;
-use bingux_shell_control_centre::ui::{Actions, Ctx, MediaAction};
+use bingux_shell_control_centre::ui::{Actions, CompactMediaAction, Ctx};
 use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::view::*;
 use bingux_ui::embed::{Appearance, EmbedRoot};
@@ -106,7 +106,7 @@ impl Actions for Recorder {
     fn session_run(&self, action: SessionAction) {
         self.note(format!("run {action:?}"));
     }
-    fn media(&self, action: MediaAction) {
+    fn media(&self, action: CompactMediaAction) {
         self.note(format!("media {action:?}"));
     }
     fn close(&self) {

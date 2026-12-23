@@ -2747,12 +2747,17 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::TABLE),
     },
     Entry {
-        name: "Media card",
+        name: "Compact media card",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "media_card(MediaState { title, artist, identity, art, playing, position, length, can_play, can_previous, can_next, can_seek }, on_action).players(count, index): MediaControls.qml compact, 16 px round, MediaAction::{PlayPause, Previous, Next, Seek, Player}",
+        api: "compact_media_card(CompactMediaState { title, artist, identity, art, playing, position, length, can_play, can_previous, can_next, can_seek }, on_action).players(count, index): MediaControls.qml compact, 16 px round, CompactMediaAction::{PlayPause, Previous, Next, Seek, Player}",
         doc: "desktop-components",
-        covers: &["MediaCard", "MediaState", "MediaAction", "media_card"],
+        covers: &[
+            "CompactMediaCard",
+            "CompactMediaState",
+            "CompactMediaAction",
+            "compact_media_card",
+        ],
         body: Body::States(desktop::MEDIA_CARD),
     },
     Entry {
