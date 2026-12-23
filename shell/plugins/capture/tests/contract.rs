@@ -39,6 +39,9 @@ struct Told {
 /// A preview that answers when the test says so.
 type Late = Box<dyn FnOnce(Frozen)>;
 
+/// The answer of the folder chooser.
+type FolderAnswer = Box<dyn FnOnce(Result<Option<String>, String>)>;
+
 /// What the scripted worker is told and what it answers.
 #[derive(Default)]
 struct Script {
@@ -52,6 +55,10 @@ struct Script {
     heard: Option<Rc<dyn Fn(Event)>>,
     folder: Option<Result<Option<String>, String>>,
     previews: usize,
+    /// The folder chooser answers when the test says so, not at once.
+    defer_folder: bool,
+    folder_pending: Option<FolderAnswer>,
+    folders: usize,
 }
 
 struct Scripted(Rc<RefCell<Script>>);
@@ -92,7 +99,14 @@ impl Worker for Scripted {
     }
 
     fn choose_folder(&self, done: Box<dyn FnOnce(Result<Option<String>, String>)>) {
-        let answer = self.0.borrow_mut().folder.take().unwrap_or(Ok(None));
+        let mut script = self.0.borrow_mut();
+        script.folders += 1;
+        if script.defer_folder {
+            script.folder_pending = Some(done);
+            return;
+        }
+        let answer = script.folder.take().unwrap_or(Ok(None));
+        drop(script);
         done(answer);
     }
 }
@@ -1312,4 +1326,55 @@ fn the_settings_page_asked_for_while_the_picture_is_taken_is_the_page_the_select
     for file in files {
         let _ = std::fs::remove_file(file);
     }
+}
+
+#[test]
+fn the_selector_goes_while_the_folder_chooser_is_up_and_comes_back_with_its_answer() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    s.core.set_settings(true);
+    for _ in 0..30 {
+        s.rig.advance(Duration::from_millis(20));
+    }
+    assert_eq!(cards(&s.rig).len(), 3);
+    s.script.borrow_mut().defer_folder = true;
+    s.core.choose_folder();
+    s.rig.turn();
+    assert!(
+        cards(&s.rig).is_empty(),
+        "the chooser would open behind the selector and the toolbar"
+    );
+    assert!(s.core.is_open(), "the tool is still open, only unseen");
+    // A second click on the row while the chooser is up asks for no second chooser.
+    s.core.choose_folder();
+    assert_eq!(s.script.borrow().folders, 1);
+    let answer = s
+        .script
+        .borrow_mut()
+        .folder_pending
+        .take()
+        .expect("the chooser was asked for");
+    answer(Ok(Some("/home/ada/Captures".to_owned())));
+    s.rig.turn();
+    assert_eq!(cards(&s.rig).len(), 3, "the cards are back");
+    assert_eq!(status(&s)["optionsOpen"], true, "on the page they left");
+    let options: serde_json::Value = serde_json::from_str(&s.core.options_json()).unwrap();
+    assert_eq!(options["directory"], "/home/ada/Captures");
+    // Asked again after the answer, it is asked.
+    s.core.choose_folder();
+    assert_eq!(s.script.borrow().folders, 2);
+    // Cancelled: the cards come back and nothing changed.
+    let answer = s.script.borrow_mut().folder_pending.take().unwrap();
+    answer(Ok(None));
+    s.rig.turn();
+    assert_eq!(cards(&s.rig).len(), 3);
+    // The shortcut closes the tool while the chooser is up; the answer then opens nothing.
+    s.core.choose_folder();
+    s.core.shortcut();
+    assert!(!s.core.is_open());
+    let answer = s.script.borrow_mut().folder_pending.take().unwrap();
+    answer(Ok(None));
+    s.rig.turn();
+    assert!(cards(&s.rig).is_empty());
 }

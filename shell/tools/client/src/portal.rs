@@ -19,12 +19,20 @@ pub enum Chooser<'a> {
     Folder { title: &'a str },
 }
 
+/// A request's handle token: the portal names the request by it, so two requests under one token would share a path and an answer.
+/// The process number tells one program from another, the count one request of a program from the next.
+fn token() -> String {
+    static REQUESTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let count = REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("capture{:x}_{count}", std::process::id())
+}
+
 /// Opens the chooser and waits for the answer: the paths chosen, or `None` when the user cancelled.
 pub fn choose(chooser: &Chooser<'_>) -> Result<Option<Vec<String>>, String> {
     let fail =
         |error: &dyn std::fmt::Display| format!("The file chooser could not be opened: {error}");
     let conn = Connection::session().map_err(|error| fail(&error))?;
-    let token = format!("capture{:x}", std::process::id());
+    let token = token();
     let sender = conn
         .unique_name()
         .map(|name| name.as_str().trim_start_matches(':').replace('.', "_"))
@@ -114,5 +122,18 @@ mod tests {
         );
         assert_eq!(uri_to_path("file:///x%C3%A9").as_deref(), Some("/xé"));
         assert_eq!(uri_to_path("https://example.org/a"), None);
+    }
+
+    #[test]
+    fn each_request_has_a_token_of_its_own() {
+        let (first, second) = (token(), token());
+        assert_ne!(first, second);
+        assert!(first.starts_with("capture"));
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            "a handle token is letters, digits and underscores: {first}"
+        );
     }
 }

@@ -215,6 +215,8 @@ pub struct Core {
     flat: Shared<bool>,
     /// How many times the tool was asked to open, for the status.
     activations: Cell<u64>,
+    /// Whether the folder chooser is up.
+    picking_folder: Cell<bool>,
 }
 
 impl Core {
@@ -267,6 +269,7 @@ impl Core {
             tip: RefCell::new(Tip::default()),
             flat: Shared::new(false),
             activations: Cell::new(0),
+            picking_folder: Cell::new(false),
         })
     }
 
@@ -466,12 +469,7 @@ impl Core {
             pages.settings = Tween::at(0.0, now);
             pages.resize = Tween::at(0.0, now);
         }
-        let mut overlays = Vec::new();
-        for (index, output) in outputs.iter().enumerate() {
-            overlays.push(self.open_overlay(index, output));
-        }
-        *self.overlays.borrow_mut() = overlays;
-        self.open_bar(&outputs);
+        self.open_cards(&outputs);
         self.outside.panel(true);
         // The settings page was asked for while the pictures were taken: the page comes in as it does when it is asked for on a
         // selector that is up.
@@ -479,6 +477,16 @@ impl Core {
             self.aim(now);
         }
         self.publish();
+    }
+
+    /// The selector card over each output and the toolbar on the active one.
+    fn open_cards(self: &Rc<Self>, outputs: &[OutputInfo]) {
+        let mut overlays = Vec::new();
+        for (index, output) in outputs.iter().enumerate() {
+            overlays.push(self.open_overlay(index, output));
+        }
+        *self.overlays.borrow_mut() = overlays;
+        self.open_bar(outputs);
     }
 
     /// Closes the selector and the toolbar.
@@ -491,6 +499,14 @@ impl Core {
         if !self.tool.borrow().state().busy() {
             self.finish_request("cancelled", "", "");
         }
+        self.drop_cards();
+        if was_open {
+            self.outside.panel(false);
+        }
+    }
+
+    /// Takes the selector's cards and the toolbar down, with what a press on them was doing.
+    fn drop_cards(&self) {
         for overlay in self.overlays.borrow_mut().drain(..) {
             self.handle.close_popup(overlay.card);
         }
@@ -501,9 +517,6 @@ impl Core {
         self.dimmed.set(false);
         self.grab.set(None);
         self.tip.borrow_mut().clear(&self.handle);
-        if was_open {
-            self.outside.panel(false);
-        }
     }
 
     fn appearance(&self) -> Appearance {
@@ -1512,22 +1525,36 @@ impl Core {
         Self::answer(None)
     }
 
-    /// Asks the file chooser for the folder captures are saved in.
+    /// Asks the file chooser for the folder captures are saved in. The selector and the toolbar are taken down while the chooser is
+    /// up and come back with its answer (`visible: root.opened && !root.pickingFolder`, `CaptureTool.qml:663`): both are over
+    /// everything, so the chooser would open behind them. A second request while one is up is not made.
     pub fn choose_folder(self: &Rc<Self>) {
+        if self.picking_folder.replace(true) {
+            return;
+        }
+        self.drop_cards();
         let core = Rc::downgrade(self);
         self.worker.choose_folder(Box::new(move |result| {
-            let Some(core) = core.upgrade() else {
-                return;
-            };
-            match result {
-                Ok(Some(path)) => core.set_option("directory", &path),
-                Ok(None) => {}
-                Err(message) => {
-                    core.tool.borrow_mut().set_message(message);
-                    core.publish();
-                }
+            if let Some(core) = core.upgrade() {
+                core.picked(result);
             }
         }));
+    }
+
+    /// The chooser answered: the cards come back where they were, and the folder is kept.
+    fn picked(self: &Rc<Self>, result: Result<Option<String>, String>) {
+        self.picking_folder.set(false);
+        if self.tool.borrow().opened() && self.overlays.borrow().is_empty() {
+            self.open_cards(&self.outputs_in_order());
+        }
+        match result {
+            Ok(Some(path)) => self.set_option("directory", &path),
+            Ok(None) => self.publish(),
+            Err(message) => {
+                self.tool.borrow_mut().set_message(message);
+                self.publish();
+            }
+        }
     }
 
     /// The toolbar's background was pressed, dragged or let go.
