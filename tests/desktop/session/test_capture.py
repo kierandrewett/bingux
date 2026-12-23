@@ -64,7 +64,7 @@ def tools(plugin_stack):
 def start(request, plugin_stack, artifact_root, capture_binary, tools, tmp_path):
     sessions: list[Session] = []
 
-    def start(name: str = "") -> tuple[Session, Path]:
+    def start(name: str = "", client: str | None = None) -> tuple[Session, Path]:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(native_plugin("bingux-capture", capture_binary),),
@@ -79,7 +79,7 @@ def start(request, plugin_stack, artifact_root, capture_binary, tools, tmp_path)
             config=config,
             services=(),
             env={
-                "BINGUX_SHELL_CLIENT": str(tools["client"]),
+                "BINGUX_SHELL_CLIENT": client or str(tools["client"]),
                 "BINGUX_IMAGE_CLIPBOARD": str(tools["clipboard"]),
                 "BINGUX_CAPTURE_SETTINGS_PATH": "/tmp/capture.ini",
             },
@@ -485,3 +485,36 @@ def test_a_capture_that_cannot_be_taken_says_why_and_the_tool_goes_back_to_idle(
     state = wait_state(session, "error")
     assert "folder" in state["result"].lower() or "write" in state["result"].lower(), state["result"]
     assert not status(session)["opened"]
+
+
+def test_a_worker_that_cannot_start_opens_the_selector_over_the_live_desktop_with_the_reason(start):
+    session, _ = start(client="/nonexistent/bingux-shell-client")
+    session.key("Alt_L", "s", settle=0.3)
+    session.wait_until(
+        lambda: status(session)["opened"], 10, "the selector to open, not to wait for a worker that never ran"
+    )
+    state = status(session)
+    assert state["state"] == "selecting", state
+    assert not state["picture"] and not state["ready"], state
+    assert "could not be started" in state["message"], state["message"]
+    session.key("Escape", settle=0.5)
+    assert not status(session)["opened"]
+
+
+def test_a_worker_that_dies_during_a_recording_ends_it_with_an_error_and_a_notification(start, tools):
+    session, _ = start()
+    show_pattern(session, tools)
+    seen = notifications(session)
+    configure(session, directory="/tmp/clips", kind="recording", target="screen", fps=15, maxHeight=720, copy=False)
+    opened_over_picture(session)
+    session.key("Return", settle=0.5)
+    wait_state(session, "recording", 60)
+    session.run(["pkill", "-KILL", "-x", "bingux-shell-client"])
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and status(session)["state"] != "error":
+        time.sleep(0.25)
+    state = status(session)
+    assert state["state"] == "error", state
+    assert "stopped unexpectedly" in state["result"], state["result"]
+    session.wait_until(lambda: "Capture failed" in seen(), 10, "the notification of the failure")
+    assert "stopped unexpectedly" in seen(), seen()

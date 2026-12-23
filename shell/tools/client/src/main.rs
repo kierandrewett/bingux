@@ -12,6 +12,7 @@
 //! | `capture [--state FILE]`               | the request, as JSON     | takes a screenshot or records, saves it, copies it and announces it |
 //! | `choose-folder`                        |                          | asks the file chooser of the desktop portal for a folder            |
 //! | `notify KIND PATH [CLIPBOARD]`         |                          | the notification of a saved capture and its buttons, until closed   |
+//! | `notify-failure TEXT`                  |                          | the notification that a capture failed ("Capture failed")           |
 //! | `insert-text TEXT`                     |                          | types the text into the focused app's text field as an input method |
 //!
 //! Every job prints its events as one JSON object a line. A recording ends when the program is sent `SIGTERM` or `SIGINT`.
@@ -65,7 +66,7 @@ fn stop_flag() -> Arc<AtomicBool> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: bingux-shell-client capabilities | preview --dir DIR --token TOKEN | capture [--state FILE] | choose-folder | notify KIND PATH [CLIPBOARD] | insert-text TEXT"
+        "usage: bingux-shell-client capabilities | preview --dir DIR --token TOKEN | capture [--state FILE] | choose-folder | notify KIND PATH [CLIPBOARD] | notify-failure TEXT | insert-text TEXT"
     );
     ExitCode::from(2)
 }
@@ -155,6 +156,18 @@ fn main() -> ExitCode {
             };
             let clipboard = arguments.get(3).map(PathBuf::from);
             match notify::run(std::path::Path::new(path), kind, clipboard) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("bingux-shell-client: {message}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "notify-failure" => {
+            let Some(text) = arguments.get(1) else {
+                return usage();
+            };
+            match notify::message("Capture failed", text) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(message) => {
                     eprintln!("bingux-shell-client: {message}");

@@ -21,12 +21,49 @@ pub struct Client {
     program: String,
     dir: PathBuf,
     jobs: Cell<u64>,
+    notifier: Rc<Notifier>,
+}
+
+/// Tells the user that a capture failed, as the QML tool did (`notifyError`: `ShellNotifications.send("Capture failed", detail)`).
+/// It is the worker program that sends it, since a plugin has no way to the notification server of its own; so it can only tell
+/// of a failure of a worker that started. The same text is told once.
+struct Notifier {
+    host: Host,
+    program: String,
+    last: RefCell<String>,
+}
+
+impl Notifier {
+    fn failure(&self, detail: &str) {
+        if *self.last.borrow() == detail {
+            return;
+        }
+        *self.last.borrow_mut() = detail.to_owned();
+        let started = self
+            .host
+            .command(&self.program)
+            .args(["notify-failure", detail])
+            .stdout(Stream::Discard)
+            .stderr(Stream::Inherit)
+            .spawn();
+        if let Err(error) = started {
+            self.host.log_at(
+                LogLevel::Warn,
+                &format!("capture: the failure could not be notified: {error}"),
+            );
+        }
+    }
 }
 
 impl Client {
     /// A worker that runs `program`, keeping its files in `dir`.
     pub fn new(host: Host, program: String, dir: PathBuf) -> Self {
         Self {
+            notifier: Rc::new(Notifier {
+                host: host.clone(),
+                program: program.clone(),
+                last: RefCell::default(),
+            }),
             host,
             program,
             dir,
@@ -50,6 +87,36 @@ impl Client {
         self.host
             .log_at(LogLevel::Warn, &format!("capture: {text}"));
     }
+
+    /// What a worker that did not start is told to the user as, and logged.
+    fn not_started(&self, error: &gnoblin::Error) -> String {
+        let reason = format!("The capture worker could not be started: {error}");
+        self.warn(&reason);
+        reason
+    }
+}
+
+/// The answer to one question for the worker: given once, by the program's end or by the failure to start it, whichever comes.
+struct Answer<T>(Rc<RefCell<Option<T>>>);
+
+impl<T> Clone for Answer<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T> Answer<T> {
+    fn new(done: T) -> Self {
+        Self(Rc::new(RefCell::new(Some(done))))
+    }
+
+    /// Hands the callback to `with`, once.
+    fn give(&self, with: impl FnOnce(T)) {
+        let done = self.0.borrow_mut().take();
+        if let Some(done) = done {
+            with(done);
+        }
+    }
 }
 
 struct Running {
@@ -68,7 +135,8 @@ impl Job for Running {
 
 impl Worker for Client {
     fn capabilities(&self, done: Box<dyn FnOnce(Found)>) {
-        let mut done = Some(done);
+        let done = Answer::new(done);
+        let waiting = done.clone();
         let started = self
             .host
             .command(&self.program)
@@ -76,14 +144,16 @@ impl Worker for Client {
             .stdout(Stream::Capture)
             .stderr(Stream::Discard)
             .timeout(15_000)
-            .on_exit(move |_, exit| {
-                if let Some(done) = done.take() {
-                    done(parse_found(&exit.stdout));
-                }
-            })
+            .on_exit(move |_, exit| waiting.give(|done| done(parse_found(&exit.stdout))))
             .spawn();
         if let Err(error) = started {
-            self.warn(&format!("the worker could not be started: {error}"));
+            let reason = self.not_started(&error);
+            done.give(|done| {
+                done(Found {
+                    reason,
+                    ..Found::default()
+                });
+            });
         }
     }
 
@@ -95,7 +165,8 @@ impl Worker for Client {
             })).collect::<Vec<_>>(),
         })
         .to_string();
-        let mut done = Some(done);
+        let done = Answer::new(done);
+        let waiting = done.clone();
         let started = self
             .host
             .command(&self.program)
@@ -106,14 +177,16 @@ impl Worker for Client {
             .stdout(Stream::Capture)
             .stderr(Stream::Discard)
             .timeout(20_000)
-            .on_exit(move |_, exit| {
-                if let Some(done) = done.take() {
-                    done(parse_frozen(&exit.stdout));
-                }
-            })
+            .on_exit(move |_, exit| waiting.give(|done| done(parse_frozen(&exit.stdout))))
             .spawn();
         if let Err(error) = started {
-            self.warn(&format!("the worker could not be started: {error}"));
+            let warning = self.not_started(&error);
+            done.give(|done| {
+                done(Frozen {
+                    warning,
+                    ..Frozen::default()
+                });
+            });
         }
     }
 
@@ -150,6 +223,9 @@ impl Worker for Client {
         let exit_ended = Rc::clone(&ended);
         let exit_timer = Rc::clone(&timer);
         let exit_state = state.clone();
+        let exit_notifier = Rc::clone(&self.notifier);
+        let portal = serde_json::from_str::<serde_json::Value>(request)
+            .is_ok_and(|request| request["portal"].as_bool() == Some(true));
         let spawned = self
             .host
             .command(&self.program)
@@ -174,9 +250,13 @@ impl Worker for Client {
                 }
                 if !exit_ended.get() {
                     exit_ended.set(true);
+                    let message = "The capture worker stopped unexpectedly. Check the session log.";
+                    // A request of the portal backend reports a failure through its result (`onExited`: `activeRequest === ""`).
+                    if !portal {
+                        exit_notifier.failure(message);
+                    }
                     exit_heard(Event::Error {
-                        message: "The capture worker stopped unexpectedly. Check the session log."
-                            .to_owned(),
+                        message: message.to_owned(),
                         partial: String::new(),
                     });
                 }
@@ -202,7 +282,8 @@ impl Worker for Client {
     }
 
     fn choose_folder(&self, done: Box<dyn FnOnce(Result<Option<String>, String>)>) {
-        let mut done = Some(done);
+        let done = Answer::new(done);
+        let waiting = done.clone();
         let started = self
             .host
             .command(&self.program)
@@ -210,26 +291,26 @@ impl Worker for Client {
             .stdout(Stream::Capture)
             .stderr(Stream::Discard)
             .on_exit(move |_, exit| {
-                let Some(done) = done.take() else {
-                    return;
-                };
-                let value: serde_json::Value = exit
-                    .stdout
-                    .lines()
-                    .rev()
-                    .find_map(|line| serde_json::from_str(line).ok())
-                    .unwrap_or_default();
-                if let Some(path) = value["path"].as_str() {
-                    done(Ok(Some(path.to_owned())));
-                } else if let Some(error) = value["error"].as_str() {
-                    done(Err(error.to_owned()));
-                } else {
-                    done(Ok(None));
-                }
+                waiting.give(|done| {
+                    let value: serde_json::Value = exit
+                        .stdout
+                        .lines()
+                        .rev()
+                        .find_map(|line| serde_json::from_str(line).ok())
+                        .unwrap_or_default();
+                    if let Some(path) = value["path"].as_str() {
+                        done(Ok(Some(path.to_owned())));
+                    } else if let Some(error) = value["error"].as_str() {
+                        done(Err(error.to_owned()));
+                    } else {
+                        done(Ok(None));
+                    }
+                });
             })
             .spawn();
         if let Err(error) = started {
-            self.warn(&format!("the worker could not be started: {error}"));
+            let reason = self.not_started(&error);
+            done.give(|done| done(Err(reason)));
         }
     }
 }
