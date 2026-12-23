@@ -206,6 +206,28 @@ pub trait ElementExt: Any {
         )
     }
 
+    /// Bingux patch: the area, in device pixels before any scale effect, that [`render`](Self::render) can draw in: the
+    /// node's visible area and whatever the element paints beyond it. A frame that repaints only what changed
+    /// ([`PaintRecord`](crate::paint_record::PaintRecord)) repaints a node when this area meets the damage, so an
+    /// element that draws outside its box (an outset shadow, an outer border, a line of text taller than its box) says how
+    /// far here, or what it drew there is left behind when it changes.
+    fn paint_area(
+        &self,
+        layout_node: &LayoutNode,
+        _text_style_state: &TextStyleState,
+        scale_factor: f32,
+    ) -> Area {
+        let reach = crate::paint_record::style_reach(&self.style(), scale_factor);
+        layout_node.visible_area().inflate(reach, reach)
+    }
+
+    /// Bingux patch: what [`render`](Self::render) reads that is not among the element's properties and changes without the
+    /// element being replaced (the laid-out paragraph a text element draws), or `None`. A frame repaints a node whose
+    /// state is not the same allocation as at the last frame.
+    fn render_state(&self) -> Option<Rc<dyn Any>> {
+        None
+    }
+
     /// Mutates the accessibility node immediately before it enters the accessibility tree.
     fn finish_accessibility(&self, _builder: &mut accesskit::Node) {}
 }

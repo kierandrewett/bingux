@@ -25,6 +25,7 @@ use freya::prelude::*;
 use freya_components::cache::AssetCacher;
 use freya_components::integration::integration;
 use freya_core::integration::*;
+use freya_core::paint_record::{PaintBox, PaintDamage, PaintRecord};
 use freya_core::user_event::{GlobalUserEvent, UserEvent};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use torin::prelude::{Area, Point2D, Size2D};
@@ -582,6 +583,27 @@ pub(crate) const TILE: usize = 64;
 /// The shortest time between two frames: 60 per second.
 pub(crate) const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
 
+/// How frames are painted, from the environment, read once: `BINGUX_UI_PAINT_CHECK` paints every frame twice and compares
+/// the two ([`Core::set_paint_check`]), and `BINGUX_UI_PAINT_WHOLE` paints the whole tree every frame, as a host that
+/// keeps no picture would.
+struct PaintMode {
+    check: bool,
+    whole: bool,
+}
+
+fn paint_mode() -> &'static PaintMode {
+    static MODE: std::sync::LazyLock<PaintMode> = std::sync::LazyLock::new(|| {
+        let set = |name: &str| {
+            std::env::var_os(name).is_some_and(|value| !value.is_empty() && value != "0")
+        };
+        PaintMode {
+            check: cfg!(test) || set("BINGUX_UI_PAINT_CHECK"),
+            whole: set("BINGUX_UI_PAINT_WHOLE"),
+        }
+    });
+    &MODE
+}
+
 pub(crate) struct Core {
     id: u64,
     pub(crate) link: Rc<Link>,
@@ -620,6 +642,13 @@ pub(crate) struct Core {
     pressed_keys: Vec<(Key, Code)>,
     /// What the buffer held after the last frame, for the damage.
     last: Vec<u8>,
+    /// What the last frame painted: the next frame paints again what differs from it.
+    record: Option<PaintRecord>,
+    /// Every frame painted in parts is painted whole as well and the two compared ([`set_paint_check`](Core::set_paint_check)).
+    check: bool,
+    /// The parts the last frame painted (tests): `None` when it painted all of the tree.
+    #[cfg(test)]
+    pub(super) repainted: Option<Vec<PaintBox>>,
     last_render: Option<Instant>,
     clock: Instant,
     /// The background the buffer is cleared to; transparent for a shell surface.
@@ -742,6 +771,10 @@ impl Core {
             refresh_hover: false,
             pressed_keys: Vec::new(),
             last: Vec::new(),
+            record: None,
+            check: paint_mode().check,
+            #[cfg(test)]
+            repainted: None,
             last_render: None,
             clock: Instant::now(),
             // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
@@ -1377,28 +1410,38 @@ impl Core {
         let pixels = &mut pixels[..w * h * 4];
 
         let started = freya_core::bingux_frame::enabled().then(Instant::now);
-        let info = ImageInfo::new(
-            (width as i32, height as i32),
-            ColorType::RGBA8888,
-            AlphaType::Premul,
-            None,
-        );
-        match wrap_pixels(&info, pixels, Some(w * 4), surface_props().as_ref()) {
-            Some(mut surface) => {
-                RenderPipeline {
-                    font_collection: &mut self.fonts.collection,
-                    font_manager: &self.fonts.manager,
-                    tree: &self.tree.borrow(),
-                    canvas: surface.canvas(),
-                    scale_factor: self.scale,
-                    background: self.clear,
+        let mut full = std::mem::take(&mut self.full_damage);
+        // What the tree paints now, against what the buffer holds from the last frame: only what differs is painted again.
+        // Without a record of the last frame, with another size or scale, or on a host's say, the whole tree is.
+        let (record, plan) = if paint_mode().whole {
+            (None, PaintDamage::Whole)
+        } else {
+            let record = PaintRecord::capture(&self.tree.borrow(), self.scale);
+            let plan = match &self.record {
+                Some(last) if !full && self.last.len() == pixels.len() => {
+                    record.damage_since(last, &[0, 0, width as i32, height as i32])
                 }
-                .render();
-            }
-            None => {
-                eprintln!("[embed] could not wrap the buffer ({width}x{height}) as a surface");
-                return Vec::new();
-            }
+                _ => PaintDamage::Whole,
+            };
+            (Some(record), plan)
+        };
+        let boxes: Option<&[PaintBox]> = match &plan {
+            PaintDamage::Whole => None,
+            PaintDamage::Boxes(boxes) => Some(boxes),
+        };
+        if !self.paint(pixels, (width, height), record.as_ref(), boxes) {
+            return Vec::new();
+        }
+        if let Some(boxes) = boxes
+            && self.check
+            && let Some((message, whole)) =
+                self.difference(pixels, (width, height), record.as_ref(), boxes)
+        {
+            eprintln!("{message}");
+            assert!(!cfg!(test), "{message}");
+            // The picture is repaired: the whole of it is new to the host.
+            pixels.copy_from_slice(&whole);
+            full = true;
         }
         if let Some(started) = started {
             freya_core::bingux_frame::record(
@@ -1416,9 +1459,18 @@ impl Core {
         self.work_pending = self.runner.has_pending_work();
         self.last_render = Some(Instant::now());
 
-        let full = std::mem::take(&mut self.full_damage);
         let compare_started = freya_core::bingux_frame::enabled().then(Instant::now);
-        let damage = super::damage::compare(&mut self.last, pixels, w, h, full);
+        let damage = match boxes {
+            Some(boxes) if !full => {
+                super::damage::compare_within(&mut self.last, pixels, w, h, boxes)
+            }
+            _ => super::damage::compare(&mut self.last, pixels, w, h, full),
+        };
+        #[cfg(test)]
+        {
+            self.repainted = boxes.map(<[PaintBox]>::to_vec);
+        }
+        self.record = record;
         if let Some(started) = compare_started {
             freya_core::bingux_frame::record(
                 freya_core::bingux_frame::Stage::Present,
@@ -1426,6 +1478,91 @@ impl Core {
             );
         }
         damage
+    }
+
+    /// Paints `record`'s tree into `pixels`: all of it, or `boxes` of it over what the buffer holds. False when the buffer cannot
+    /// be drawn into.
+    fn paint(
+        &mut self,
+        pixels: &mut [u8],
+        (width, height): (u32, u32),
+        record: Option<&PaintRecord>,
+        boxes: Option<&[PaintBox]>,
+    ) -> bool {
+        let info = ImageInfo::new(
+            (width as i32, height as i32),
+            ColorType::RGBA8888,
+            AlphaType::Premul,
+            None,
+        );
+        let Some(mut surface) = wrap_pixels(
+            &info,
+            pixels,
+            Some(width as usize * 4),
+            surface_props().as_ref(),
+        ) else {
+            eprintln!("[embed] could not wrap the buffer ({width}x{height}) as a surface");
+            return false;
+        };
+        let tree = self.tree.borrow();
+        let passes: Vec<Option<(&PaintRecord, PaintBox)>> = match (record, boxes) {
+            (Some(record), Some(boxes)) => boxes.iter().map(|part| Some((record, *part))).collect(),
+            _ => vec![None],
+        };
+        for damage in passes {
+            RenderPipeline {
+                font_collection: &mut self.fonts.collection,
+                font_manager: &self.fonts.manager,
+                tree: &tree,
+                canvas: surface.canvas(),
+                scale_factor: self.scale,
+                background: self.clear,
+            }
+            .render_within(damage);
+        }
+        true
+    }
+
+    /// Every frame that is painted in parts is also painted whole, and the two are compared: a difference is said on stderr and
+    /// the whole painting is shown. Costs a second paint of every frame: for a session that looks for a node whose picture the
+    /// damage does not account for (`BINGUX_UI_PAINT_CHECK=1` sets it for every root).
+    pub(crate) fn set_paint_check(&mut self, on: bool) {
+        self.check = on;
+    }
+
+    /// Paints the whole tree anew and compares it with `pixels`, which was painted in `boxes`: what differs, and the whole
+    /// painting, or `None` when they are the same.
+    fn difference(
+        &mut self,
+        pixels: &[u8],
+        size: (u32, u32),
+        record: Option<&PaintRecord>,
+        boxes: &[PaintBox],
+    ) -> Option<(String, Vec<u8>)> {
+        let mut whole = vec![0_u8; pixels.len()];
+        if !self.paint(&mut whole, size, record, None) {
+            return None;
+        }
+        let first = pixels.iter().zip(&whole).position(|(a, b)| a != b)?;
+        let count = pixels.iter().zip(&whole).filter(|(a, b)| a != b).count();
+        let (x, y) = ((first / 4) % size.0 as usize, (first / 4) / size.0 as usize);
+        let (got, want) = (&pixels[first / 4 * 4..][..4], &whole[first / 4 * 4..][..4]);
+        let nodes =
+            record.map_or_else(String::new, |record| record.describe_at(x as i32, y as i32));
+        let message = format!(
+            "[embed] a repaint of part of the picture differs from a repaint of all of it: {count} bytes, the first at ({x}, {y}) of {}x{} ({got:?}, a whole paint {want:?}), painted in {boxes:?}; the nodes that draw there:{nodes}",
+            size.0, size.1,
+        );
+        Some((message, whole))
+    }
+
+    /// Whether the picture of the tree as it is differs from what `pixels` shows once nothing is painted in it: what a repaint
+    /// that missed every changed node leaves (tests: the check must see it).
+    #[cfg(test)]
+    pub(super) fn a_skipped_paint_is_seen(&mut self, pixels: &[u8]) -> bool {
+        let size = self.pixel_size();
+        let record = PaintRecord::capture(&self.tree.borrow(), self.scale);
+        self.difference(pixels, size, Some(&record), &[]).is_some()
     }
 
     /// The text of every label and paragraph of the tree (tests).

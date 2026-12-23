@@ -64,6 +64,8 @@
 mod core;
 mod damage;
 mod keys;
+#[cfg(all(test, feature = "testing"))]
+mod paint_tests;
 mod popup;
 mod shared;
 #[cfg(all(test, feature = "testing"))]
@@ -821,8 +823,9 @@ impl EmbedRoot {
     /// left first ([`pixel_buffer_len`](Self::pixel_buffer_len) bytes at least). Returns what
     /// changed since the last frame, compared in 64 x 64 pixel tiles; with nothing changed `pixels`
     /// is not touched and the damage is empty. Send the picture only for a frame that has damage.
-    /// `pixels` must hold what the last call left in it, except after a resize: the damage is
-    /// relative to it.
+    /// `pixels` must hold what the last call left in it, except after a resize: a frame paints only what changed since the
+    /// last one over what the buffer holds, and the damage is relative to it. A host that has lost the picture (a new
+    /// buffer of the same size) calls [`invalidate`](Self::invalidate).
     ///
     /// Panics if `pixels` is shorter than a frame.
     pub fn render(&mut self, pixels: &mut [u8]) -> Damage {
@@ -834,6 +837,13 @@ impl EmbedRoot {
     /// The next [`render`](Self::render) reports the whole buffer: the host lost what it held.
     pub fn invalidate(&mut self) {
         self.core.invalidate();
+    }
+
+    /// Paints every frame twice, in the parts that changed and whole, and compares the two (a root of a test does this
+    /// already, and `BINGUX_UI_PAINT_CHECK=1` does it for every root). A difference is said on stderr, and the whole painting
+    /// is the picture. For finding a node whose picture the repaint of a changed part does not account for.
+    pub fn set_paint_check(&mut self, on: bool) {
+        self.core.set_paint_check(on);
     }
 
     // ----- what the host reads

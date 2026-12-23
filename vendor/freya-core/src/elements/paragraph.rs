@@ -32,6 +32,7 @@ use torin::prelude::{
     Area,
     CursorPoint,
     Gaps,
+    LayoutNode,
     Length,
     Point2D,
     Position,
@@ -483,6 +484,29 @@ impl ElementExt for ParagraphElement {
 
     fn events_handlers(&'_ self) -> Option<Cow<'_, EventHandlers>> {
         Some(Cow::Borrowed(&self.event_handlers))
+    }
+
+    fn paint_area(
+        &self,
+        layout_node: &LayoutNode,
+        text_style_state: &TextStyleState,
+        scale_factor: f32,
+    ) -> Area {
+        let mut area = layout_node.visible_area();
+        if let Some(holder) = self.sk_paragraph.0.borrow().as_ref() {
+            let text = Area::new(
+                layout_node.inner_area.origin.cast_unit(),
+                Size2D::new(holder.paragraph.longest_line(), holder.paragraph.height()),
+            );
+            area = area.union(&text);
+        }
+        crate::paint_record::text_reach(area, text_style_state, scale_factor)
+    }
+
+    fn render_state(&self) -> Option<Rc<dyn Any>> {
+        let holder = self.sk_paragraph.0.borrow();
+        let paragraph: Rc<dyn Any> = holder.as_ref()?.paragraph.clone();
+        Some(paragraph)
     }
 
     fn render(&self, context: RenderContext) {

@@ -15,6 +15,7 @@ use freya_engine::prelude::{
 };
 use torin::prelude::{
     Area,
+    LayoutNode,
     Size2D,
     SizeModel,
 };
@@ -26,6 +27,7 @@ use crate::{
         LayoutData,
         StyleState,
         TextStyleData,
+        TextStyleState,
     },
     diff_key::DiffKey,
     element::{
@@ -302,6 +304,27 @@ impl ElementExt for LabelElement {
             ClipOp::Intersect,
             true,
         );
+    }
+
+    fn paint_area(
+        &self,
+        layout_node: &LayoutNode,
+        text_style_state: &TextStyleState,
+        scale_factor: f32,
+    ) -> Area {
+        let mut area = layout_node.visible_area();
+        if let Some(paragraph) = layout_node
+            .data
+            .as_ref()
+            .and_then(|data| data.downcast_ref::<SkParagraph>())
+        {
+            let text = Area::new(
+                layout_node.inner_area.origin.cast_unit(),
+                Size2D::new(paragraph.longest_line(), paragraph.height()),
+            );
+            area = area.union(&text);
+        }
+        crate::paint_record::text_reach(area, text_style_state, scale_factor)
     }
 
     fn render(&self, context: RenderContext) {

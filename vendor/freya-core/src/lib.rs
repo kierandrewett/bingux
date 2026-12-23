@@ -23,6 +23,7 @@ pub mod lru_cache;
 pub mod metrics;
 pub mod node_id;
 pub mod notify;
+pub mod paint_record;
 pub mod path_element;
 pub mod platform;
 pub mod reactive_context;

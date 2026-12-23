@@ -1,8 +1,8 @@
 //! What changed between two frames, in 64 x 64 pixel tiles.
 //!
-//! Freya repaints the whole tree every frame (`RenderPipeline` carries a `TODO: Use incremental
-//! rendering`), so the damage is found by comparing the new buffer with the last one. A tile that
-//! did not change is not reported, and a frame with no changed tile is not sent.
+//! The renderer repaints only what changed (`PaintRecord`), but the picture is still compared with the last one: a repaint
+//! that came out the same is no damage. A tile that did not change is not reported, and a frame with no changed tile is not
+//! sent.
 
 use super::core::TILE;
 
@@ -18,6 +18,47 @@ pub(crate) fn compare(
     height: usize,
     full: bool,
 ) -> Vec<[u32; 4]> {
+    scan(last, now, width, height, full, None)
+}
+
+/// [`compare`] of the tiles that `repainted` (`[left, top, right, bottom]` boxes in pixels) touch only: what was painted
+/// over `last` is nowhere else, so nothing else is read.
+pub(crate) fn compare_within(
+    last: &mut Vec<u8>,
+    now: &[u8],
+    width: usize,
+    height: usize,
+    repainted: &[[i32; 4]],
+) -> Vec<[u32; 4]> {
+    scan(last, now, width, height, false, Some(repainted))
+}
+
+/// The tiles, row by row, that any of `boxes` touches.
+fn tiles_of(boxes: &[[i32; 4]], tiles_x: usize, tiles_y: usize) -> Vec<bool> {
+    let mut mask = vec![false; tiles_x * tiles_y];
+    for &[left, top, right, bottom] in boxes {
+        if left >= right || top >= bottom {
+            continue;
+        }
+        let (first_x, last_x) = (left.max(0) as usize / TILE, (right as usize - 1) / TILE);
+        let (first_y, last_y) = (top.max(0) as usize / TILE, (bottom as usize - 1) / TILE);
+        for tile_y in first_y..=last_y.min(tiles_y.saturating_sub(1)) {
+            for tile_x in first_x..=last_x.min(tiles_x.saturating_sub(1)) {
+                mask[tile_y * tiles_x + tile_x] = true;
+            }
+        }
+    }
+    mask
+}
+
+fn scan(
+    last: &mut Vec<u8>,
+    now: &[u8],
+    width: usize,
+    height: usize,
+    full: bool,
+    within: Option<&[[i32; 4]]>,
+) -> Vec<[u32; 4]> {
     if full || last.len() != now.len() {
         last.clear();
         last.extend_from_slice(now);
@@ -25,6 +66,8 @@ pub(crate) fn compare(
     }
     let tiles_x = width.div_ceil(TILE);
     let tiles_y = height.div_ceil(TILE);
+    let mask = within.map(|boxes| tiles_of(boxes, tiles_x, tiles_y));
+    let within = mask.as_deref();
     let mut rects: Vec<[u32; 4]> = Vec::new();
     // Rectangles that end at the tile row being scanned, to grow downward.
     let mut open: Vec<usize> = Vec::new();
@@ -34,22 +77,23 @@ pub(crate) fn compare(
         let mut still_open = Vec::new();
         let mut run: Option<usize> = None;
         for tile_x in 0..=tiles_x {
-            let changed = tile_x < tiles_x && {
-                let x0 = tile_x * TILE;
-                let x1 = (x0 + TILE).min(width);
-                let changed = (y0..y1).any(|y| {
-                    let row = y * width * 4;
-                    now[row + x0 * 4..row + x1 * 4] != last[row + x0 * 4..row + x1 * 4]
-                });
-                if changed {
-                    for y in y0..y1 {
+            let changed =
+                tile_x < tiles_x && within.is_none_or(|mask| mask[tile_y * tiles_x + tile_x]) && {
+                    let x0 = tile_x * TILE;
+                    let x1 = (x0 + TILE).min(width);
+                    let changed = (y0..y1).any(|y| {
                         let row = y * width * 4;
-                        last[row + x0 * 4..row + x1 * 4]
-                            .copy_from_slice(&now[row + x0 * 4..row + x1 * 4]);
+                        now[row + x0 * 4..row + x1 * 4] != last[row + x0 * 4..row + x1 * 4]
+                    });
+                    if changed {
+                        for y in y0..y1 {
+                            let row = y * width * 4;
+                            last[row + x0 * 4..row + x1 * 4]
+                                .copy_from_slice(&now[row + x0 * 4..row + x1 * 4]);
+                        }
                     }
-                }
-                changed
-            };
+                    changed
+                };
             match (changed, run) {
                 (true, None) => run = Some(tile_x),
                 (false, Some(start)) => {

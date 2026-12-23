@@ -1,6 +1,6 @@
 use freya_engine::prelude::{
     Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, SaveLayerRec, Shader,
-    SkColor4f, SkMatrix, SkPoint, TileMode, blur, shaders,
+    SkColor4f, SkMatrix, SkPoint, SkRect, TileMode, blur, shaders,
 };
 use rustc_hash::FxHashMap;
 use torin::prelude::Area;
@@ -9,6 +9,7 @@ use crate::{
     data::EdgeFade,
     element::{ClipContext, RenderContext},
     node_id::NodeId,
+    paint_record::{PaintBox, PaintRecord},
     prelude::Color,
     style::shadow::ShadowPosition,
     tree::Tree,
@@ -85,17 +86,38 @@ impl RenderPipeline<'_> {
         area
     }
 
-    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn render(self) {
+        self.render_within(None);
+    }
+
+    /// Bingux patch: [`render`](Self::render) of a part of the picture over what the canvas holds: with `damage`, the record of
+    /// the frame being painted and the part to paint again, only that part is cleared and painted, by the nodes that can draw in
+    /// it. `None` paints the whole picture.
+    #[cfg_attr(feature = "hotpath", hotpath::measure)]
+    pub fn render_within(self, damage: Option<(&PaintRecord, PaintBox)>) {
+        // Bingux patch: a pass that repaints a part of the picture draws only inside it, and only the nodes that can draw there.
+        let pass = self.canvas.save();
+        if let Some((_, [left, top, right, bottom])) = damage {
+            self.canvas.clip_rect(
+                SkRect::new(left as f32, top as f32, right as f32, bottom as f32),
+                ClipOp::Intersect,
+                false,
+            );
+        }
         self.canvas.clear(self.background);
 
         // Clip areas are deterministic no matter what node inherits them
         let mut clip_areas: FxHashMap<NodeId, Area> = FxHashMap::default();
 
-        // TODO: Use incremental rendering
+        // The whole tree is walked, and a node that cannot draw in the damage is skipped (`PaintRecord`).
         for i16 in itertools::sorted(self.tree.layers.keys()) {
             let nodes = self.tree.layers.get(i16).unwrap();
             'rendering: for node_id in nodes {
+                if let Some((record, within)) = damage
+                    && !record.reaches(node_id, &within)
+                {
+                    continue 'rendering;
+                }
                 let layout_node = self.tree.layout.get(node_id).unwrap();
 
                 if layout_node.hidden {
@@ -276,5 +298,6 @@ impl RenderPipeline<'_> {
                 self.canvas.restore_to_count(layer);
             }
         }
+        self.canvas.restore_to_count(pass);
     }
 }
