@@ -72,8 +72,6 @@ def start(request, plugin_stack, artifact_root):
             renderer=request.config.getoption("--renderer"),
             plugins=(
                 Block("safe-areas", switch=safe_areas),
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
                 backdrop.plugin(plugin_stack),
                 *(
                     native_plugin(
@@ -82,8 +80,6 @@ def start(request, plugin_stack, artifact_root):
                     for name, library in libraries.items()
                 ),
             ),
-            # The bundled overview opens on the same bare Super tap: search is what answers it here.
-            blocks=(Block("overview", switch=False),),
         )
         label = f"shell-{request.node.name}"
         session = Session(

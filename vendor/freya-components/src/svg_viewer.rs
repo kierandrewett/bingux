@@ -4,7 +4,7 @@ use anyhow::Context;
 use async_lock::Semaphore;
 use bytes::Bytes;
 use freya_core::{element::EventHandlers, elements::image::*, prelude::*};
-use freya_engine::prelude::{FontMgr, SkImage, raster_n32_premul, svg};
+use freya_engine::prelude::{AlphaType, ColorType, FontMgr, ImageInfo, svg, wrap_pixels};
 use torin::prelude::{Size, Size2D};
 
 use crate::{
@@ -38,8 +38,20 @@ impl SvgStyle {
     }
 }
 
-/// Parse SVG bytes, apply the style overrides and rasterize them at `size`.
-fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::Result<SkImage> {
+/// A zeroed buffer for a raster of `size`: premultiplied RGBA8888 rows, made by the caller's thread.
+fn pixel_buffer(size: DecodeSize) -> (u32, u32, Vec<u8>) {
+    let width = size.width.max(1);
+    let height = size.height.max(1);
+    (width, height, vec![0; width as usize * height as usize * 4])
+}
+
+/// Parse SVG bytes, apply the style overrides and draw them into `pixels`, the buffer [`pixel_buffer`] made for `size`.
+fn rasterize_into(
+    bytes: &[u8],
+    size: DecodeSize,
+    style: SvgStyle,
+    pixels: &mut [u8],
+) -> anyhow::Result<()> {
     let width = size.width.max(1) as i32;
     let height = size.height.max(1) as i32;
 
@@ -61,24 +73,58 @@ fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::R
         root.set_stroke_width(svg::Length::new(stroke_width, svg::LengthUnit::PX));
     }
 
-    let mut surface =
-        raster_n32_premul((width, height)).context("Failed to create the SVG surface.")?;
+    let info = ImageInfo::new((width, height), ColorType::RGBA8888, AlphaType::Premul, None);
+    let mut surface = wrap_pixels(&info, pixels, width as usize * 4, None)
+        .context("Failed to create the SVG surface.")?;
     dom.render(surface.canvas());
-    Ok(surface.image_snapshot())
+    Ok(())
+}
+
+/// The picture of `pixels`, a buffer [`pixel_buffer`] made and [`rasterize_into`] drew into.
+fn picture(width: u32, height: u32, pixels: Vec<u8>) -> anyhow::Result<ImageHandle> {
+    ImageHandle::from_rgba(width, height, Bytes::from(pixels), AlphaType::Premul)
+        .context("Failed to make the SVG picture.")
+}
+
+/// Parse SVG bytes, apply the style overrides and rasterize them at `size`, on this thread.
+fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::Result<ImageHandle> {
+    let (width, height, mut pixels) = pixel_buffer(size);
+    rasterize_into(bytes, size, style, &mut pixels)?;
+    picture(width, height, pixels)
+}
+
+/// [`rasterize_bytes`] with the drawing on a worker thread.
+///
+/// The pixels are made here, by the thread the picture is shown from, and only drawn into by the worker; they come back with
+/// the result and are freed here when the picture goes. A buffer the worker allocated would be freed by this thread, which
+/// takes the lock of the worker's malloc arena to do it, and sleeps on it for as long as whoever holds that lock is not
+/// running: a callback of the plugin thread, which every plugin shares, stood in such a wait for tens of milliseconds. What the
+/// worker allocates for itself (the parsed document, the surface) is freed by the worker.
+async fn rasterize_off_thread(
+    bytes: Bytes,
+    size: DecodeSize,
+    style: SvgStyle,
+) -> anyhow::Result<ImageHandle> {
+    let (width, height, pixels) = pixel_buffer(size);
+    let (pixels, drawn) = thread(move || {
+        let mut pixels = pixels;
+        let drawn = rasterize_into(&bytes, size, style, &mut pixels);
+        (pixels, drawn)
+    })
+    .await;
+    drawn?;
+    picture(width, height, pixels)
 }
 
 /// Store a raster result in the asset cache, as either a cached image or an error.
 fn store_raster(
     mut asset_cacher: AssetCacher,
     asset_config: AssetConfiguration,
-    result: anyhow::Result<SkImage>,
+    result: anyhow::Result<ImageHandle>,
 ) {
     match result {
-        Ok(image) => {
-            asset_cacher.update_asset(
-                asset_config,
-                Asset::Cached(Rc::new(ImageHandle::new(image, Bytes::new()))),
-            );
+        Ok(handle) => {
+            asset_cacher.update_asset(asset_config, Asset::Cached(Rc::new(handle)));
         }
         Err(err) => {
             asset_cacher.update_asset(asset_config, Asset::Error(err.to_string()));
@@ -112,7 +158,7 @@ pub fn warm_svg(source: impl Into<ImageSource>, logical: f32, fill: Color) {
         let result = match source.bytes().await {
             Ok(bytes) => {
                 let _permit = RASTER_LIMIT.acquire().await;
-                thread(move || rasterize_bytes(&bytes, target, style)).await
+                rasterize_off_thread(bytes, target, style).await
             }
             Err(err) => Err(err),
         };
@@ -342,7 +388,7 @@ impl Component for SvgViewer {
                         let result = match source.bytes().await {
                             Ok(bytes) => {
                                 let _permit = RASTER_LIMIT.acquire().await;
-                                thread(move || rasterize_bytes(&bytes, target, style)).await
+                                rasterize_off_thread(bytes, target, style).await
                             }
                             Err(err) => Err(err),
                         };

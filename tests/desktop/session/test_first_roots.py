@@ -23,7 +23,7 @@ import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -56,12 +56,7 @@ def start(request, plugin_stack, artifact_root):
     def start(env: dict[str, str] | None = None) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
-            plugins=(
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
-                *(native_plugin(name, library) for name, library in libraries.items()),
-            ),
-            blocks=(Block("notification-toasts", switch=False),),
+            plugins=tuple(native_plugin(name, library) for name, library in libraries.items()),
         )
         label = f"first-roots-{request.node.name}"
         session = Session(

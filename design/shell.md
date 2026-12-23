@@ -566,6 +566,13 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       generation retires and before its registrations go. A drop sets the thread's stop flag and runs its wake-up (kill the child,
       close the channel) and never waits for the thread: a thread that is mid-decode or mid-write ends alone when that is done, which
       cannot run unmapped code because the library is never unmapped, and its `Poster` refuses work once the generation has retired.
+      **The end of the session** is not a reload: the compositor runs every plugin's shutdown hooks on the plugin thread, then ends the
+      process as soon as that thread returns (`InProcPlugin::stop` gives it two seconds and then abandons it), and a thread still
+      writing dies with the process. A plugin counts the writes it has queued (`bingux_shell_host::Pending`: an atomic add on the plugin
+      thread, no wait), and its hook waits for them, once and for `SHUTDOWN_WAIT` (600 ms) at most: the sidebar's store (a note typed
+      just before logout is in its file) and the Do Not Disturb write of the notifications plugin (a `gsettings` child that a detached
+      thread has not yet started). A hook that finds nothing queued returns at once; a reload runs the same hook, which then waits
+      only as long as the write that is under way.
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin

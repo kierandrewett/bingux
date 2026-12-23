@@ -26,7 +26,7 @@ import time
 import numpy as np
 import pytest
 from bxdesktop import Session, backdrop
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -76,7 +76,6 @@ def start(request, plugin_stack, artifact_root, binary, emitter):
                 native_plugin(PLUGIN, binary),
                 native_plugin(EMITTER, emitter),
             ),
-            blocks=(Block("notification-toasts", switch=False),),
         )
         label = f"notifications-{request.node.name}{name}"
         session = Session(

@@ -114,6 +114,13 @@ stretched to dark on light, and the button is found by its fill. Where a card is
 pixels: the menu is 220 by 276 px and 1 px from the point of its request, slid under the bar's 40 px; the hint is 20 px from the
 output's corner; the dialog is 420 px wide and in the middle; the label and the introduction are in the middle too.
 
+A card opens at a guessed size (420 by 160 px) and its root is laid out in the first tick, which says how big the card is. The card draws
+nothing until the popup has that size: a picture of the guess is thrown away at once, and the first-login card (480 by about 460 px of
+text) cost two pictures, over the turn's 5 ms budget, when both were drawn in one turn. Its picture at the right size is drawn in a turn of
+its own, the one after the popup was resized, because a card of nine rows of text takes most of the budget to draw and the turn that opened
+the popup has used some of it. `cards.rs` (`Measured`, `Fit`) holds the drawing back and the session test that reads the host's log for
+twenty seconds after a new person's start holds the budget.
+
 The window list of `gnoblinctl` carries no maximised or minimised flag, so Maximize and Restore are read from the window's width and
 Hide from the output going flat black.
 

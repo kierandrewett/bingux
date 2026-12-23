@@ -85,20 +85,40 @@ pub struct Card<'a> {
     pub name: &'a str,
 }
 
-/// A root that tells what size its layout gave it, once and whenever it changes.
+/// Where a card is between the size its layout gave it and its picture at that size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    /// Nothing waits: the card draws what changed.
+    Free,
+    /// The popup was asked to take the layout's size and has not been resized yet: a picture now would be of the wrong size.
+    Asked,
+    /// The popup has the size. Its picture is drawn in a turn of its own, after this one, which has spent its time on the popup.
+    Resized,
+    /// The picture is due in the next turn.
+    Owed,
+}
+
+/// A root that tells what size its layout gave it, once and whenever it changes, and draws nothing until the card has that size.
+///
+/// A card opens at a guessed size and is laid out when its root is ticked, so its size is known before its first picture. A picture
+/// of the guessed size is thrown away as soon as the card is resized, and it costs what a picture of the right size costs: drawn
+/// in the same turn as the right one, the two are over the turn's budget. The picture of the right size is a turn of its own too:
+/// a card of nine rows of text takes most of the budget to draw, and the turn that opened its popup has taken some already.
 struct Measured {
     inner: EmbedContent,
     size: Rc<Cell<(f32, f32)>>,
     reported: (f32, f32),
-    on_size: Box<dyn Fn((f32, f32))>,
+    /// Asks the card to take a size and says whether it did (a card whose popup is not made yet cannot).
+    on_size: Box<dyn Fn((f32, f32)) -> bool>,
+    fit: Fit,
 }
 
 impl Measured {
     fn check(&mut self) {
         let size = self.size.get();
-        if size != self.reported && size.0 > 0.0 && size.1 > 0.0 {
+        if size != self.reported && size.0 > 0.0 && size.1 > 0.0 && (self.on_size)(size) {
             self.reported = size;
-            (self.on_size)(size);
+            self.fit = Fit::Asked;
         }
     }
 }
@@ -106,6 +126,9 @@ impl Measured {
 impl Content for Measured {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         self.inner.resize(width, height, scale, caps);
+        if self.fit == Fit::Asked {
+            self.fit = Fit::Resized;
+        }
     }
 
     fn input(&mut self, input: &Input) {
@@ -114,13 +137,29 @@ impl Content for Measured {
 
     fn tick(&mut self, now: Instant) {
         self.inner.tick(now);
+        self.check();
     }
 
+    /// While the card waits to be resized there is nothing to draw: the resize is a request the host answers at once, and its
+    /// answer is the frame. The picture that is owed is due now, in the turn after this one.
     fn next_frame_due(&self) -> Option<Instant> {
-        self.inner.next_frame_due()
+        match self.fit {
+            Fit::Asked => None,
+            Fit::Resized | Fit::Owed => Some(Instant::now()),
+            Fit::Free => self.inner.next_frame_due(),
+        }
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
+        match self.fit {
+            Fit::Asked => return Damage::none(),
+            Fit::Resized => {
+                self.fit = Fit::Owed;
+                return Damage::none();
+            }
+            Fit::Owed => self.fit = Fit::Free,
+            Fit::Free => {}
+        }
         let damage = self.inner.render(frame);
         self.check();
         damage
@@ -218,17 +257,110 @@ pub fn open(
             let (handle, output, id) = (handle.clone(), output.clone(), Rc::clone(&id));
             Box::new(move |measured| {
                 let Some(id) = id.get() else {
-                    return;
+                    return false;
                 };
                 let size = (f64::from(measured.0), f64::from(measured.1));
                 let rect = place.rect(&output, size);
                 handle.resize_popup(id, (rect.width, rect.height));
                 handle.set_popup_number(id, "x", rect.x);
                 handle.set_popup_number(id, "y", rect.y);
+                true
             })
         },
+        fit: Fit::Free,
     };
     let opened = handle.open_popup(spec, Box::new(content));
     id.set(Some(opened));
     opened
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bingux_ui::desktop::desk_dialog;
+
+    /// A dialog 480 px wide in a root of the guessed size, with a count of the times the card was asked to take a size.
+    fn dialog_root() -> (Measured, Rc<Cell<u32>>) {
+        let size = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
+        let asked = Rc::new(Cell::new(0_u32));
+        let report = {
+            let size = Rc::clone(&size);
+            move |measured: (f32, f32)| size.set(measured)
+        };
+        let root = EmbedContent::new(
+            move || {
+                let report = report.clone();
+                desktop_scope(
+                    desk_dialog("Welcome", "A line of words under the title.")
+                        .width(480.0)
+                        .on_size(move |measured: (f32, f32)| report(measured)),
+                )
+                .into_element()
+            },
+            (GUESS.0 as f32, GUESS.1 as f32),
+            1.0,
+            Appearance::default(),
+        );
+        let counted = Rc::clone(&asked);
+        let card = Measured {
+            inner: root,
+            size,
+            reported: (0.0, 0.0),
+            on_size: Box::new(move |_| {
+                counted.set(counted.get() + 1);
+                true
+            }),
+            fit: Fit::Free,
+        };
+        (card, asked)
+    }
+
+    #[test]
+    fn a_card_draws_nothing_at_the_guessed_size_once_its_layout_has_a_size() {
+        let (mut card, asked) = dialog_root();
+        card.tick(Instant::now());
+        assert_eq!(
+            asked.get(),
+            1,
+            "the layout's size is asked for in the turn that laid it out, before a picture"
+        );
+        let mut guessed = Frame::new(GUESS.0 as u32, GUESS.1 as u32);
+        assert!(
+            card.render(&mut guessed).is_empty(),
+            "no picture of the guessed size is drawn while the card waits to be resized"
+        );
+        assert_eq!(
+            card.next_frame_due(),
+            None,
+            "and the host does not come back for one: the resize wakes it"
+        );
+
+        let (width, height) = card.size.get();
+        assert_eq!(width, 480.0, "the card is as wide as the dialog says");
+        card.resize(
+            f64::from(width),
+            f64::from(height),
+            1.0,
+            &bingux_shell_host::Caps::default(),
+        );
+        let mut fitted = Frame::new(width as u32, height as u32);
+        assert!(
+            card.render(&mut fitted).is_empty(),
+            "the picture at the size the card has is not drawn in the turn that resized it"
+        );
+        assert!(
+            card.next_frame_due().is_some(),
+            "it is due at once, and the host comes back for it"
+        );
+        assert!(
+            !card.render(&mut fitted).is_empty(),
+            "the next turn draws the card's first picture, at the size it has"
+        );
+        card.tick(Instant::now());
+        assert_eq!(
+            asked.get(),
+            1,
+            "a size that has not changed is not asked for again"
+        );
+    }
 }

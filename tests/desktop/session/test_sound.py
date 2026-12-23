@@ -55,9 +55,6 @@ def start(request, plugin_stack, artifact_root):
             binary = plugin_stack.shell_plugin(binaries[plugin])
             if binary is None:
                 pytest.skip(f"{binaries[plugin]} is not built: `cargo build --manifest-path shell/Cargo.toml`")
-            if plugin == "switcher":
-                # Two of each would answer one chord.
-                blocks += [Block("window-switcher", switch=False), Block("window-menu", switch=False)]
             blocks.append(native_plugin(plugin, binary))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(blocks))
         files: dict[str, bytes | str] = {
@@ -145,13 +142,11 @@ def test_turning_off_the_plugin_that_owns_the_meter_hands_it_to_the_other(start)
     off = SessionConfig(
         renderer=session.config.renderer,
         plugins=(
-            Block("window-switcher", switch=False),
-            Block("window-menu", switch=False),
             Block("switcher", switch=False),
             session.config.plugins[-1],
         ),
     )
-    (session.root / "home" / ".config" / "gnoblin" / "config.kdl").write_text(off.render())
+    (session.root / "home" / ".config" / "gnoblin" / "config.kdl").write_text(session.config_text(off))
     session.gnoblinctl("config", "reload")
     session.wait_until(lambda: len(started(session)) == 2, 30, "the dock to start the meter")
     time.sleep(RESTART_AND_A_BIT)

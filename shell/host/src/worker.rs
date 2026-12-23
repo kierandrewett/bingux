@@ -12,8 +12,13 @@
 //! (kills the child it reads from, drops the sender it receives from, shuts the socket down), and the thread notices. What a thread
 //! still has to do when it is told to stop (a queue of writes to finish) it does after the drop has returned: the thread owns its
 //! data, and its [`gnoblin::Poster`] refuses work once the generation has retired.
+//!
+//! **The session ends once.** A reload leaves the process running, so a thread that is still writing finishes by itself. The end of
+//! the session does not: the compositor ends the process right after the plugin thread returns. What must reach disk by then is
+//! counted in a [`Pending`], and the plugin's shutdown hook waits for it ([`SHUTDOWN_WAIT`] at most), which costs nothing when
+//! nothing is queued.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -107,6 +112,84 @@ impl Drop for Worker {
     }
 }
 
+/// How long a shutdown hook waits for the writes still in flight ([`Pending::finished_within`]). The compositor gives the plugin
+/// thread two seconds to end when the session does, for every plugin's hooks together, and abandons it after that; two plugins
+/// wait, so each takes well under half. Nothing waits this long unless a write is really still queued: a hook that finds none
+/// returns at once.
+pub const SHUTDOWN_WAIT: Duration = Duration::from_millis(600);
+
+/// Writes (to a file, to another program) that a thread of the plugin is still making, so that the shutdown hook can wait for them.
+///
+/// A retire does not wait for a thread ([`Worker`]'s drop), and the thread finishes what it was told to write by itself: after a
+/// reload that is all that is needed, since the process goes on. When the session ends the compositor leaves as soon as the plugin
+/// thread has, and a thread still writing dies with the process: a note typed a moment before logout would be lost. So the plugin
+/// counts each write from the moment it is queued ([`begin`](Self::begin), on the plugin thread, without waiting) to the moment its
+/// thread has made it (the [`Started`] it holds is dropped), and its shutdown hook waits for none to be left
+/// ([`finished_within`](Self::finished_within)), once, with a bound. In normal use nothing waits: counting is an atomic add.
+#[derive(Clone, Debug, Default)]
+pub struct Pending {
+    inner: Arc<PendingInner>,
+}
+
+#[derive(Debug, Default)]
+struct PendingInner {
+    count: AtomicUsize,
+    lock: Mutex<()>,
+    done: Condvar,
+}
+
+/// One write in flight: it ends, for [`Pending::finished_within`], when this is dropped.
+#[derive(Debug)]
+#[must_use = "the write counts as in flight until this is dropped"]
+pub struct Started {
+    inner: Arc<PendingInner>,
+}
+
+impl Pending {
+    /// Counts one write as started. Hand the result to the thread that makes the write, and drop it when the write is made.
+    pub fn begin(&self) -> Started {
+        self.inner.count.fetch_add(1, Ordering::AcqRel);
+        Started {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    /// How many writes are in flight.
+    pub fn in_flight(&self) -> usize {
+        self.inner.count.load(Ordering::Acquire)
+    }
+
+    /// Waits up to `within` for every write that was started to be finished; answers whether none is left. For a shutdown hook:
+    /// it blocks the thread that calls it.
+    pub fn finished_within(&self, within: Duration) -> bool {
+        let held = self
+            .inner
+            .lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (_held, _) = self
+            .inner
+            .done
+            .wait_timeout_while(held, within, |_| self.in_flight() > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        self.in_flight() == 0
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if self.inner.count.fetch_sub(1, Ordering::AcqRel) == 1 {
+            // Under the lock, so that a waiter that has seen the count and is about to sleep is asleep when this notifies.
+            let _held = self
+                .inner
+                .lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.inner.done.notify_all();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +279,65 @@ mod tests {
         ended
             .recv_timeout(ENDS_WITHIN)
             .expect("the thread ends once its work is over");
+    }
+
+    #[test]
+    fn with_no_write_in_flight_the_wait_returns_at_once() {
+        let pending = Pending::default();
+        let begun = Instant::now();
+        assert!(pending.finished_within(ENDS_WITHIN));
+        assert!(begun.elapsed() < Duration::from_millis(500));
+        drop(pending.begin());
+        assert!(
+            pending.finished_within(ENDS_WITHIN),
+            "a finished write is not waited for"
+        );
+        assert_eq!(pending.in_flight(), 0);
+    }
+
+    /// The wait ends when the thread that makes the write has made it, however long that takes within the bound, and gives up on a
+    /// write that is still going when the bound is over.
+    #[test]
+    fn the_wait_ends_with_the_write_and_gives_up_when_the_bound_is_over() {
+        let pending = Pending::default();
+        let started = pending.begin();
+        assert!(
+            !pending.finished_within(Duration::from_millis(20)),
+            "a write in flight is not finished"
+        );
+        assert_eq!(pending.in_flight(), 1);
+
+        let (written, writing) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            writing.recv().unwrap();
+            // The write takes a while: the waiter is asleep by now.
+            std::thread::sleep(Duration::from_millis(100));
+            drop(started);
+        });
+        let begun = Instant::now();
+        written.send(()).unwrap();
+        assert!(
+            pending.finished_within(ENDS_WITHIN),
+            "the wait saw the write end"
+        );
+        assert!(
+            begun.elapsed() >= Duration::from_millis(90),
+            "it waited for the write, not for the bound: {:?}",
+            begun.elapsed()
+        );
+        thread.join().unwrap();
+    }
+
+    /// Counting a write is for the plugin thread: it never waits for a thread that is writing.
+    #[test]
+    fn counting_a_write_waits_for_nothing() {
+        let pending = Pending::default();
+        let first = pending.begin();
+        let begun = Instant::now();
+        let second = pending.begin();
+        assert!(begun.elapsed() < Duration::from_millis(500));
+        assert_eq!(pending.in_flight(), 2);
+        drop((first, second));
+        assert_eq!(pending.in_flight(), 0);
     }
 }

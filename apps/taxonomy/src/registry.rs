@@ -2718,7 +2718,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: "List section and capped scroll",
-        category: Category::Feedback,
+        category: Category::Containers,
         page: "Desktop controls",
         api: "list_section(title, rows): the titled run of rows of a detail page; capped_scroll(content, max).tail(px): a column as tall as its content up to a limit, with room below it",
         doc: "desktop-components",

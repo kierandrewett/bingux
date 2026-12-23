@@ -18,7 +18,7 @@ import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -54,16 +54,11 @@ def start(request, plugin_stack, artifact_root, libraries):
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
-                Block("window-switcher", switch=False),
-                Block("window-menu", switch=False),
-                Block("alerts", switch=False),
                 native_plugin("search", libraries["search"], bar_height=BAR, dock_clearance=DOCK),
                 native_plugin("switcher", libraries["switcher"]),
                 native_plugin("window-tools", libraries["window-tools"]),
                 native_plugin("wallpaper", libraries["wallpaper"]),
             ),
-            # The bundled overview opens on the same bare Super tap: search is what answers it here.
-            blocks=(Block("overview", switch=False),),
         )
         label = f"panels-{request.node.name}"
         session = Session(

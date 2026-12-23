@@ -104,11 +104,16 @@ The frames are drawn on the compositor's one plugin thread, shared with every ot
 (`design/shell.md`, "Native plugins"). Each window has a bingux-ui root of its own, so the cost is the root's:
 
 - The host prepares the process's font caches and text engine in turns of its own while the plugin is idle (`bingux_shell_host::start`;
-  an idle plugin is woken every 50 ms until it is done), so the first root made finds them. Before that retry a frame plugin had no turn
-  before its first window, and the first root built the text engine inside the `sync` callback: 34 ms of CPU, seven times the budget.
+  an idle plugin is woken every 50 ms until it is done), so the first root made finds them unless it is made before the warm-up ends
+  (below). Before that retry a frame plugin had no turn before its first window, and the first root built the text engine inside the `sync` callback: 34 ms of CPU, seven times the budget.
 - The plugin builds a window's root in the callback that sees the window (`sync`), lays it out once to read the chrome's height, and
   mounts it. The host paints the root's first frame in a turn of its own and leaves a pane that used the turn's 3 ms slice to the next
   turn, so a first root costs two turns and not one of the sum.
+- A root made while the font warm-up still runs (a window that opens in the first moments of the plugin, on a busy machine: the warm-up
+  took 1.4 s with the load at three times the cores) builds nothing until the text engine is handed over, so it has no layout to read
+  and the bar's chrome is 0. The bar reads it in the host's first tick after the root builds and tells its sink (`Sink::laid_out`),
+  which places the frame again: the bar's node takes its height, the handles move and the window gets its room (`ClientState.inset`).
+  Until then the window has no bar and no room for one.
 - A bar at rest paints nothing and asks for no frame; a resize or a scale change repaints that bar only, and the host writes the
   picture once with its damage. A window that did not change is not touched.
 - Each outermost callback of the plugin is timed on the thread's CPU time (`turns.rs`); one over 5 ms logs `shell: slow turn`. The
