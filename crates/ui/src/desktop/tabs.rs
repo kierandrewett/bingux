@@ -10,7 +10,7 @@ use crate::motion::{Focusable, use_tween_curve};
 use crate::style::desktop::DeskMotion;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};
-use crate::typography::{Ink, TextStyle};
+use crate::typography::Ink;
 
 /// The page tabs: `(key, label)` options, the one named `selected` on show. A tab press calls `on_select` with its key.
 pub fn page_tabs(
