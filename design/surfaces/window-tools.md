@@ -120,6 +120,8 @@ whole output that is mostly flat black, however large the words on it are. A but
 stretched to dark on light, and the button is found by its fill. Where a card is, how big it is and that it has gone are read from
 pixels: the menu is 220 by 276 px and 1 px from the point of its request, slid under the bar's 40 px; the hint is 20 px from the
 output's corner; the dialog is 420 px wide and in the middle; the label and the introduction are in the middle too.
+The middle is the middle of the output as it is now: the plugin's carrier on each output follows the output's mode and scale changes
+(`output_changed`), so a card opened after a mode change is centred on the new size.
 
 A card opens at a guessed size (420 by 160 px) and its root is laid out in the first tick, which says how big the card is. The card draws
 nothing until the popup has that size: a picture of the guess is thrown away at once, and the first-login card (480 by about 460 px of

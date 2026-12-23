@@ -6554,7 +6554,9 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
 - **Input.** Wheel notches are `BINGUX_WHEEL_STEP` logical pixels (64) and a touchpad's
   pixels are scaled as in a window; the signs are winit's. `key` takes the keysym's name, the
   text and the modifiers; the modifiers of the last key event are what a press handler reads as
-  held (Alt-click, Ctrl-click), so send an event for each modifier key too. `focus_out`
+  held (Alt-click, Ctrl-click), so send an event for each modifier key too. A press of `ISO_Left_Tab`,
+  the keymap's name for Shift+Tab, always carries Shift, so Shift+Tab moves the focus back even when the host never heard
+  a Shift key (a compositor sends a node no modifier state). `focus_out`
   releases the keys still held.
 - **State the host tells the tree.** `set_window_active(bool)` says whether the window the root is in has the keyboard (a header bar
   in the tree dims its title and window buttons while it has not; a root starts active), and `set_maximized(bool)` whether it fills
