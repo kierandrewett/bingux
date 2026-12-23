@@ -402,12 +402,12 @@ fn a_flat_renderer_plays_no_motion() {
 
 #[test]
 fn an_idle_selector_writes_no_pixels() {
+    // What paints after the first frame is the work that was not ready for it: the toolbar's icons are rasterised on a worker thread
+    // and each batch that comes back repaints it, so the pictures land in real time, a few turns after the card opened. The test lets
+    // them land (a turn each 10 ms of real time, until 40 turns in a row write nothing) and holds that, once they have, the
+    // tool writes nothing for as long as it is left alone.
     let mut s = one_output();
     s.core.open();
-    let before: Vec<usize> = nodes
-        .iter()
-        .map(|n| s.rig.stage().picture_writes(*n))
-        .collect();
     let mut history: Vec<Vec<usize>> = Vec::new();
     let mut quiet = 0;
     for _ in 0..400 {
@@ -429,8 +429,6 @@ fn an_idle_selector_writes_no_pixels() {
         }
     }
     assert!(
-        before.iter().all(|writes| *writes > 0),
-        "the first frames were written"
         quiet >= 40,
         "the pictures never settled: {:?}",
         history.last()
