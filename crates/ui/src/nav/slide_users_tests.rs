@@ -44,6 +44,11 @@ const USERS: &[(&str, &str)] = &[
         "files/status_line.rs",
         "the status line's message slides in and out with one tween of its own 150 ms",
     ),
+    (
+        "motion/slide.rs",
+        "the calendar's month pages: one 240 ms out-cubic move of its own SLIDE_MS, the old page out and the new one in on the \
+         same clock; going back a month is going forward mirrored (`the_other_direction_mirrors_it`)",
+    ),
 ];
 
 /// Constant pairs with two values that are meant to differ, and why.
@@ -97,6 +102,23 @@ fn is_test_file(path: &str) -> bool {
         || path.starts_with("motion_stress/")
 }
 
+/// `code` without its `pub use` items: a module that re-exports a slide draws nothing.
+fn without_reexports(code: &str) -> String {
+    let mut kept = Vec::new();
+    let mut in_reexport = false;
+    for line in code.lines() {
+        if !in_reexport && line.trim_start().starts_with("pub use ") {
+            in_reexport = true;
+        }
+        if in_reexport {
+            in_reexport = !line.trim_end().ends_with(';');
+            continue;
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
 #[test]
 fn the_curve_every_slide_shares_is_its_own_mirror_image() {
     for i in 0..=200 {
@@ -129,7 +151,7 @@ fn every_slide_is_in_the_table() {
         if is_test_file(&name) {
             continue;
         }
-        let code = code_of(&path);
+        let code = without_reexports(&code_of(&path));
         let draws = code.contains("SLIDE_MS")
             || code.contains("gesture::slide")
             || code.contains("slide,") && code.contains("nav::gesture");

@@ -18,12 +18,11 @@ use super::popup::ChromeDraw;
 use super::symbolic::symbolic_icon;
 use crate::app_icon::app_icon;
 use crate::component::ComponentName;
-use crate::controls::path_label::{text_lines, text_width};
+use crate::controls::path_label::{text_height, text_width};
 use crate::controls::press::use_press;
 use crate::style::desktop::{outlined_frame, space};
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
-use crate::typography::TextStyle;
 
 /// A card's width, `Theme.notificationWidth`.
 pub const CARD_WIDTH: f32 = 384.0;
@@ -159,22 +158,15 @@ pub fn menu_card_height(data: &CardData, width: f32) -> f32 {
     let column_width = width - PAD - (PAD + ICON + space::PAD.fixed_px());
     let small_image = data.image.is_some() && !data.large_image;
     let text_width_px = column_width - if small_image { SMALL_IMAGE + 8.0 } else { 0.0 };
-    let line = |style: TextStyle| style.size.px_in(SizeClass::Regular) * style.leading;
     let summary = if data.summary.is_empty() {
         crate::tr!("ui-notification-default-title")
     } else {
         data.summary.clone()
     };
-    let mut column = HEADER
-        + SPACING
-        + text_lines(&summary, DESK_TEXT_STRONG, text_width_px, 2) as f32 * line(DESK_TEXT_STRONG);
-    let body = TextStyle {
-        leading: 1.2,
-        ..DESK_TEXT
-    };
-    let body_lines = text_lines(&data.body, body, text_width_px, 3);
-    if body_lines > 0 {
-        column += SPACING + body_lines as f32 * line(body);
+    let mut column = HEADER + SPACING + text_height(&summary, DESK_TEXT_STRONG, text_width_px, 2);
+    let body = text_height(&data.body, DESK_TEXT.line_spacing(1.2), text_width_px, 3);
+    if body > 0.0 {
+        column += SPACING + body;
     }
     if data.image.is_some() && data.large_image {
         column += SPACING + LARGE_IMAGE_MAX;
@@ -212,13 +204,8 @@ fn buttons_height(actions: &[CardAction], width: f32) -> f32 {
         let natural = (text_width(&action.label, DESK_TEXT) + glyph + 2.0 * gap).max(control);
         let (wide, tall) = if natural > width {
             let room = (width - 2.0 * gap - glyph).max(0.0);
-            let lines = text_lines(&action.label, DESK_TEXT, room, usize::MAX);
-            (
-                width,
-                (lines as f32 * DESK_TEXT.size.px_in(SizeClass::Regular) * DESK_TEXT.leading
-                    + 2.0 * gap)
-                    .max(control),
-            )
+            let lines = text_height(&action.label, DESK_TEXT, room, usize::MAX);
+            (width, (lines + 2.0 * gap).max(control))
         } else {
             (natural, control)
         };
@@ -538,14 +525,12 @@ impl Component for NotificationCard {
             .max_lines(2)
             .text_overflow(TextOverflow::Ellipsis);
         let body = (!data.body.is_empty()).then(|| {
-            TextStyle {
-                leading: 1.2,
-                ..DESK_TEXT
-            }
-            .label_filled(&tokens, data.body.clone(), muted)
-            .width(Size::px(text_width))
-            .max_lines(if self.expanded { 30 } else { 3 })
-            .text_overflow(TextOverflow::Ellipsis)
+            DESK_TEXT
+                .line_spacing(1.2)
+                .label_filled(&tokens, data.body.clone(), muted)
+                .width(Size::px(text_width))
+                .max_lines(if self.expanded { 30 } else { 3 })
+                .text_overflow(TextOverflow::Ellipsis)
         });
         let large = data
             .image

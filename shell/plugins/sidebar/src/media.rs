@@ -115,7 +115,7 @@ fn view_of(player: &MediaPlayer) -> PlayerView {
 /// The `media` service of the session.
 fn bind(g: &Gnoblin) -> gnoblin::Result<MediaService> {
     let services = g.objects()?.services()?;
-    Ok(MediaService::get(&services)?)
+    MediaService::get(&services)
 }
 
 /// The players, and what a press does to one.
