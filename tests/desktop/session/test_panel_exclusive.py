@@ -2,8 +2,9 @@
 
 A plugin whose panel opens says so with `bingux.panel.opened`, and every other plugin that holds a popup puts it away (the QML
 shell did it with `closePanelsExcept`). Each test starts a headless Gnoblin with the plugins that own a popup the keyboard or the
-pointer can open (search, the window strip, the window menu and the desktop menu) and two terminals, opens one panel with real
-input, opens another, and reads from screenshots which of them is still up.
+pointer can open (search, the window strip, the window menu, the desktop menu, the emoji card and the capture selector) and two
+terminals, opens one panel with real input, opens another, and reads which of them is still up: from screenshots for search, the
+strip and the menus, and from the plugin's own status export for the emoji card and the capture selector.
 
 * The search card is 660 px wide at a place the plugin works out; its two ends are outside the strip of two windows and outside the
   window menu, so a band at each end tells whether the card is up.
@@ -17,7 +18,7 @@ import json
 import time
 
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, wlinput
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -33,6 +34,8 @@ LIBRARIES = {
     "switcher": "bingux-shell-switcher",
     "window-tools": "bingux-shell-window-tools",
     "wallpaper": "bingux-shell-wallpaper",
+    "emoji": "bingux-shell-emoji",
+    "bingux-capture": "bingux-shell-capture",
 }
 
 
@@ -45,9 +48,19 @@ def libraries(plugin_stack):
     return found
 
 
+@pytest.fixture(scope="session")
+def tools(plugin_stack):
+    """The programs the capture tool runs: the worker, and the one that owns the clipboard."""
+    client = plugin_stack.shell_binary("bingux-shell-client")
+    if client is None:
+        pytest.skip("bingux-shell-client is not built: `cargo build --manifest-path shell/Cargo.toml`")
+    clipboard = wlinput.build_image_clipboard(plugin_stack.shell_target / "test-tools")
+    return {"client": client, "clipboard": clipboard}
+
+
 @pytest.fixture
-def start(request, plugin_stack, artifact_root, libraries):
-    """A function that starts a session with the four plugins and two terminals; every session it made is stopped afterwards."""
+def start(request, plugin_stack, artifact_root, libraries, tools):
+    """A function that starts a session with the six plugins and two terminals; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
     def start() -> Session:
@@ -61,6 +74,8 @@ def start(request, plugin_stack, artifact_root, libraries):
                 native_plugin("switcher", libraries["switcher"]),
                 native_plugin("window-tools", libraries["window-tools"]),
                 native_plugin("wallpaper", libraries["wallpaper"]),
+                native_plugin("emoji", libraries["emoji"]),
+                native_plugin("bingux-capture", libraries["bingux-capture"]),
             ),
             # The bundled overview opens on the same bare Super tap: search is what answers it here.
             blocks=(Block("overview", switch=False),),
@@ -74,8 +89,14 @@ def start(request, plugin_stack, artifact_root, libraries):
             desktop="plugins",
             config=config,
             services=(),
-            # The desktop menu looks its programs up on the session's PATH, whatever the machine has built.
-            env={"BINGUX_SETTINGS_BIN": "bingux-settings"},
+            # The desktop menu looks its programs up on the session's PATH, whatever the machine has built. The capture tool
+            # starts its worker (the picture frozen under the selector) from the Cargo target.
+            env={
+                "BINGUX_SETTINGS_BIN": "bingux-settings",
+                "BINGUX_SHELL_CLIENT": str(tools["client"]),
+                "BINGUX_IMAGE_CLIPBOARD": str(tools["clipboard"]),
+                "BINGUX_CAPTURE_SETTINGS_PATH": "/tmp/capture.ini",
+            },
             # A person with a settings file has seen the first-login card: it is not in the way.
             home_files={".config/bingux/bingux.toml": "[desktop]\n"},
         )
@@ -311,4 +332,112 @@ def test_search_closes_the_desktop_menu(start):
     open_desktop_menu(session, blank)
     open_search(session, blank)
     session.wait_until(lambda: desktop_menu_gone(session, blank), 10, "the desktop menu to go")
+    session.log_report().assert_clean()
+
+
+# ---- the emoji card and the capture selector ------------------------------------------------------------------------------------
+
+
+def plugin_status(session: Session, call: str, key: str) -> dict:
+    """What a plugin's status export answers: the JSON object that has `key`, found in the answer of `gnoblinctl --json plugin call`."""
+    answer = session.gnoblinctl("--json", "plugin", "call", call).strip()
+
+    def find(value):
+        if isinstance(value, str):
+            try:
+                return find(json.loads(value))
+            except ValueError:
+                return None
+        if isinstance(value, dict):
+            if key in value:
+                return value
+            for inner in value.values():
+                found = find(inner)
+                if found is not None:
+                    return found
+        return None
+
+    found = find(answer)
+    assert found is not None, f"{call} answered {answer!r}"
+    return found
+
+
+def emoji_up(session: Session) -> bool:
+    return plugin_status(session, "emoji::status", "visible")["visible"]
+
+
+def capture_up(session: Session) -> bool:
+    return plugin_status(session, "capture::status", "opened")["opened"]
+
+
+def search_open(session: Session) -> bool:
+    return plugin_status(session, "search::status", "open")["open"]
+
+
+def open_emoji(session: Session) -> None:
+    session.gnoblinctl("plugin", "call", "emoji::open")
+    session.wait_until(lambda: emoji_up(session), 10, "the emoji card to open")
+    time.sleep(0.5)
+
+
+def open_capture(session: Session) -> None:
+    session.gnoblinctl("plugin", "call", "capture::open")
+    session.wait_until(lambda: capture_up(session), 15, "the capture selector to open")
+    time.sleep(0.5)
+
+
+def test_search_closes_the_emoji_card_and_the_card_closes_search(start):
+    session = start()
+    blank = session.settled()
+    open_emoji(session)
+    open_search(session, blank)
+    session.wait_until(lambda: not emoji_up(session), 10, "the emoji card to go")
+    # The other way: the card opens over nothing, and search goes.
+    open_emoji(session)
+    session.wait_until(lambda: search_away(session, blank), 10, "the search card to go")
+    assert emoji_up(session)
+    session.log_report().assert_clean()
+
+
+def test_the_strip_closes_the_emoji_card(start):
+    session = start()
+    open_emoji(session)
+    open_strip(session)
+    session.wait_until(lambda: not emoji_up(session), 10, "the emoji card to go")
+    let_go_of_alt(session)
+    session.wait_until(lambda: not switcher_status(session)["active"], 10, "the strip to end")
+
+
+def test_search_closes_the_capture_selector_and_the_selector_closes_search(start):
+    session = start()
+    blank = session.settled()
+    open_capture(session)
+    open_search(session, blank)
+    session.wait_until(lambda: not capture_up(session), 10, "the capture selector to go")
+    # The other way: the selector opens, and search goes. The selector shows the picture it froze of the desktop, which still has
+    # the card in it, so that is read from the plugin's status and not from the screen.
+    open_capture(session)
+    session.wait_until(lambda: not search_open(session), 10, "the search card to go")
+    assert capture_up(session)
+    session.screenshot("selector-over-the-frozen-desktop")
+    session.log_report().assert_clean()
+
+
+def test_the_strip_closes_the_capture_selector(start):
+    session = start()
+    open_capture(session)
+    open_strip(session)
+    session.wait_until(lambda: not capture_up(session), 10, "the capture selector to go")
+    let_go_of_alt(session)
+    session.wait_until(lambda: not switcher_status(session)["active"], 10, "the strip to end")
+
+
+def test_the_emoji_card_and_the_capture_selector_close_each_other(start):
+    session = start()
+    open_emoji(session)
+    open_capture(session)
+    session.wait_until(lambda: not emoji_up(session), 10, "the emoji card to go")
+    open_emoji(session)
+    session.wait_until(lambda: not capture_up(session), 10, "the capture selector to go")
+    assert emoji_up(session)
     session.log_report().assert_clean()

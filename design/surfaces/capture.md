@@ -199,7 +199,9 @@ A press on the toolbar's background (which drags it) counts too, where the QML's
 onto the stop control, in ms, lets the worker cut the end the stop made), `bingux.capture.take` (a capture was asked for; never while
 `ready` is false), `bingux.capture.state` (the capture's phase changed: the status as JSON, which is how the bar learns of a countdown, a
 recording and its start time) and `bingux.panel.opened` / `closed` with `"capture"`. Another panel opening closes the tool, as
-`closePanelsExcept` did.
+`closePanelsExcept` did, and the tool opening closes the other panels (`tests/desktop/session/test_panel_exclusive.py`). The selector
+shows the picture it froze before it opened, so a panel that was up then is still in that picture, though it is closed: the session
+test reads whether it is closed from the plugin's status, not from the screen.
 
 The status adds what the worker said: `countdown`, `started` (seconds since the epoch), `recording` (the target), `recordingRegion`,
 `saved` (the file, or a partial recording after an error), `result` (the line the QML showed: "Screenshot saved · Copied to
