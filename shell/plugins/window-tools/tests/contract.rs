@@ -55,14 +55,17 @@ struct Harness {
     later: Later,
 }
 
-fn two_outputs() -> [(u64, &'static str, (f64, f64, f64, f64), f64); 2] {
+/// An output as the rig takes it: node, connector, (x, y, width, height) and scale.
+type Output = (u64, &'static str, (f64, f64, f64, f64), f64);
+
+fn two_outputs() -> [Output; 2] {
     [
         (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
         (TWO, "HDMI-A-1", (1920.0, 0.0, 1280.0, 720.0), 2.0),
     ]
 }
 
-fn harness_with(outputs: &[(u64, &str, (f64, f64, f64, f64), f64)], software: bool) -> Harness {
+fn harness_with(outputs: &[Output], software: bool) -> Harness {
     let mut rig = if software {
         Rig::with_kinds(outputs, &SOFTWARE_KINDS)
     } else {
