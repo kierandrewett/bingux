@@ -66,6 +66,7 @@ mod table;
 mod table_parts;
 mod tabs;
 mod tooltip;
+mod workspace_change;
 
 #[cfg(all(test, feature = "testing"))]
 mod tests;
@@ -168,6 +169,7 @@ pub use table_parts::{
 };
 pub use tabs::{PageTabs, page_tabs};
 pub use tooltip::{AnchorRect, TooltipBubble, TooltipDetail, tooltip_bubble};
+pub use workspace_change::{CHANGE_MARGIN, WorkspaceChangeCard, workspace_change_card};
 
 /// A desktop colour as a [`crate::style::Paint`], for the `bg(..)` and `ink(..)` utilities.
 pub(crate) const fn paint(paint: crate::style::DeskPaint) -> crate::style::Paint {
