@@ -103,18 +103,20 @@ switcher {
 
 // The capture tool (Alt+S): the selector over every output, its toolbar and the settings page. It takes no setting here. A screenshot,
 // a recording and the picture the selector freezes are made by `bingux-shell-client`, a program the plugin starts (a plugin cannot be a
-// Wayland client of its own compositor). The Desktop portal backend of the settings has no route, and an output that is rotated is
-// refused with a message (design/surfaces/capture.md). `capture` is Gnoblin's own section for how a capture treats secure layers, so
-// the plugin's block is `bingux-capture`.
+// Wayland client of its own compositor); the `prefix` says where it is installed. The Desktop portal backend of the settings has no
+// route, and an output that is rotated is refused with a message (design/surfaces/capture.md). `capture` is Gnoblin's own section
+// for how a capture treats secure layers, so the plugin's block is `bingux-capture`.
 bingux-capture {
     path "/usr/lib/bingux/plugins/libbingux_shell_capture.so"
+    prefix "/usr"
 }
 
 // The emoji picker (Super+period). It takes no setting here. A choice is typed into the focused text field by `bingux-shell-client`,
-// which the plugin starts and which acts as the input method for as long as it takes. With no text field, or with another input
-// method bound, the picker says so in a notification (design/surfaces/emoji.md).
+// which the plugin starts and which acts as the input method for as long as it takes; the `prefix` says where it is installed. With no
+// text field, or with another input method bound, the picker says so in a notification (design/surfaces/emoji.md).
 emoji {
     path "/usr/lib/bingux/plugins/libbingux_shell_emoji.so"
+    prefix "/usr"
 }
 
 // The window menu, the move and resize hint, the not-responding dialog, the display labels and the first-login card.

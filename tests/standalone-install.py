@@ -108,7 +108,17 @@ class InstallTest(unittest.TestCase):
         )
         # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
         prefix = bin_dir.removesuffix("/bin")
-        starting = ("wallpaper", "top-bar", "control-centre", "dock", "switcher", "window-tools", "search")
+        starting = (
+            "wallpaper",
+            "top-bar",
+            "control-centre",
+            "dock",
+            "switcher",
+            "bingux-capture",
+            "emoji",
+            "window-tools",
+            "search",
+        )
         self.assertEqual(
             sorted(name for name, body in blocks.items() if "    prefix " in body),
             sorted(starting),
