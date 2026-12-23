@@ -184,7 +184,7 @@ mod tests {
             Probe::from_data(&json!({"disks": [{"path": "/dev/vda", "size_bytes": "big"}]}))
                 .expect_err("a size that is text");
         assert!(
-            error.contains("cannot be read") && error.contains("size_bytes"),
+            error.contains("cannot be read") && error.contains("invalid type"),
             "{error}"
         );
         let error =

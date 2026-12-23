@@ -312,7 +312,7 @@ mod tests {
         );
         assert!(terminal);
         assert!(
-            matches!(&events[0], Event::ProbeFailed(why) if why.contains("size_bytes")),
+            matches!(&events[0], Event::ProbeFailed(why) if why.contains("invalid type")),
             "{events:?}"
         );
     }
