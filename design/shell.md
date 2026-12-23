@@ -172,6 +172,11 @@ The table is the starting map; each surface's agent reads its QML in full and co
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
+- A picture's damage is what changed since the last picture the compositor _answered_, not since the last one written. The
+  compositor keeps one write of a property per transaction, the last, so two pictures of a node that leave together arrive as the
+  second alone, whole in rows and partial in damage, and the software renderer repaints only damage. The host therefore asks to be
+  told when each turn's pictures are answered (`Stage::when_answered`) and each picture names the damage of every earlier one that
+  is still waiting.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
 - The lock is a client, `shell/lock`, built on `bingux_ui::session_lock`, the general path that draws a bingux-ui root into
   the `ext-session-lock-v1` surface of each output. Gnoblin's own lock model has the plugin that draws the screen hand a typed
