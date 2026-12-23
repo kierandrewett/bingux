@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 
 use bingux_shell_host::LateWaker;
 
-use crate::wire::{self, Outbox};
+use bingux_shell_panes::wire::{self, Outbox};
 use std::time::{Duration, Instant};
 
 use bingux_system::bluetooth::Bluetooth;

@@ -7,12 +7,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_top_bar::config::Config;
-use bingux_shell_top_bar::model::{Gpu, Hardware, Metrics, Model, Point, Process, Sample, Volume};
-use bingux_shell_top_bar::ui::metrics::{MetricsPopup, Page};
-use bingux_shell_top_bar::ui::{
-    Actions, CalendarCommand, Ctx, MetricsCommand, ServicesCommand, Slot, Tip, TrayClick,
+use bingux_shell_panes::model::{Gpu, Hardware, Metrics, Point, Process, Sample, Volume};
+use bingux_shell_panes::ui::metrics::{MetricsPopup, Page};
+use bingux_shell_panes::ui::{
+    Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
 };
+use bingux_shell_top_bar::config::Config;
+use bingux_shell_top_bar::model::Model;
+use bingux_shell_top_bar::ui::{Actions, Ctx, Slot, TrayClick};
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme};
@@ -28,12 +30,17 @@ impl Actions for Recorded {
     fn metrics_page(&self, _: bool) {}
     fn area(&self, _: Slot, _: AnchorRect) {}
     fn hover(&self, _: Slot, _: bool) {}
-    fn row_tip(&self, _: Option<(String, AnchorRect, Tip)>) {}
     fn tray_click(&self, _: &str, _: TrayClick) {}
     fn tray_menu_event(&self, _: &str, _: i32, _: bingux_sni::MenuEvent) {}
     fn select_keyboard(&self, _: usize) {}
     fn tray_scroll(&self, _: &str, _: f64) {}
     fn volume(&self, _: f64) {}
+    fn stop_sharing(&self) {}
+    fn stop_capture(&self, _: Option<i64>) {}
+}
+
+impl PaneActions for Recorded {
+    fn row_tip(&self, _: Option<(String, AnchorRect, Tip)>) {}
     fn metrics(&self, command: MetricsCommand) {
         self.commands.borrow_mut().push(format!("{command:?}"));
     }
@@ -41,8 +48,6 @@ impl Actions for Recorded {
         self.commands.borrow_mut().push(format!("{command:?}"));
     }
     fn calendar(&self, _: CalendarCommand) {}
-    fn stop_sharing(&self) {}
-    fn stop_capture(&self, _: Option<i64>) {}
 }
 
 fn metrics() -> Metrics {
@@ -165,7 +170,9 @@ fn popup(size: (f32, f32), scale: f64, scheme: Scheme) -> Popup {
         move || {
             let ctx = ctx.clone();
             desktop_scope(bingux_shell_top_bar::popups::card(
-                bingux_shell_top_bar::ui::calendar::padded(MetricsPopup { ctx }),
+                bingux_shell_panes::ui::calendar::padded(MetricsPopup {
+                    ctx: ctx.panes().clone(),
+                }),
             ))
         },
         size,
@@ -204,7 +211,7 @@ impl Popup {
         let mut shown = *view.peek();
         shown.page = page;
         view.set(shown);
-        let (width, height) = bingux_shell_top_bar::ui::metrics::size(shown, 1000.0);
+        let (width, height) = bingux_shell_panes::ui::metrics::size(shown, 1000.0);
         self.root.resize((width as f32, height as f32));
         self.settle();
     }

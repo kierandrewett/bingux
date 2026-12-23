@@ -7,3 +7,6 @@ node_modules/
 banks/
 *.patch
 *.lock
+
+# design/rules.json is written by the rules-check tool with json.dumps(indent=1), and the tool refuses a file in any other format.
+design/rules.json

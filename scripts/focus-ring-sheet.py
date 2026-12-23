@@ -86,7 +86,14 @@ def render(name: str, env: dict[str, str], width: str, scale: str, workdir: Path
         left, top = max(0, int(x - pad)), max(0, int(y - pad))
         crop = out / f"crop-{file}"
         subprocess.run(
-            ["magick", str(out / file), "-crop", f"{int(w + 2 * pad)}x{int(h + 2 * pad)}+{left}+{top}", "+repage", str(crop)],
+            [
+                "magick",
+                str(out / file),
+                "-crop",
+                f"{int(w + 2 * pad)}x{int(h + 2 * pad)}+{left}+{top}",
+                "+repage",
+                str(crop),
+            ],
             check=True,
         )
         cells.append((file.split("-", 1)[1].removesuffix(".png"), crop))

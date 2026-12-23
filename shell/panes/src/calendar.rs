@@ -129,7 +129,7 @@ pub fn start(wake: &LateWaker) -> Handle {
     let (sender, messages) = wire::channel(wake);
     let signals = sender.clone();
     let _ = std::thread::Builder::new()
-        .name("top-bar-calendar".to_owned())
+        .name("panes-calendar".to_owned())
         .spawn(move || {
             let Ok(bus) = Bus::session() else {
                 let _ = sender.send(Message::Failed);
@@ -137,7 +137,7 @@ pub fn start(wake: &LateWaker) -> Handle {
             };
             let reader = bus.clone();
             let _ = std::thread::Builder::new()
-                .name("top-bar-calendar-signals".to_owned())
+                .name("panes-calendar-signals".to_owned())
                 .spawn(move || read_signals(&reader, &signals));
             let _ = sender.send(Message::Available(has_calendars(&bus)));
             for (since, until) in request_queue {

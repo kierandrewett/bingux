@@ -283,7 +283,9 @@ def add_sweep_args(parser: argparse.ArgumentParser, variants: str = "dark,light"
 
 def taxonomy_pages() -> list[str]:
     """`category/page` of every taxonomy page, from `bingux-taxonomy --help`."""
-    out = subprocess.run([str(TARGET / "debug" / "bingux-taxonomy"), "--help"], capture_output=True, text=True, check=False).stdout
+    out = subprocess.run(
+        [str(TARGET / "debug" / "bingux-taxonomy"), "--help"], capture_output=True, text=True, check=False
+    ).stdout
     return re.findall(r"^  ([a-z0-9-]+/[a-z0-9-]+)$", out, re.M)
 
 
@@ -340,12 +342,16 @@ def sweep_jobs(args: argparse.Namespace, workdir: Path, overlays_only: bool, sca
     return jobs
 
 
-def run_sweep(args: argparse.Namespace, workdir: Path, variants: list[Variant], overlays_at_scale: bool = True) -> list[dict]:
+def run_sweep(
+    args: argparse.Namespace, workdir: Path, variants: list[Variant], overlays_at_scale: bool = True
+) -> list[dict]:
     """Every job at every variant. At a scale above 1 only the overlays are run."""
     results: list[dict] = []
     plan: list[tuple[dict, Variant]] = []
     for variant in variants:
-        for job in sweep_jobs(args, workdir, overlays_only=variant.scale > 1 and overlays_at_scale, scale=variant.scale):
+        for job in sweep_jobs(
+            args, workdir, overlays_only=variant.scale > 1 and overlays_at_scale, scale=variant.scale
+        ):
             plan.append((job, variant))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futures = [

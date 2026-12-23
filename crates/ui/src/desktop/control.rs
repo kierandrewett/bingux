@@ -117,6 +117,9 @@ pub struct DeskButton {
     short: bool,
     padding: Space,
     wrap_to: Option<f32>,
+    selected: bool,
+    radius: Option<f32>,
+    wide: bool,
     on_press: EventHandler<()>,
 }
 
@@ -136,6 +139,9 @@ pub fn desk_button(text: impl Into<String>, on_press: impl Into<EventHandler<()>
         short: false,
         padding: space::PAD,
         wrap_to: None,
+        selected: false,
+        radius: None,
+        wide: false,
         on_press: on_press.into(),
     }
 }
@@ -216,6 +222,26 @@ impl DeskButton {
         self.padding = padding;
         self
     }
+
+    /// The button is the chosen one of a list (a menu's current row): its surface is the elevated card even when it is
+    /// [`flat`](Self::flat), until the pointer is over it.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// The corner of a row in a card that insets its content by `inset` px: the card's radius less the inset (`contentRadius`),
+    /// not the button's own 8.
+    pub fn inset_corner(mut self, inset: f32) -> Self {
+        self.radius = Some(inset);
+        self
+    }
+
+    /// As wide as the parent gives, not as wide as its content: a row of a menu.
+    pub fn fill_width(mut self) -> Self {
+        self.wide = true;
+        self
+    }
 }
 
 impl Component for DeskButton {
@@ -259,6 +285,7 @@ impl Component for DeskButton {
             }
             _ if down => DeskPaint::Pressed.color(&tokens),
             _ if over_it => DeskPaint::Hover.color(&tokens),
+            _ if self.selected => DeskPaint::Elevated.color(&tokens),
             _ if self.flat => Paint::Transparent.color(&tokens),
             _ => DeskPaint::Elevated.color(&tokens),
         };
@@ -398,6 +425,16 @@ impl Component for DeskButton {
                         }
                     })
             })
+            .maybe(self.radius.is_some(), |button| {
+                button.tw(
+                    &tokens,
+                    &[rounded_by(
+                        Radius::Overlay,
+                        -self.radius.unwrap_or_default(),
+                    )],
+                )
+            })
+            .maybe(self.wide, |button| button.tw(&tokens, &[w_full()]))
             .child(content)
             .focusable_inside(ring)
     }

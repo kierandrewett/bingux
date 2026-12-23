@@ -101,6 +101,8 @@ impl Osd {
             ..Margin::default()
         };
         spec.input = false;
+        // Centred in the desktop area a sidebar leaves (`OsdSurface.qml:22-25`).
+        spec.inset = true;
         spec
     }
 
@@ -186,7 +188,16 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let producer = osd.clone();
     let osd_for_export = osd.clone();
     let host = g.host().clone();
-    bingux_shell_host::start(g, move |shell| osd.install(shell))?;
+    let followed = g.clone();
+    bingux_shell_host::start(g, move |shell| {
+        osd.install(shell);
+        if let Err(error) = bingux_shell_host::inset::follow(&followed, shell.handle(), |_, _| {}) {
+            followed.host().log_at(
+                LogLevel::Warn,
+                &format!("osd: the sidebar's insets are not followed: {error}"),
+            );
+        }
+    })?;
     let publish: service::Publish = Rc::new(move |reading| {
         producer.show(0, Targets::All, reading, Instant::now());
     });

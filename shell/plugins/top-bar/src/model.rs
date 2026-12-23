@@ -5,15 +5,14 @@
 //! write from a data source, a timer or an event repaints every root that read it. [`Hub`] is the one place that writes them and
 //! wakes the shell; the sources never touch a root.
 
-use std::cell::RefCell;
+use std::ops::Deref;
 use std::rc::Rc;
 
-use bingux_shell_host::Waker;
+use bingux_shell_host::LateWaker;
 use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::State;
 
-use crate::config::{Config, Monitor};
-use crate::ui::Tip;
+use crate::config::Config;
 
 /// The date and the time as the bar writes them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -208,134 +207,12 @@ pub struct Privacy {
     pub microphone_apps: Vec<CaptureApp>,
 }
 
-/// One reading of the metrics feed.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sample {
-    pub cpu: Option<f64>,
-    pub memory_total: u64,
-    pub memory_used: u64,
-    pub receive: Option<f64>,
-    pub send: Option<f64>,
-    pub temperature: Option<f64>,
-    pub load1: Option<f64>,
-    pub load5: Option<f64>,
-    pub load15: Option<f64>,
-    pub logical_cpus: Option<usize>,
-    pub swap_used: Option<u64>,
-    pub swap_total: Option<u64>,
-    pub disk_read: Option<f64>,
-    pub disk_write: Option<f64>,
-    pub cores: Vec<(u32, Option<f64>)>,
-}
-
-/// A point of the history (`MetricsHistory.append`): the values the graphs plot.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Point {
-    /// When it was taken, in milliseconds since the epoch.
-    pub at: i64,
-    pub cpu: Option<f64>,
-    /// Percent of the memory used.
-    pub memory: Option<f64>,
-    pub memory_used: u64,
-    pub receive: Option<f64>,
-    pub send: Option<f64>,
-    pub temperature: Option<f64>,
-    pub load: Option<f64>,
-    /// Percent of the swap used; 0 with no swap.
-    pub swap: Option<f64>,
-    pub swap_used: Option<u64>,
-    pub swap_total: Option<u64>,
-    pub disk_read: Option<f64>,
-    pub disk_write: Option<f64>,
-    pub cores: Vec<(u32, Option<f64>)>,
-}
-
-/// The live readings of the metrics pill and its popup.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Metrics {
-    /// A fresh sample arrived in the last 5 seconds (`Metrics.available`).
-    pub available: bool,
-    pub sample: Option<Sample>,
-    /// The hardware and process record of the feed, as it came.
-    pub hardware: Option<Hardware>,
-    pub history: Vec<Point>,
-    /// The time the graphs end at, in milliseconds since the epoch (`chartTime`).
-    pub chart_time: i64,
-}
-
-/// What the feed knows of the machine (`extra.hardware`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Hardware {
-    pub cpu_model: String,
-    pub kernel: String,
-    pub cpu_mhz: Option<f64>,
-    pub uptime_seconds: Option<f64>,
-    pub process_count: u64,
-    pub gpus: Vec<Gpu>,
-    pub storage: Vec<Volume>,
-    pub processes: Vec<Process>,
-    /// The instant the process list was sampled, for the table to reload only when it changed.
-    pub processes_sampled_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Gpu {
-    pub name: String,
-    pub driver: String,
-    pub pci_address: String,
-    pub busy_percent: Option<f64>,
-    pub memory_used: Option<f64>,
-    pub memory_total: Option<f64>,
-    pub temperature: Option<f64>,
-    pub power_watts: Option<f64>,
-    pub clock_mhz: Option<f64>,
-    pub fan_rpm: Option<f64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Volume {
-    pub path: String,
-    pub total: f64,
-    pub available: f64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Process {
-    pub pid: u32,
-    pub name: String,
-    pub command: String,
-    /// The command line, one entry per argument; empty when it could not be read.
-    pub argv: Vec<String>,
-    pub cpu: f64,
-    pub memory: f64,
-    pub disk_read: f64,
-    pub disk_write: f64,
-    pub threads: u32,
-    pub start_time: u64,
-    pub user: String,
-    /// The state letter of a process (`R`, `S`, `D`, `T`, `Z`, `I`).
-    pub state: String,
-}
-
-/// An input source (a keyboard layout) as the selector shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Source {
-    /// `xkb`.
-    pub kind: String,
-    /// `us`, `gb+dvorak`.
-    pub id: String,
-    /// The two or three letters of the face.
-    pub short_name: String,
-    /// What the menu and the tooltip say ("English (US)").
-    pub display_name: String,
-}
-
 /// The keyboard layouts and the one in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {
     /// The compositor lists its sources: the selector is drawn at all.
     pub available: bool,
-    pub sources: Vec<Source>,
+    pub sources: Vec<bingux_shell_panes::model::Source>,
     pub current: Option<usize>,
     /// A selection is under way: the selector takes no input.
     pub busy: bool,
@@ -413,40 +290,14 @@ pub struct BarMenus {
     pub open: Option<BarMenu>,
 }
 
-/// The tooltip on show: what it says, and whether the bubble is up or fading out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TipView {
-    pub tip: Tip,
-    pub shown: bool,
-}
-
-/// What the metrics popup's Services page shows.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ServicesView {
-    pub scope: crate::services::Scope,
-    pub units: Vec<crate::services::Unit>,
-    /// The list could not be read: a message takes the table's place.
-    pub read_failed: bool,
-    /// The last action failed: what it says and the line after it.
-    pub action_error: String,
-    pub action_detail: String,
-    /// The confirmation of the last action that worked.
-    pub status: String,
-}
-
-/// Every state the bar and its popups read.
+/// Every state the bar and its popups read: the bar's own, and the monitor's and the calendar's it shares with the sidebar.
 #[derive(Clone, Copy)]
 pub struct Model {
-    pub metrics_view: State<crate::ui::metrics::View>,
-    pub services: State<ServicesView>,
-    /// What the last process action said (the line under the Processes table).
-    pub process_note: State<String>,
-    pub calendar: State<crate::calendar_state::View>,
-    pub tip: State<TipView>,
+    /// What the metrics and calendar popups read (the shared panes' states), reachable as fields of the model.
+    pub panes: bingux_shell_panes::model::Model,
     pub clock: State<Clock>,
     pub indicators: State<Indicators>,
     pub privacy: State<Privacy>,
-    pub metrics: State<Metrics>,
     pub keyboard: State<Keyboard>,
     /// The tray or keyboard menu the bar is to open or close.
     pub menus: State<BarMenus>,
@@ -456,39 +307,33 @@ pub struct Model {
     pub notifications: State<(i64, u64)>,
     /// The popups that are open.
     pub open: State<Vec<Panel>>,
-    /// The monitors the metrics pill shows.
-    pub monitors: State<Vec<Monitor>>,
     /// The bar is on its way in: the offset of the slide, 32 to 0 (`enterOffset`), ignored under reduced motion.
     pub entered: State<bool>,
-    /// The installed applications, for the icon and name a process shows.
-    pub applications: State<crate::applications::Applications>,
+}
+
+impl Deref for Model {
+    type Target = bingux_shell_panes::model::Model;
+
+    fn deref(&self) -> &Self::Target {
+        &self.panes
+    }
 }
 
 impl Model {
     /// The states, made on the plugin's thread.
     pub fn new(config: &Config) -> Self {
         Self {
-            calendar: State::create_global(crate::calendar_state::View::opened(
-                0,
-                crate::calendar_state::Source::default(),
-            )),
-            metrics_view: State::create_global(crate::ui::metrics::View::default()),
-            services: State::create_global(ServicesView::default()),
-            process_note: State::create_global(String::new()),
-            tip: State::create_global(TipView::default()),
+            panes: bingux_shell_panes::model::Model::new(config.monitors.clone()),
             clock: State::create_global(Clock::default()),
             indicators: State::create_global(Indicators::default()),
             privacy: State::create_global(Privacy::default()),
-            metrics: State::create_global(Metrics::default()),
             keyboard: State::create_global(Keyboard::default()),
             menus: State::create_global(BarMenus::default()),
             tray: State::create_global(Vec::new()),
             capture: State::create_global(Capture::default()),
             notifications: State::create_global((0, 0)),
             open: State::create_global(Vec::new()),
-            monitors: State::create_global(config.monitors.clone()),
             entered: State::create_global(config.continuing),
-            applications: State::create_global(crate::applications::Applications::default()),
         }
     }
 }
@@ -497,26 +342,20 @@ impl Model {
 #[derive(Clone)]
 pub struct Hub {
     pub model: Model,
-    waker: Rc<RefCell<Option<Waker>>>,
+    /// The panes' hub: it holds the waker.
+    pub panes: bingux_shell_panes::model::Hub,
 }
 
 impl Hub {
-    pub fn new(model: Model) -> Self {
+    pub fn new(model: Model, wake: LateWaker) -> Self {
         Self {
             model,
-            waker: Rc::new(RefCell::new(None)),
+            panes: bingux_shell_panes::model::Hub::new(model.panes, wake),
         }
-    }
-
-    /// Gives the hub the shell's waker, once the shell exists.
-    pub fn attach(&self, waker: Waker) {
-        *self.waker.borrow_mut() = Some(waker);
     }
 
     /// Asks the shell for a turn: the roots read what was written.
     pub fn wake(&self) {
-        if let Some(waker) = self.waker.borrow().as_ref() {
-            waker.wake();
-        }
+        self.panes.wake();
     }
 }

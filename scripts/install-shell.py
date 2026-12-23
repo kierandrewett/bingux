@@ -47,6 +47,7 @@ SHELL_PLUGINS = (
     "notifications",
     "osd",
     "search",
+    "sidebar",
     "switcher",
     "top-bar",
     "wallpaper",

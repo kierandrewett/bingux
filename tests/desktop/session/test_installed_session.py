@@ -36,7 +36,8 @@ import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import SessionConfig
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_installed_prefix: it runs against a scratch install (see the header); the default run leaves it out.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_installed_prefix]
 
 NOTIFICATIONS = "org.freedesktop.Notifications"
 OBJECT = "/org/freedesktop/Notifications"

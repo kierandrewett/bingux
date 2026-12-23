@@ -221,7 +221,9 @@ def diff(first: Probe, last: Probe, scenario: str) -> list[Finding]:
                 ["TX-16", "LS-01"] if late_title else ["LS-01"],
                 scenario,
                 label_of(last, index),
-                "the page title block is not on the first frame" if late_title else f"is not on the first frame ({w:.0f} x {h:.0f} px): it appears after the data lands",
+                "the page title block is not on the first frame"
+                if late_title
+                else f"is not on the first frame ({w:.0f} x {h:.0f} px): it appears after the data lands",
                 {"width": round(w, 1), "height": round(h, 1)},
             )
         )
@@ -349,7 +351,9 @@ def files_scenarios(workdir: Path) -> list[Scenario]:
 
 def run_scenario(scenario: Scenario, workdir: Path, timeout: int, variant: lib.Variant) -> dict:
     job = dict(scenario.job)
-    result = lib.run_job(job, workdir, timeout * (30 if scenario.name == "taxonomy" else 1), variant, scenario.extra_env)
+    result = lib.run_job(
+        job, workdir, timeout * (30 if scenario.name == "taxonomy" else 1), variant, scenario.extra_env
+    )
     result["scenario"] = scenario
     return result
 
@@ -360,7 +364,9 @@ def judged(result: dict) -> list[Finding]:
     probes: list[Probe] = result["probes"]
     findings: list[Finding] = []
     if scenario.name == "taxonomy":
-        firsts = {Path(p.capture).name.removesuffix(".first.png"): p for p in probes if p.capture.endswith(".first.png")}
+        firsts = {
+            Path(p.capture).name.removesuffix(".first.png"): p for p in probes if p.capture.endswith(".first.png")
+        }
         lasts = {Path(p.capture).name.removesuffix(".last.png"): p for p in probes if p.capture.endswith(".last.png")}
         for page, first in sorted(firsts.items()):
             if page in lasts:
@@ -379,7 +385,9 @@ def judged(result: dict) -> list[Finding]:
 # ---- fixtures --------------------------------------------------------------------------
 
 
-def fixture(rows: list[tuple[int, str, float, float, float, float, int, int]], strings: list[str] | None = None) -> Probe:
+def fixture(
+    rows: list[tuple[int, str, float, float, float, float, int, int]], strings: list[str] | None = None
+) -> Probe:
     titles = sorted({row[1] for row in rows} | {"Window"})
     nodes = [(row[0], titles.index(row[1]), row[2], row[3], row[4], row[5], row[6], row[7]) for row in rows]
     return Probe("fixture", 1.0, (400.0, 300.0), titles, strings or ["Wi-Fi"], nodes, [], [], [], "fixture")
@@ -390,36 +398,74 @@ def run_fixtures() -> list[str]:
     V = lib.VISIBLE
     page = (-1, "Window", 0, 0, 400, 300, V, -1)
     # A page with a header and one row.
-    clean_a = fixture([page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1)])
-    same = fixture([page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1)])
+    clean_a = fixture(
+        [page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1)]
+    )
+    same = fixture(
+        [page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1)]
+    )
     if diff(clean_a, same, "fixture-same"):
         problems.append("fixture: identical trees were reported as different")
     # The second row grows when its data lands: a shift.
-    taller = fixture([page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 80, V | lib.PAINTS, -1)])
+    taller = fixture(
+        [page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 80, V | lib.PAINTS, -1)]
+    )
     got = {f.rule for f in diff(clean_a, taller, "fixture-taller")}
     if "layout-shift" not in got:
         problems.append(f"fixture: a row that grew was not found (found {sorted(got)})")
     # A third row appears after the load.
-    third = fixture([page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 220, 380, 56, V | lib.PAINTS, -1)])
+    third = fixture(
+        [
+            page,
+            (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1),
+            (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1),
+            (0, "Row", 10, 220, 380, 56, V | lib.PAINTS, -1),
+        ]
+    )
     got = {f.rule for f in diff(clean_a, third, "fixture-third")}
     if "appears" not in got:
         problems.append(f"fixture: a row that appeared late was not found (found {sorted(got)})")
     # A page title block that arrives late.
-    titled = fixture([page, (0, "PageHead", 10, 20, 380, 60, V, -1), (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1)])
+    titled = fixture(
+        [
+            page,
+            (0, "PageHead", 10, 20, 380, 60, V, -1),
+            (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1),
+            (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1),
+        ]
+    )
     got = {f.rule for f in diff(clean_a, titled, "fixture-title")}
     if "title-late" not in got:
         problems.append(f"fixture: a late page title was not found (found {sorted(got)})")
     # A banner in the flow pushes the rows below it: found; the same banner as an overlay does not.
-    pushed = fixture([page, (0, "Banner", 10, 40, 380, 50, V | lib.PAINTS, -1), (0, "Row", 10, 150, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 210, 380, 56, V | lib.PAINTS, -1)])
+    pushed = fixture(
+        [
+            page,
+            (0, "Banner", 10, 40, 380, 50, V | lib.PAINTS, -1),
+            (0, "Row", 10, 150, 380, 56, V | lib.PAINTS, -1),
+            (0, "Row", 10, 210, 380, 56, V | lib.PAINTS, -1),
+        ]
+    )
     got = {f.rule for f in diff(clean_a, pushed, "fixture-banner")}
     if "layout-shift" not in got:
         problems.append(f"fixture: rows pushed down by a banner were not found (found {sorted(got)})")
-    overlay = fixture([page, (0, "Banner", 10, 40, 380, 50, V | lib.PAINTS | lib.OUT_OF_FLOW, -1), (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1)])
+    overlay = fixture(
+        [
+            page,
+            (0, "Banner", 10, 40, 380, 50, V | lib.PAINTS | lib.OUT_OF_FLOW, -1),
+            (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1),
+            (0, "Row", 10, 160, 380, 56, V | lib.PAINTS, -1),
+        ]
+    )
     if diff(clean_a, overlay, "fixture-overlay"):
         problems.append("fixture: a banner that floats over the page was reported as a shift")
     # A value that changes length does not move its row.
-    texty_a = fixture([page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (1, "text", 300, 120, 40, 18, V | lib.TEXT, 0)])
-    texty_b = fixture([page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (1, "text", 250, 120, 90, 18, V | lib.TEXT, 0)])
+    texty_a = fixture(
+        [page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (1, "text", 300, 120, 40, 18, V | lib.TEXT, 0)]
+    )
+    texty_b = fixture(
+        [page, (0, "Row", 10, 100, 380, 56, V | lib.PAINTS, -1), (1, "text", 250, 120, 90, 18, V | lib.TEXT, 0)]
+    )
     if diff(texty_a, texty_b, "fixture-text"):
         problems.append("fixture: a text that grew wider was reported as a shift")
     return problems

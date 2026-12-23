@@ -4,12 +4,13 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_top_bar::calendar_state::{Source, View};
+use bingux_shell_panes::calendar_state::{Source, View};
+use bingux_shell_panes::ui::{
+    Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
+};
 use bingux_shell_top_bar::config::Config;
 use bingux_shell_top_bar::model::Model;
-use bingux_shell_top_bar::ui::{
-    Actions, CalendarCommand, Ctx, MetricsCommand, ServicesCommand, Slot, Tip, TrayClick,
-};
+use bingux_shell_top_bar::ui::{Actions, Ctx, Slot, TrayClick};
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme};
@@ -22,17 +23,20 @@ impl Actions for Silent {
     fn metrics_page(&self, _: bool) {}
     fn area(&self, _: Slot, _: AnchorRect) {}
     fn hover(&self, _: Slot, _: bool) {}
-    fn row_tip(&self, _: Option<(String, AnchorRect, Tip)>) {}
     fn tray_click(&self, _: &str, _: TrayClick) {}
     fn tray_menu_event(&self, _: &str, _: i32, _: bingux_sni::MenuEvent) {}
     fn select_keyboard(&self, _: usize) {}
     fn tray_scroll(&self, _: &str, _: f64) {}
     fn volume(&self, _: f64) {}
+    fn stop_sharing(&self) {}
+    fn stop_capture(&self, _: Option<i64>) {}
+}
+
+impl PaneActions for Silent {
+    fn row_tip(&self, _: Option<(String, AnchorRect, Tip)>) {}
     fn metrics(&self, _: MetricsCommand) {}
     fn services(&self, _: ServicesCommand) {}
     fn calendar(&self, _: CalendarCommand) {}
-    fn stop_sharing(&self) {}
-    fn stop_capture(&self, _: Option<i64>) {}
 }
 
 /// The calendar popup on December 21, 2025, with the event source in the state `source`, drawn at 1x on a black ground.
@@ -53,13 +57,15 @@ impl Calendar {
         let mut calendar = model.calendar;
         calendar.set(View::opened(1_766_300_000_000, source));
         let ctx = Ctx::new(model, Rc::new(Silent), config);
-        let (width, height) = bingux_shell_top_bar::ui::calendar::size(&model.calendar.peek());
+        let (width, height) = bingux_shell_panes::ui::calendar::size(&model.calendar.peek());
         let mut root = EmbedRoot::new(
             move || {
                 let ctx = ctx.clone();
                 desktop_scope(bingux_shell_top_bar::popups::card(
-                    bingux_shell_top_bar::ui::calendar::padded(
-                        bingux_shell_top_bar::ui::calendar::Calendar { ctx },
+                    bingux_shell_panes::ui::calendar::padded(
+                        bingux_shell_panes::ui::calendar::Calendar {
+                            ctx: ctx.panes().clone(),
+                        },
                     ),
                 ))
             },

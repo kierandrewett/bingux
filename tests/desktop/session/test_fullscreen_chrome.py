@@ -13,7 +13,9 @@ import time
 
 import pytest
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: it drives the QML shell's panel IPC. qml_removal: search, the top bar and the dock are plugins now; this file goes
+# with shell/bingux.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell, pytest.mark.qml_removal]
 
 BAR = (100, 2, 1180, 30)
 CLICK_TARGET = (640, 400)

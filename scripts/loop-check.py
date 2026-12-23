@@ -94,7 +94,9 @@ def render(binary: Path, out: Path, settle_ms: int, reduced: bool, page: str | N
         env["BINGUX_REDUCED_MOTION"] = "1"
     else:
         env.pop("BINGUX_REDUCED_MOTION", None)
-    subprocess.run([str(binary), "--snapshot", str(out), *([page] if page else [])], env=env, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [str(binary), "--snapshot", str(out), *([page] if page else [])], env=env, check=True, stdout=subprocess.DEVNULL
+    )
 
 
 def boxes(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -243,10 +245,14 @@ def all_pages(args: argparse.Namespace, first_ms: int, second_ms: int) -> int:
             if file.name == "controls_feedback.png":
                 want = LOOP_PAGES[stem]
                 if kinds["bar"] < want[0] or kinds["spinner"] < want[1]:
-                    problems.append(f"[MO-10] {mode}: {file.name}: {kinds['bar']} bars and {kinds['spinner']} spinners moved, wanted {want[0]} and {want[1]}")
+                    problems.append(
+                        f"[MO-10] {mode}: {file.name}: {kinds['bar']} bars and {kinds['spinner']} spinners moved, wanted {want[0]} and {want[1]}"
+                    )
     for stem in sorted(set(ALLOWED_MOTION) - seen_allowed):
         problems.append(f"unused ALLOWED_MOTION entry: {stem}: {ALLOWED_MOTION[stem]}")
-    print(f"loop-check --all: {counts['captures']} captures, {counts['idle']} with motion that is not a loop and not allowed")
+    print(
+        f"loop-check --all: {counts['captures']} captures, {counts['idle']} with motion that is not a loop and not allowed"
+    )
     if counts["captures"] == 0:
         problems.append("no captures: nothing was checked")
     for problem in problems:
@@ -278,9 +284,13 @@ def fixtures() -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
-    parser.add_argument("--out", type=Path, help="keep the captures here (default: a scratch directory removed at the end)")
+    parser.add_argument(
+        "--out", type=Path, help="keep the captures here (default: a scratch directory removed at the end)"
+    )
     parser.add_argument("--settle", default="700,1200", help="two settle times in ms; the frames are diffed")
-    parser.add_argument("--all", action="store_true", help="every taxonomy page and state: loops must run and nothing else may move")
+    parser.add_argument(
+        "--all", action="store_true", help="every taxonomy page and state: loops must run and nothing else may move"
+    )
     parser.add_argument("--fixtures", action="store_true", help="only check the classifier on drawn pictures")
     args = parser.parse_args()
     problems = fixtures()

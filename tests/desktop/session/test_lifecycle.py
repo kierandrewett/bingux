@@ -13,7 +13,9 @@ import pytest
 from bxdesktop import Session, SessionError
 from bxdesktop.session import process_alive, processes_in_namespace, sweep_stale_roots
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: it starts the QML desktop and expects `quickshell` among the session's processes. What it proves is the harness's start
+# and stop, so it moves to the plugins desktop before the QML goes.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
 
 
 def test_stop_ends_every_process_and_removes_the_root(stack, artifact_root):

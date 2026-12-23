@@ -8,9 +8,10 @@ use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
-    Attach, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, PopupId,
-    PopupMotion, PopupSpec, Rect, Waker,
+    Attach, Caps, Content, Cursor, Curve, Damage, Frame, Hooks, Input, PopupId, PopupMotion,
+    PopupSpec, Rect, Waker,
 };
+use bingux_shell_panes::tooltip::Place;
 use bingux_ui::desktop::desktop_scope;
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
@@ -44,27 +45,6 @@ pub fn card(content: impl IntoElement) -> Element {
                 .child(content),
         )
         .into_element()
-}
-
-/// Where the bar is, for placing a card.
-#[derive(Clone)]
-pub struct Place {
-    pub handle: Handle,
-    /// The output's connector.
-    pub connector: String,
-    /// The output's rectangle in global logical pixels when the bar was made.
-    pub output: Rect,
-}
-
-impl Place {
-    /// The output's rectangle now: a mode or scale change moves the edges the cards keep inside.
-    pub fn output_rect(&self) -> Rect {
-        self.handle
-            .output(&self.connector)
-            .map_or(self.output, |output| {
-                Rect::new(output.x, output.y, output.width, output.height)
-            })
-    }
 }
 
 /// What the plugin does when the open card changes.

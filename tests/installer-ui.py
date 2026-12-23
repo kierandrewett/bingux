@@ -29,18 +29,70 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRATCH_BASE = Path.home() / ".cache" / "bingux-InstallerUI"
-GIB = 1024 ** 3
+GIB = 1024**3
 PHASES = ["validate", "preflight", "partition", "mount", "copy", "strip", "configure", "bootloader", "finish"]
 PROBE_RESULT = {
     "firmware": "uefi",
     "live_disk": None,
     "disks": [
-        {"path": "/dev/vda", "size_bytes": 8 * GIB, "model": "virtio", "removable": False, "is_live_medium": False, "other_os": [], "partition_table": "gpt", "free_bytes": 8 * GIB, "partitions": []},
-        {"path": "/dev/vdb", "size_bytes": 8 * GIB, "model": "virtio", "removable": False, "is_live_medium": False, "other_os": [], "partition_table": "gpt", "free_bytes": 8 * GIB, "partitions": []},
-        {"path": "/dev/vdc", "size_bytes": 32 * GIB, "model": "virtio", "removable": False, "is_live_medium": False, "other_os": [], "partition_table": "gpt", "free_bytes": 23 * GIB // 2, "partitions": [
-            {"path": "/dev/vdc1", "fstype": "vfat", "label": "ESP", "size_bytes": GIB // 2, "mountpoint": None, "used_bytes": None, "free_bytes": None, "os": None, "shrinkable": False, "min_bytes": None},
-            {"path": "/dev/vdc2", "fstype": "ext4", "label": "root", "size_bytes": 20 * GIB, "mountpoint": None, "used_bytes": 4 * GIB, "free_bytes": 16 * GIB, "os": None, "shrinkable": True, "min_bytes": 6 * GIB},
-        ]},
+        {
+            "path": "/dev/vda",
+            "size_bytes": 8 * GIB,
+            "model": "virtio",
+            "removable": False,
+            "is_live_medium": False,
+            "other_os": [],
+            "partition_table": "gpt",
+            "free_bytes": 8 * GIB,
+            "partitions": [],
+        },
+        {
+            "path": "/dev/vdb",
+            "size_bytes": 8 * GIB,
+            "model": "virtio",
+            "removable": False,
+            "is_live_medium": False,
+            "other_os": [],
+            "partition_table": "gpt",
+            "free_bytes": 8 * GIB,
+            "partitions": [],
+        },
+        {
+            "path": "/dev/vdc",
+            "size_bytes": 32 * GIB,
+            "model": "virtio",
+            "removable": False,
+            "is_live_medium": False,
+            "other_os": [],
+            "partition_table": "gpt",
+            "free_bytes": 23 * GIB // 2,
+            "partitions": [
+                {
+                    "path": "/dev/vdc1",
+                    "fstype": "vfat",
+                    "label": "ESP",
+                    "size_bytes": GIB // 2,
+                    "mountpoint": None,
+                    "used_bytes": None,
+                    "free_bytes": None,
+                    "os": None,
+                    "shrinkable": False,
+                    "min_bytes": None,
+                },
+                {
+                    "path": "/dev/vdc2",
+                    "fstype": "ext4",
+                    "label": "root",
+                    "size_bytes": 20 * GIB,
+                    "mountpoint": None,
+                    "used_bytes": 4 * GIB,
+                    "free_bytes": 16 * GIB,
+                    "os": None,
+                    "shrinkable": True,
+                    "min_bytes": 6 * GIB,
+                },
+            ],
+        },
     ],
     "tools_missing": [],
     "installer_version": "0.1.0",
@@ -104,12 +156,32 @@ class FakeDaemon:
             return self.manual_reply(plan)
         if disk == "/dev/vdb":
             lines = [{"event": "progress", "phase": phase, "percent": None, "message": ""} for phase in PHASES[:4]]
-            lines.append({"event": "error", "code": "storage_failed", "message": "storage_failed: RuntimeError: fake partition table write failed"})
+            lines.append(
+                {
+                    "event": "error",
+                    "code": "storage_failed",
+                    "message": "storage_failed: RuntimeError: fake partition table write failed",
+                }
+            )
             return lines
         if disk != "/dev/vda" or plan.get("confirm_erase") != disk:
             return [{"event": "error", "code": "invalid_plan", "message": "invalid plan: disk: fake daemon rule"}]
-        lines = [{"event": "progress", "phase": phase, "percent": round(100 * index / len(PHASES)), "message": f"{phase} step"} for index, phase in enumerate(PHASES)]
-        lines.append({"event": "result", "ok": True, "data": {"disk": disk, "firmware": "uefi", "filesystem": plan["filesystem"]}})
+        lines = [
+            {
+                "event": "progress",
+                "phase": phase,
+                "percent": round(100 * index / len(PHASES)),
+                "message": f"{phase} step",
+            }
+            for index, phase in enumerate(PHASES)
+        ]
+        lines.append(
+            {
+                "event": "result",
+                "ok": True,
+                "data": {"disk": disk, "firmware": "uefi", "filesystem": plan["filesystem"]},
+            }
+        )
         return lines
 
     def manual_reply(self, plan):
@@ -121,11 +193,37 @@ class FakeDaemon:
         partitions = storage.get("partitions") or []
         for part in partitions:
             if part.get("action") == "create" and not part.get("size_bytes"):
-                return [{"event": "error", "code": "invalid_plan", "message": "invalid plan: partitions: create needs size_bytes"}]
+                return [
+                    {
+                        "event": "error",
+                        "code": "invalid_plan",
+                        "message": "invalid plan: partitions: create needs size_bytes",
+                    }
+                ]
         if any(part.get("role") == "home" for part in partitions) and plan.get("encryption", {}).get("enabled"):
-            return [{"event": "error", "code": "unsupported", "message": "encryption with a separate home partition is not implemented yet"}]
-        lines = [{"event": "progress", "phase": phase, "percent": round(100 * index / len(PHASES)), "message": f"{phase} step"} for index, phase in enumerate(PHASES)]
-        lines.append({"event": "result", "ok": True, "data": {"disk": disk, "firmware": "uefi", "filesystem": plan["filesystem"]}})
+            return [
+                {
+                    "event": "error",
+                    "code": "unsupported",
+                    "message": "encryption with a separate home partition is not implemented yet",
+                }
+            ]
+        lines = [
+            {
+                "event": "progress",
+                "phase": phase,
+                "percent": round(100 * index / len(PHASES)),
+                "message": f"{phase} step",
+            }
+            for index, phase in enumerate(PHASES)
+        ]
+        lines.append(
+            {
+                "event": "result",
+                "ok": True,
+                "data": {"disk": disk, "firmware": "uefi", "filesystem": plan["filesystem"]},
+            }
+        )
         return lines
 
 
@@ -145,7 +243,9 @@ def run_shell(shell, tree, mode, socket_path):
     env["INSTALLER_UI_MODE"] = mode
     log = Path(socket_path).with_suffix(".log")
     with open(log, "w") as out:
-        process = subprocess.Popen([shell, "-p", str(tree / "InstallerUiDriver.qml")], stdout=out, stderr=subprocess.STDOUT, env=env)
+        process = subprocess.Popen(
+            [shell, "-p", str(tree / "InstallerUiDriver.qml")], stdout=out, stderr=subprocess.STDOUT, env=env
+        )
         deadline = time.monotonic() + 60
         try:
             while time.monotonic() < deadline:
@@ -186,8 +286,14 @@ def check_plan(plan, disk):
     if not isinstance(users, list) or len(users) != 1:
         raise SystemExit(f"plan users is {users!r}")
     user = users[0]
-    if user.get("name") != "ada" or user.get("password") != "correct horse" or user.get("admin") is not True or user.get("full_name") != "Ada Lovelace":
+    if (
+        user.get("name") != "ada"
+        or user.get("password") != "correct horse"
+        or user.get("admin") is not True
+        or user.get("full_name") != "Ada Lovelace"
+    ):
         raise SystemExit(f"plan user is {user!r}")
+
 
 def check_manual_plan(plan):
     partitions = [
@@ -251,7 +357,12 @@ def main():
         daemon.start()
         output = run_shell(arguments.shell, tree, "flow", flow_path)
         if "INSTALLER_UI_FAILED" in output or "INSTALLER_UI_PASSED" not in output:
-            raise SystemExit("installer-ui flow failed:\n" + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line or "Error" in line))
+            raise SystemExit(
+                "installer-ui flow failed:\n"
+                + "\n".join(
+                    line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line or "Error" in line
+                )
+            )
         for marker in ["INSTALLER_UI_PROBE_OK", "INSTALLER_UI_INSTALL_OK", "INSTALLER_UI_FAILURE_OK"]:
             if marker not in output:
                 raise SystemExit(f"missing {marker} in output")
@@ -267,7 +378,10 @@ def main():
         daemon.start()
         output = run_shell(arguments.shell, tree, "manual", manual_path)
         if "INSTALLER_UI_FAILED" in output or "INSTALLER_UI_MANUAL_OK" not in output:
-            raise SystemExit("installer-ui manual failed:\n" + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line))
+            raise SystemExit(
+                "installer-ui manual failed:\n"
+                + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line)
+            )
         ops = [request["op"] for request in daemon.requests]
         if ops != ["probe", "install"]:
             raise SystemExit(f"daemon saw {ops} in manual mode")
@@ -277,15 +391,23 @@ def main():
         missing_path = probe_socket_path(scratch, "absent.sock")
         output = run_shell(arguments.shell, tree, "unreachable", missing_path)
         if "INSTALLER_UI_FAILED" in output or "INSTALLER_UI_UNREACHABLE_OK" not in output:
-            raise SystemExit("installer-ui unreachable failed:\n" + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line))
+            raise SystemExit(
+                "installer-ui unreachable failed:\n"
+                + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line)
+            )
 
         # Log: the install log holds at most logLimit lines, keeps the newest and resetInstall clears it.
         log_path = probe_socket_path(scratch, "log.sock")
         output = run_shell(arguments.shell, tree, "log", log_path)
         if "INSTALLER_UI_FAILED" in output or "INSTALLER_UI_LOG_OK" not in output:
-            raise SystemExit("installer-ui log failed:\n" + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line))
+            raise SystemExit(
+                "installer-ui log failed:\n"
+                + "\n".join(line for line in output.splitlines() if "INSTALLER_UI" in line or "ERROR" in line)
+            )
 
-        print("installer-ui: probe, install and failure flows pass against the fake daemon; a manual partition plan is checked and installed; unreachable probe fails cleanly; the install log stays capped")
+        print(
+            "installer-ui: probe, install and failure flows pass against the fake daemon; a manual partition plan is checked and installed; unreachable probe fails cleanly; the install log stays capped"
+        )
         print("INSTALLER_UI_PASSED")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

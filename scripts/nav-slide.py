@@ -91,18 +91,24 @@ def run(binary: Path, label: str, out: Path, timeout: int) -> Path:
     slug = label.lower().replace(" ", "-")
     frames = out / "frames"
     shutil.rmtree(frames / "network", ignore_errors=True)
-    env = isolated({
-        **os.environ,
-        **FAKES,
-        "BINGUX_SETTINGS_SNAPSHOT_FRAMES": str(frames),
-        "BINGUX_SETTINGS_SNAPSHOT_SIZE": SIZE,
-        "BINGUX_SETTINGS_SNAPSHOT_SCRIPT": script(label),
-    })  # software rendering never finds the live desktop; no write reaches the person's dconf
+    env = isolated(
+        {
+            **os.environ,
+            **FAKES,
+            "BINGUX_SETTINGS_SNAPSHOT_FRAMES": str(frames),
+            "BINGUX_SETTINGS_SNAPSHOT_SIZE": SIZE,
+            "BINGUX_SETTINGS_SNAPSHOT_SCRIPT": script(label),
+        }
+    )  # software rendering never finds the live desktop; no write reaches the person's dconf
     with tempfile.TemporaryDirectory(prefix="nav-slide-cache-") as cache:
         env["XDG_CACHE_HOME"] = cache
         subprocess.run(
             [str(binary), "--snapshot", str(out / "png"), "network"],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=timeout, check=True,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            check=True,
         )
     kept = out / slug
     shutil.rmtree(kept, ignore_errors=True)
@@ -202,9 +208,13 @@ def symmetry_problems(timed: dict[str, list], curve_tolerance: float, time_toler
             continue
         worst = max(abs(sample(p_out, t) - (1.0 - sample(p_in, 1.0 - t))) for t in np.linspace(0.05, 0.95, 12))
         if worst > curve_tolerance:
-            problems.append(f"pop {n} is not push {n} backwards and mirrored: the ways differ by {worst:.2f} (allowed {curve_tolerance:.2f}) [MO-02]")
+            problems.append(
+                f"pop {n} is not push {n} backwards and mirrored: the ways differ by {worst:.2f} (allowed {curve_tolerance:.2f}) [MO-02]"
+            )
         if d_in and abs(d_out - d_in) / d_in > time_tolerance:
-            problems.append(f"pop {n} takes {d_out:.0f} frames and push {n} {d_in:.0f}: in and out are not the same time [MO-02]")
+            problems.append(
+                f"pop {n} takes {d_out:.0f} frames and push {n} {d_in:.0f}: in and out are not the same time [MO-02]"
+            )
     return problems
 
 
@@ -236,10 +246,17 @@ def fixtures() -> list[str]:
     pop = [(i * 16, image) for i, (_, image) in enumerate(pop)]
     for name, timed, want_bad in (
         ("a mirrored close", {"push 1": push, "pop 1": pop}, False),
-        ("a close in half the time", {"push 1": push, "pop 1": [(i * 16, image) for i, (_, image) in enumerate(pop[::2])]}, True),
+        (
+            "a close in half the time",
+            {"push 1": push, "pop 1": [(i * 16, image) for i, (_, image) in enumerate(pop[::2])]},
+            True,
+        ),
         (
             "a close on another curve",
-            {"push 1": push, "pop 1": [(i * 16, image) for i, (_, image) in enumerate(reversed(frames(cubic_out, 320, True)))]},
+            {
+                "push 1": push,
+                "pop 1": [(i * 16, image) for i, (_, image) in enumerate(reversed(frames(cubic_out, 320, True)))],
+            },
             True,
         ),
     ):
@@ -256,9 +273,20 @@ def main() -> int:
     parser.add_argument("--min-frames", type=int, default=1)
     parser.add_argument("--out", type=Path, default=Path("/tmp/NavSlide"))
     parser.add_argument("--timeout", type=int, default=240)
-    parser.add_argument("--curve-tolerance", type=float, default=0.12, help="largest difference between a close and the open mirrored")
-    parser.add_argument("--time-tolerance", type=float, default=0.4, help="largest difference in how long a close and an open take, as a share")
-    parser.add_argument("--strict-symmetry", action="store_true", help="fail on a pop that is not its push mirrored (default: print it as a note)")
+    parser.add_argument(
+        "--curve-tolerance", type=float, default=0.12, help="largest difference between a close and the open mirrored"
+    )
+    parser.add_argument(
+        "--time-tolerance",
+        type=float,
+        default=0.4,
+        help="largest difference in how long a close and an open take, as a share",
+    )
+    parser.add_argument(
+        "--strict-symmetry",
+        action="store_true",
+        help="fail on a pop that is not its push mirrored (default: print it as a note)",
+    )
     parser.add_argument("--fixtures", action="store_true", help="only check the comparison on drawn slides")
     args = parser.parse_args()
     problems = fixtures()

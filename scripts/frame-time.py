@@ -62,7 +62,6 @@ import json
 import os
 import re
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -80,38 +79,84 @@ FRAME_GAP_MS = 250  # frames further apart than this are separate bursts
 FILES_HOME = Path(os.environ.get("FILES_HOME", "/var/tmp/FileTips-home"))
 
 # Sidebar rows at the default 1400x900 session size, with INSPECT=0.
-PAGES = [("network", 170), ("bluetooth", 212), ("displays", 295), ("sound", 337),
-         ("power", 379), ("keyboard", 421), ("mouse", 463), ("appearance", 546),
-         ("desktop", 588), ("search", 630), ("applications", 672),
-         ("accessibility", 755), ("datetime", 797), ("about", 839)]
+PAGES = [
+    ("network", 170),
+    ("bluetooth", 212),
+    ("displays", 295),
+    ("sound", 337),
+    ("power", 379),
+    ("keyboard", 421),
+    ("mouse", 463),
+    ("appearance", 546),
+    ("desktop", 588),
+    ("search", 630),
+    ("applications", 672),
+    ("accessibility", 755),
+    ("datetime", 797),
+    ("about", 839),
+]
 
 # Every Network subpage reachable with the fake network (FAKE_NETWORK=online).
 NETWORK_SUBPAGES = [
-    "network/wifi", "network/wifi/saved", "network/hotspot", "network/proxy",
-    "network/usage", "network/ethernet/enp42s0", "network/ethernet/enp42s0/profile",
-    "network/details/Wired%20connection%201", "network/add-vpn", "network/mobile",
-    "network/mobile/advanced", "network/mobile/advanced/network",
-    "network/mobile/advanced/apn", "network/mobile/usage",
+    "network/wifi",
+    "network/wifi/saved",
+    "network/hotspot",
+    "network/proxy",
+    "network/usage",
+    "network/ethernet/enp42s0",
+    "network/ethernet/enp42s0/profile",
+    "network/details/Wired%20connection%201",
+    "network/add-vpn",
+    "network/mobile",
+    "network/mobile/advanced",
+    "network/mobile/advanced/network",
+    "network/mobile/advanced/apn",
+    "network/mobile/usage",
 ]
 
-SLOW_PROGRAMS = ["nmcli", "mmcli", "gsettings", "wpctl", "pactl", "bluetoothctl", "upower",
-                 "gio", "busctl", "timedatectl", "gnoblinctl", "fc-list", "fc-match",
-                 "wg", "ibus", "flatpak", "lspci", "hostnamectl", "ip"]
+SLOW_PROGRAMS = [
+    "nmcli",
+    "mmcli",
+    "gsettings",
+    "wpctl",
+    "pactl",
+    "bluetoothctl",
+    "upower",
+    "gio",
+    "busctl",
+    "timedatectl",
+    "gnoblinctl",
+    "fc-list",
+    "fc-match",
+    "wg",
+    "ibus",
+    "flatpak",
+    "lspci",
+    "hostnamectl",
+    "ip",
+]
 
 
 class Session:
-    def __init__(self, binary: Path, name: str, workdir: Path, slow_ms: int, watchdog_ms: int,
-                 files: bool = False):
+    def __init__(self, binary: Path, name: str, workdir: Path, slow_ms: int, watchdog_ms: int, files: bool = False):
         self.name = name
         self.script = FILES_SESSION if files else SESSION
         self.dir = Path(os.environ.get("INSPECTOR_HARNESS", "/var/tmp/InspectorHarness")) / "sessions" / name
         self.perf = workdir / "perf.log"
         self.watch = workdir / "watchdog.log"
-        env = isolated(dict(os.environ, INSPECT="0", BIN=str(binary),
-                   BINGUX_PERF_LOG=str(self.perf), BINGUX_UI_WATCHDOG=str(watchdog_ms),
-                   BINGUX_UI_WATCHDOG_LOG=str(self.watch),
-                   BINGUX_SETTINGS_FAKE_NETWORK="online", BINGUX_SETTINGS_FAKE_MODEM="ok",
-                   BINGUX_SETTINGS_FAKE_DISPLAYS="1"))  # no write reaches the person's dconf
+        env = isolated(
+            dict(
+                os.environ,
+                INSPECT="0",
+                BIN=str(binary),
+                BINGUX_PERF_LOG=str(self.perf),
+                BINGUX_UI_WATCHDOG=str(watchdog_ms),
+                BINGUX_UI_WATCHDOG_LOG=str(self.watch),
+                BINGUX_SETTINGS_FAKE_NETWORK="online",
+                BINGUX_SETTINGS_FAKE_MODEM="ok",
+                BINGUX_SETTINGS_FAKE_DISPLAYS="1",
+            )
+        )  # no write reaches the person's dconf
         if files:
             # The Files app in a 1200x800 window, with its own HOME.
             env.update(FILES_BIN=str(binary), FILES_HOME=str(FILES_HOME), W="1200", H="800")
@@ -135,26 +180,37 @@ class Session:
         self.pid = int(subprocess.check_output(["pgrep", "-f", f"^{binary} "]).split()[-1])
         self.binary = binary
         self.session_env = dict(
-            line.strip().split("=", 1) for line in (self.dir / "env").read_text().splitlines() if "=" in line)
+            line.strip().split("=", 1) for line in (self.dir / "env").read_text().splitlines() if "=" in line
+        )
 
     def inp(self, *commands: str) -> None:
-        subprocess.run([str(self.script), "in", self.name, *commands], env=self.env, check=True,
-                       stdout=subprocess.DEVNULL, timeout=600)
+        subprocess.run(
+            [str(self.script), "in", self.name, *commands],
+            env=self.env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            timeout=600,
+        )
         wait = 0.0
         for command in commands:
             parts = command.split()
-            wait += {"sleep": int(parts[1]) / 1000 if parts[0] == "sleep" else 0,
-                     "click": 0.25, "wheel": 0.03}.get(parts[0], 0.01)
+            wait += {"sleep": int(parts[1]) / 1000 if parts[0] == "sleep" else 0, "click": 0.25, "wheel": 0.03}.get(
+                parts[0], 0.01
+            )
         time.sleep(max(0.0, wait - 0.6))
 
     def key(self, *args: str) -> None:
-        subprocess.run([str(self.script), "key", self.name, *args], env=self.env,
-                       stdout=subprocess.DEVNULL, timeout=60)
+        subprocess.run([str(self.script), "key", self.name, *args], env=self.env, stdout=subprocess.DEVNULL, timeout=60)
 
     def goto(self, address: str) -> None:
         """Hand an address to the running copy, which opens it."""
-        subprocess.run([str(self.binary), address], env={**os.environ, **self.session_env},
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        subprocess.run(
+            [str(self.binary), address],
+            env={**os.environ, **self.session_env},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
 
     def stop(self) -> None:
         subprocess.run([str(self.script), "stop", self.name], env=self.env, stdout=subprocess.DEVNULL)
@@ -204,16 +260,22 @@ def measure(session: Session, label: str, action) -> dict:
     cpu = [f[2] for f in frames]
     blocked = read_blocked(session.watch, t0, t1 + 1000)
     result = {
-        "scenario": label, "frames": len(frames),
-        "interval_p50": pct(gaps, 0.5), "interval_p95": pct(gaps, 0.95),
-        "interval_p99": pct(gaps, 0.99), "interval_max": round(max(gaps), 1) if gaps else None,
+        "scenario": label,
+        "frames": len(frames),
+        "interval_p50": pct(gaps, 0.5),
+        "interval_p95": pct(gaps, 0.95),
+        "interval_p99": pct(gaps, 0.99),
+        "interval_max": round(max(gaps), 1) if gaps else None,
         "over_16_7": sum(1 for g in gaps if g > 16.7),
-        "busy_p50": pct(busy, 0.5), "busy_p95": pct(busy, 0.95),
-        "busy_p99": pct(busy, 0.99), "busy_max": round(max(busy), 1) if busy else None,
+        "busy_p50": pct(busy, 0.5),
+        "busy_p95": pct(busy, 0.95),
+        "busy_p99": pct(busy, 0.99),
+        "busy_max": round(max(busy), 1) if busy else None,
         "busy_sum": round(sum(busy), 1),
         # The frames that took more than 8 ms: (ms after the scenario began, busy ms).
         "heavy": [(round(f[0] - t0), round(f[3], 1)) for f in frames if f[3] > 8],
-        "cpu_p99": pct(cpu, 0.99), "cpu_max": round(max(cpu), 1) if cpu else None,
+        "cpu_p99": pct(cpu, 0.99),
+        "cpu_max": round(max(cpu), 1) if cpu else None,
         "blocked": blocked,
     }
     return result
@@ -234,8 +296,8 @@ def scenario_subpages(session: Session):
 def scenario_scroll(session: Session):
     for page, y in (("network", 170), ("displays", 295), ("applications", 672)):
         session.inp(f"click 140 {y}", "sleep 1500")
-        down = [f"wheel 840 500 4", "sleep 60"] * 8
-        up = [f"wheel 840 500 -4", "sleep 60"] * 8
+        down = ["wheel 840 500 4", "sleep 60"] * 8
+        up = ["wheel 840 500 -4", "sleep 60"] * 8
         yield f"scroll {page}", lambda down=down, up=up: session.inp(*down, *up)
 
 
@@ -255,8 +317,13 @@ def scenario_typing(session: Session):
     yield "type in search", lambda: session.key("-d", "40", "network wifi bluetooth")
 
 
-SCENARIOS = {"switch": scenario_switch, "subpages": scenario_subpages, "scroll": scenario_scroll,
-             "sliders": scenario_sliders, "typing": scenario_typing}
+SCENARIOS = {
+    "switch": scenario_switch,
+    "subpages": scenario_subpages,
+    "scroll": scenario_scroll,
+    "sliders": scenario_sliders,
+    "typing": scenario_typing,
+}
 
 
 def files_arm(session: Session, x: int, y: int) -> None:
@@ -298,8 +365,12 @@ FILES_SCENARIOS = {"files-list": scenario_files_list, "files-grid": scenario_fil
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--app", choices=["settings", "files"], default="settings",
-                        help="files: the Files app in a folder of 20000 files (see FILES_HOME)")
+    parser.add_argument(
+        "--app",
+        choices=["settings", "files"],
+        default="settings",
+        help="files: the Files app in a folder of 20000 files (see FILES_HOME)",
+    )
     parser.add_argument("--binary", type=Path, default=None)
     parser.add_argument("--scenarios", default=None)
     parser.add_argument("--slow-sources", type=int, default=0, metavar="MS")
@@ -318,8 +389,9 @@ def main() -> None:
     if not args.binary.exists():
         sys.exit(f"no binary at {args.binary}")
     workdir = Path(tempfile.mkdtemp(prefix="frame-time-"))
-    session = Session(args.binary, f"ft{os.getpid()}", workdir, args.slow_sources, args.watchdog_ms,
-                      files=args.app == "files")
+    session = Session(
+        args.binary, f"ft{os.getpid()}", workdir, args.slow_sources, args.watchdog_ms, files=args.app == "files"
+    )
     results: list[dict] = []
     try:
         time.sleep(4)
@@ -344,8 +416,10 @@ def main() -> None:
     on_ui = sorted(set(re.findall(r"^\[ui-blocking\] (.*) on the UI thread", app_log, re.M)))
 
     failed = 0
-    print(f"{'scenario':42} {'frames':>6} | {'interval p50':>12} {'p95':>6} {'p99':>6} {'max':>6} {'>16.7':>5} | "
-          f"{'busy p50':>8} {'p95':>6} {'p99':>6} {'max':>6} {'cpu p99':>7} | blocked")
+    print(
+        f"{'scenario':42} {'frames':>6} | {'interval p50':>12} {'p95':>6} {'p99':>6} {'max':>6} {'>16.7':>5} | "
+        f"{'busy p50':>8} {'p95':>6} {'p99':>6} {'max':>6} {'cpu p99':>7} | blocked"
+    )
     for r in results:
         reasons = []
         if not r["frames"]:
@@ -363,16 +437,20 @@ def main() -> None:
             reasons.append(f"interval p99 {r['interval_p99']} > {args.gate_wall}")
         failed += bool(reasons)
         blocked = ", ".join(f"{ms} ms {place[:60]}" for ms, place in r["blocked"][:2])
-        print(f"{r['scenario']:42} {r['frames']:6} | {r['interval_p50'] or 0:12} {r['interval_p95'] or 0:6} "
-              f"{r['interval_p99'] or 0:6} {r['interval_max'] or 0:6} {r['over_16_7']:5} | "
-              f"{r['busy_p50'] or 0:8} {r['busy_p95'] or 0:6} {r['busy_p99'] or 0:6} {r['busy_max'] or 0:6} "
-              f"{r['cpu_p99'] or 0:7} | {blocked}{'   FAIL: ' + '; '.join(reasons) if reasons else ''}")
+        print(
+            f"{r['scenario']:42} {r['frames']:6} | {r['interval_p50'] or 0:12} {r['interval_p95'] or 0:6} "
+            f"{r['interval_p99'] or 0:6} {r['interval_max'] or 0:6} {r['over_16_7']:5} | "
+            f"{r['busy_p50'] or 0:8} {r['busy_p95'] or 0:6} {r['busy_p99'] or 0:6} {r['busy_max'] or 0:6} "
+            f"{r['cpu_p99'] or 0:7} | {blocked}{'   FAIL: ' + '; '.join(reasons) if reasons else ''}"
+        )
         r["fail"] = reasons
     every = [r for r in results if r["frames"]]
     if every:
-        print(f"{'ALL':42} {sum(r['frames'] for r in every):6} | busy p99 (worst scenario) "
-              f"{max(r['busy_p99'] or 0 for r in every)}  busy max {max(r['busy_max'] or 0 for r in every)}  "
-              f"frames over 16.7 ms (interval) {sum(r['over_16_7'] for r in every)}")
+        print(
+            f"{'ALL':42} {sum(r['frames'] for r in every):6} | busy p99 (worst scenario) "
+            f"{max(r['busy_p99'] or 0 for r in every)}  busy max {max(r['busy_max'] or 0 for r in every)}  "
+            f"frames over 16.7 ms (interval) {sum(r['over_16_7'] for r in every)}"
+        )
     for what in on_ui:
         print(f"FAIL: {what} was called on the UI thread (see app.log of the session with --keep)")
     if args.json:
