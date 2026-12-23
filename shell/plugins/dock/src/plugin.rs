@@ -48,6 +48,9 @@ const POLL: Duration = Duration::from_millis(500);
 /// The least time between two turns of a motion: 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 const POLL_APPS: Duration = Duration::from_secs(2);
+/// How often the installed Steam games are read again (`Dock.qml`: a five minute timer), besides at start-up and when the installed
+/// applications change.
+const STEAM_EVERY: Duration = Duration::from_secs(300);
 /// How often a player card's playhead moves under reduced motion (`MediaControls.qml:143-146`: a one second timer). Otherwise
 /// it moves every frame, as the QML's frame animation does (`MediaControls.qml:139-142`).
 const PLAYHEAD_REDUCED: Duration = Duration::from_millis(1000);
@@ -605,6 +608,13 @@ impl Plugin {
     pub fn set_apps(self: &Rc<Self>, apps: Apps) {
         let now = Instant::now();
         self.dock.borrow_mut().set_apps(apps, now);
+        self.changed(now);
+    }
+
+    /// The installed Steam games were read.
+    pub fn set_games(self: &Rc<Self>, games: Vec<crate::steam::Game>) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_games(games, now);
         self.changed(now);
     }
 
@@ -1597,6 +1607,47 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
         Err(error) => host.log_at(
             LogLevel::Warn,
             &format!("dock: the applications cannot be watched: {error}"),
+        ),
+    }
+    // The installed Steam games (`steam-games.py`): read here, off the plugin thread, at start, every five minutes and when the
+    // applications change, and handed to the dock only when they differ from what it has.
+    let steam_poster = poster;
+    match Worker::spawn(
+        "dock-steam",
+        || {},
+        move |stop| {
+            let poster = steam_poster;
+            let dirs = Dirs::from_env();
+            let steam = crate::steam::Dirs::from_env();
+            let mut stamp_seen: Option<Vec<Option<std::time::SystemTime>>> = None;
+            let mut read_at: Option<Instant> = None;
+            let mut told: Option<Vec<crate::steam::Game>> = None;
+            loop {
+                let stamp = application_stamp(&dirs);
+                let due = read_at.is_none_or(|at| at.elapsed() >= STEAM_EVERY);
+                if due || stamp_seen.as_ref() != Some(&stamp) {
+                    stamp_seen = Some(stamp);
+                    read_at = Some(Instant::now());
+                    let games = crate::steam::installed_games(&steam);
+                    if told.as_ref() != Some(&games) {
+                        told = Some(games.clone());
+                        let _ = poster.post(move |_| {
+                            if let Some(plugin) = active() {
+                                plugin.set_games(games);
+                            }
+                        });
+                    }
+                }
+                if stop.sleep(POLL_APPS) {
+                    break;
+                }
+            }
+        },
+    ) {
+        Ok(worker) => workers.push(worker),
+        Err(error) => host.log_at(
+            LogLevel::Warn,
+            &format!("dock: the Steam games cannot be read: {error}"),
         ),
     }
     // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that

@@ -248,7 +248,15 @@ impl Dock {
     }
 
     pub fn set_apps(&mut self, apps: Apps, now: Instant) {
-        self.apps = apps;
+        self.apps = apps.keeping_games_of(&self.apps);
+        let apps = &self.apps;
+        self.prefs.resolve(&|id| Grouper::pin_identity(apps, id));
+        self.refresh_soon(now);
+    }
+
+    /// The installed Steam games were read (`steam-games.py`'s answer): a game's window is told from the shortcut or has an entry made.
+    pub fn set_games(&mut self, games: Vec<crate::steam::Game>, now: Instant) {
+        self.apps = self.apps.with_games(games);
         let apps = &self.apps;
         self.prefs.resolve(&|id| Grouper::pin_identity(apps, id));
         self.refresh_soon(now);

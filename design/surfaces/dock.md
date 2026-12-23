@@ -221,7 +221,16 @@ Each is a decision or a gap; none is hidden.
   Gnoblin yet (gap G7); the menu offers every action.
 - Dock widgets (`layout.dock`) and the desktop editor's raise and drop area: the editor is not a plugin yet.
 - The tooltip's warm state (a tooltip up or just gone) is the dock's own; the QML shared it with the bar's tooltips.
-- Steam games (`steam-games.py`, `SteamApplications.js`): not ported.
+- Steam games (`steam-games.py`, `SteamApplications.js`, `Dock.qml:457-481,1152-1195`): the installed games are read by `steam.rs`, a
+  Rust port of the program, on a `Worker` (`dock-steam`) at start-up, every five minutes and when the applications change, and handed to
+  the dock when they differ. The list is every `appmanifest_<id>.acf` of the Steam roots and the libraries `libraryfolders.vdf` names
+  (`STEAM_DIR`, `~/.local/share/Steam`, `~/.steam/*`, the Flatpak's), with the cached icon (the theme's `steam_icon_<id>`, else a
+  square image of Steam's library cache, else the capsule, header, logo or hero). A game is not a tile of its own: it names a window,
+  as in the QML (`Apps::for_window`). A window whose app id is `steam_app_<id>`, or has none of its own and has the game's title (case
+  and spacing aside, when one game has it), belongs to the game: with a desktop shortcut for it (an id `steam_app_<id>` or an `Exec`
+  with `steam://rungameid/<id>`) the tile has the shortcut's name and the game's cached icon; with none it is an entry `steam_app_<id>`
+  with the game's name and icon, which a click starts through the launcher (`launch-application.py` knows `steam_app_<id>`:
+  `steam steam://rungameid/<id>`). Not ported: the Steam badge (the `steam` icon, top left of the tile, `AppIcon.qml:143-152`).
 - Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
   without them shows no such badge.
 - The activation token a click passes to the launcher (`LaunchActivation`, `Dock.qml:1583`, `--activation-token=`) is not requested:
