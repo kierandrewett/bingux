@@ -375,17 +375,18 @@ fn complete_shared_fonts() -> bool {
 }
 
 /// The font collection the embedded roots of this thread lay text out with, for measuring text the way a root draws it when there is
-/// no tree to ask. `None` when no root has made it yet and `make` is false; with `make` it is built here, once.
+/// no tree to ask. `None` when this thread has none yet: no root has made it and `make` is false, or `make` is true and the process's
+/// warm-up is still making the text engine.
+///
+/// With `make` the thread's fonts are completed first ([`complete_shared_fonts`]): the thread takes the engine the warm-up made, and
+/// builds one itself only in a process with no warm-up (an application, a test) or after the warm-up ended without making one. While
+/// the warm-up is in flight it never builds: finding the interface font runs `fc-list` and waits for it, and the thread that measures
+/// may be the plugin thread. The caller measures without the engine and tries again later.
 pub(crate) fn shared_collection(make: bool) -> Option<FontCollection> {
+    if make {
+        complete_shared_fonts();
+    }
     SHARED_FONTS.with_borrow_mut(|slot| {
-        if slot.is_none() && make {
-            // The engine the warm-up thread made, when it is there and nobody took it; else one made here.
-            let made = MADE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            *slot = Some(made.map_or_else(SharedFonts::new, |made| made.0));
-        }
         let shared = slot.as_mut()?;
         shared.catch_up();
         Some(shared.collection.clone())

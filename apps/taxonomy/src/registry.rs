@@ -461,7 +461,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Path label",
         category: Category::Controls,
         page: "Small widgets",
-        api: "path_label(path).style(TextStyle).ink(Ink).name().middle().selectable(bool).copyable(bool).scale(f32).centre().end().tooltip(bool); elide::{elide_path_traced(path, width, &Measure) -> (String, ElideStep), distinguish(&paths) -> Vec<Distinct>, isolate_ltr}; path_label_trace(path, TextStyle, width); text_width(text, TextStyle); text_width_at(text, TextStyle, size) measures at a font size the caller chose, for a host with no tree; Row::path_value(path)",
+        api: "path_label(path).style(TextStyle).ink(Ink).name().middle().selectable(bool).copyable(bool).scale(f32).centre().end().tooltip(bool); elide::{elide_path_traced(path, width, &Measure) -> (String, ElideStep), distinguish(&paths) -> Vec<Distinct>, isolate_ltr}; path_label_trace(path, TextStyle, width); text_width(text, TextStyle); text_width_at(text, TextStyle, size) -> Option<f32> measures at a font size the caller chose, for a host with no tree (None until the host's warm-up has handed the fonts over); Row::path_value(path)",
         doc: "path-text",
         covers: &[
             "elide_path",

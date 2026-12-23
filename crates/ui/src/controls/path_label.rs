@@ -196,35 +196,70 @@ pub fn path_label_trace(path: &str, style: TextStyle, width: f32) -> (String, El
 /// [`measure_text`] for text drawn with `TextStyle::label_scaled(.., scale)`:
 /// the font size is scaled and rounded to a quarter pixel, as the label does.
 pub(crate) fn measure_text_scaled(text: &str, style: TextStyle, scale: f32) -> f32 {
-    measure_text_at(text, style, scaled_size(style, scale), false)
+    measure_text_at(text, style, scaled_size(style, scale))
 }
 
 /// The width in px of `text` on one line in `style` at the font size `size`, which the caller chose: a host that has no tree
-/// (the window frames' plugin) measures at the regular class, where the size class is not there to ask.
-pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> f32 {
-    measure_text_at(text, style, size, true)
+/// (a plugin measuring before it has a root) measures at the regular class, where the size class is not there to ask.
+///
+/// The text is measured with the interface font of the embedded roots, so the answer is `None` until this thread has them. A host
+/// whose process warms the fonts on a thread of its own (`embed::expect_warm_up`) has none until the warm-up hands the engine over,
+/// and this does not build one meanwhile (finding the interface font runs `fc-list` and waits for it, which the plugin thread must
+/// not do): it touches no font and starts no program, and the caller asks again once the hand-over has woken its roots. A process
+/// with no warm-up (an application, a test) has the fonts made on the first call.
+pub fn text_width_at(text: &str, style: TextStyle, size: f32) -> Option<f32> {
+    // Measured as drawn, so a pseudo-localised label measures its longer form.
+    let text = &*crate::stress::localise(text);
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    let key = StyleKey::of(style, size);
+    if let Some(width) = remembered(key, text) {
+        return Some(width);
+    }
+    let fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
+        .flatten()
+        .or_else(|| crate::embed::shared_collection(true))?;
+    Some(measure_in(text, style, size, fonts, true))
 }
 
-fn measure_text_at(text: &str, style: TextStyle, size: f32, host_fonts: bool) -> f32 {
+/// What an earlier measure of `text` in the style of `key` found, when it was made with the fonts the pixels are drawn with.
+fn remembered(key: StyleKey, text: &str) -> Option<f32> {
+    MEASURED.with_borrow(|all| {
+        all.get(&key)
+            .and_then(|measured| measured.widths.get(text).copied())
+    })
+}
+
+fn measure_text_at(text: &str, style: TextStyle, size: f32) -> f32 {
     // Measured as drawn, so a pseudo-localised label measures its longer form.
     let text = &*crate::stress::localise(text);
     if text.is_empty() {
         return 0.0;
     }
-    let key = StyleKey::of(style, size);
-    if let Some(width) = MEASURED.with_borrow(|all| {
-        all.get(&key)
-            .and_then(|measured| measured.widths.get(text).copied())
-    }) {
+    if let Some(width) = remembered(StyleKey::of(style, size), text) {
         return width;
     }
     // The fonts the pixels are drawn with: the app's, or the embedded roots' of this thread (the interface font is registered in
-    // them and not in the system's, so the system's would measure another face). `host_fonts` makes them when no root has.
+    // them and not in the system's, so the system's would measure another face), and only then the system's, which a width is
+    // not remembered with.
     let app_fonts = CurrentContext::try_with(|_| try_consume_root_context::<FontCollection>())
         .flatten()
-        .or_else(|| crate::embed::shared_collection(host_fonts));
+        .or_else(|| crate::embed::shared_collection(false));
     let remember = app_fonts.is_some();
     let fonts = app_fonts.unwrap_or_else(|| SYSTEM_FONTS.with(Clone::clone));
+    measure_in(text, style, size, fonts, remember)
+}
+
+/// Lays `text` out on one line with `fonts`, and keeps the width when `remember` says the fonts are the ones the pixels use.
+fn measure_in(
+    text: &str,
+    style: TextStyle,
+    size: f32,
+    fonts: FontCollection,
+    remember: bool,
+) -> f32 {
+    let key = StyleKey::of(style, size);
     MEASURED.with_borrow_mut(|all| {
         let measured = all
             .entry(key)
