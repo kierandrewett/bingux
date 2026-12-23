@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bxdesktop import Session
-from bxdesktop.kdl import SHIPPED, Block, SessionConfig, native_plugin, shipped_switches
+from bxdesktop.kdl import SHIPPED, Block, SessionConfig, native_plugin, shipped_plugin, shipped_switches
 
 pytestmark = pytest.mark.fast
 
@@ -85,3 +85,24 @@ def test_no_test_session_copies_a_switch_the_shipped_file_has():
         if copy.search(line)
     ]
     assert copies == []
+
+
+def test_a_shipped_plugin_block_keeps_its_settings_and_takes_the_library_given(tmp_path):
+    source = tmp_path / "bingux.kdl"
+    source.write_text(
+        'other {\n    path "/usr/lib/other.so"\n    reach 1\n}\n'
+        'bingux-window-frames {\n    path "/usr/lib/frames.so"\n    resize-reach 20 // how far\n    label "a b"\n'
+        "    shown true\n    ratio 1.5\n}\n"
+    )
+    block = shipped_plugin("bingux-window-frames", Path("/built/frames.so"), source)
+    assert block == Block(
+        "bingux-window-frames",
+        (("path", Path("/built/frames.so")), ("resize-reach", 20), ("label", "a b"), ("shown", True), ("ratio", 1.5)),
+    )
+    with pytest.raises(LookupError):
+        shipped_plugin("absent", Path("/built/x.so"), source)
+
+
+def test_the_repository_file_gives_the_frames_plugin_its_reach():
+    block = shipped_plugin("bingux-window-frames", Path("/built/frames.so"))
+    assert ("resize-reach", 20) in block.settings

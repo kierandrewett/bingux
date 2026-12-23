@@ -74,6 +74,41 @@ def shipped_switches(path: Path = SHIPPED) -> tuple[Block, ...]:
     return tuple(Block(match.group(1), switch=False) for match in found if match)
 
 
+_SETTING = re.compile(
+    r'^[ \t]+([A-Za-z][A-Za-z0-9_-]*)[ \t]+(?:"([^"]*)"|(true|false)|(-?[0-9]+(?:\.[0-9]+)?))[ \t]*(?://.*)?$'
+)
+
+
+def shipped_plugin(name: str, library: Path, path: Path = SHIPPED) -> Block:
+    """The block `gnoblin/bingux.kdl` gives the plugin `name`, with `library` as its `path`: the settings the installed session runs it
+    with (a `key value` line of the block, a string, a number or a bool), so a test of that plugin starts it as the session does.
+
+    Raises `LookupError` when the file has no such block.
+    """
+    lines = path.read_text().splitlines()
+    try:
+        start = lines.index(f"{name} {{")
+    except ValueError:
+        raise LookupError(f"{path} has no block for {name}") from None
+    settings: list[tuple[str, Value]] = [("path", library)]
+    for line in lines[start + 1 :]:
+        if line.startswith("}"):
+            break
+        match = _SETTING.match(line)
+        if match is None or match.group(1) == "path":
+            continue
+        key, text, flag, number = match.groups()
+        value: Value
+        if text is not None:
+            value = text
+        elif flag is not None:
+            value = flag == "true"
+        else:
+            value = float(number) if "." in number else int(number)
+        settings.append((key, value))
+    return Block(name, tuple(settings))
+
+
 def native_plugin(name: str, path: Path, **settings: Value) -> Block:
     """A plugin that is a library at `path` (a `cdylib`, loaded into the compositor), with its own settings (`popup_width=400` is
     `popup-width 400`)."""
