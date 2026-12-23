@@ -569,6 +569,9 @@ impl Wizard {
 
     pub fn error_action(&self) -> ErrorAction {
         match self.install.error_code.as_str() {
+            // Planned before the first write these point at the disk choice. One that arrives later (the shrink itself failed) has
+            // left the disk partly written, and the disk page would show a disk that no longer matches the plan: run it again.
+            "cannot_shrink" if self.disk_untouched() != Some(true) => ErrorAction::Retry,
             "disk_too_small"
             | "disk_not_found"
             | "disk_is_live_medium"
@@ -1537,6 +1540,15 @@ mod tests {
             fail(&mut wizard, "preflight", code);
             assert_eq!(wizard.error_action(), action, "{code}");
         }
+    }
+
+    #[test]
+    fn a_shrink_that_fails_after_the_first_write_is_run_again_and_not_a_disk_choice() {
+        let mut wizard = probed();
+        fail(&mut wizard, "shrink", "cannot_shrink");
+        assert_eq!(wizard.error_action(), ErrorAction::Retry);
+        assert!(wizard.error_hint().contains("partly written"));
+        assert_eq!(wizard.chrome().primary, "Try again");
     }
 
     #[test]
