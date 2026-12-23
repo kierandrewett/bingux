@@ -807,6 +807,8 @@ impl Component for EmbedShell {
                 crate::style::PointerKind::Mouse,
             )
         });
+        // The buffer is laid over the desktop: the window has no backdrop of its own to paint in it.
+        use_provide_context(|| crate::window::ClearBackdrop);
         let shared = use_consume::<SharedTokens>();
         let _ = crate::theme::bridge_tokens(shared);
         rect()

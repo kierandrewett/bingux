@@ -6485,7 +6485,7 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
 ```
 
 - **Buffers.** Premultiplied RGBA8, rows packed at `width * 4`, top left first: what Gnoblin's
-  `Pixels` takes. A shell surface is cleared to transparent. Sizes and pointer positions are
+  `Pixels` takes. A shell surface is cleared to transparent and paints nothing but what its page draws: the window's own backdrop (`Paint::Backdrop`, black behind a window's page) is not painted in an embed root, so the pixels a tooltip, a toast or a popup card leaves bare stay clear and the desktop shows through them. Sizes and pointer positions are
   logical pixels; the buffer is `size * scale` rounded (`pixel_size`).
 - **Damage.** Freya repaints the whole tree each frame, so `render` compares the frame with the
   last one in 64 x 64 pixel tiles and returns the changed tiles merged into `[x, y, w, h]`

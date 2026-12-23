@@ -424,7 +424,7 @@ impl Plugin {
                 && pointer.0 <= place.x + place.width
                 && pointer.1 >= place.y
                 && pointer.1 <= place.y + place.height;
-            inside.then(|| (pointer.0 - place.x, pointer.1 - place.y))
+            inside.then_some((pointer.0 - place.x, pointer.1 - place.y))
         });
         match over {
             Some((x, y)) => {
@@ -1426,7 +1426,7 @@ type Workers = Vec<Worker>;
 fn start_workers(host: &Host) -> (Workers, Sound) {
     let mut workers = Workers::new();
     let poster = host.poster();
-    let preferences_poster = poster.clone();
+    let preferences_poster = poster;
     match Worker::spawn(
         "dock-preferences",
         || {},
@@ -1465,7 +1465,7 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
             &format!("dock: the preferences cannot be watched: {error}"),
         ),
     }
-    let applications_poster = poster.clone();
+    let applications_poster = poster;
     match Worker::spawn(
         "dock-applications",
         || {},
@@ -1500,7 +1500,6 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
     // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that
     // plugin has no export and no badges.
     {
-        let poster = poster.clone();
         bingux_shell_host::notifications::follow(host, "dock", move |text| {
             let notifications = crate::feeds::parse_apps(text);
             let _ = poster.post(move |_| {
