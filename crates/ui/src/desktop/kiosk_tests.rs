@@ -267,6 +267,58 @@ fn a_full_body_ends_above_the_footer() {
     assert!(body.height() > 100.0, "the body has room: {body:?}");
 }
 
+fn full_card_with_a_page_stack() -> Element {
+    let metrics = KioskMetrics::wide(DISPLAY, BAR);
+    let page = rect()
+        .width(Size::fill())
+        .height(Size::fill())
+        .direction(Direction::Vertical)
+        .content(Content::flex())
+        .child(rect().width(Size::fill()).height(Size::flex(1.0)))
+        .child(
+            rect()
+                .component("LastRow")
+                .width(Size::fill())
+                .height(Size::px(40.0)),
+        );
+    kiosk_screen(
+        metrics,
+        kiosk_card(
+            metrics,
+            chrome(true),
+            kiosk_page_stack("page", true, page).into_element(),
+            |_: KioskEvent| {},
+        ),
+    )
+    .into_element()
+}
+
+/// `KioskPageStack.qml`: the stack takes the room its parent leaves, so a page that fills it, with a row pinned at the bottom,
+/// ends above the footer's gap.
+#[test]
+fn a_page_in_the_stack_ends_above_the_footer() {
+    let mut shot = render_lock_bare(
+        "kiosk-stack-body",
+        full_card_with_a_page_stack,
+        DISPLAY,
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let metrics = KioskMetrics::wide(DISPLAY, BAR);
+    let (_, y) = metrics.origin();
+    let pad = metrics.pad();
+    let (_, inner_height) = metrics.inner();
+    let last = area_of(&tree, Some("LastRow"), None);
+    let limit = y + pad + inner_height - metrics.footer() - (pad * 0.6).round();
+    assert!(
+        last.max_y() <= limit + 0.5,
+        "the last row ends at {} and the footer's gap starts at {limit}: {last:?}",
+        last.max_y()
+    );
+}
+
 /// `KioskCard.qml:60-125`: a title row of 36 px with the title centred, the body slot, the footer row.
 #[test]
 fn the_compact_card_is_a_title_row_a_body_and_a_footer() {
