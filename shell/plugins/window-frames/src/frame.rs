@@ -332,7 +332,7 @@ pub fn status(shared: &Shared, host: &Host) -> String {
                 "minimised": window.as_ref().and_then(|window| window.get_bool("minimised").ok()),
                 "scale": bar.as_ref().and_then(|bar| number(bar, "buffer_scale")),
                 "chrome": frame.bar.chrome(),
-                "bar": bar.as_ref().map(&place),
+                "bar": bar.as_ref().map(place),
                 "buttons": frame.bar.buttons().into_iter().map(|button| serde_json::json!({
                     "x": button.rect[0],
                     "y": button.rect[1],

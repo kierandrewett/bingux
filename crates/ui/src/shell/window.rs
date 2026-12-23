@@ -417,7 +417,7 @@ impl Component for HeaderBar {
             // start, and is as tall as the bar. An empty leading cluster would
             // still take a gap, so it is left out.
             Some(strip) => bar
-                .maybe_child((!self.leading.is_empty() || self.busy).then(|| leading))
+                .maybe_child((!self.leading.is_empty() || self.busy).then_some(leading))
                 .child(
                     rect()
                         .tw(&tokens, &[w_flex(), h_full()])
