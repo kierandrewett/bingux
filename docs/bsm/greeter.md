@@ -1,11 +1,14 @@
 # The bsm greeter
 
-The bsm greeter is one Quickshell program that bsm shows at boot, after a
+The bsm greeter is one program (`bingux-bsm-greeter`, `shell/greeter`, drawn with
+bingux-ui) that bsm shows at boot, after a
 logout, while a session is starting and whenever a session is locked. It is
 the login screen and the lock screen in one, and it is not Gnoblin: it runs as
 the restricted `bingux-greeter` account, connects to bsm's greeter socket as a
-layer-shell client and talks to bsm over the control socket. It never loads
-anything a user supplied.
+layer-shell client (`bingux_ui::layer_surface`) and talks to bsm over the control socket. It never loads
+anything a user supplied. The surface is specified in
+[`design/surfaces/greeter.md`](../../design/surfaces/greeter.md); the Quickshell
+files described below the "Shared components" heading are the implementation it replaces.
 
 bsm owns everything outside the greeter's own pixels. When a new session is
 ready, bsm fades it in over the greeter. When a locked session is unlocked,
@@ -195,8 +198,7 @@ the way. With a 12 hour clock it showed `15:45` because Qt's `h` field is a
 ## Running it
 
 An installed system runs `bingux-bsm-greeter` (from `scripts/bingux-bsm-greeter`),
-which unpacks the shell archive next to `bingux-shell` and runs
-`BsmGreeterShell.qml`. bsm-helper starts it as the greeter account with
+which execs `libexec/bingux/bingux-bsm-greeter`. bsm-helper starts it as the greeter account with
 `WAYLAND_DISPLAY` set to bsm's greeter socket and `BSM_CONTROL_SOCKET` to the
 control socket.
 
@@ -218,7 +220,7 @@ python3 tests/bsm-fake-control.py --socket /tmp/bsm-fake/control.sock \
     --driver /tmp/bsm-fake/driver.sock --assets /tmp/bsm-fake/assets \
     --mode login --auto &
 BSM_CONTROL_SOCKET=/tmp/bsm-fake/control.sock BSM_GREETER_CACHE=/tmp/bsm-fake/assets \
-    build/bingux-shell/quickshell/src/bingux-shell -p shell/bingux/BsmGreeterShell.qml
+    target/release/bingux-bsm-greeter
 ```
 
 `--auto` moves the startup progress on a short timer after a login; without it
@@ -229,6 +231,11 @@ screen of Alex's session, `--no-pictures` shows the opt-out look and
 
 ### Tests
 
+- `tests/bsm-greeter-session.py` runs the greeter against the fake server in
+  headless Sway with a virtual pointer and keyboard and saves a screenshot of
+  every scenario: sign-in, wrong password, faillock text, busy, account switch,
+  power menu, refused power request, locked-screen unlock, reconnect, no
+  selection, a second output, reduced motion and scale 2.
 - `tests/bsm-greeter-ui.py` runs the greeter against the fake server in
   headless Sway and saves a screenshot of every state (login, rejected
   password, account list, appearance change, one-time code, progress at several
@@ -239,9 +246,10 @@ screen of Alex's session, `--no-pictures` shows the opt-out look and
   and motion, as in the screenshots above.
 - `tests/bsm-greeter-client.test.py` feeds the client stale, hostile and
   malformed messages without a socket.
-- `tests/bsm-greeter-progress.test.py` keeps the greeter's progress arithmetic
+
+* `tests/bsm-greeter-progress.test.py` keeps the greeter's progress arithmetic
   equal to `bsm-proto`'s.
-- `tests/shell-archive.py` also runs the installed wrapper from a staged
+* `tests/shell-archive.py` also runs the installed wrapper from a staged
   install.
 
 ### What has run in the real VM
