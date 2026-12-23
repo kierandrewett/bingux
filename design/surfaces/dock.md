@@ -155,7 +155,7 @@ opened; folder members are hidden in their folder; a group that went keeps its s
 ## Native plugin and what stays a program
 
 The dock is a native plugin: `libbingux_shell_dock.so`, loaded into the compositor (`design/shell.md`, "Native plugins"). Its
-threads are `bingux_shell_host::Worker`s, stopped and joined when its generation retires: the preferences watch and the
+threads are `bingux_shell_host::Worker`s that the retire of its generation tells to stop: the preferences watch and the
 applications watch, and the audio meter's reader when this plugin owns the meter.
 
 The dock follows the desktop's colour scheme and accent while it runs (`bingux_shell_host::follow`) and keeps no appearance of its
