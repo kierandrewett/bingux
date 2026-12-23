@@ -7,7 +7,7 @@ use bingux_ui::embed::view::*;
 use bingux_ui::style::{DeskPaint, Paint};
 
 use super::{Cx, GAP, column, row};
-use crate::schema::{self, password_strength};
+use crate::schema::password_strength;
 use crate::state::{AVATARS, Storage};
 use crate::wizard::Msg;
 
@@ -398,6 +398,5 @@ pub fn account(cx: &Cx) -> Element {
                 ),
         );
     }
-    let _ = schema::MIN_PASSWORD;
     kiosk_scroll(body, cx.ui).into_element()
 }

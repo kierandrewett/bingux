@@ -134,7 +134,7 @@ pub fn lost(kind: Kind) -> Event {
             message: STOPPED.to_owned(),
         },
         Kind::Cancel => {
-            Event::CancelNote(format!("Cancel: the installer service is not reachable."))
+            Event::CancelNote("Cancel: the installer service is not reachable.".to_owned())
         }
     }
 }

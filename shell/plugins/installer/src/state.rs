@@ -476,12 +476,14 @@ mod tests {
 
     #[test]
     fn a_new_probe_drops_what_it_no_longer_offers() {
-        let mut state = InstallerState::default();
-        state.storage = Storage::Manual;
-        state.filesystem = "btrfs".to_owned();
-        state.swap = "zram".to_owned();
-        state.encryption = true;
-        state.disk_path = "/dev/gone".to_owned();
+        let mut state = InstallerState {
+            storage: Storage::Manual,
+            filesystem: "btrfs".to_owned(),
+            swap: "zram".to_owned(),
+            encryption: true,
+            disk_path: "/dev/gone".to_owned(),
+            ..InstallerState::default()
+        };
         state.take_probe(Probe::from_data(&json!({
             "firmware": "bios",
             "capabilities": {"storage_modes": ["erase"], "filesystems": ["ext4"], "swap": ["none"],
