@@ -126,7 +126,7 @@ impl Lock {
             display_name: login.clone(),
             picture: None,
         };
-        let mut lock = Self {
+        let lock = Self {
             auth: Auth::new(),
             secret: Secret::new(),
             account,
@@ -492,7 +492,7 @@ impl LockApp for Lock {
             let card = look
                 .cards
                 .iter()
-                .find(|(outputs, _)| outputs.iter().any(|connector| *connector == name))
+                .find(|(outputs, _)| outputs.contains(&name))
                 .map(|(_, reading)| reading.clone());
             let (chosen, menu, output) = (chosen.clone(), menu.clone(), name.clone());
             let bar = session_bar(look.bar)

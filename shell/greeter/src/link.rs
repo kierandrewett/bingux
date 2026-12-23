@@ -41,22 +41,22 @@ impl Link {
         let shared = Arc::clone(&writer);
         std::thread::spawn(move || {
             loop {
-                if let Ok(stream) = UnixStream::connect(&path) {
-                    if let Ok(write_half) = stream.try_clone() {
-                        let _ = write_half.set_write_timeout(Some(WRITE_TIMEOUT));
-                        if let Ok(mut slot) = shared.lock() {
-                            *slot = Some(write_half);
-                        }
-                        if !report(Event::Connected) {
-                            return;
-                        }
-                        read_lines(stream, &report);
-                        if let Ok(mut slot) = shared.lock() {
-                            *slot = None;
-                        }
-                        if !report(Event::Disconnected) {
-                            return;
-                        }
+                if let Ok(stream) = UnixStream::connect(&path)
+                    && let Ok(write_half) = stream.try_clone()
+                {
+                    let _ = write_half.set_write_timeout(Some(WRITE_TIMEOUT));
+                    if let Ok(mut slot) = shared.lock() {
+                        *slot = Some(write_half);
+                    }
+                    if !report(Event::Connected) {
+                        return;
+                    }
+                    read_lines(stream, &report);
+                    if let Ok(mut slot) = shared.lock() {
+                        *slot = None;
+                    }
+                    if !report(Event::Disconnected) {
+                        return;
                     }
                 }
                 std::thread::sleep(RECONNECT);
