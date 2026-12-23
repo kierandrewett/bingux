@@ -502,6 +502,9 @@ fn warm_latin(engine: &SharedFonts) {
             lay_out(engine, 14.0, weight, &day.to_string());
         }
     }
+    // A terminal's four faces, for a process that has one (the sidebar's): the first measure and paint of its view would resolve them.
+    #[cfg(feature = "terminal")]
+    crate::terminal::warm_fonts(&mut engine.collection.clone());
 }
 
 /// Lays Japanese and Arabic text out in `engine`: the first text of a script the interface font has no glyphs for asks the system

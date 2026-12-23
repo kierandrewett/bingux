@@ -243,6 +243,13 @@ the numbers do not show. The rules instead:
       0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
       is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
       until then; the model, the renderer's caps and the output are known at once.
+    - The sidebar's terminal (`bingux_ui::terminal`, the only plugin that links it) resolved its four faces and measured its cell in
+      the first two turns of the panel: the view's first build took 37 to 60 ms of CPU (93 to 130 ms of wall time) and its first
+      picture 66 to 105 ms, on a busy machine, software and GLES. The warm-up thread now makes the faces and the cell metrics in the
+      engine the plugin thread takes (`terminal::warm_fonts`, called from `warm_latin` in a build that has the `terminal` feature):
+      the build is 3 ms and the first picture 4 ms of CPU on software; on GLES the two share one turn of 34 ms (60 and 66 ms in two
+      turns before). What is left in the turn that opens the sidebar is about 33 ms of CPU that no part of the host's split names
+      (`other_us`), and the first picture of a panel on a cold process.
     - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
       family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
       loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
