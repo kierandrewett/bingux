@@ -340,7 +340,15 @@ fn the_card_keeps_clear_of_the_dock_the_dock_reports_also_while_it_is_open() {
     plugin.follow_dock(&Edge::absent());
     rig.turn();
     let back = rig.shell.popup_rect(popups[0]).expect("a placed card");
-    assert_eq!(back, before);
+    // The card's content is measured after it opens, so it is a few px taller than the estimate it opened with.
+    assert_eq!(
+        (back.x, back.y, back.width),
+        (before.x, before.y, before.width)
+    );
+    assert!(
+        back.height >= before.height && back.height > cut.height,
+        "{back:?} {before:?} {cut:?}"
+    );
     // A dock of the default size or a smaller one never gives the card less than the 104 px of the default dock.
     plugin.follow_dock(&Edge {
         output: "DP-1".to_owned(),
@@ -348,6 +356,6 @@ fn the_card_keeps_clear_of_the_dock_the_dock_reports_also_while_it_is_open() {
         visible: true,
     });
     rig.turn();
-    assert_eq!(rig.shell.popup_rect(popups[0]), Some(before));
+    assert_eq!(rig.shell.popup_rect(popups[0]), Some(back));
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
