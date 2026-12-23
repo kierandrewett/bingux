@@ -124,7 +124,29 @@ twenty seconds after a new person's start holds the budget.
 The window list of `gnoblinctl` carries no maximised or minimised flag, so Maximize and Restore are read from the window's width and
 Hide from the output going flat black.
 
+## Parity: the workspace change label
+
+`tests/desktop/parity-workspace-change.py` measures the card in a session and in frames of the QML reference session
+(`--reference`). Numbers in logical pixels; the reference output is 1920 x 1080, the plugin session's 1024 x 768.
+
+| What                                   | QML reference (gpu, flat)                 | Plugin (gles, software; dark and light alike) |
+| -------------------------------------- | ----------------------------------------- | --------------------------------------------- |
+| Card width                             | 362 (360 and the 1 px outline each side)  | 360 (outline not counted)                     |
+| Card height                            | 73 (71 and the outline)                   | 70                                            |
+| Centre against the output's centre     | 0                                         | 0                                             |
+| Bottom edge from the output's bottom   | 119 (120 and the outline)                 | 120                                           |
+| "Workspace N" left inset, top offset   | 17, 20                                    | 16, 19                                        |
+| Name left inset, top offset            | 17, 40                                    | 17, 38                                        |
+| Fill, flat                             | (44, 44, 44)                              | (44, 44, 44)                                  |
+| Fill, glass (over the wallpaper/black) | (42, 51, 55) over the reference wallpaper | (38, 38, 38) over black                       |
+
+Differences left: the card is 1 px shorter than the QML's, because the QML's `Text` items are whole pixel heights (15 and 20 for 12 and
+16 px text) where the desktop text styles' 1.21 leading gives 14.5 and 19.4. The glass fill differs only in what is behind it.
+Not captured: 2x. The session's `output apply scale=2` leaves the capture unchanged and the script's capture sees no card, so the 2x
+pairs are not made; the component's own embed tests cover 1x and 2x in both schemes. The pairs are in
+`~/.cache/bingux-shell-port/parity/workspace-change/` (reference) and the box's `~/parity-wc/` (plugin).
+
 ## Status
 
-Written; see the session test results in the commit that added them. Not done: parity shots, removing the QML, the 12 px margin the
+Written; see the session test results in the commit that added them. Not done: removing the QML (`WorkspaceChange*.qml`, `WorkspaceState.qml` and `tests/workspace-change.py` stay until the shell is cut over), the 12 px margin the
 QML's panel window gave a dialog.

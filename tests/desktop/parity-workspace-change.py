@@ -64,9 +64,9 @@ def lines(frame: np.ndarray, box: tuple[int, int, int, int], scale: float) -> li
 
 
 def measure(frame: np.ndarray, base: np.ndarray, scale: float, band: tuple[int, int | None] | None = None) -> dict:
-    """`band` is the rows the card can be in: the bottom third of the output unless the reference's dock is in it."""
+    """`band` is the rows the card can be in: the lower part of the output unless the reference's dock is in it."""
     height = frame.shape[0]
-    box = card_box(frame, base, *(band or (int(height * 2 / 3), None)))
+    box = card_box(frame, base, *(band or (int(height * 0.3), None)))
     assert box is not None, "no card in the frame"
     texts = lines(frame, box, scale)
     logical = lambda b: [round(v / scale, 1) for v in b]  # noqa: E731
@@ -155,7 +155,7 @@ def capture(args: argparse.Namespace) -> int:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             shot = session.capture().pixels
-            box = card_box(shot, base, int(shot.shape[0] * 2 / 3))
+            box = card_box(shot, base, int(shot.shape[0] * 0.3))
             if box is not None and box == previous:
                 kept = shot
                 break
