@@ -8,8 +8,9 @@ The glyphs of the grid need a colour emoji font in the session; the checks that 
 
 Differences from the QML shell that remain, each with its reason:
 
-* The chosen emoji is not put into the focused text field: Gnoblin has no call for it (design/surfaces/emoji.md). The tests check
-  what the picker does instead: the recents file and the footer's message, as after a failed insertion in the QML.
+* A choice is typed into the app that had the keyboard before the picker, by `bingux-shell-client insert-text`, an input method for
+  as long as it takes (design/surfaces/emoji.md, "Insertion"); the QML's two-step insertion (choose, then press the shortcut again
+  in the field) is one step here. The test client's text field is what receives it.
 * The tone button and the categories have no tooltips: the shell has no shared tooltip card yet.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
 """
@@ -40,8 +41,20 @@ def emoji_binary(plugin_stack):
     return binary
 
 
+@pytest.fixture(scope="session")
+def tools(plugin_stack):
+    """The worker that types and the test client with a text field."""
+    client = plugin_stack.shell_binary("bingux-shell-client")
+    test_client = plugin_stack.shell_binary("bingux-test-client")
+    if client is None or test_client is None:
+        pytest.skip(
+            "bingux-shell-client and bingux-test-client are not built: `cargo build --manifest-path shell/Cargo.toml`"
+        )
+    return {"client": client, "test_client": test_client}
+
+
 @pytest.fixture
-def start(request, plugin_stack, artifact_root, emoji_binary, tmp_path):
+def start(request, plugin_stack, artifact_root, emoji_binary, tools, tmp_path):
     sessions: list[Session] = []
 
     def start(name: str = "") -> tuple[Session, Path]:
@@ -58,6 +71,7 @@ def start(request, plugin_stack, artifact_root, emoji_binary, tmp_path):
             desktop="plugins",
             config=config,
             services=(),
+            env={"BINGUX_SHELL_CLIENT": str(tools["client"])},
         )
         sessions.append(session)
         session.start()
@@ -169,15 +183,42 @@ def test_escape_closes_and_the_shortcut_toggles(start):
     assert not status(session)["visible"]
 
 
-def test_a_choice_is_kept_in_the_recents_and_the_footer_says_it_was_not_inserted(start):
+def test_a_choice_is_typed_into_the_focused_text_field_and_kept_in_the_recents(start, tools):
     session, state_dir = start()
+    client = session.launch([str(tools["test_client"]), "textfield", "/tmp/typed.txt"], title="test-client")
+    session.wait_focused(client)
+    time.sleep(0.8)
+    typed = session.root / "tmp" / "typed.txt"
+    assert typed.read_text() == ""
     open_card(session)
     session.key("Right", settle=0.2)
-    session.key("Return", settle=0.8)
-    assert status(session)["visible"], "the picker stays up, as after a failed insertion in the QML"
-    assert "Could not insert" in status(session)["error"]
-    session.screenshot("not-inserted")
+    session.key("Return", settle=0.3)
+    session.wait_until(lambda: typed.read_text() == "😃", 15, "the text field to receive the emoji")
+    assert not status(session)["visible"], "the picker closes with the choice"
     assert json.loads((state_dir / "recent.json").read_text()) == ["😃"]
+    # The text field has the keyboard back: a second choice goes the same way.
+    open_card(session)
+    session.key("Return", settle=0.3)
+    session.wait_until(lambda: typed.read_text() == "😃😀", 15, "the second emoji")
+
+
+def test_a_choice_with_no_text_field_says_so_in_a_notification(start, tools):
+    session, state_dir = start()
+    monitor = session.spawn(
+        ["stdbuf", "-oL", "dbus-monitor", "--session", "interface='org.freedesktop.Notifications',member='Notify'"],
+        name="dbus-monitor",
+    )
+    time.sleep(0.5)
+    open_card(session)
+    session.key("Return", settle=0.3)
+    session.wait_until(
+        lambda: "Could not insert emoji" in monitor.log.read_text(errors="replace"),
+        20,
+        "the notification of the failed insertion",
+    )
+    text = monitor.log.read_text(errors="replace")
+    assert "focus a text field" in text, text
+    assert json.loads((state_dir / "recent.json").read_text()) == ["😀"], "the choice is a recent all the same"
 
 
 def test_the_tone_row_and_its_choice_are_kept(start):

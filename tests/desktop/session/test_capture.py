@@ -4,11 +4,12 @@ Each test starts its own headless Gnoblin with only the `bingux-capture` plugin,
 private preferences file. The selector and the toolbar are read from screenshots (what is shaded, where the border and the toolbar
 are) and from the plugin's `capture::status` export (what the tool holds), and what it keeps is read from the preferences file.
 
+A capture is a real one: the plugin starts `bingux-shell-client`, which takes the picture over `ext-image-copy-capture-v1`, and the
+saved file is compared with the session's own screenshot (`grim`, which uses the same protocol from outside): the same pixels, to
+the byte. The clipboard is read back by `bingux-test-client paste`, and the notification is read off the session bus.
+
 Differences from the QML shell that remain, each with its reason:
 
-* The shutter is off and the selector shows the live desktop under its shade: Gnoblin gives a plugin neither the pixels of an output nor
-  a way to write a file or record (design/surfaces/capture.md). The tests check what the tool does instead: the shutter stays off, Return
-  does nothing, and the line at the top says why.
 * The toolbar's buttons have no tooltips: the shell has no shared tooltip card yet.
 * The close button is a card of its own and is not reached with Tab.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
@@ -17,12 +18,13 @@ Differences from the QML shell that remain, each with its reason:
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, wlinput
 from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -43,8 +45,22 @@ def capture_binary(plugin_stack):
     return binary
 
 
+@pytest.fixture(scope="session")
+def tools(plugin_stack):
+    """The programs a capture runs: the worker, the test client (a window with a text field, a clipboard reader) and the program
+    that owns the clipboard. They are in the Cargo target, which a session can read."""
+    client = plugin_stack.shell_binary("bingux-shell-client")
+    test_client = plugin_stack.shell_binary("bingux-test-client")
+    if client is None or test_client is None:
+        pytest.skip(
+            "bingux-shell-client and bingux-test-client are not built: `cargo build --manifest-path shell/Cargo.toml`"
+        )
+    clipboard = wlinput.build_image_clipboard(plugin_stack.shell_target / "test-tools")
+    return {"client": client, "test_client": test_client, "clipboard": clipboard}
+
+
 @pytest.fixture
-def start(request, plugin_stack, artifact_root, capture_binary, tmp_path):
+def start(request, plugin_stack, artifact_root, capture_binary, tools, tmp_path):
     sessions: list[Session] = []
 
     def start(name: str = "") -> tuple[Session, Path]:
@@ -61,12 +77,17 @@ def start(request, plugin_stack, artifact_root, capture_binary, tmp_path):
             desktop="plugins",
             config=config,
             services=(),
+            env={
+                "BINGUX_SHELL_CLIENT": str(tools["client"]),
+                "BINGUX_IMAGE_CLIPBOARD": str(tools["clipboard"]),
+                "BINGUX_CAPTURE_SETTINGS_PATH": "/tmp/capture.ini",
+            },
         )
         sessions.append(session)
         session.start()
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the capture plugin to run")
         use_1080p(session)
-        return session, session.root / "home" / ".config" / "bingux" / "capture.ini"
+        return session, session.root / "tmp" / "capture.ini"
 
     yield start
     for session in sessions:
@@ -249,22 +270,6 @@ def test_a_choice_of_mode_and_pointer_is_kept_in_the_preferences(start):
     assert not status(session)["opened"]
 
 
-def test_the_shutter_is_off_and_the_line_at_the_top_says_why(start):
-    session, _ = start()
-    open_tool(session)
-    state = status(session)
-    assert not state["ready"]
-    assert "cannot capture" in state["message"]
-    session.click(960, 1016)
-    time.sleep(0.4)
-    session.key("Return", settle=0.4)
-    state = status(session)
-    assert state["opened"] and state["state"] == "selecting", "nothing is taken"
-    shot = session.screenshot("no-preview")
-    top = shot.pixels[40:70, 700:1220, :3].astype(int)
-    assert top.max() > 200, "the message is drawn at the top"
-
-
 def test_the_close_button_closes_the_tool(start):
     session, _ = start()
     open_tool(session)
@@ -290,3 +295,183 @@ def test_the_window_target_chooses_the_window_under_the_pointer(start):
     assert shot.pixels[:, :, :3].max() > 0
     session.key("Tab", settle=0.4)
     assert status(session)["window"] is not None
+
+
+# -- Captures -------------------------------------------------------------------------------------------------------------------
+
+SHOTS = "/tmp/shots"
+
+
+def configure(session: Session, **changes) -> dict:
+    answer = session.gnoblinctl("--json", "plugin", "call", "capture::configure", json.dumps(changes)).strip()
+    assert "error" not in answer.lower() or 'error":null' in answer, answer
+    return status(session)
+
+
+def wait_state(session: Session, state: str, timeout: float = 30) -> dict:
+    session.wait_until(lambda: status(session)["state"] == state, timeout, f"the tool to be {state}")
+    return status(session)
+
+
+def show_pattern(session: Session, tools) -> dict:
+    """A window painted with a known picture, and what Gnoblin says of it."""
+    client = session.launch([str(tools["test_client"]), "textfield", "/tmp/typed.txt"], title="test-client")
+    session.wait_focused(client)
+    time.sleep(1.0)
+    return next(w for w in session.windows() if w.get("title") == "test-client")
+
+
+def opened_over_picture(session: Session) -> None:
+    session.key("Alt_L", "s", settle=0.3)
+    session.wait_until(lambda: status(session)["opened"], 20, "the selector to open")
+    session.wait_until(lambda: status(session)["toolbar"] is not None, 10, "the toolbar")
+    assert status(session)["picture"], status(session)["message"]
+    time.sleep(1.0)
+
+
+def saved_picture(session: Session, state: dict) -> tuple[Path, np.ndarray]:
+    """The file a capture saved (its path is the session's, which is under the session root) and its pixels."""
+    from PIL import Image
+
+    path = Path(state["saved"])
+    assert path.parent == Path(SHOTS), path
+    host = session.root / "tmp" / "shots" / path.name
+    assert host.is_file(), host
+    return host, np.array(Image.open(host).convert("RGB"))
+
+
+def notifications(session: Session):
+    """Starts a monitor of the session bus; the returned function says what `Notify` calls it saw."""
+    client = session.spawn(
+        ["stdbuf", "-oL", "dbus-monitor", "--session", "interface='org.freedesktop.Notifications',member='Notify'"],
+        name="dbus-monitor",
+    )
+    time.sleep(0.5)
+
+    def seen() -> str:
+        return client.log.read_text(errors="replace") if client.log.exists() else ""
+
+    return seen
+
+
+def test_a_region_screenshot_is_saved_with_the_pixels_of_the_screen_and_copied_and_announced(start, tools):
+    session, _ = start()
+    window = show_pattern(session, tools)
+    seen = notifications(session)
+    x, y = int(window["x"]) + 20, int(window["y"]) + 30
+    region = {"x": x, "y": y, "width": 240, "height": 160}
+    configure(session, directory=SHOTS, copy=True, region=region)
+    opened_over_picture(session)
+    session.screenshot("selector")
+    session.key("Return", settle=0.5)
+    state = wait_state(session, "saved")
+    assert state["result"] == "Screenshot saved · Copied to clipboard", state
+    file, saved = saved_picture(session, state)
+    assert saved.shape == (160, 240, 3), saved.shape
+    # The picture is of the screen as it was when the selector opened, and nothing of the selector is in it.
+    after = session.capture().pixels
+    assert np.array_equal(saved, after[y : y + 160, x : x + 240, :3]), "the saved pixels are the session's own"
+    # The clipboard holds the same picture.
+    session.run([str(tools["test_client"]), "paste", "image/png", "/tmp/clip.png"], timeout=20)
+    from PIL import Image
+
+    clip = np.array(Image.open(session.root / "tmp" / "clip.png").convert("RGB"))
+    assert np.array_equal(clip, saved), "the clipboard holds the saved picture"
+    session.wait_until(lambda: "Screenshot" in seen(), 10, "the notification")
+    assert file.name in seen(), seen()
+    assert "Save As" in seen() and "Discard" in seen(), "the notification has the QML's buttons"
+
+
+def show_expected(window, dx, dy):
+    """The test client's pixel at (dx, dy) of its window, as B, G, R reversed to R, G, B."""
+    blue = dx * 255 // 400
+    green = dy * 255 // 300
+    red = (dx * 7 + dy * 3) % 256
+    return (red, green, blue)
+
+
+def test_the_selector_shows_the_frozen_picture_while_the_desktop_changes_under_it(start, tools):
+    session, _ = start()
+    window = show_pattern(session, tools)
+    opened_over_picture(session)
+    region = status(session)["region"]
+    before = session.capture().pixels.copy()
+    # The window goes: the desktop under the selector is empty now, and the selector still shows the window.
+    session.close_window(window)
+    session.wait_until(
+        lambda: not any(w.get("title") == "test-client" for w in session.windows()), 10, "the window to go"
+    )
+    time.sleep(1.0)
+    shot = session.screenshot("frozen")
+    x0, y0 = int(region["x"]), int(region["y"])
+    w, h = int(region["width"]), int(region["height"])
+    inside = (slice(y0 + 2, y0 + h - 2), slice(x0 + 2, x0 + w - 2), slice(0, 3))
+    assert np.array_equal(shot.pixels[inside], before[inside]), "inside the region the frozen picture is what it was"
+    assert shot.pixels[inside].std() > 1, "and it is the window's pattern, not an empty desktop"
+
+
+def test_a_screen_screenshot_is_the_whole_output_and_the_jpeg_format_is_honoured(start, tools):
+    session, _ = start()
+    show_pattern(session, tools)
+    configure(session, directory=SHOTS, copy=False, target="screen", format="jpeg", quality="high")
+    opened_over_picture(session)
+    session.key("Return", settle=0.5)
+    state = wait_state(session, "saved")
+    assert state["saved"].endswith(".jpg"), state["saved"]
+    host = session.root / "tmp" / "shots" / Path(state["saved"]).name
+    assert host.read_bytes()[:2] == b"\xff\xd8"
+    from PIL import Image
+
+    picture = Image.open(host)
+    assert picture.size == (1920, 1080)
+
+
+def test_a_window_screenshot_is_the_window_and_only_the_window(start, tools):
+    session, _ = start()
+    window = show_pattern(session, tools)
+    configure(session, directory=SHOTS, copy=False, target="window")
+    opened_over_picture(session)
+    cx, cy = int(window["x"] + window["width"] / 2), int(window["y"] + window["height"] / 2)
+    session.move(cx, cy, settle=0.5)
+    assert status(session)["window"] is not None
+    session.key("Return", settle=0.5)
+    state = wait_state(session, "saved")
+    _, saved = saved_picture(session, state)
+    assert saved.shape[:2] == (int(window["height"]), int(window["width"])), (saved.shape, window)
+    after = session.capture().pixels
+    wx, wy = int(window["x"]), int(window["y"])
+    assert np.array_equal(saved, after[wy : wy + saved.shape[0], wx : wx + saved.shape[1], :3])
+
+
+def test_a_recording_starts_and_the_shortcut_stops_and_saves_it(start, tools):
+    session, _ = start()
+    show_pattern(session, tools)
+    configure(session, directory="/tmp/clips", kind="recording", target="screen", fps=15, maxHeight=720, copy=False)
+    opened_over_picture(session)
+    session.key("Return", settle=0.5)
+    wait_state(session, "recording", 60)
+    time.sleep(2.5)
+    session.key("Alt_L", "s", settle=0.3)
+    state = wait_state(session, "saved", 60)
+    assert state["result"] == "Recording saved"
+    name = Path(state["saved"]).name
+    video = session.root / "tmp" / "clips" / name
+    data = video.read_bytes()
+    assert name.endswith(".mp4") and data[4:8] == b"ftyp", "an MP4 file"
+    assert len(data) > 2000
+    done = subprocess.run(["gst-discoverer-1.0", str(video)], capture_output=True, text=True, timeout=60)
+    if done.returncode == 0:
+        assert (
+            "video codec" in done.stdout.lower() or "h.264" in done.stdout.lower() or "h264" in done.stdout.lower()
+        ), done.stdout
+        assert "1280 x 720" in done.stdout.replace("x", " x ").replace("  ", " ") or "1280" in done.stdout, done.stdout
+
+
+def test_a_capture_that_cannot_be_taken_says_why_and_the_tool_goes_back_to_idle(start, tools):
+    session, _ = start()
+    configure(session, directory="/proc/nowhere", copy=False)
+    opened_over_picture(session)
+    session.key("Return", settle=0.5)
+    state = wait_state(session, "error")
+    assert "folder" in state["result"].lower() or "write" in state["result"].lower(), state["result"]
+    assert not status(session)["opened"]

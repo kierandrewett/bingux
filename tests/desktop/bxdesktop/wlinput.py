@@ -85,6 +85,30 @@ def build_virtual_keyboard(directory: Path) -> Path:
     return program
 
 
+def build_image_clipboard(directory: Path) -> Path:
+    """Compile `helpers/image-clipboard` (the program that owns the clipboard for a capture's picture) into `directory`, as the
+    Makefile's `native` target does, and return the program."""
+    source = REPO / "helpers" / "image-clipboard"
+    protocol = source / "ext-data-control-v1.xml"
+    directory.mkdir(parents=True, exist_ok=True)
+    header = directory / "ext-data-control-v1-client-protocol.h"
+    code = directory / "ext-data-control-v1-protocol.c"
+    subprocess.run(["wayland-scanner", "client-header", str(protocol), str(header)], check=True)
+    subprocess.run(["wayland-scanner", "private-code", str(protocol), str(code)], check=True)
+    program = directory / "bingux-image-clipboard"
+    flags = subprocess.run(
+        ["pkg-config", "--cflags", "--libs", "wayland-client"], check=True, capture_output=True, text=True
+    ).stdout.split()
+    subprocess.run(
+        [
+            "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
+            str(source / "main.c"), str(code), "-o", str(program), *flags,
+        ],
+        check=True,
+    )  # fmt: skip
+    return program
+
+
 class VirtualPointer:
     """The pointer process, started in the session on first use. The keyboard process speaks the same one-line protocol."""
 
