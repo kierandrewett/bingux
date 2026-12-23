@@ -151,8 +151,8 @@ impl TooltipBubble {
     }
 }
 
-/// The line height of a tooltip's text: `lineHeight: 1.1` on the natural height of the face.
-const LEADING: f32 = 1.33;
+/// The line spacing of a tooltip's text (`lineHeight: 1.1`).
+const LINE_SPACING: f32 = 1.1;
 
 impl Component for TooltipBubble {
     fn render(&self) -> impl IntoElement {
@@ -167,9 +167,8 @@ impl Component for TooltipBubble {
         let scale = Desk::TOOLTIP_HIDDEN_SCALE + (1.0 - Desk::TOOLTIP_HIDDEN_SCALE) * progress;
         let ink = Ink::Desk(DeskPaint::TooltipInk);
         let body = TextStyle {
-            leading: LEADING,
             ink,
-            ..DESK_TEXT
+            ..DESK_TEXT.line_spacing(LINE_SPACING)
         };
         let hint = TextStyle {
             ink: Ink::Desk(DeskPaint::TooltipMuted),

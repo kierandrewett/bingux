@@ -469,7 +469,7 @@ pub static ENTRIES: &[Entry] = &[
             "elide_middle",
             "elide_path_traced",
             "path_label_trace",
-            "text_lines",
+            "text_height",
             "text_width",
             "text_width_at",
             "Measure",
