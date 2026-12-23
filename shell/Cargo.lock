@@ -403,6 +403,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-portal"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "async-process",
+ "futures-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml",
+ "zbus",
+]
+
+[[package]]
 name = "bingux-preview-core"
 version = "0.1.0"
 dependencies = [
@@ -440,6 +454,7 @@ dependencies = [
 name = "bingux-shell-client"
 version = "0.1.0"
 dependencies = [
+ "bingux-portal",
  "jiff",
  "jpeg-encoder",
  "png",

@@ -68,9 +68,10 @@ impl Capture {
         let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
         hints.insert("resident", Value::from(true));
         hints.insert("category", Value::from("transfer.complete"));
-        let uri = format!("file://{}", self.path.display());
-        if self.kind == Kind::Screenshot {
-            hints.insert("image-path", Value::from(uri.as_str()));
+        if self.kind == Kind::Screenshot
+            && let Some(uri) = thumbnail(&self.path)
+        {
+            hints.insert("image-path", Value::from(uri));
         }
         let icon = match self.kind {
             Kind::Recording => "media-record-symbolic",
@@ -292,6 +293,12 @@ pub fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
+/// The URI the notification's thumbnail is named by. The file name has spaces (`Screenshot 2026-12-23 01-45-56-1a2b3c.png`), which a
+/// URI must escape: the portal's own function does, so a path is never turned into one by hand.
+fn thumbnail(path: &Path) -> Option<String> {
+    path.to_str().and_then(bingux_portal::screenshot::file_uri)
+}
+
 /// A message of the shell's own, as the QML's `ShellNotifications.send` sent it: the app is "Bingux", the category an error's.
 pub fn message(title: &str, body: &str) -> Result<(), String> {
     let conn = Connection::session().map_err(|error| format!("No session bus: {error}"))?;
@@ -324,6 +331,20 @@ pub fn message(title: &str, body: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thumbnail_of_a_default_named_screenshot_is_an_escaped_uri() {
+        assert_eq!(
+            thumbnail(Path::new(
+                "/home/ada/Pictures/Screenshots/Screenshot 2026-12-23 01-45-56-1a2b3c.png"
+            ))
+            .as_deref(),
+            Some(
+                "file:///home/ada/Pictures/Screenshots/Screenshot%202026-12-23%2001-45-56-1a2b3c.png"
+            )
+        );
+        assert_eq!(thumbnail(Path::new("relative.png")), None);
+    }
 
     #[test]
     fn a_screenshot_can_be_copied_and_a_recording_cannot() {
