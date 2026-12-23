@@ -123,6 +123,11 @@ Window IDs are the compositor's, the ones `gnoblinctl window list` prints. `wind
 which includes whether a window is minimised; without the dock it reads the compositor's list and `minimized` is `null`.
 `activate` also restores a minimised window; `restore` only removes minimisation.
 
+`windows menu WINDOW_ID X Y` opens the window menu of that window at the global point (X, Y) and prints `{"ok":true}`, or
+`{"ok":false,"error":TEXT}` when the window or the screen is gone. `binguxctl ipc shell windowMenu PAYLOAD` takes the JSON request
+itself (`menu_type` `wm`, `window_id` as text, `x`, `y`; `menu_type` `app` opens none). `binguxctl ipc shell layoutSnapshot` prints
+the layout the session runs with, the snapshot that is written to `bingux.toml` once at the first start.
+
 ## Capture settings
 
 ```sh
