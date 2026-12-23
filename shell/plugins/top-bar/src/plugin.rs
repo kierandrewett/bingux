@@ -14,27 +14,28 @@ use bingux_shell_host::panels;
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
 };
+use bingux_shell_panes::calendar_state::View;
+use bingux_shell_panes::desk::{self, Desk};
+use bingux_shell_panes::tooltip::{Place, Tooltips};
+use bingux_shell_panes::ui::{
+    Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
+};
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
-use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
+use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::services::Val;
 use gnoblin::{Gnoblin, Host, LogLevel};
 
-use crate::calendar_state::View;
 use crate::clock;
 use crate::config::Config;
 use crate::events::{self, Action};
 use crate::layout;
 use crate::model::{BarMenu, Hub, Model, Panel};
-use crate::popups::{self, Card, Notify, Place, Popups};
-use crate::tooltip::Tooltips;
-use crate::ui::bar::Bar;
+use crate::popups::{self, Card, Notify, Popups};
+use crate::ui::bar::{Bar, Join};
 use crate::ui::menus::MenuKind;
-use crate::ui::{Actions, CalendarCommand, Ctx, Slot, TrayClick};
+use crate::ui::{Actions, Ctx, Slot, TrayClick};
 use crate::words;
-
-/// How long the confirmation of a finished service action stays on the Services page.
-const STATUS_SHOWN: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// The bar's height, `Theme.barHeight`.
 pub const BAR_HEIGHT: u32 = 32;
@@ -48,51 +49,58 @@ pub struct Plugin {
     output: RefCell<String>,
     /// The bar's top left in global logical pixels.
     origin: std::cell::Cell<(f64, f64)>,
-    tooltips: Tooltips,
+    tooltips: Tooltips<Slot>,
     popups: Rc<Popups>,
-    calendar: crate::calendar::Handle,
-    store: RefCell<crate::calendar::Store>,
+    /// The monitor's and the calendar's workers and commands, shared with the sidebar.
+    desk: Desk,
     ctx: RefCell<Option<Ctx>>,
     bar_width: std::cell::Cell<f32>,
+    /// What the bar's tree reads of its place: its width and what a sidebar beside it does to its divider.
+    shape: RefCell<Option<Shared<Shape>>>,
     tray: crate::tray::Handle,
-    /// Where the monitor choices are kept (`monitors.ini`), if there is a home directory.
-    monitors_file: Option<std::path::PathBuf>,
-    services: crate::services::Handle,
-    process_actions: crate::process_action::Handle,
-    /// The desktop entries, once the worker has read them.
-    applications: std::sync::mpsc::Receiver<Vec<bingux_ui::platform::apps::DesktopEntry>>,
-    /// When the confirmation of a finished action goes (four seconds after it came).
-    status_until: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 impl Plugin {
+    /// The sidebar beside the bar changed: the bar's origin moves with its node, and its divider with the corner joins.
+    fn inset_changed(&self, connector: &str, insets: bingux_shell_host::Insets) {
+        if *self.output.borrow() != connector {
+            return;
+        }
+        if let Some(output) = self.popups.output() {
+            self.origin
+                .set((output.x + f64::from(insets.left), output.y));
+        }
+        if let Some(shape) = self.shape.borrow().as_ref() {
+            shape.set(Shape {
+                join: join_of(insets),
+                ..shape.get()
+            });
+        }
+    }
+
     pub fn new(
         host: Host,
         hub: Hub,
         monitors_file: Option<std::path::PathBuf>,
         wake: &LateWaker,
     ) -> Rc<Self> {
-        let tooltips = Tooltips::new(host.clone(), hub.model);
+        let tooltips = Tooltips::new(host.clone(), "top-bar");
         let (host_for_notify, hub_model) = (host.clone(), hub.model);
+        let desk = Desk::start(hub.panes.clone(), monitors_file, wake);
         Rc::new_cyclic(|me| Self {
             host,
             me: me.clone(),
             hub,
             tooltips,
-            calendar: crate::calendar::start(wake),
-            store: RefCell::default(),
+            desk,
             popups: Popups::new(Rc::new(Notifier {
                 host: host_for_notify,
                 model: hub_model,
             })),
             ctx: RefCell::default(),
             bar_width: std::cell::Cell::default(),
+            shape: RefCell::default(),
             tray: crate::tray::start(wake),
-            monitors_file,
-            services: crate::services::start(wake),
-            process_actions: crate::process_action::start(wake),
-            applications: crate::applications::start(wake),
-            status_until: std::cell::Cell::default(),
             areas: RefCell::default(),
             output: RefCell::default(),
             origin: std::cell::Cell::default(),
@@ -221,207 +229,38 @@ impl Plugin {
 
     /// Asks for the service list again when the Services page is the one showing.
     pub fn refresh_services(&self) {
-        let view = *self.hub.model.metrics_view.peek();
-        if self.popups.is_open(Panel::Metrics) && view.page == crate::ui::metrics::Page::Services {
-            let scope = self.hub.model.services.peek().scope;
-            self.services.send(crate::services::Request::List(scope));
-        }
+        self.desk
+            .refresh_services(self.popups.is_open(Panel::Metrics));
     }
 
-    /// Takes what the services worker found, and drops a confirmation that has been up four seconds.
-    pub fn drain_services(&self) {
-        use crate::services::{Message, Request};
-        let mut state = self.hub.model.services;
-        let mut view = state.peek().clone();
-        let mut changed = false;
-        if self
-            .status_until
-            .get()
-            .is_some_and(|until| until <= std::time::Instant::now())
-        {
-            self.status_until.set(None);
-            view.status.clear();
-            changed = true;
-        }
-        let mut confirmed = false;
-        for message in self.services.drain() {
-            changed = true;
-            match message {
-                Message::Listed(scope, result) if scope == view.scope => match result {
-                    Some(units) => {
-                        view.units = units;
-                        view.read_failed = false;
-                    }
-                    None => view.read_failed = true,
-                },
-                Message::Listed(..) => {}
-                Message::Acted {
-                    scope,
-                    action,
-                    units,
-                    ok,
-                } => {
-                    let subject = match units.as_slice() {
-                        [one] => one.clone(),
-                        many => format!("{} services", many.len()),
-                    };
-                    if ok {
-                        view.status = format!("{} {subject}", action.done());
-                        self.status_until
-                            .set(Some(std::time::Instant::now() + STATUS_SHOWN));
-                        confirmed = true;
-                    } else {
-                        view.action_error = format!("Could not {} {subject}.", action.verb());
-                        view.action_detail = if scope == crate::services::Scope::System {
-                            "Changing system services needs administrator permission.".to_owned()
-                        } else {
-                            "Check the service and try again.".to_owned()
-                        };
-                    }
-                    self.services.send(Request::List(view.scope));
-                }
+    /// The two second tick that moves the chart's end.
+    pub fn tick_desk(&self) {
+        self.desk.tick(now_ms());
+    }
+
+    /// Takes what the workers made; a confirmation of a service action goes by itself, so one more look is asked for when it
+    /// is due.
+    pub fn drain_desk(&self) {
+        let drained = self.desk.drain(now_ms());
+        if let Some((sources, current)) = drained.input {
+            let mut keyboard = self.hub.model.keyboard;
+            let mut next = keyboard.peek().clone();
+            next.available = true;
+            next.sources = sources;
+            next.current = current;
+            if next != *keyboard.peek() {
+                keyboard.set(next);
             }
         }
-        if changed {
-            state.set(view);
-            self.hub.wake();
-        }
-        if confirmed {
-            // The confirmation goes by itself: one timer, set when it appears.
+        if drained.confirmed {
             let me = self.me.clone();
             let _ = self
                 .host
-                .after(STATUS_SHOWN.as_millis() as u32 + 20, move |_| {
+                .after(desk::STATUS_SHOWN.as_millis() as u32 + 20, move |_| {
                     if let Some(plugin) = me.upgrade() {
-                        plugin.drain_services();
+                        plugin.drain_desk();
                     }
                 });
-        }
-    }
-
-    /// Takes what the process helper said.
-    pub fn drain_process_actions(&self) {
-        for said in self.process_actions.drain() {
-            let mut note = self.hub.model.process_note;
-            note.set(said);
-            self.hub.wake();
-        }
-    }
-
-    /// Takes the desktop entries the worker read, for the icons and names of the Processes page.
-    pub fn drain_applications(&self) {
-        for entries in self.applications.try_iter() {
-            let mut state = self.hub.model.applications;
-            state.set(crate::applications::Applications::new(&entries));
-            self.hub.wake();
-        }
-    }
-
-    /// Takes what the calendar worker found.
-    pub fn drain_calendar(&self) {
-        use crate::calendar::Message;
-        let mut changed = false;
-        let mut view = self.hub.model.calendar.peek().clone();
-        for message in self.calendar.drain() {
-            changed = true;
-            match message {
-                Message::Available(available) => view.source.available = available,
-                Message::Updated(list) => self.store.borrow_mut().update(&list),
-                Message::Removed(ids) => {
-                    for id in ids {
-                        self.store.borrow_mut().remove_prefix(&id);
-                    }
-                }
-                Message::Disappeared(prefix) => self.store.borrow_mut().remove_prefix(&prefix),
-                Message::Loaded => {
-                    view.source.loading = false;
-                    view.source.error = false;
-                }
-                Message::Failed => {
-                    view.source.loading = false;
-                    view.source.error = true;
-                }
-            }
-        }
-        if changed {
-            self.refresh_events(&mut view);
-            let mut state = self.hub.model.calendar;
-            state.set(view);
-            self.hub.wake();
-        }
-    }
-
-    fn refresh_events(&self, view: &mut View) {
-        let (since, until) = view.range();
-        view.events = self.store.borrow().within(since, until);
-    }
-
-    /// Asks the service for the month on show.
-    fn ask_range(&self, view: &mut View) {
-        let (since, until) = view.range();
-        view.source.loading = self.calendar.set_range(since, until);
-        self.refresh_events(view);
-    }
-
-    fn calendar_command(&self, command: CalendarCommand) {
-        let mut state = self.hub.model.calendar;
-        let mut view = state.peek().clone();
-        let month = view.month();
-        match command {
-            CalendarCommand::Choose(date) => view.choose(date),
-            CalendarCommand::Shift(direction) => view.shift_period(direction),
-            CalendarCommand::Select(date) => view.select(date),
-            CalendarCommand::ShiftMonth(amount) => view.shift_month(amount),
-            CalendarCommand::Today => view.go_today(),
-            CalendarCommand::Broaden => view.broaden(),
-            CalendarCommand::Back => view.back(),
-            CalendarCommand::Period(year, month) => view.choose_period(year, month),
-            CalendarCommand::OpenApp => {
-                self.popups.close();
-                self.launch_calendar(None, None);
-                return;
-            }
-            CalendarCommand::OpenEvent(event) => {
-                self.popups.close();
-                let date = crate::calendar_state::date_of(event.start);
-                self.launch_calendar(Some(date), uuid_of(&event.id));
-                return;
-            }
-        }
-        if view.month() != month {
-            self.ask_range(&mut view);
-        }
-        state.set(view);
-        self.hub.wake();
-    }
-
-    /// Starts the calendar application: the default handler of `text/calendar`, GNOME Calendar when there is none.
-    fn launch_calendar(&self, date: Option<bingux_ui::calendar::Date>, uuid: Option<String>) {
-        let mut args: Vec<String> = Vec::new();
-        if let Some(date) = date {
-            args.push("--date".to_owned());
-            args.push(date.iso());
-        }
-        if let Some(uuid) = uuid {
-            args.push("--uuid".to_owned());
-            args.push(uuid);
-        }
-        let host = self.host.clone();
-        let started = self
-            .host
-            .command("gnome-calendar")
-            .args(args)
-            .on_exit(move |_, exit| {
-                if !exit.success() {
-                    host.log_at(LogLevel::Warn, "top-bar: the calendar could not be opened");
-                }
-            })
-            .spawn();
-        if let Err(error) = started {
-            self.host.log_at(
-                LogLevel::Warn,
-                &format!("top-bar: the calendar could not be opened: {error}"),
-            );
         }
     }
 
@@ -438,10 +277,7 @@ impl Plugin {
             f64::from(anchor.height),
         );
         let _ = slot;
-        let width = self
-            .popups
-            .output()
-            .map_or_else(|| self.bar_width.get(), |output| output.width as f32);
+        let width = self.bar_width.get();
         let card = match panel {
             "overflow" => {
                 let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
@@ -473,7 +309,7 @@ impl Plugin {
                     place_output(&self.popups).unwrap_or(Rect::new(0.0, 0.0, 1920.0, 1080.0)),
                     global,
                 );
-                let size = crate::ui::metrics::size(view, room);
+                let size = bingux_shell_panes::ui::metrics::size(view, room);
                 Card {
                     panel: Panel::Metrics,
                     name: "metrics",
@@ -481,8 +317,10 @@ impl Plugin {
                     size,
                     align: layout::Align::Right,
                     root: Box::new(move || {
-                        popups::card(crate::ui::calendar::padded(
-                            crate::ui::metrics::MetricsPopup { ctx: ctx.clone() },
+                        popups::card(bingux_shell_panes::ui::calendar::padded(
+                            bingux_shell_panes::ui::metrics::MetricsPopup {
+                                ctx: ctx.panes().clone(),
+                            },
                         ))
                     }),
                     keyboard: true,
@@ -505,8 +343,8 @@ impl Plugin {
             "calendar" => {
                 let now = now_ms();
                 let mut view = View::opened(now, self.hub.model.calendar.peek().source);
-                self.ask_range(&mut view);
-                let size = crate::ui::calendar::size(&view);
+                self.desk.ask_range(&mut view);
+                let size = bingux_shell_panes::ui::calendar::size(&view);
                 let mut state = self.hub.model.calendar;
                 state.set(view);
                 let escape_ctx = ctx.clone();
@@ -517,15 +355,17 @@ impl Plugin {
                     size,
                     align: layout::Align::Centre,
                     root: Box::new(move || {
-                        popups::card(crate::ui::calendar::padded(crate::ui::calendar::Calendar {
-                            ctx: ctx.clone(),
-                        }))
+                        popups::card(bingux_shell_panes::ui::calendar::padded(
+                            bingux_shell_panes::ui::calendar::Calendar {
+                                ctx: ctx.panes().clone(),
+                            },
+                        ))
                     }),
                     keyboard: true,
                     on_escape: Some(Rc::new(move || {
                         let level = escape_ctx.model().calendar.peek().level;
                         if level > 0 {
-                            escape_ctx.actions().calendar(CalendarCommand::Back);
+                            escape_ctx.panes().actions().calendar(CalendarCommand::Back);
                             true
                         } else {
                             false
@@ -588,92 +428,9 @@ impl Actions for Plugin {
             self.popups.close();
         }
         view.customising = customise;
-        view.page = crate::ui::metrics::Page::Usage;
+        view.page = bingux_shell_panes::ui::metrics::Page::Usage;
         state.set(view);
         self.request("metrics", &Slot::Metrics);
-    }
-
-    fn services(&self, command: crate::ui::ServicesCommand) {
-        use crate::services::Request;
-        use crate::ui::ServicesCommand;
-        let mut state = self.hub.model.services;
-        let mut view = state.peek().clone();
-        match command {
-            ServicesCommand::Scope(scope) => {
-                view = crate::model::ServicesView {
-                    scope,
-                    ..crate::model::ServicesView::default()
-                };
-                state.set(view);
-                self.services.send(Request::List(scope));
-            }
-            ServicesCommand::Refresh => self.services.send(Request::List(view.scope)),
-            ServicesCommand::Act(action, units) => {
-                view.action_error.clear();
-                view.action_detail.clear();
-                view.status.clear();
-                let scope = view.scope;
-                state.set(view);
-                self.services.send(Request::Act {
-                    scope,
-                    action,
-                    units,
-                });
-            }
-        }
-        self.hub.wake();
-    }
-
-    fn metrics(&self, command: crate::ui::MetricsCommand) {
-        use crate::ui::MetricsCommand;
-        match command {
-            MetricsCommand::Page(page) => {
-                let mut state = self.hub.model.metrics_view;
-                let mut view = *state.peek();
-                view.page = page;
-                state.set(view);
-                self.popups
-                    .resize(Panel::Metrics, |room| crate::ui::metrics::size(view, room));
-                if page == crate::ui::metrics::Page::Services {
-                    let scope = self.hub.model.services.peek().scope;
-                    self.services.send(crate::services::Request::List(scope));
-                }
-            }
-            MetricsCommand::Range(long) => {
-                let mut state = self.hub.model.metrics_view;
-                let mut view = *state.peek();
-                view.long = long;
-                state.set(view);
-            }
-            MetricsCommand::Show(monitor, on) => {
-                let mut state = self.hub.model.monitors;
-                let mut monitors = state.peek().clone();
-                if on && !monitors.contains(&monitor) {
-                    monitors.push(monitor);
-                    monitors.sort();
-                } else if !on && monitors.len() > 1 {
-                    monitors.retain(|shown| *shown != monitor);
-                }
-                if let Some(path) = &self.monitors_file
-                    && let Err(error) = crate::preferences::save(path, &monitors)
-                {
-                    self.host.log_at(
-                        LogLevel::Warn,
-                        &format!(
-                            "top-bar: the monitor choices could not be saved to {}: {error}",
-                            path.display()
-                        ),
-                    );
-                }
-                state.set(monitors);
-            }
-            MetricsCommand::Process(action, targets) => {
-                let mut note = self.hub.model.process_note;
-                note.set(String::new());
-                self.process_actions.send(action, targets);
-            }
-        }
-        self.hub.wake();
     }
 
     fn area(&self, slot: Slot, area: AnchorRect) {
@@ -692,25 +449,6 @@ impl Actions for Plugin {
         if let (Some(anchor), Some(tip)) = (self.area_of(&slot), words::tip_for(&slot, model)) {
             self.tooltips.request(slot, anchor, tip);
         }
-    }
-
-    fn row_tip(&self, row: Option<(String, AnchorRect, crate::ui::Tip)>) {
-        let Some((key, anchor, tip)) = row else {
-            if let Some(slot @ Slot::Row(_)) = self.tooltips.watching() {
-                self.tooltips.release(slot);
-            }
-            return;
-        };
-        // The row is in the card's coordinates; the tooltip card is placed in the output's.
-        let (Some(card), Some(output)) = (self.popups.origin(), self.popups.output()) else {
-            return;
-        };
-        let anchor = AnchorRect {
-            x: anchor.x + (card.0 - output.x) as f32,
-            y: anchor.y + (card.1 - output.y) as f32,
-            ..anchor
-        };
-        self.tooltips.request(Slot::Row(key), anchor, tip);
     }
 
     fn tray_click(&self, key: &str, click: TrayClick) {
@@ -770,13 +508,53 @@ impl Actions for Plugin {
 
     fn volume(&self, _delta: f64) {}
 
-    fn calendar(&self, command: CalendarCommand) {
-        self.calendar_command(command);
-    }
-
     fn stop_sharing(&self) {}
 
     fn stop_capture(&self, _hovered_since_ms: Option<i64>) {}
+}
+
+impl PaneActions for Plugin {
+    fn row_tip(&self, row: Option<(String, AnchorRect, Tip)>) {
+        let Some((key, anchor, tip)) = row else {
+            if let Some(slot @ Slot::Row(_)) = self.tooltips.watching() {
+                self.tooltips.release(slot);
+            }
+            return;
+        };
+        // The row is in the card's coordinates; the tooltip card is placed in the output's.
+        let (Some(card), Some(output)) = (self.popups.origin(), self.popups.output()) else {
+            return;
+        };
+        let anchor = AnchorRect {
+            x: anchor.x + (card.0 - output.x) as f32,
+            y: anchor.y + (card.1 - output.y) as f32,
+            ..anchor
+        };
+        self.tooltips.request(Slot::Row(key), anchor, tip);
+    }
+
+    fn metrics(&self, command: MetricsCommand) {
+        let host = self.host.clone();
+        let chosen = self.desk.metrics_command(command, move |problem| {
+            host.log_at(LogLevel::Warn, &format!("top-bar: {problem}"));
+        });
+        if let Some(view) = chosen {
+            self.popups.resize(Panel::Metrics, |room| {
+                bingux_shell_panes::ui::metrics::size(view, room)
+            });
+        }
+    }
+
+    fn services(&self, command: ServicesCommand) {
+        self.desk.services_command(command);
+    }
+
+    fn calendar(&self, command: CalendarCommand) {
+        if let Some(launch) = self.desk.calendar_command(command) {
+            self.popups.close();
+            desk::launch_calendar(&self.host, "top-bar", launch);
+        }
+    }
 }
 
 /// Tells the other plugins when a card of the bar opens or closes, and the bar which control is selected.
@@ -809,18 +587,6 @@ impl Notify for Notifier {
         open.set(Vec::new());
         panels::closed(&self.host, panel_name(panel));
     }
-}
-
-/// The event id's `calendar:series:instance` form that calendar applications open by (`eventCommand`).
-fn uuid_of(id: &str) -> Option<String> {
-    let mut parts: Vec<&str> = id.split('\n').collect();
-    if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() {
-        return None;
-    }
-    if parts[2].is_empty() {
-        parts.pop();
-    }
-    Some(parts.join(":"))
 }
 
 fn place_output(popups: &Popups) -> Option<Rect> {
@@ -864,21 +630,22 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
 ///
 /// A subscription to the compositor was refused.
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
+    let began = std::time::Instant::now();
     let host = g.host().clone();
     let env = |name: &str| std::env::var(name).ok();
     let (mut config, problems) = Config::from_block(&g.config()?, &env);
     let monitors_file = env("HOME")
         .filter(|home| !home.is_empty())
-        .map(|home| crate::preferences::location(&home));
+        .map(|home| bingux_shell_panes::preferences::location(&home));
     if let Some(path) = &monitors_file {
-        config.monitors = crate::preferences::load(path);
+        config.monitors = bingux_shell_panes::preferences::load(path);
     }
     for problem in problems {
         host.log_at(LogLevel::Warn, &format!("top-bar: {problem}"));
     }
     let model = Model::new(&config);
-    let hub = Hub::new(model);
     let wake = LateWaker::new();
+    let hub = Hub::new(model, wake.clone());
     let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file, &wake);
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
@@ -894,37 +661,24 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let take = {
         let feed =
             crate::system::start(crate::system::Controls::from_names(&config.controls), &wake);
-        let metrics = crate::metrics::start(
-            crate::metrics::socket_path(std::env::var("XDG_RUNTIME_DIR").ok().as_deref()),
-            &wake,
-        );
         let hub = hub.clone();
-        let mut ingest = crate::sources::MetricsIngest::default();
         let plugin = plugin.clone();
         // What the workers made is read when they wake the loop, never on a timer.
         move || {
             plugin.drain_tray();
-            plugin.drain_applications();
-            plugin.drain_calendar();
-            plugin.drain_services();
-            plugin.drain_process_actions();
+            plugin.drain_desk();
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);
-            }
-            for message in metrics.drain() {
-                ingest.apply(&hub, message, now_ms());
             }
             plugin.refresh_tip();
         }
     };
     // The two timers the QML has: the chart's end moves every two seconds, and the Services page reads again every ten.
     {
-        let hub = hub.clone();
-        host.every(2000, move |_| {
-            crate::sources::MetricsIngest::tick(&hub, now_ms())
-        })?;
+        let plugin_tick = plugin.clone();
+        host.every(desk::TICK_MS, move |_| plugin_tick.tick_desk())?;
         let plugin = plugin.clone();
-        host.every(10_000, move |_| plugin.refresh_services())?;
+        host.every(desk::SERVICES_MS, move |_| plugin.refresh_services())?;
     }
     {
         let (count, open) = (model.notifications, model.open);
@@ -959,8 +713,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Ok(())
         })?;
     }
-    bingux_shell_host::start(g, move |shell| {
-        hub.attach(shell.waker());
+    let started = bingux_shell_host::start(g, move |shell| {
         shell.bind(&wake);
         shell.on_wake(take);
         // Whatever the workers made before the shell existed.
@@ -976,13 +729,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         spec.exclusive = Some(Edge::Top);
         spec.outputs = Outputs::Primary;
-        let output = plugin.output.clone();
-        let _ = output;
+        spec.inset = true;
+        let followed = Rc::clone(&plugin);
+        let host_log = plugin.host.clone();
         let plugin = Rc::clone(&plugin);
         let factory = Box::new(move |attach: &Attach| -> Box<dyn Content> {
             *plugin.output.borrow_mut() = attach.output.connector.clone();
-            plugin.origin.set((attach.output.x, attach.output.y));
-            plugin.bar_width.set(attach.output.width as f32);
+            let insets = attach.handle.output_insets(&attach.output.connector);
+            plugin.origin.set((attach.tile.x, attach.tile.y));
+            plugin.bar_width.set(attach.tile.width as f32);
             plugin.popups.place(Place {
                 handle: attach.handle.clone(),
                 connector: attach.output.connector.clone(),
@@ -1003,9 +758,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                     attach.output.height,
                 ),
             });
-            let width = attach.output.width as f32;
+            let width = attach.tile.width as f32;
+            let shape = Shared::new(Shape {
+                width,
+                join: join_of(insets),
+            });
+            *plugin.shape.borrow_mut() = Some(shape.clone());
             let ctx = ctx.clone();
-            let live = Rc::clone(&plugin);
+            let reader = shape.clone();
             let popups = EmbedPopups::new(
                 attach.handle.clone(),
                 menu_look,
@@ -1013,15 +773,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             );
             let mut content = EmbedContent::new(
                 move || {
-                    // The output may have changed its mode since the bar was made.
-                    let width = live
-                        .popups
-                        .output()
-                        .map_or(width, |output| output.width as f32);
+                    let shape = reader.use_value();
                     desktop_scope(
                         Bar {
                             ctx: ctx.clone(),
-                            width,
+                            width: shape.width,
+                            join: shape.join,
                         }
                         .into_element(),
                     )
@@ -1037,10 +794,108 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 .root_mut()
                 .set_popup_backend(Rc::new(popups.clone()));
             content.tidy(&popups);
-            Box::new(content)
+            Box::new(Sized {
+                inner: content,
+                shape,
+                plugin: Rc::clone(&plugin),
+            })
         });
         shell.add_surface(spec, factory);
-    })
+        // A sidebar beside the bar narrows it and shortens its divider; the host moves the node, this plugin tells the tree.
+        if let Err(error) =
+            bingux_shell_host::inset::follow(g, shell.handle(), move |connector, insets| {
+                followed.inset_changed(connector, insets);
+            })
+        {
+            host_log.log_at(
+                LogLevel::Warn,
+                &format!("top-bar: the sidebar's insets are not followed: {error}"),
+            );
+        }
+    });
+    host.log_at(
+        LogLevel::Info,
+        &format!(
+            "top-bar: init took {:.1} ms",
+            began.elapsed().as_secs_f64() * 1000.0
+        ),
+    );
+    started
+}
+
+/// What the bar's tree reads of its place.
+#[derive(Clone, Copy, PartialEq)]
+struct Shape {
+    width: f32,
+    join: Join,
+}
+
+/// The divider's ends: stopped short of a sidebar by its corner join, and hidden under a sidebar along the top.
+fn join_of(insets: bingux_shell_host::Insets) -> Join {
+    let corner = insets.corner as f32;
+    Join {
+        left: if insets.left > 0 { corner } else { 0.0 },
+        right: if insets.right > 0 { corner } else { 0.0 },
+        covered: insets.top > 0,
+    }
+}
+
+/// The bar's root, which tells the tree how wide the node is when the host resizes it.
+struct Sized {
+    inner: EmbedContent,
+    shape: Shared<Shape>,
+    plugin: Rc<Plugin>,
+}
+
+impl Content for Sized {
+    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &bingux_shell_host::Caps) {
+        self.plugin.bar_width.set(width as f32);
+        self.shape.set(Shape {
+            width: width as f32,
+            ..self.shape.get()
+        });
+        self.inner.resize(width, height, scale, caps);
+    }
+
+    fn input(&mut self, input: &bingux_shell_host::Input) {
+        self.inner.input(input);
+    }
+
+    fn tick(&mut self, now: std::time::Instant) {
+        self.inner.tick(now);
+    }
+
+    fn next_frame_due(&self) -> Option<std::time::Instant> {
+        self.inner.next_frame_due()
+    }
+
+    fn render(&mut self, frame: &mut bingux_shell_host::Frame) -> bingux_shell_host::Damage {
+        self.inner.render(frame)
+    }
+
+    fn cursor(&self) -> bingux_shell_host::Cursor {
+        self.inner.cursor()
+    }
+
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    fn output_changed(&mut self, output: &bingux_shell_host::OutputInfo) {
+        self.inner.output_changed(output);
+    }
+
+    fn motion_ended(&mut self, property: &str, completed: bool) {
+        self.inner.motion_ended(property, completed);
+    }
+
+    fn set_waker(&mut self, waker: bingux_shell_host::Waker) {
+        self.inner.set_waker(waker);
+    }
+
+    fn wants_keyboard(&self) -> bool {
+        self.inner.wants_keyboard()
+    }
 }
 
 /// The panel a `bingux.panel.opened` names, if the bar has a selected look for it.

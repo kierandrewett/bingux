@@ -105,7 +105,7 @@ pub use qr_code::{EccLevel, QrCode, QrError, QrMatrix, qr_code};
 pub use readout::{Readout, readout};
 pub use row_action::{RowAction, row_action};
 pub use search_field::{SearchField, search_field};
-pub use segmented::{Segmented, segmented};
+pub use segmented::{SegmentGlyph, Segmented, segmented};
 pub use select_text::{SelectText, select_text};
 pub use signal::{signal_bars, signal_bars_labelled};
 pub use slider::{Slider, slider};

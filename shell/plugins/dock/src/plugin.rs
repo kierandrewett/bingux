@@ -142,6 +142,10 @@ pub struct Plugin {
     media_read: Cell<Instant>,
     /// The host's waker, kept for the menus' roots.
     waker: RefCell<Option<Waker>>,
+    /// The primary output, as the host last said it.
+    output: RefCell<Option<OutputInfo>>,
+    /// The whole of that output, the place the tooltip, the menus and the folder card keep to.
+    whole: Cell<Place>,
     caps: Cell<Caps>,
     /// Whether the dock has been told the first data is in.
     started: Cell<bool>,
@@ -236,6 +240,8 @@ impl Plugin {
             folder: RefCell::new(None),
             media_read: Cell::new(now),
             waker: RefCell::new(None),
+            output: RefCell::new(None),
+            whole: Cell::new(Place::default()),
             tooltip: RefCell::new(None),
             drag_icon: RefCell::new(None),
             caps: Cell::new(Caps::default()),
@@ -678,27 +684,57 @@ impl Plugin {
     // ---- the turn ----------------------------------------------------------------------------------------------------
 
     /// Hands the output as it is now to everything that holds it: the model, the tooltip, the menus and the folder card. The
-    /// host says so when a mode or scale change moves or resizes the output after the dock attached (`output_changed`).
+    /// host says so when a mode or scale change moves or resizes the output after the dock attached (`output_changed`). The model
+    /// lays the dock out in the desktop area the sidebar leaves ([`Insets::area`]); the cards keep to the whole output.
     fn follow_output(&self, info: &OutputInfo, now: Instant) {
-        let output = Place {
-            x: info.x,
-            y: info.y,
-            width: info.width,
-            height: info.height,
+        *self.output.borrow_mut() = Some(info.clone());
+        let covered = self
+            .surfaces
+            .borrow()
+            .handle
+            .as_ref()
+            .map(|handle| handle.output_insets(&info.connector))
+            .unwrap_or_default();
+        let whole = Rect::new(info.x, info.y, info.width, info.height);
+        let left = covered.area(whole);
+        let area = Place {
+            x: left.x,
+            y: left.y,
+            width: left.width,
+            height: left.height,
         };
-        if self.dock.borrow().output == output {
+        if self.dock.borrow().output != area {
+            self.dock.borrow_mut().set_output(area, now);
+        }
+        let whole_place = Place {
+            x: whole.x,
+            y: whole.y,
+            width: whole.width,
+            height: whole.height,
+        };
+        if self.whole.replace(whole_place) == whole_place {
             return;
         }
-        self.dock.borrow_mut().set_output(output, now);
-        let rect = Rect::new(output.x, output.y, output.width, output.height);
         if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-            tooltip.set_output(rect);
+            tooltip.set_output(whole);
         }
         if let Some(menus) = self.menus.borrow_mut().as_mut() {
-            menus.set_output(output);
+            menus.set_output(whole_place);
         }
         if let Some(open) = self.folder.borrow().as_ref() {
-            open.set_output(rect, now);
+            open.set_output(whole, now);
+        }
+    }
+
+    /// The sidebar covers another part of the output `connector`: the dock is laid out again in what is left.
+    fn insets_changed(self: &Rc<Self>, connector: &str) {
+        let output = self.output.borrow().clone();
+        if let Some(output) = output
+            && output.connector == connector
+        {
+            let now = Instant::now();
+            self.follow_output(&output, now);
+            self.changed(now);
         }
     }
 
@@ -955,6 +991,8 @@ impl Plugin {
             ..Margin::default()
         };
         pill.outputs = Outputs::Primary;
+        // Centred in the desktop area a sidebar leaves.
+        pill.inset = true;
         let plugin = Rc::clone(self);
         let pill_id = shell.add_surface(
             pill,
@@ -974,6 +1012,7 @@ impl Plugin {
         );
         gap.draws = false;
         gap.outputs = Outputs::Primary;
+        gap.inset = true;
         let plugin = Rc::clone(self);
         let gap_id = shell.add_surface(
             gap,
@@ -1675,7 +1714,21 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     );
     steps.lap("panels");
     let installed = Rc::clone(&plugin);
-    let started = bingux_shell_host::start(g, move |shell| installed.install(shell));
+    let followed = g.clone();
+    let started = bingux_shell_host::start(g, move |shell| {
+        installed.install(shell);
+        let plugin = Rc::clone(&installed);
+        if let Err(error) =
+            bingux_shell_host::inset::follow(&followed, shell.handle(), move |connector, _| {
+                plugin.insets_changed(connector);
+            })
+        {
+            followed.host().log_at(
+                LogLevel::Warn,
+                &format!("dock: the sidebar's insets are not followed: {error}"),
+            );
+        }
+    });
     steps.lap("start");
     steps.log(&host);
     started

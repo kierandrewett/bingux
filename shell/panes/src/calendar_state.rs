@@ -67,6 +67,14 @@ impl View {
         }
     }
 
+    /// The day changed under an open view: today moves, and what was chosen stays. `true` when it moved.
+    pub fn roll_over(&mut self, now_ms: i64) -> bool {
+        let today = today_of(now_ms);
+        let moved = today != self.today;
+        self.today = today;
+        moved
+    }
+
     /// The first of the month on show.
     pub fn month(&self) -> Date {
         self.selected.first_of_month()

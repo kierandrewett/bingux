@@ -52,7 +52,7 @@ pub fn scan() -> Vec<DesktopEntry> {
 pub fn start(wake: &LateWaker) -> Receiver<Vec<DesktopEntry>> {
     let (outbox, entries) = wire::channel(wake);
     let _ = std::thread::Builder::new()
-        .name("top-bar-applications".to_owned())
+        .name("panes-applications".to_owned())
         .spawn(move || {
             let _ = outbox.send(scan());
         });

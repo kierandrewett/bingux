@@ -124,6 +124,12 @@ search {
     dock-clearance 104
 }
 
+// The edge sidebar. It takes no settings here: `desktop.sidebar`, `desktop.sidebar_edge` and `desktop.layout.sidebar` are Bingux
+// preferences, and the state it remembers is `bingux/sidebar.ini` of the config directory. It replaces the Quickshell sidebar.
+sidebar {
+    path "/usr/lib/bingux/plugins/libbingux_shell_sidebar.so"
+}
+
 // Gnoblin's bundled plugins that a Bingux surface replaces. Two of them would answer the same key or serve the same bus name.
 window-switcher false // the switcher plugin
 window-frames false // the bingux-window-frames plugin draws the titlebar: two would draw two bars

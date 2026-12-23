@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 
 use bingux_shell_host::LateWaker;
 
-use crate::wire::{self, Outbox};
+use bingux_shell_panes::wire::{self, Outbox};
 use std::time::{Duration, Instant};
 
 use bingux_sni::{Bus, Item, Menu, MenuEvent, Orientation, Tray};
