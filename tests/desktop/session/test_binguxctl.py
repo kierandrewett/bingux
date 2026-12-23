@@ -700,6 +700,14 @@ def test_a_row_switched_off_with_the_pointer_or_the_keyboard_is_left_out_of_the_
     session.wait_until(lambda: stays_off(session, blank), 20, "the second dialog to go")
 
 
+def shift_tab(session: Session) -> None:
+    """Shift+Tab as a keyboard sends it: the Shift key goes down, Tab is pressed and let go, the Shift key goes up. (`wtype -M
+    shift` sets the modifier and sends no Shift key, and its one-key keymap names the key `Tab` whatever is held.)"""
+    session.key_down("Shift_L")
+    session.key_tap("Tab")
+    session.key_up("Shift_L")
+
+
 def test_shift_tab_walks_the_dialogs_controls_backwards_and_wraps_at_the_first(start):
     session = start("window-tools")
     blank = session.capture()
@@ -713,11 +721,11 @@ def test_shift_tab_walks_the_dialogs_controls_backwards_and_wraps_at_the_first(s
     # control wraps to Allow, so Return grants the one row left on. A Shift+Tab that went forward would have reached Deny with
     # the third press, and Space would have refused the request.
     for _ in range(3):
-        session.key("Shift_L", "Tab")
+        shift_tab(session)
     session.key("space")
     time.sleep(0.4)
     assert request_result(session, "back")["state"] == "pending", "Space pressed Deny, so Shift+Tab went forward"
-    session.key("Shift_L", "Tab")
+    shift_tab(session)
     session.key("Return")
     session.wait_until(lambda: request_result(session, "back")["state"] == "approved", 20, "the grant")
     assert request_result(session, "back")["approved"] == [{"id": "stop", "accelerator": "CTRL+F10"}]
