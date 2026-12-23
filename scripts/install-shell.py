@@ -276,6 +276,8 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             {
                 source / "scripts/bingux-greeter-session": prefix / "bin/bingux-greeter-session",
                 source / "scripts/bingux-bsm-greeter": prefix / "bin/bingux-bsm-greeter",
+                # The program the wrapper starts: a layer-shell client that draws with bingux-ui (shell/greeter).
+                cargo / "release/bingux-bsm-greeter": prefix / "libexec/bingux/bingux-bsm-greeter",
                 source / "gnoblin/greeter.lua": prefix / "share/bingux/greeter/gnoblin.lua",
                 source / "data/os/greetd/config.toml": prefix / "share/bingux/greeter/greetd.toml",
                 source / "data/os/polkit/50-bingux-greeter.rules": prefix

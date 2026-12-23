@@ -42,7 +42,7 @@ them: the `bingux` package for Fedora, Debian and Arch is for systems that keep 
 own display manager (`docs/packaging.md`). The package installs no PAM file for the
 greeter (the greeter does no authentication) and no `Alias=display-manager.service`.
 
-The greeter itself, `bingux-bsm-greeter`, and its QML belong to the `bingux` package of
+The greeter itself, `bingux-bsm-greeter`, belongs to the `bingux` package of
 the image, which is built with `make install OS_IMAGE=1`. `bsm` depends on `bingux` and
 `gnoblin`; nothing in `bingux` or `gnoblin` depends on `bsm`.
 

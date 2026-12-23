@@ -280,6 +280,10 @@ pub enum DeskMotion {
     SessionEnter,
     /// ... and fade out before the desktop takes over (`Theme.sessionExitMotion`, 360).
     SessionExit,
+    /// The login screen cross-fades a wallpaper and a tint to the next account's (`AuthTheme.fadeMotion`, 320).
+    SessionFade,
+    /// The startup progress fill eases to a new value (`AuthProgress.qml:99-104`, 280, out cubic).
+    SessionProgress,
     /// A bar icon button shrinks to [`Desk::PRESS_SCALE`] while down (`IconButton.qml:39`, 80).
     Press,
     /// A switch's thumb travels (`ControlSwitch.qml:49`, 100).
@@ -307,9 +311,10 @@ impl DeskMotion {
             | DeskMotion::PreviewFade => 180,
             DeskMotion::NotificationEnter | DeskMotion::SessionEnter => 420,
             DeskMotion::NotificationGroup => 260,
-            DeskMotion::NotificationStack => 320,
+            DeskMotion::NotificationStack | DeskMotion::SessionFade => 320,
             DeskMotion::MediaArt => 220,
             DeskMotion::CalendarPage | DeskMotion::MenuResize => 240,
+            DeskMotion::SessionProgress => 280,
             DeskMotion::SearchEntrance => 230,
             DeskMotion::LaunchEffect => 260,
             DeskMotion::SearchOpen => 90,
@@ -542,11 +547,60 @@ pub fn usage_paint(percent: f64, normal: DeskPaint) -> DeskPaint {
     }
 }
 
-/// The colours of the lock screen's own surfaces (`AuthTheme.qml:34-41` in the dark scheme the lock always uses, and the
-/// fixed whites of `SessionLink.qml` and `AuthCard.qml`): white ink over the user's wallpaper, because its colours are
-/// arbitrary. The lock never switches to the light variant, so there is only one palette.
+/// What an account asks of the login screen (`AuthTheme.apply`): its colour scheme, its accent and whether it wants no motion.
+///
+/// The lock screen is always the default, dark look. The login screen is the look of the account it shows: a light scheme
+/// tints softly and, over no picture, switches to dark ink; an accent tints the gradient behind the screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionLook {
+    /// The account's colour scheme is light (`AuthTheme.light`).
+    pub light: bool,
+    /// The account's accent colour; `None` is the shell's own (`Theme.accent`).
+    pub accent: Option<Color>,
+    /// The account asks for reduced motion. The host adds its own request and the policy's by setting this too.
+    pub reduce_motion: bool,
+    /// A picture is on screen. Over a picture the ink stays white whatever the scheme (`AuthTheme.wallpaperShown`).
+    pub wallpaper_shown: bool,
+}
+
+impl Default for SessionLook {
+    fn default() -> Self {
+        Self {
+            light: false,
+            accent: None,
+            reduce_motion: false,
+            wallpaper_shown: false,
+        }
+    }
+}
+
+impl SessionLook {
+    /// The light scheme with no picture behind it: the screen is pale, so its ink is dark (`AuthTheme.darkInk`).
+    pub fn dark_ink(&self) -> bool {
+        self.light && !self.wallpaper_shown
+    }
+}
+
+/// `Qt.tint(base, over)`: `over` composited over `base` at its own alpha.
+fn qt_tint(base: Color, over: Color) -> Color {
+    let at = f32::from(over.a()) / 255.0;
+    let mix = |b: u8, o: u8| (f32::from(b) * (1.0 - at) + f32::from(o) * at).round() as u8;
+    Color::from_rgb(
+        mix(base.r(), over.r()),
+        mix(base.g(), over.g()),
+        mix(base.b(), over.b()),
+    )
+}
+
+/// The colours of the lock screen's own surfaces (`AuthTheme.qml:34-41`, and the fixed whites of `SessionLink.qml` and
+/// `AuthCard.qml`): white ink over the user's wallpaper, because its colours are arbitrary. The lock is always the default
+/// [`SessionLook`]; the login screen takes the account's ([`SessionPalette::look`]), whose dark ink is the one other palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SessionPalette {
+    /// The look is the light scheme over no picture: the ink is dark.
+    pub dark_ink: bool,
+    /// The track of a progress bar: `AuthProgress.qml:55`.
+    pub track: Color,
     /// The clock, the name, the field's text and its icon: `AuthTheme.ink`.
     pub ink: Color,
     /// The hint, the placeholder: `AuthTheme.inkMuted`.
@@ -586,20 +640,53 @@ pub struct SessionPalette {
 impl SessionPalette {
     /// The lock screen's palette.
     pub fn lock(tokens: &Tokens) -> Self {
+        Self::look(tokens, &SessionLook::default())
+    }
+
+    /// The palette of an account's login screen (`AuthTheme.qml:34-39`).
+    pub fn look(tokens: &Tokens, look: &SessionLook) -> Self {
+        let dark_ink = look.dark_ink();
+        let white = |alpha: f32| rgba(1.0, 1.0, 1.0, alpha);
         Self {
-            ink: rgba(1.0, 1.0, 1.0, 1.0),
-            ink_muted: rgba(1.0, 1.0, 1.0, 0.72),
-            danger: DeskPaint::Danger.color(tokens),
-            glass: rgba(1.0, 1.0, 1.0, 0.16),
-            glass_outline: rgba(1.0, 1.0, 1.0, 0.22),
-            glass_outline_focus: rgba(1.0, 1.0, 1.0, 0.6),
-            arrow: rgba(1.0, 1.0, 1.0, 0.3),
-            arrow_pressed: rgba(1.0, 1.0, 1.0, 0.45),
-            link_rest: rgba(1.0, 1.0, 1.0, 0.0),
-            link_hover: rgba(1.0, 1.0, 1.0, 0.18),
-            link_pressed: rgba(1.0, 1.0, 1.0, 0.3),
-            link_ring: rgba(1.0, 1.0, 1.0, 0.5),
-            avatar_ring: rgba(1.0, 1.0, 1.0, 0.18),
+            dark_ink,
+            track: if dark_ink {
+                rgba(0.0, 0.0, 0.0, 0.14)
+            } else {
+                white(0.22)
+            },
+            ink: if dark_ink {
+                Color::from_rgb(0x1d, 0x1d, 0x20)
+            } else {
+                white(1.0)
+            },
+            ink_muted: if dark_ink {
+                rgba(0.114, 0.114, 0.125, 0.72)
+            } else {
+                white(0.72)
+            },
+            danger: if dark_ink {
+                Color::from_rgb(0xc0, 0x1c, 0x28)
+            } else {
+                DeskPaint::Danger.color(tokens)
+            },
+            glass: if dark_ink { white(0.55) } else { white(0.16) },
+            glass_outline: if dark_ink {
+                rgba(0.0, 0.0, 0.0, 0.16)
+            } else {
+                white(0.22)
+            },
+            glass_outline_focus: if dark_ink {
+                rgba(0.0, 0.0, 0.0, 0.5)
+            } else {
+                white(0.6)
+            },
+            arrow: white(0.3),
+            arrow_pressed: white(0.45),
+            link_rest: white(0.0),
+            link_hover: white(0.18),
+            link_pressed: white(0.3),
+            link_ring: white(0.5),
+            avatar_ring: white(0.18),
             avatar_shadow: Color::BLACK.with_af32(0.35),
             clock_shadow: Color::BLACK.with_af32(0.4),
             name_shadow: Color::BLACK.with_af32(0.45),
@@ -621,6 +708,28 @@ impl SessionPalette {
     /// 3.6 (`AuthTheme.qml:40-41`).
     pub fn tint(tokens: &Tokens) -> (Color, Color) {
         (qt_darker(tokens.accent, 1.7), qt_darker(tokens.accent, 3.6))
+    }
+
+    /// [`tint`](Self::tint) for an account's look: its accent, and in the light scheme a pale base with the accent over it at
+    /// 0.3 at the top and 0.45 at the bottom (`AuthTheme.qml:40-41`).
+    pub fn tint_for(tokens: &Tokens, look: &SessionLook) -> (Color, Color) {
+        let accent = look.accent.unwrap_or(tokens.accent);
+        if look.light {
+            let over = |alpha: f32| {
+                Color::from_argb(
+                    (alpha * 255.0).round() as u8,
+                    accent.r(),
+                    accent.g(),
+                    accent.b(),
+                )
+            };
+            (
+                qt_tint(Color::from_rgb(0xf4, 0xf5, 0xf8), over(0.3)),
+                qt_tint(Color::from_rgb(0xdf, 0xe2, 0xea), over(0.45)),
+            )
+        } else {
+            (qt_darker(accent, 1.7), qt_darker(accent, 3.6))
+        }
     }
 }
 
@@ -903,6 +1012,62 @@ pub(crate) fn outlined_frame(rect: Rect, radius: f32, inner: Color, outer: Optio
         Some(outer) => rect.border(stroke(BorderAlignment::Outer, outer)),
         None => rect,
     }
+}
+
+/// White at `alpha`: the ink and the glass of the login screen's frosted surfaces, which sit on an arbitrary wallpaper.
+pub(crate) fn white(alpha: f32) -> Color {
+    rgba(1.0, 1.0, 1.0, alpha)
+}
+
+/// Black at `alpha`: a shadow or a dimming layer over the login screen.
+pub(crate) fn black(alpha: f32) -> Color {
+    rgba(0.0, 0.0, 0.0, alpha)
+}
+
+/// Nothing: the fill of a box that is there for its outline, its clip or its place.
+pub(crate) const CLEAR: Color = Color::TRANSPARENT;
+
+/// The weights of the login screen's labels (`Font.Normal`, `Font.Medium`, `Font.DemiBold`).
+pub(crate) const WEIGHT_NORMAL: FontWeight = FontWeight::NORMAL;
+pub(crate) const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;
+pub(crate) const WEIGHT_SEMI_BOLD: FontWeight = FontWeight::SEMI_BOLD;
+
+/// The tint of the account list's frosted sheet (`AccountPicker.qml:86-96`): translucent white over a pale screen, a dark
+/// translucent fill otherwise, and the same fill nearly opaque when the look has no translucency.
+pub(crate) fn sheet_tint(dark_ink: bool, flat: bool) -> Color {
+    if dark_ink {
+        white(0.7)
+    } else if flat {
+        Color::from_argb(245, 31, 31, 36)
+    } else {
+        Color::from_argb(107, 26, 26, 31)
+    }
+}
+
+/// The tint of the power panel's frosted surface (`BsmPowerMenu.qml:60-68`): a dark translucent fill, nearly opaque when the
+/// look has no translucency.
+pub(crate) fn panel_tint(flat: bool) -> Color {
+    if flat {
+        Color::from_argb(245, 31, 31, 36)
+    } else {
+        Color::from_argb(115, 26, 26, 31)
+    }
+}
+
+/// `rect` rounded by `radius` px and filled with `colour`: a box of the login screen whose corner is half of a measured side,
+/// which no [`Radius`](super::Radius) names.
+pub(crate) fn filled_round(rect: Rect, radius: f32, colour: Color) -> Rect {
+    rect.corner_radius(radius).background(colour)
+}
+
+/// `rect` rounded by `radius` px that clips what it holds to its corners.
+pub(crate) fn clipped_round(rect: Rect, radius: f32) -> Rect {
+    rect.corner_radius(radius).overflow(Overflow::Clip)
+}
+
+/// `rect` clipped to its own edge.
+pub(crate) fn clipped(rect: Rect) -> Rect {
+    rect.overflow(Overflow::Clip)
 }
 
 /// The colours of an OSD card (`OsdCard.qml`'s `color`, `ink`, `inkMuted`, `accent`, `tileColor`

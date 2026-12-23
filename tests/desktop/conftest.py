@@ -114,6 +114,17 @@ def desktop_session(request, stack, artifact_root, host_before):
     session.assert_ended()
 
 
+def finish_idle(session: Session, request, cursor) -> None:
+    """The end of a test on an idle desktop: a screenshot of a failure, then the check that it left no error line in the logs."""
+    failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
+    if failed:
+        try:
+            session.screenshot(f"FAILED-{request.node.name}")
+        except Exception:  # a screenshot of a failure must never hide the failure
+            pass
+    session.log_report(cursor).assert_clean()
+
+
 @pytest.fixture
 def desktop(desktop_session: Session, request):
     """The shared desktop, idle: no client windows, shell panels closed, first-run card dismissed.
@@ -126,13 +137,7 @@ def desktop(desktop_session: Session, request):
         session.shell_ipc("introduction", "dismiss")
     cursor = session.log_cursor()
     yield session
-    failed = getattr(request.node, "report_call", None) is not None and request.node.report_call.failed
-    if failed:
-        try:
-            session.screenshot(f"FAILED-{request.node.name}")
-        except Exception:  # a screenshot of a failure must never hide the failure
-            pass
-    session.log_report(cursor).assert_clean()
+    finish_idle(session, request, cursor)
 
 
 @pytest.fixture(scope="session")
@@ -175,6 +180,19 @@ def plugin_desktop(request, plugin_stack, artifact_root, host_before):
     yield session
     session.stop()
     session.assert_ended()
+
+
+@pytest.fixture
+def plugin_idle(plugin_desktop: Session, request):
+    """The shared plugins desktop, idle: no client windows and the pointer over bare ground.
+
+    A test that leaves error lines in the session's logs fails at teardown, with the lines.
+    """
+    session = plugin_desktop
+    session.reset()
+    cursor = session.log_cursor()
+    yield session
+    finish_idle(session, request, cursor)
 
 
 @pytest.fixture

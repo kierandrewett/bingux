@@ -36,6 +36,7 @@ mod dialog;
 mod dock;
 mod folder;
 mod graph;
+mod greeter;
 mod icon_burst;
 mod label;
 mod marquee;
@@ -91,6 +92,13 @@ pub use graph::{
     GraphSeries, MetricGraph, graph_nearest, graph_peak, graph_segments, graph_window,
     metric_graph, rate_maximum,
 };
+pub use greeter::{
+    AccountRow, AccountSheet, CornerLead, GreeterEvent, GreeterScreen, GreeterView, NetworkState,
+    PowerAction, PowerEvent, PowerPanel, PowerView, ProgressAction, ProgressView, SHEET_CLOSE_DRAG,
+    SWIPE_OPEN, SessionButton, SessionGesture, SessionNetworkPill, SessionProgress, SheetEvent,
+    SheetView, account_sheet, greeter_screen, power_panel, pulse_level, session_button,
+    session_gesture, session_network_pill, session_progress,
+};
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
@@ -123,10 +131,11 @@ pub use session::{
     AVATAR_SIZE, BarView, CLOCK_TIME, CardView, ClockFace, FIELD_HEIGHT, FIELD_WIDTH,
     FieldBackdrop, FieldText, FieldView, LayoutChoice, LayoutView, SESSION_CARD_WIDTH, ScreenView,
     SessionAvatar, SessionBackground, SessionBar, SessionCard, SessionClock, SessionField,
-    SessionLayoutPill, SessionLink, SessionOsd, SessionScreen, SessionScrim, initials,
-    monogram_colours, monogram_hue, pulse_opacity, session_avatar, session_background, session_bar,
-    session_card, session_clock, session_field, session_layout_pill, session_link, session_osd,
-    session_screen, session_scrim, shake_offset,
+    SessionLayoutPill, SessionLink, SessionLookScope, SessionOsd, SessionScreen, SessionScrim,
+    SessionSpinner, initials, monogram_colours, monogram_hue, pulse_opacity, session_avatar,
+    session_background, session_bar, session_card, session_clock, session_field,
+    session_layout_pill, session_link, session_look, session_osd, session_screen, session_scrim,
+    session_spinner, shake_offset,
 };
 pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
 pub use spinner::{DeskSpinner, desk_spinner};

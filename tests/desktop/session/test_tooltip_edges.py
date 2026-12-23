@@ -34,7 +34,7 @@ TOLERANCE = 10
 BAR_HEIGHT = 32
 MODE = "1920x1080@60"
 # Controls of the top bar that show a tooltip, as the offset of each one's middle from the output's right edge (`test_top_bar.py`).
-BAR_CONTROLS = {"bell": 24, "keyboard": 135}
+BAR_CONTROLS = {"bell": 24, "metrics": 207}
 
 
 def plugin_state(session: Session, name: str) -> str | None:

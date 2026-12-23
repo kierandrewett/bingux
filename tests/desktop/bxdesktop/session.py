@@ -853,6 +853,21 @@ class Session:
         if done.returncode != 0 and window.get("pid"):
             self.run(["kill", "-TERM", str(window["pid"])], check=False)
 
+    def place(self, app_id: str, x: int, y: int, width: int, height: int) -> None:
+        """Make the windows of the app `app_id` open floating at (x, y) with a size, by a window rule written to the config and
+        reloaded. A move through `gnoblinctl window call ... move` is refused while a plugin holds the tree, so a test that
+        needs a window in a place puts it there with a rule before the window opens."""
+        config = self.root / "home" / ".config" / "gnoblin" / "config.kdl"
+        text = config.read_text()
+        rule = f'    rule "place-{app_id}" {{\n        match app-id="{app_id}"\n        position {x} {y}\n        size {width} {height}\n    }}\n'
+        if "window-rules {\n" in text:
+            text = text.replace("window-rules {\n", "window-rules {\n" + rule, 1)
+        else:
+            text += "\nwindow-rules {\n" + rule + "}\n"
+        config.write_text(text)
+        self.gnoblinctl("config", "reload")
+        time.sleep(0.8)
+
     def windows(self) -> list[dict]:
         return self._objects("window")
 

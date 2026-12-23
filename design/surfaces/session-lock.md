@@ -250,14 +250,18 @@ keyboard, pointer, unlock with a `wl_display.sync`), `crates/pam` (the conversat
 - **The field's glass:** on the glass palette the field draws the wallpaper behind it blurred (Gaussian, sigma 19 px: `blur 1`,
   `blurMax 48`, `blurMultiplier 1.2` of `MultiEffect`) and 15 % more saturated (`saturation 0.15`) under the tint, and the flat
   palette (software rendering) draws the tint alone, as `SessionGlass.qml` does.
-- **The keyboard layout selector:** `bingux-statusd`'s metrics stream (`metrics-v1.sock`) carries the layouts. The selector is as
+- **The keyboard layout selector:** the layouts came in `bingux-statusd`'s metrics stream (`metrics-v1.sock`). The selector is as
   wide as its widest label plus 32 px, and its label rolls to the new layout as `AnimatedCount` does. A pointer that rests on it
   brings the bubble with the layout's name and "Super + Space to switch" after 500 ms (at once soon after another bubble). A press
   opens a 260 px menu under it inside the lock surface (lock surfaces cannot parent popups) with the row of the layout in use lit
   in the selection fill; the arrows move the light, and the menu keeps the keys while it is up. A row runs `gnoblinctl input
 select TYPE ID`. A failure opens the menu again with "Could not change keyboard layout" under the rows. Super+Space (with
   Shift, backwards) steps to the next layout with the menu up and its row lit, and letting go of Super closes it. The selector is
-  absent while no record has arrived for 5 s.
+  absent while no record has arrived for 5 s. **Gap on Gnoblin 0.2:** both ends were Gnoblin 0.1's. The daemon no longer carries
+  layouts (`services/statusd/README.md`), and `gnoblinctl input select` does not exist. The seat's switch method that Gnoblin's
+  pull request 878 adds is callable only by a plugin, so a lock client can neither read nor change the layout, and the selector
+  never appears. It needs a way for a client to list the layouts and switch while the session is locked, such as a `gnoblinctl`
+  verb, which is Gnoblin's owner's decision.
 - **The Gnoblin lock screen:** `gnoblin/bingux.kdl` turns Gnoblin's bundled `lock-screen` plugin off with `lock-screen false`.
   A session's `config.kdl` reads it with `include "/usr/share/gnoblin/conf.d/*.kdl"` (Gnoblin's `include` takes absolute paths
   and globs, and a line written after it wins). `scripts/check-lock-binary.py` fails a package whose `bingux-lock` is a test

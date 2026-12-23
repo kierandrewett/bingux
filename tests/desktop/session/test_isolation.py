@@ -2,6 +2,9 @@
 
 Each test states what a session might reach and shows, from inside the sandbox, that it does not.
 The last two tests run their own sessions to check what happens to the host around a whole run.
+
+What it proves is the harness's sandbox, not a shell: the idle tests share the plugins desktop (`plugin_idle`), and the two that
+start their own sessions start Gnoblin with no plugin of the shell.
 """
 
 import os
@@ -15,8 +18,7 @@ from bxdesktop import Session
 from bxdesktop.hostguard import HOST_SESSION_VARIABLES, HostSnapshot, compare
 from bxdesktop.session import processes_in_namespace
 
-# needs_quickshell: it starts the QML desktop. What it proves is the harness's sandbox, so it moves to the plugins desktop before the QML goes.
-pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
+pytestmark = pytest.mark.needs_gnoblin
 
 HOST_RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 HOST_HOME = Path(os.environ.get("HOME", "/nonexistent"))
@@ -32,15 +34,16 @@ def inside(desktop, *argv, display=False) -> str:
 def mount_parents(desktop) -> set[str]:
     """Top-level names under $HOME that exist only as parents of the sandbox's read-only mounts."""
     home = Path(desktop.home)
+    stack = desktop.stack
     names = set()
-    for path in (desktop.stack.repo, desktop.stack.gnoblin_prefix, desktop.stack.quickshell.parent):
-        for prefix in (desktop.stack.bingux_prefix, desktop.stack.cargo_target, path):
-            if prefix and home in Path(prefix).resolve().parents:
-                names.add(Path(prefix).resolve().relative_to(home).parts[0])
+    for prefix in (stack.repo, stack.gnoblin_prefix, stack.bingux_prefix, stack.cargo_target, stack.shell_target):
+        if prefix and home in Path(prefix).resolve().parents:
+            names.add(Path(prefix).resolve().relative_to(home).parts[0])
     return names
 
 
-def test_the_environment_inside_holds_only_what_the_harness_set(desktop):
+def test_the_environment_inside_holds_only_what_the_harness_set(plugin_idle):
+    desktop = plugin_idle
     seen = dict(line.split("=", 1) for line in inside(desktop, "env").splitlines() if "=" in line)
     allowed = set(desktop.sandbox_env()) | {"PWD", "SHLVL", "_", "OLDPWD"}
     assert set(seen) <= allowed, f"variables nobody set: {sorted(set(seen) - allowed)}"
@@ -51,7 +54,7 @@ def test_the_environment_inside_holds_only_what_the_harness_set(desktop):
         assert name not in seen
 
 
-def test_decoy_host_variables_are_not_inherited(stack, artifact_root, monkeypatch):
+def test_decoy_host_variables_are_not_inherited(plugin_stack, artifact_root, monkeypatch):
     """Even a host that had these set would not leak them in: the harness never passes its environment on."""
     decoys = {
         "WAYLAND_DISPLAY": "wayland-decoy",
@@ -66,7 +69,7 @@ def test_decoy_host_variables_are_not_inherited(stack, artifact_root, monkeypatc
     }
     for name, value in decoys.items():
         monkeypatch.setenv(name, value)
-    with Session(stack, artifact_root / "decoy", services=()) as session:
+    with Session(plugin_stack, artifact_root / "decoy", desktop="plugins", services=()) as session:
         for display in (False, True):
             seen = dict(
                 line.split("=", 1) for line in session.run(["env"], display=display).stdout.splitlines() if "=" in line
@@ -76,7 +79,8 @@ def test_decoy_host_variables_are_not_inherited(stack, artifact_root, monkeypatc
         assert session.run(["env"]).stdout.count("/nonexistent") == 0
 
 
-def test_the_host_wayland_display_is_unreachable(desktop):
+def test_the_host_wayland_display_is_unreachable(plugin_idle):
+    desktop = plugin_idle
     candidates = {os.environ["WAYLAND_DISPLAY"]} if os.environ.get("WAYLAND_DISPLAY") else set()
     candidates |= {p.name for p in HOST_RUNTIME.glob("wayland-*") if not p.name.endswith(".lock")}
     candidates.add("wayland-0")
@@ -91,14 +95,16 @@ def test_the_host_wayland_display_is_unreachable(desktop):
     assert not (listing & {p.name for p in HOST_RUNTIME.glob("wayland-*")} - {"bx-0", "bx-0.lock"})
 
 
-def test_the_runtime_directory_and_session_bus_are_the_sessions_own(desktop):
+def test_the_runtime_directory_and_session_bus_are_the_sessions_own(plugin_idle):
+    desktop = plugin_idle
     uid = os.getuid()
 
     def identity(path):
         return tuple(inside(desktop, "stat", "-L", "-c", "%d:%i", path).split()[0].split(":"))
 
-    host_runtime = os.stat(HOST_RUNTIME)
-    assert identity(f"/run/user/{uid}") != (str(host_runtime.st_dev), str(host_runtime.st_ino))
+    if HOST_RUNTIME.exists():  # a headless host (the build box) has no login, so no runtime directory
+        host_runtime = os.stat(HOST_RUNTIME)
+        assert identity(f"/run/user/{uid}") != (str(host_runtime.st_dev), str(host_runtime.st_ino))
     host_bus = HOST_RUNTIME / "bus"
     if host_bus.exists():
         stat = os.stat(host_bus)
@@ -117,11 +123,21 @@ def test_the_runtime_directory_and_session_bus_are_the_sessions_own(desktop):
     names = desktop.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
                          "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames"]).stdout  # fmt: skip
     assert "org.freedesktop.DBus" in names  # the session's own bus answers, and no host service is on it:
-    for host_service in ("org.gnome.Shell", "org.freedesktop.NetworkManager", "org.freedesktop.login1"):
+    for host_service in ("org.freedesktop.NetworkManager", "org.freedesktop.login1"):
         assert host_service not in names, f"{host_service} is on the session's bus"
+    # Gnoblin (and Xwayland, which asks it) answer to the GNOME Shell's name for the programs that look for it: what matters is
+    # that the owner is a process of this session, whose PID is a PID of its own namespace.
+    if "org.gnome.Shell" in names:
+        owner = desktop.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
+                             "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                             "org.gnome.Shell"]).stdout  # fmt: skip
+        pid = int(re.search(r"\d+", owner).group())
+        owner_comm = inside(desktop, "cat", f"/proc/{pid}/comm").strip()
+        assert owner_comm.startswith(("gnoblin", "Xwayland")), f"org.gnome.Shell is owned by {owner_comm}"
 
 
-def test_the_host_home_is_not_visible(desktop):
+def test_the_host_home_is_not_visible(plugin_idle):
+    desktop = plugin_idle
     seen = set(inside(desktop, "ls", "-A", desktop.home).split())
     extra = seen - HOME_ENTRIES_OF_THE_SESSION - mount_parents(desktop)
     assert not extra, f"entries of the sandbox's home that the session did not make: {sorted(extra)}"
@@ -145,19 +161,19 @@ def autostart_commands() -> set[str]:
     return names
 
 
-def test_host_autostart_entries_are_not_visible_and_not_running(desktop):
+def test_host_autostart_entries_are_not_visible_and_not_running(plugin_idle):
+    desktop = plugin_idle
     assert inside(desktop, "ls", "-A", "/etc/xdg").split() == []
     assert desktop.sandbox_env()["XDG_CONFIG_DIRS"] == "/etc/xdg"
     running = {name.strip() for name in inside(desktop, "ps", "-eo", "comm=").splitlines()}
     started = autostart_commands() & running
     assert not started, f"host autostart programs are running in the session: {sorted(started)}"
-    # What did start from autostart is Gnoblin's own list, which the harness wrote.
-    assert {"bingux-background", "bingux", "bingux-popouts"} <= set(
-        re.findall(r"gnoblin-autostart: started (\S+)", desktop.log_path("gnoblin.log").read_text())
-    )
+    # Gnoblin's own autostart list is empty here: the harness wrote none for the plugins desktop.
+    assert re.findall(r"gnoblin-autostart: started (\S+)", desktop.log_path("gnoblin.log").read_text()) == []
 
 
-def test_the_network_is_a_private_loopback(desktop):
+def test_the_network_is_a_private_loopback(plugin_idle):
+    desktop = plugin_idle
     interfaces = {
         line.split(":")[0].strip() for line in inside(desktop, "cat", "/proc/net/dev").splitlines()[2:] if ":" in line
     }
@@ -165,29 +181,30 @@ def test_the_network_is_a_private_loopback(desktop):
     assert desktop.run(["sh", "-c", "exec 3<>/dev/tcp/1.1.1.1/80"], check=False, timeout=10).returncode != 0
 
 
-def test_writes_land_in_the_runs_temporary_root_and_nowhere_else_on_the_host(desktop):
+def test_writes_land_in_the_runs_temporary_root_and_nowhere_else_on_the_host(plugin_idle):
+    desktop = plugin_idle
     marker = f"isolation-marker-{os.getpid()}"
     uid = os.getuid()
     targets = {
         "/tmp": desktop.root / "tmp",
         desktop.home: desktop.root / "home",
         f"/run/user/{uid}": desktop.root / "run",
-        "/var/tmp": None,  # a tmpfs: not on the host at all
+        "/var": None,  # a tmpfs (its `tmp` is not even made): not on the host at all
         "/": None,
     }
     for sandbox_path, host_path in targets.items():
         inside(desktop, "touch", f"{sandbox_path.rstrip('/')}/{marker}")
         if host_path is not None:
             assert (host_path / marker).exists()
-    for host_path in (Path("/tmp"), Path("/var/tmp"), HOST_HOME, HOST_RUNTIME, Path("/")):
+    for host_path in (Path("/tmp"), Path("/var"), Path("/var/tmp"), HOST_HOME, HOST_RUNTIME, Path("/")):
         assert not (host_path / marker).exists(), f"{host_path / marker} exists on the host"
     desktop.run(["rm", "-f", *(f"{p.rstrip('/')}/{marker}" for p in targets)], check=False)
 
 
-def test_a_whole_run_leaves_the_host_as_it_was(stack, artifact_root):
+def test_a_whole_run_leaves_the_host_as_it_was(plugin_stack, artifact_root):
     before = HostSnapshot.take()
     temporary = Path(os.environ.get("BINGUX_TEST_TMP") or "/dev/shm")
-    with Session(stack, artifact_root / "host-guard") as session:
+    with Session(plugin_stack, artifact_root / "host-guard", desktop="plugins", services=()) as session:
         root = session.root
         session.launch(["foot", "sleep", "600"], title="foot")
         session.screenshot("host-guard")

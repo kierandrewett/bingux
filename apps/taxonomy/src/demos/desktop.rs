@@ -221,6 +221,8 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::PreviewClose,
         DeskMotion::SessionEnter,
         DeskMotion::SessionExit,
+        DeskMotion::SessionFade,
+        DeskMotion::SessionProgress,
         DeskMotion::Press,
         DeskMotion::SwitchTravel,
         DeskMotion::SwitchWidth,
@@ -1193,6 +1195,188 @@ pub const SESSION: &[Spec] = &[
             lock_field(FieldText::Masked(4), true, true),
             false,
         ))
+    }),
+];
+
+// ---- The login screen -----------------------------------------------------
+
+fn greeter_rows() -> Vec<AccountRow> {
+    let row =
+        |uid: u32, name: &str, status: &str, running: bool, selectable: bool, selected: bool| {
+            AccountRow {
+                uid,
+                name: name.to_owned(),
+                picture: None,
+                status: status.to_owned(),
+                running,
+                selectable,
+                selected,
+            }
+        };
+    vec![
+        row(1000, "Alex Morgan", "Running, locked", true, true, true),
+        row(1001, "Sam Rivera", "Not signed in", false, true, false),
+        row(1003, "Dana Frost", "Unavailable", false, false, false),
+    ]
+}
+
+fn greeter_progress(
+    label: &str,
+    count: &str,
+    percent: u32,
+    failed: bool,
+    indeterminate: bool,
+) -> Element {
+    session_progress(
+        ProgressView {
+            label: label.to_owned(),
+            count: count.to_owned(),
+            percent,
+            indeterminate,
+            failed,
+            detail: None,
+            actions: true,
+        },
+        |_| {},
+    )
+    .into_element()
+}
+
+pub const GREETER: &[Spec] = &[
+    Spec::forced("The buttons and the network mark of the corners", || {
+        on_stage(
+            hstack(S2)
+                .child(session_button("Switch user", |()| {}).icon("avatar-default-symbolic"))
+                .child(session_button("Back to Alex Morgan", |()| {}).icon("go-previous-symbolic"))
+                .child(session_button("Retry", |()| {}).primary(true))
+                .child(
+                    session_button("", |()| {})
+                        .icon("system-shutdown-symbolic")
+                        .name("Power options"),
+                )
+                .child(session_button("Disabled", |()| {}).enabled(false))
+                .child(session_network_pill(NetworkState::Wired))
+                .child(session_network_pill(NetworkState::Wifi))
+                .child(session_network_pill(NetworkState::Offline)),
+        )
+    }),
+    Spec::forced("Startup progress: working, counted and failed", || {
+        let tokens = use_tokens();
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S4), w(Dim::Menu)])
+                .child(greeter_progress("Authenticating", "", 0, false, true))
+                .child(greeter_progress(
+                    "Preparing displays",
+                    "1 of 2",
+                    45,
+                    false,
+                    false,
+                ))
+                .child(greeter_progress(
+                    "The desktop did not start in time",
+                    "",
+                    40,
+                    true,
+                    false,
+                )),
+        )
+    }),
+    Spec::live("The account list", || {
+        let tokens = use_tokens();
+        let mut open = use_state(|| true);
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S2)])
+                .child(session_button(
+                    if open() {
+                        "Close the list"
+                    } else {
+                        "Open the list"
+                    },
+                    move |()| open.set(!open()),
+                ))
+                .child(
+                    rect()
+                        // ui-lint: allow(a specimen's own size: the sheet is placed against the surface it is drawn in)
+                        .width(Size::px(520.0))
+                        // ui-lint: allow(a specimen's own size: the sheet is placed against the surface it is drawn in)
+                        .height(Size::px(360.0))
+                        .child(account_sheet(
+                            SheetView {
+                                open: open(),
+                                rows: greeter_rows(),
+                            },
+                            move |event: SheetEvent| {
+                                if event == SheetEvent::Dismiss {
+                                    open.set(false);
+                                }
+                            },
+                        )),
+                ),
+        )
+    }),
+    Spec::live("The power panel", || {
+        let tokens = use_tokens();
+        let mut open = use_state(|| true);
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S2)])
+                .child(session_button("Power options", move |()| open.set(!open())))
+                .child(
+                    rect()
+                        // ui-lint: allow(a specimen's own size: the panel is placed against the surface it is drawn in)
+                        .width(Size::px(520.0))
+                        // ui-lint: allow(a specimen's own size: the panel is placed against the surface it is drawn in)
+                        .height(Size::px(300.0))
+                        .child(power_panel(
+                            PowerView { open: open() },
+                            move |event: PowerEvent| {
+                                if event == PowerEvent::Dismiss {
+                                    open.set(false);
+                                }
+                            },
+                        )),
+                ),
+        )
+    }),
+    Spec::forced("The light scheme and a flat palette", || {
+        let tokens = use_tokens();
+        let card = |scheme_light: bool| {
+            session_look(
+                SessionLook {
+                    light: scheme_light,
+                    accent: None,
+                    reduce_motion: false,
+                    wallpaper_shown: false,
+                },
+                rect()
+                    .tw(&tokens, &[flex_col(), items(Align::Center), gap(S2)])
+                    .child(session_spinner(false))
+                    .child(rect().tw(&tokens, &[w(Dim::MenuList)]).child(session_card(
+                        CardView {
+                            name: "Robin Chen".to_owned(),
+                            picture: None,
+                            status: "Enter your password to sign in".to_owned(),
+                            error: false,
+                            field: FieldView {
+                                prompt: "Password".to_owned(),
+                                text: FieldText::Masked(0),
+                                enabled: true,
+                                focused: false,
+                                submit_label: "Sign in".to_owned(),
+                                backdrop: None,
+                            },
+                            retry: false,
+                            shakes: 0,
+                        },
+                        |()| {},
+                        |()| {},
+                    ))),
+            )
+            .into_element()
+        };
+        on_flat_stage(hstack(S4).child(card(false)).child(card(true)))
     }),
 ];
 

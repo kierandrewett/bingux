@@ -45,11 +45,11 @@ binguxctl -> gnoblinctl plugin call -> search plugin
                                    bingux-searchd
 ```
 
-Search, emoji, capture and the window switcher receive shortcuts over persistent compositor connections. Bare Super toggles search on release without another key or pointer action. Keep duplicate command bindings out of `config.kdl`. `bingux-statusd` subscribes to Gnoblin's versioned compositor socket for input-source, privacy and OSD events. It publishes desktop state and OSD requests through its local sockets. The QML process does not parse compositor messages or start long-lived daemon monitors. It connects to local Unix sockets and renders typed records from the daemons. `SystemIndicators` also runs a bounded `nmcli` probe to identify the current NetworkManager connection type; the probe is killed after two seconds and is retried every five seconds.
+Search, emoji, capture and the window switcher receive shortcuts over persistent compositor connections. Bare Super toggles search on release without another key or pointer action. Keep duplicate command bindings out of `config.kdl`. `bingux-statusd` publishes system metrics and the lock screen's volume card through its local sockets, and starts the lock client when the session object asks for a lock; what it takes from Gnoblin is in the table of `services/statusd/README.md`. The QML process does not parse compositor messages or start long-lived daemon monitors. It connects to local Unix sockets and renders typed records from the daemons. `SystemIndicators` also runs a bounded `nmcli` probe to identify the current NetworkManager connection type; the probe is killed after two seconds and is retried every five seconds.
 
 The shell and daemon run as the profile user. The socket directory has mode `0700`. The socket has mode `0600`. The service does not listen on TCP or another network transport.
 
-A missing or unsupported Gnoblin compositor socket is an unavailable integration point. The daemon retries with bounded backoff and reports an unavailable state to the shell. It must not emulate the Super key or subscribe to the development-only Mutter key signal.
+The daemon reads nothing from a compositor socket: it reads the outputs and watches the session's signals through `gnoblinctl`. The lock watcher retries with bounded backoff while the compositor is unreachable; a feedback record whose outputs cannot be read is dropped with a log line. The daemon must not emulate the Super key or subscribe to the development-only Mutter key signal.
 
 ## Metrics socket protocol v1
 
@@ -85,44 +85,22 @@ directory has mode `0700`, and the socket has mode `0600`.
 must retain a received sample for no more than three seconds. It must then show the metric as unavailable while it
 reconnects with bounded backoff. A metrics failure must not stop the top bar, tray, or search interface.
 
-Gnoblin builds add `desktopStateAvailable`, `inputSources`, `currentInputSource`,
-`privacyAvailable`, `screenSharingAvailable`, `screenSharing`,
-`microphoneAvailable`, `microphoneInUse`, `locationAvailable`, and
-`locationInUse`. `desktopStateAvailable` reports whether the compositor exposes
-the input state API used by Bingux. The three activity fields report whether
-screen sharing, microphone use, or location use is active. Their corresponding
-availability fields distinguish an inactive source from one the compositor
-cannot report; `privacyAvailable` reports whether any privacy state is
-available. Clients should show an activity only when its availability field
-and activity field are both true. These fields extend protocol v1. For older
-statusd records that omit the availability fields, clients treat privacy state
-as available when `desktopStateAvailable` is true.
+The record has no field that comes from the compositor. Earlier daemons added `desktopStateAvailable`, `inputSources`, `currentInputSource` and the privacy fields (`privacyAvailable`, `screenSharing*`, `microphone*`, `locationInUse`) from Gnoblin 0.1's control socket; Gnoblin 0.2 has no such socket, and a plugin reads the same state from Gnoblin's services (`services/statusd/README.md`, "What the daemon takes from Gnoblin"). A client treats a record that omits them as one with no desktop state.
 
 ## OSD socket protocol v2
 
-Gnoblin API 1.27 emits `gnoblin.osd.requested` when Mutter requests an OSD.
-`bingux-statusd` subscribes to that compositor event, resolves its monitor ID
-against the current monitor snapshot, and publishes one newline-delimited UTF-8
-JSON record to `$XDG_RUNTIME_DIR/bingux/osd-v2.sock`. Gnoblin does not draw an
-OSD surface, so Bingux needs no OSD-disable setting. The compositor event
-contains no level value, so statusd sends `-1` for the level and maximum; the
-shell displays a status-only OSD without a level bar. Every OSD card has the same
-height (`Theme.osdHeight`), with or without a level bar or a detail line. An action
-the hardware cannot do shows the same card with the glyph and a title that says so
-("Brightness unavailable", or "Action unavailable" when the request names no control).
-
-Gnoblin raises no OSD event for volume or microphone changes. Its default key
-bindings run `wpctl` and nothing else. `bingux-statusd` therefore follows the
-default output and input itself with `pactl subscribe`, and sends a record when
-the level or mute state of the same default device changes. It does this for any
-source of the change: a key binding, the Sound settings page or an application.
-It sends nothing when the default device changes, because a different device has
-a different level. These records carry the level as a fraction of `maxLevel`
-(`1.0`, so `1.2` is 120 percent), a level of `0` while muted, and the device
-description as `label`. Nothing targets them, so statusd sends one record for
-each logical monitor from the compositor's monitor list and sends none while the
-compositor is unavailable. There is no producer for display or keyboard
-brightness: Gnoblin binds no brightness keys and reads no backlight.
+`bingux-statusd` publishes newline-delimited UTF-8 JSON records to `$XDG_RUNTIME_DIR/bingux/osd-v2.sock` for the lock
+screen's volume card. Gnoblin raises no OSD event for volume or microphone changes: its default key bindings run `wpctl` and
+nothing else, so the daemon follows the default output and input itself with `pactl subscribe`, and sends a record when the
+level or mute state of the same default device changes. It does this for any source of the change: a key binding, the Sound
+settings page or an application. It sends nothing when the default device changes, because a different device has a
+different level. These records carry the level as a fraction of `maxLevel` (`1.0`, so `1.2` is 120 percent), a level of `0`
+while muted, and the device description as `label`. A level of `-1` with a maximum of `-1` is a status-only card without a
+level bar, which no producer sends. Nothing targets feedback, so the daemon sends one record for each output Gnoblin lists
+(`gnoblinctl --json output list`, the outputs that are on, read when the change happens), each with its own `monitorIndex`
+and the connector as its one `outputNames` entry. Gnoblin 0.2 raises no OSD request of its own, so the daemon sends none of
+that kind, and brightness has no producer: Gnoblin binds no brightness keys and reads no backlight. Every OSD card has the
+same height (`Theme.osdHeight`), with or without a level bar or a detail line.
 
 The desktop's OSD is the Gnoblin plugin `shell/plugins/osd` (see `design/surfaces/osd.md`). It does not read the status
 daemon's socket: it follows the default output and input of Gnoblin's audio service by the same rule (a level step of more
@@ -904,19 +882,17 @@ Settings sends every display in its page order, including disabled displays. Eac
 
 ## Tablet-pad help
 
-When a tablet pad's configured `help` button is pressed, Gnoblin (native-control API 1.73 or later) sends
-`gnoblin.input.pad-help-requested`. Gnoblin shows nothing itself, so Bingux draws the card. `bingux-statusd`
-subscribes only when the compositor reports API 1.73, maps `monitor_id` to the current monitor index, and
-forwards one newline-delimited JSON record on `$XDG_RUNTIME_DIR/bingux/pad-help-v1.sock`. A request with no
-`monitor_id` targets the first monitor. A request naming an unknown monitor is dropped.
+Gnoblin 0.1 sent `gnoblin.input.pad-help-requested` over its control socket when a tablet pad's configured `help` button was
+pressed, and `bingux-statusd` forwarded it as one newline-delimited JSON record on `$XDG_RUNTIME_DIR/bingux/pad-help-v1.sock`.
+Gnoblin 0.2's configuration has a `pad-button` action `help` ("Ask the plugin to show pad help"), but the SDK has no hook,
+event or signal that carries the request to a plugin, so the daemon no longer opens that socket and nothing on 0.2 can ask
+for the card. What a plugin needs is written in `design/surfaces/window-tools.md` ("What the Gnoblin SDK cannot do yet"). The
+card below is the QML surface that waits for the record, and its tests feed it a record of their own.
 
 The record is `protocolVersion` 1, `type` `pad-help`, `monitorIndex`, `outputNames`, `editionMode`, `device`
 (`id`, `name`, `deviceType`), `buttons` (`button`, optional `label`, optional `modeGroup`), `modeGroups`
 (`group`, `modeCount`, `switchButtons`) and `features` (`type` of `ring`, `strip` or `dial`, `index`, optional
-`positiveLabel` and `negativeLabel`). The daemon rejects control characters and caps the record at 64 buttons,
-8 mode groups, 32 features and 8 KiB of label text. It forwards no other field and the shell sends nothing
-back to Gnoblin. `{"protocolVersion":1,"type":"pad-help-clear"}` is sent to every client when the Gnoblin
-connection drops.
+`positiveLabel` and `negativeLabel`), and `{"protocolVersion":1,"type":"pad-help-clear"}` clears it.
 
 The card names the device and lists its buttons, mode groups, rings, strips and dials. A control with no
 label from the input stack shows as unlabelled instead of blank. Only one card exists: a new request replaces
@@ -925,7 +901,5 @@ when the shell's socket to `bingux-statusd` drops. While it is open it holds exc
 reaches it, and pointer input outside the card passes through. With reduced motion enabled
 (`BINGUX_REDUCED_MOTION=1`) it appears and hides without fading.
 
-`tests/pad-help-event-bridge.py` sends a fixture event through the real daemon and checks the record and the
-clear record. `tests/pad-help.qml` and `tests/pad-help.py` check the surface in headless Sway: replacement,
-missing labels, Escape, expiry and clearing on disconnect. The bridge test runs in `make check`. The surface
-test runs in `make check-session`, which `make check` also runs.
+`tests/pad-help.qml` and `tests/pad-help.py` check the surface in headless Sway with a stand-in server: replacement,
+missing labels, Escape, expiry and clearing on disconnect. The surface test runs in `make check-session`.
