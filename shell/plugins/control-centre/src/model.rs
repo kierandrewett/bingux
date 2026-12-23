@@ -370,10 +370,21 @@ pub enum SessionAction {
     Logout,
     Reboot,
     Poweroff,
+    /// Offered only in a session the session manager hosts (`switchUserAction`).
+    SwitchUser,
 }
 
 impl SessionAction {
+    /// The actions of a session that has no session manager, in order.
     pub const ALL: [Self; 4] = [Self::Suspend, Self::Logout, Self::Reboot, Self::Poweroff];
+    /// The actions of a session the session manager hosts: the same, and Switch User last (`actions`).
+    pub const HOSTED: [Self; 5] = [
+        Self::Suspend,
+        Self::Logout,
+        Self::Reboot,
+        Self::Poweroff,
+        Self::SwitchUser,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -381,6 +392,7 @@ impl SessionAction {
             Self::Logout => "Log Out",
             Self::Reboot => "Restart",
             Self::Poweroff => "Shut Down",
+            Self::SwitchUser => "Switch User",
         }
     }
 
@@ -390,30 +402,54 @@ impl SessionAction {
             Self::Logout => "system-log-out-symbolic",
             Self::Reboot => "system-reboot-symbolic",
             Self::Poweroff => "system-shutdown-symbolic",
+            Self::SwitchUser => "system-switch-user-symbolic",
         }
     }
 
-    /// The argument of `gnoblinctl session`.
+    /// The argument of `gnoblinctl session`. Switch User has none: a session without the session manager does not offer it.
     pub fn verb(self) -> &'static str {
         match self {
             Self::Suspend => "suspend",
             Self::Logout => "logout",
             Self::Reboot => "reboot",
             Self::Poweroff => "poweroff",
+            Self::SwitchUser => "switch-user",
+        }
+    }
+
+    /// What the session manager is asked.
+    pub fn request(self) -> crate::bsm::Request {
+        match self {
+            Self::Suspend => crate::bsm::Request::Suspend,
+            Self::Logout => crate::bsm::Request::Logout,
+            Self::Reboot => crate::bsm::Request::Reboot,
+            Self::Poweroff => crate::bsm::Request::Poweroff,
+            Self::SwitchUser => crate::bsm::Request::SwitchUser,
         }
     }
 
     /// Whether the glyph and title are danger-coloured.
     pub fn destructive(self) -> bool {
-        self != Self::Suspend
+        !matches!(self, Self::Suspend | Self::SwitchUser)
     }
 
     pub fn body(self) -> &'static str {
         match self {
-            Self::Suspend => "Your session will remain open.",
+            Self::Suspend | Self::SwitchUser => "Your session will remain open.",
             _ => "Save your work before continuing.",
         }
     }
+}
+
+/// Who carries out the page's actions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Manager {
+    /// The card fades the screen itself and asks `gnoblinctl session`.
+    #[default]
+    Standalone,
+    /// The session manager decides, authorises and animates; the card asks and follows its outcome (`BsmMode.integrated`).
+    /// `phase` is the label of the open operation's phase, shown while a request is open.
+    Hosted { phase: &'static str },
 }
 
 /// The power options page.
@@ -422,6 +458,7 @@ pub struct Session {
     pub pending: Option<SessionAction>,
     pub busy: bool,
     pub error: String,
+    pub manager: Manager,
 }
 
 /// Where the card is: which page, and the small states of the pages.

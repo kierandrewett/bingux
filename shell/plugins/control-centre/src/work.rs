@@ -97,11 +97,22 @@ impl Tx {
         name: &str,
         body: impl FnOnce(&Stop, &Tx) + Send + 'static,
     ) -> Option<Arc<Stop>> {
+        self.start_waking(name, || {}, body)
+    }
+
+    /// [`start`](Self::start) for a body that blocks in something the stop flag cannot end (a program's output): `wake` runs when
+    /// the worker is dropped, after the flag is set, and ends what the body is blocked in. It must not block.
+    pub fn start_waking(
+        &self,
+        name: &str,
+        wake: impl FnOnce() + Send + 'static,
+        body: impl FnOnce(&Stop, &Tx) + Send + 'static,
+    ) -> Option<Arc<Stop>> {
         if self.shared.closed.load(Ordering::Acquire) {
             return None;
         }
         let tx = self.clone();
-        let worker = Worker::spawn(name, || {}, move |stop| body(stop, &tx)).ok()?;
+        let worker = Worker::spawn(name, wake, move |stop| body(stop, &tx)).ok()?;
         let stop = Arc::clone(worker.stop());
         let mut workers = self
             .shared

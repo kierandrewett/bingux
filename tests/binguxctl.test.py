@@ -183,6 +183,41 @@ class Routing(unittest.TestCase):
         run(["ipc", "osd", "show", "audio-volume-high", "Volume", "0.5"], fake)
         self.assertEqual(fake.calls()[-1], ("osd::show", ["audio-volume-high", "Volume", "0.5"]))
 
+    def test_the_layout_snapshot_the_old_shell_answered_is_the_control_centre_export(self):
+        fake = FakeGnoblinctl({"controls::layout-snapshot": '{"version":1,"controlCentreReady":true}'})
+        status, out, _ = run(["ipc", "shell", "layoutSnapshot"], fake)
+        self.assertEqual((status, json.loads(out)["version"]), (0, 1))
+        self.assertEqual(fake.calls()[-1], ("controls::layout-snapshot", []))
+
+    def test_windows_menu_sends_the_payload_the_window_menu_request_has(self):
+        listing = {"objects": [{"id": 42, "properties": {"app_id": "files", "title": "Files", "focused": True}}]}
+        fake = FakeGnoblinctl(
+            {
+                "window-tools::menu": '{"ok":true}',
+                "dock::windows": '{"windows":[{"id":"9223372036854775812","appId":"files","title":"Files","active":true,"minimized":false}]}',
+                "--json window list": json.dumps(listing),
+            }
+        )
+        status, out, _ = run(["windows", "menu", "42", "120", "80.5"], fake)
+        self.assertEqual((status, out), (0, '{"ok":true}\n'))
+        name, arguments = fake.calls()[-1]
+        self.assertEqual(name, "window-tools::menu")
+        self.assertEqual(
+            json.loads(arguments[0]),
+            {"menu_type": "wm", "window_id": "9223372036854775812", "x": 120.0, "y": 80.5},
+            "the compositor's own id of the window, found through the dock",
+        )
+        status, out, _ = run(["windows", "menu", "43", "1", "2"], fake)
+        self.assertEqual(json.loads(out)["ok"], False, "a window the list does not have")
+        self.assertEqual(run(["windows", "menu", "42"], fake)[0], 2)
+        self.assertEqual(run(["windows", "close", "42", "1", "2"], fake)[0], 2)
+
+    def test_the_old_shells_window_menu_ipc_is_the_window_tools_export(self):
+        fake = FakeGnoblinctl({"window-tools::menu": '{"ok":true}'})
+        payload = '{"menu_type":"wm","window_id":"7","x":1,"y":2}'
+        self.assertEqual(run(["ipc", "shell", "windowMenu", payload], fake)[:2], (0, '{"ok":true}\n'))
+        self.assertEqual(fake.calls()[-1], ("window-tools::menu", [payload]))
+
     def test_dnd_reports_and_sets_through_the_notifications_export(self):
         fake = FakeGnoblinctl(
             {

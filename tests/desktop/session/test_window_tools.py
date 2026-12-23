@@ -487,6 +487,29 @@ def test_alt_space_opens_the_menu_of_the_focused_window(start):
     assert abs(left - wanted[0]) <= 2 and abs(top - wanted[1]) <= 2, f"the card is at {wanted}: {menu.box} for {window}"
 
 
+def test_a_request_over_the_export_opens_the_menu_of_the_named_window_at_the_point(start):
+    session = start()
+    client = open_terminal(session)
+    window = window_now(session, client)
+    point = (window["x"] + 120, window["y"] + 90)
+    before = session.settled()
+    # The compositor's own id of the window (its node), which the frames plugin reports: not the id `gnoblinctl window list` prints.
+    frames = json.loads(call(session, "window-frames::status"))["frames"]
+    identifier = next(str(frame["window"]) for frame in frames if frame["app_id"] == "files")
+    payload = json.dumps({"menu_type": "wm", "window_id": identifier, "x": point[0], "y": point[1]})
+    answer = json.loads(call(session, "window-tools::menu", payload))
+    assert answer == {"ok": True}, (answer, identifier, frames)
+    menu = appear(session, before, ["Maximize", "Close"], below_titlebar(session, client))
+    session.screenshot("window-menu-request")
+    left, top, _, _ = menu.box
+    assert abs(left - (point[0] + 1)) <= 2 and abs(top - (point[1] + 1)) <= 2, f"the card is at {point}: {menu.box}"
+    session.key("Escape")
+    refused = json.loads(
+        call(session, "window-tools::menu", json.dumps({"menu_type": "wm", "window_id": "999999", "x": 5, "y": 5}))
+    )
+    assert refused == {"ok": False, "error": "The requested window no longer exists"}
+
+
 # ---- the move and resize hint ----------------------------------------------------------------------------------------------------
 
 
