@@ -213,8 +213,15 @@ pub struct Core {
     flat: Shared<bool>,
     /// How many times the tool was asked to open, for the status.
     activations: Cell<u64>,
-    /// Whether the folder chooser is up.
-    picking_folder: Cell<bool>,
+    /// The folder chooser that is up, by the number of its request. An answer of any other number is of a chooser the selector it was
+    /// asked by has left behind.
+    picking_folder: Cell<Option<u64>>,
+    /// How many choosers were asked for.
+    choosers: Cell<u64>,
+    /// The selector's cards are made and kept invisible until their pictures have landed.
+    veil: RefCell<Option<Veil>>,
+    /// Which set of cards is the latest: a card of an earlier set does not lift the veil of this one.
+    cards: Cell<u64>,
 }
 
 impl Core {
@@ -269,7 +276,10 @@ impl Core {
             tip: RefCell::new(Tip::default()),
             flat: Shared::new(false),
             activations: Cell::new(0),
-            picking_folder: Cell::new(false),
+            picking_folder: Cell::new(None),
+            choosers: Cell::new(0),
+            veil: RefCell::new(None),
+            cards: Cell::new(0),
         })
     }
 
@@ -504,7 +514,7 @@ impl Core {
         }
         self.drop_cards();
         // A chooser that is still up belongs to a selector that is gone: asking again must ask again.
-        self.picking_folder.set(false);
+        self.picking_folder.set(None);
         if was_open {
             self.outside.panel(false);
         }
@@ -1539,21 +1549,28 @@ impl Core {
     /// up and come back with its answer (`visible: root.opened && !root.pickingFolder`, `CaptureTool.qml:663`): both are over
     /// everything, so the chooser would open behind them. A second request while one is up is not made.
     pub fn choose_folder(self: &Rc<Self>) {
-        if self.picking_folder.replace(true) {
+        if self.picking_folder.get().is_some() {
             return;
         }
+        let request = self.choosers.get() + 1;
+        self.choosers.set(request);
+        self.picking_folder.set(Some(request));
         self.drop_cards();
         let core = Rc::downgrade(self);
         self.worker.choose_folder(Box::new(move |result| {
             if let Some(core) = core.upgrade() {
-                core.picked(result);
+                core.picked(request, result);
             }
         }));
     }
 
-    /// The chooser answered: the cards come back where they were, and the folder is kept.
-    fn picked(self: &Rc<Self>, result: Result<Option<String>, String>) {
-        self.picking_folder.set(false);
+    /// The chooser asked for as `request` answered: the cards come back where they were, and the folder is kept. The answer of a
+    /// chooser that is not the one up (its selector was closed, and another may have asked since) changes nothing.
+    fn picked(self: &Rc<Self>, request: u64, result: Result<Option<String>, String>) {
+        if self.picking_folder.get() != Some(request) {
+            return;
+        }
+        self.picking_folder.set(None);
         if self.tool.borrow().opened() && self.overlays.borrow().is_empty() {
             self.open_cards(&self.outputs_in_order());
         }
