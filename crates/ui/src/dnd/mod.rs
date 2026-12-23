@@ -29,7 +29,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use freya::prelude::*;
+#[cfg(all(target_os = "linux", feature = "winit"))]
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
+#[cfg(all(target_os = "linux", feature = "winit"))]
 use futures_util::StreamExt;
 
 use payload::LOCAL_MARKER;

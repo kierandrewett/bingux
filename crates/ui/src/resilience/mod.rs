@@ -42,6 +42,7 @@ pub(crate) use boundary::window_boundary;
 #[cfg(feature = "winit")]
 pub(crate) use relaunch::note_location;
 
+#[cfg(feature = "winit")]
 use freya::prelude::*;
 
 /// Install the panic hook and the failure observer for this process. Idempotent.

@@ -5,12 +5,10 @@ use bingux_files::ListError;
 use freya::prelude::*;
 
 use super::file_icon::FileKind;
-use crate::component::ComponentName;
-use crate::controls::{SpinnerSize, action_button, spinner};
+use crate::controls::{SpinnerSize, spinner};
 use crate::icons::Icon;
 use crate::shell::status_page;
 use crate::style::*;
-use crate::surface::use_tokens;
 
 /// Shown while a folder is being read.
 pub fn loading_state() -> Element {
