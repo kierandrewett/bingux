@@ -3,10 +3,10 @@
 //! program's output before it ends; [`Follower`] reads that file off the plugin thread.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use bingux_shell_host::Chores;
 use gnoblin::process::{Process, Signal, Stream};
@@ -380,46 +380,30 @@ impl Worker for Client {
     }
 }
 
-/// The state files of the workers that are running: the value after each `--state` in the command lines under `proc`.
-pub fn running_states(proc: &Path) -> HashSet<PathBuf> {
-    let mut states = HashSet::new();
-    let Ok(entries) = std::fs::read_dir(proc) else {
-        return states;
-    };
-    for entry in entries.flatten() {
-        let Ok(line) = std::fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        let mut words = line.split(|byte| *byte == 0);
-        while let Some(word) = words.next() {
-            if word == b"--state"
-                && let Some(path) = words.next()
-            {
-                states.insert(PathBuf::from(String::from_utf8_lossy(path).into_owned()));
-            }
-        }
-    }
-    states
-}
+/// How old a frozen picture is before a plugin that starts removes it. A worker reads its pictures when it starts, so one this old has
+/// no reader; a picture of a capture that is under way is younger than this, or its worker has long finished reading it.
+pub const PICTURE_KEPT: Duration = Duration::from_secs(5 * 60);
 
-/// Removes what a plugin that crashed or was reloaded left in `dir`, and nothing that a worker still running uses. A worker started by
-/// an earlier generation outlives it, with its state file, its stop file and the pictures it was given: they stay while any worker
-/// runs (`live` is its state files, [`running_states`]) and go with the last. The state files of workers that are over go at once.
-pub fn sweep(dir: &Path, live: &HashSet<PathBuf>) {
+/// Removes the frozen pictures a plugin that crashed or was reloaded left in `dir`, the ones older than [`PICTURE_KEPT`] at `now`. It
+/// never removes anything else: a worker removes its own state files when it ends (`Events::clean` in the client program), and the
+/// plugin that started it removes them too if it is still there, so a recording that outlives a reload keeps its files.
+pub fn sweep(dir: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let keep = if name.starts_with("job-") {
-            live.contains(&path.with_extension("json"))
-        } else {
-            !live.is_empty()
-        };
-        if !keep {
-            let _ = std::fs::remove_file(&path);
+        if !entry.file_name().to_string_lossy().starts_with('p') {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| {
+                now.duration_since(modified)
+                    .is_ok_and(|age| age > PICTURE_KEPT)
+            });
+        if old {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -455,38 +439,33 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn a_running_worker_is_found_by_its_state_file_in_its_command_line() {
-        let proc = scratch("proc");
-        std::fs::create_dir_all(proc.join("41")).unwrap();
-        std::fs::write(
-            proc.join("41").join("cmdline"),
-            b"/usr/libexec/bingux/bingux-shell-client\0capture\0--state\0/run/user/1000/bingux-capture/job-7-a-1.json\0",
-        )
-        .unwrap();
-        std::fs::create_dir_all(proc.join("42")).unwrap();
-        std::fs::write(proc.join("42").join("cmdline"), b"sleep\0100\0").unwrap();
-        std::fs::create_dir_all(proc.join("self")).unwrap();
-        let states = running_states(&proc);
-        assert_eq!(states.len(), 1);
-        assert!(states.contains(Path::new("/run/user/1000/bingux-capture/job-7-a-1.json")));
-        let _ = std::fs::remove_dir_all(proc);
+    /// Sets when a file was last written.
+    fn age(path: &Path, by: Duration) {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() - by).unwrap();
     }
 
     #[test]
-    fn a_sweep_keeps_what_a_running_worker_uses_and_removes_the_rest() {
+    fn a_reload_removes_only_pictures_nobody_can_still_be_reading() {
         let dir = scratch("sweep");
         for name in [
             "job-7-a-1.json",
+            "job-7-a-1.tmp",
             "job-7-a-1.stop",
-            "job-7-a-2.json",
-            "job-7-a-2.stop",
-            "p7-a-1-0-plain.png",
+            "p7-a-1-plain.png",
+            "p7-a-1-cursor.png",
+            "p7-a-2-plain.png",
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
-        let live: HashSet<PathBuf> = [dir.join("job-7-a-1.json")].into();
-        sweep(&dir, &live);
+        let old = PICTURE_KEPT + Duration::from_secs(60);
+        age(&dir.join("p7-a-1-plain.png"), old);
+        age(&dir.join("p7-a-1-cursor.png"), old);
+        // A recording that has run for hours: its state and stop files are as old as the recording.
+        for name in ["job-7-a-1.json", "job-7-a-1.tmp", "job-7-a-1.stop"] {
+            age(&dir.join(name), Duration::from_secs(6 * 3600));
+        }
+        sweep(&dir, SystemTime::now());
         let mut left: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -495,15 +474,22 @@ mod tests {
         left.sort();
         assert_eq!(
             left,
-            ["job-7-a-1.json", "job-7-a-1.stop", "p7-a-1-0-plain.png"],
-            "a running recording keeps its files, and the pictures stay while any runs"
-        );
-        sweep(&dir, &HashSet::new());
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            0,
-            "with none running everything goes"
+            [
+                "job-7-a-1.json",
+                "job-7-a-1.stop",
+                "job-7-a-1.tmp",
+                "p7-a-2-plain.png"
+            ],
+            "a running recording's files survive a reload, whatever their age; a picture goes only once it is old"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_left_alone() {
+        sweep(
+            &std::env::temp_dir().join("bingux-capture-sweep-no-such-folder"),
+            SystemTime::now(),
+        );
     }
 }

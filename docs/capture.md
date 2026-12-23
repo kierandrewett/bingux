@@ -132,7 +132,8 @@ asks before every share when the caller has no application ID.
 Frozen previews and the state files of running captures are in `$XDG_RUNTIME_DIR/bingux-capture`, a folder only the user can open.
 Without `XDG_RUNTIME_DIR` there is no such folder, and the tool says so instead of keeping pictures of the desktop elsewhere.
 Bingux removes the pictures when the selector closes and when the capture ends. When the plugin starts (or is reloaded) it removes
-what earlier runs left, except the files of a recording that is still running, which stay until it ends.
+the pictures older than five minutes that earlier runs left. A worker removes its own state files when it ends, so the files of a
+recording that is still running stay until it ends, whatever reloads happen meanwhile.
 
 Video is encoded by the worker into a hidden temporary file in the destination folder and renamed
 after the muxer finishes, so a half-written recording never has its final name. Non-empty failed

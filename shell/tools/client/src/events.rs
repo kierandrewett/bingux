@@ -51,6 +51,21 @@ impl Events {
         }
     }
 
+    /// Removes the state file, the file it is written through, and the stop file beside it. The worker does this as it ends: the
+    /// last event has gone to the plugin through the output, and the plugin that started it may be gone (a reload), so nobody else is
+    /// there to remove them, and the plugin never removes a file a running worker may still use.
+    pub fn clean(&self) {
+        if let Some(path) = &self.state {
+            for file in [
+                path.clone(),
+                path.with_extension("tmp"),
+                path.with_extension("stop"),
+            ] {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+
     /// `{"event": name, ...fields}`.
     pub fn named(&self, name: &str, fields: Value) {
         let mut object = match fields {
@@ -78,5 +93,34 @@ mod tests {
         let event: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(event["event"], "recording");
         assert_eq!(event["path"], "/x.mp4");
+    }
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_that_ends_leaves_none_of_its_state_files() {
+        let dir = std::env::temp_dir().join(format!("bingux-capture-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("job-1.json");
+        let events = Events::new(Some(path.clone()));
+        events.named("recording", serde_json::json!({}));
+        std::fs::write(path.with_extension("stop"), "1").unwrap();
+        std::fs::write(path.with_extension("tmp"), "half").unwrap();
+        std::fs::write(dir.join("job-2.json"), "another worker's").unwrap();
+        events.clean();
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["job-2.json"], "only its own files go");
+        // With no state file there is nothing to remove.
+        Events::new(None).clean();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

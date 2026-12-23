@@ -108,6 +108,7 @@ fn main() -> ExitCode {
                 Ok(request) => request,
                 Err(message) => {
                     events.named("error", json!({"message": message, "partial": ""}));
+                    events.clean();
                     return ExitCode::FAILURE;
                 }
             };
@@ -128,6 +129,7 @@ fn main() -> ExitCode {
                 };
                 let _ = notify::message("Capture failed", &detail);
             }
+            events.clean();
             if done {
                 ExitCode::SUCCESS
             } else {

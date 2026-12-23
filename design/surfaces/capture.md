@@ -241,7 +241,8 @@ a shell surface that dismisses itself when a panel opens does it after the pixel
 `preparing` meanwhile, and the shortcut cancels it. When the worker cannot take them the selector opens over the live desktop with
 "Live preview · " and the reason at the top, as the QML does when its picture cannot be frozen. A frozen picture is a PNG in
 `$XDG_RUNTIME_DIR/bingux-capture`, which only the user can open; it goes when the selector closes, or when the capture that was given it
-ends, and the folder is emptied when the plugin starts.
+ends. When the plugin starts it removes the pictures older than five minutes that an earlier run left; a worker removes its own state
+files when it ends.
 
 The QML's `Image` read the file before its window was shown, so the picture was on the first frame. The cards here read it on a worker,
 so they are made invisible (opacity 0) and shown together, in one write, when every card with a picture reports that its tree is built
