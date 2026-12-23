@@ -125,3 +125,49 @@ impl Calendar {
         let _ = std::fs::write(directory.join(format!("{name}.ppm")), ppm);
     }
 }
+
+/// What the frames of a root cost the thread that makes them, in microseconds of its CPU time (not wall time: a loaded machine
+/// does not move it): the turn that runs the tree (`tick`) and the paint (`render`) of a frame that had something to show.
+#[derive(Default)]
+pub struct Costs {
+    tick: Vec<u64>,
+    paint: Vec<u64>,
+}
+
+impl Costs {
+    /// One turn and one frame of `root`, timed. Whether the frame had something to show.
+    pub fn frame(&mut self, root: &mut EmbedRoot, pixels: &mut [u8]) -> bool {
+        let began = bingux_shell_host::timing::thread_cpu();
+        root.tick(Instant::now());
+        let ticked = bingux_shell_host::timing::thread_cpu();
+        let shown = !root.render(pixels).is_empty();
+        let painted = bingux_shell_host::timing::thread_cpu();
+        self.tick.push((ticked - began).as_micros() as u64);
+        if shown {
+            self.paint.push((painted - ticked).as_micros() as u64);
+        }
+        shown
+    }
+
+    /// One line: how many frames, and the median, mean and worst of each cost.
+    pub fn report(&mut self, what: &str) {
+        fn spread(values: &mut [u64]) -> String {
+            values.sort_unstable();
+            let mean = values.iter().sum::<u64>() / values.len().max(1) as u64;
+            format!(
+                "median={} mean={mean} max={}",
+                values.get(values.len() / 2).copied().unwrap_or(0),
+                values.last().copied().unwrap_or(0)
+            )
+        }
+        eprintln!(
+            "PAINTCOST {what}: painted_frames={} paint_us[{}] turns={} tick_us[{}]",
+            self.paint.len(),
+            spread(&mut self.paint),
+            self.tick.len(),
+            spread(&mut self.tick),
+        );
+        self.tick.clear();
+        self.paint.clear();
+    }
+}

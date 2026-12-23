@@ -19,6 +19,8 @@ use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme};
 
+mod common;
+
 #[derive(Default)]
 struct Recorded {
     commands: RefCell<Vec<String>>,
@@ -303,4 +305,38 @@ fn pressing_a_tab_asks_for_its_page() {
             );
         }
     }
+}
+
+/// What a frame of the usage page costs in the steady state, as `paint_cost.rs` measures the calendar: a hover over the page, and
+/// a new reading every half second. A measurement and not a check (`--ignored --nocapture`, release build).
+#[test]
+#[ignore = "a measurement"]
+fn the_frames_of_a_hover_and_of_new_readings_cost() {
+    let mut costs = common::Costs::default();
+    let mut popup = popup((520.0, 640.0), 1.0, Scheme::PreferDark);
+    popup.show(Page::Usage);
+    for _round in 0..3 {
+        for y in (30..620).step_by(50) {
+            popup.root.pointer_move(120.0 + (y % 200) as f32, y as f32);
+            for _ in 0..10 {
+                costs.frame(&mut popup.root, &mut popup.pixels);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    costs.report("usage hover");
+    let mut readings = popup.model.metrics;
+    for step in 0..12_i64 {
+        let mut next = metrics();
+        next.chart_time += step * 1000;
+        if let Some(sample) = next.sample.as_mut() {
+            sample.cpu = Some(20.0 + (step * 7 % 60) as f64);
+        }
+        readings.set(next);
+        for _ in 0..16 {
+            costs.frame(&mut popup.root, &mut popup.pixels);
+            std::thread::sleep(Duration::from_millis(32));
+        }
+    }
+    costs.report("usage readings");
 }
