@@ -62,6 +62,8 @@ const FALLBACK: &str = "application-x-executable-symbolic";
 /// Whether an icon is drawn with a line: its root element sets `fill="none"` and a `stroke`, so the tint goes to the stroke. The
 /// glyphs of the set are single filled paths and are tinted by their fill.
 fn is_line_icon(svg: &[u8]) -> bool {
+    #[cfg(test)]
+    tests::SCANS.with(|scans| scans.set(scans.get() + 1));
     let Ok(text) = std::str::from_utf8(svg) else {
         return false;
     };
@@ -72,21 +74,46 @@ fn is_line_icon(svg: &[u8]) -> bool {
     root.contains("fill=\"none\"") && root.contains(" stroke=\"")
 }
 
-static INDEX: LazyLock<HashMap<&'static str, &'static [u8]>> =
-    LazyLock::new(|| SET.iter().copied().collect());
+/// A file of the set with what is read off it once: whether its line is tinted rather than its fill.
+#[derive(Clone, Copy)]
+struct Glyph {
+    bytes: &'static [u8],
+    line: bool,
+}
 
-fn index() -> &'static HashMap<&'static str, &'static [u8]> {
+static INDEX: LazyLock<HashMap<&'static str, Glyph>> = LazyLock::new(build_index);
+
+/// Scans every file of the set once, for what a render needs to know of it. A render looks the answer up and never reads the SVG.
+fn build_index() -> HashMap<&'static str, Glyph> {
+    SET.iter()
+        .map(|&(name, bytes)| {
+            (
+                name,
+                Glyph {
+                    bytes,
+                    line: is_line_icon(bytes),
+                },
+            )
+        })
+        .collect()
+}
+
+fn index() -> &'static HashMap<&'static str, Glyph> {
     &INDEX
 }
 
-/// The SVG of the icon `name` names, after the aliases, or `None` when the set has no such
-/// file.
-pub fn symbolic_bytes(name: &str) -> Option<&'static [u8]> {
+fn symbolic_glyph(name: &str) -> Option<Glyph> {
     let canonical = ALIASES
         .iter()
         .find(|(alias, _)| *alias == name)
         .map_or(name, |(_, target)| *target);
     index().get(canonical).copied()
+}
+
+/// The SVG of the icon `name` names, after the aliases, or `None` when the set has no such
+/// file.
+pub fn symbolic_bytes(name: &str) -> Option<&'static [u8]> {
+    symbolic_glyph(name).map(|glyph| glyph.bytes)
 }
 
 /// Every name of the set, in file order: what a picker or a test walks.
@@ -160,15 +187,19 @@ impl Component for SymbolicIcon {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let colour = self.colour.unwrap_or_else(|| self.paint.color(&tokens));
-        let bytes = symbolic_bytes(&self.name)
-            .or_else(|| symbolic_bytes(FALLBACK))
-            .unwrap_or(&[]);
+        let glyph = symbolic_glyph(&self.name)
+            .or_else(|| symbolic_glyph(FALLBACK))
+            .unwrap_or(Glyph {
+                bytes: &[],
+                line: false,
+            });
+        let bytes = glyph.bytes;
         let edge = self.edge.unwrap_or_else(|| self.size.px());
         let viewer = SvgViewer::new(ImageSource::from((bytes.as_ptr() as usize, bytes)))
             .width(Size::px(edge))
             .height(Size::px(edge));
         // A line icon (a stroke and no fill) is tinted by its line, a glyph by its fill.
-        let viewer = if is_line_icon(bytes) {
+        let viewer = if glyph.line {
             viewer.stroke(colour)
         } else {
             viewer.fill(colour)
@@ -180,6 +211,11 @@ impl Component for SymbolicIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// How many SVGs this thread has scanned with [`is_line_icon`].
+        pub(super) static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     /// A file is a line icon when its own root says so, whatever it is called: the capture tool's files are, and no other is.
     #[test]
@@ -204,6 +240,28 @@ mod tests {
             br#"<svg viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>"#
         ));
         assert!(!is_line_icon(b"not an svg"));
+    }
+
+    /// The line-or-fill answer is read off each file once, when the index is built; drawing an icon looks it up and scans nothing.
+    #[test]
+    fn a_render_does_not_scan_the_svg_again() {
+        let scans = || SCANS.with(std::cell::Cell::get);
+        let before = scans();
+        let built = build_index();
+        assert_eq!(scans() - before, SET.len(), "one scan per file");
+        assert!(built.values().any(|glyph| glyph.line));
+        assert!(built.values().any(|glyph| !glyph.line));
+        // The shared index may have been built by another test's thread; what matters is that looking up scans nothing.
+        let _ = index();
+        let after_index = scans();
+        for _ in 0..50 {
+            for name in symbolic_names() {
+                let glyph = symbolic_glyph(name).expect("a file of the set");
+                assert_eq!(glyph.line, built[name].line);
+            }
+            assert!(symbolic_glyph("audio-headset-symbolic").is_some());
+        }
+        assert_eq!(scans(), after_index, "a lookup scans no SVG");
     }
 
     /// The directory and the table list the same files.
