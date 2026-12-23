@@ -20,6 +20,9 @@ serde_json = "1"
 
 [dev-dependencies]
 bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
 
 [lints]
 workspace = true
