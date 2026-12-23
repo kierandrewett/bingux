@@ -18,8 +18,7 @@
 
 use std::collections::HashMap;
 
-use super::a11y_checks::describe;
-use super::snapshot::{Kind, Node, Snapshot};
+use super::snapshot::{Kind, Node, Snapshot, describe};
 
 /// The spacing and alignment rules (`SP-`, `AL-`, `BR-` IDs of
 /// `design/rules.json`), one registration point: see `checks/mod.rs`.

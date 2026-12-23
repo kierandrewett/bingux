@@ -2,12 +2,11 @@
 //!
 //! The devtools window, its plugin and the frame timing need the winit driver and are only
 //! built with the `winit` feature (`inspector/mod.rs`). What does not need a window stays:
-//! [`snapshot`] (a tree captured as plain data), the layout and accessibility checks that run
-//! over it, and, for tests, the probes and state sweeps. A build without `winit` (an embed
+//! [`snapshot`] (a tree captured as plain data), and, for tests, the layout checks that run
+//! over it, the probes and the state sweeps. A build without `winit` (an embed
 //! host, its tests) takes this file as `crate::inspector`.
 
-#[path = "a11y_checks.rs"]
-mod a11y_checks;
+#[cfg(feature = "testing")]
 #[path = "layout_checks.rs"]
 pub(crate) mod layout_checks;
 #[cfg(feature = "testing")]
