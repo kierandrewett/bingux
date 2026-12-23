@@ -663,20 +663,24 @@ top-bar {
 }
 ```
 
-`wallpaper`, `top-bar`, `dock`, `switcher`, `window-tools` and `search` have it. One function reads it for every plugin
+`wallpaper`, `top-bar`, `control-centre`, `dock`, `switcher`, `bingux-capture`, `emoji`, `window-tools` and `search` have it. One function reads it for every plugin
 (`bingux_shell_host::install`, called by `start` and by a plugin's `run` before it makes anything that starts a program), for a
 system prefix, `/opt/bingux` and a user prefix alike:
 
-| Need                                              | Variable (an override), else                                 |
-| ------------------------------------------------- | ------------------------------------------------------------ |
-| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`   |
-| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter` |
-| The process helper of the top bar                 | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`       |
-| The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`    |
+| Need                                              | Variable (an override), else                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`                                                                |
+| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter`                                                              |
+| The process helper of the top bar                 | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`                                                                    |
+| The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`                                                                 |
+| The dock's application launcher helper            | `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell` |
+| The lock screen of the Control Centre             | `BINGUX_LOCK_BIN`, else `<prefix>/bin/bingux-lock`                                                                        |
+| The capture worker and the typing program         | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`                                                 |
+| The clipboard program of a capture                | `BINGUX_IMAGE_CLIPBOARD`, else `<prefix>/libexec/bingux/bingux-image-clipboard`                                           |
 
 A variable that is set and not empty wins; the variables are for tests and development. A block with no `prefix` (a plugin's own test
 config, a build folder) leaves the bare program name to `PATH`. `tests/desktop/session/test_installed_session.py` starts the installed
-session with all four blank and `PATH` without the prefix, and checks each program runs from the prefix.
+session with each of these variables blank and `PATH` without the prefix, and checks each program runs from the prefix.
 
 `tests/desktop/session/test_installed_session.py` starts Gnoblin on the file an install wrote and drives each plugin with real input.
 
