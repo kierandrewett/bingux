@@ -195,10 +195,10 @@ mod tests {
         assert!(!capture.is_empty());
         assert_eq!(lines, capture);
         assert!(is_line_icon(
-            br#"<?xml version="1.0"?><svg viewBox="0 0 8 8" fill="none" stroke="#fff"><path d="M0 0h8"/></svg>"#
+            br##"<?xml version="1.0"?><svg viewBox="0 0 8 8" fill="none" stroke="#fff"><path d="M0 0h8"/></svg>"##
         ));
         assert!(!is_line_icon(
-            br#"<svg viewBox="0 0 8 8" fill="none"><path stroke="#fff" d="M0 0h8"/></svg>"#
+            br##"<svg viewBox="0 0 8 8" fill="none"><path stroke="#fff" d="M0 0h8"/></svg>"##
         ));
         assert!(!is_line_icon(
             br#"<svg viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>"#
