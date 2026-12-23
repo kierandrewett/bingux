@@ -1537,3 +1537,39 @@ fn a_selector_with_no_frozen_picture_is_never_held_back() {
         );
     }
 }
+
+#[test]
+fn the_veil_counts_from_the_opening_and_ends_at_its_deadline_whether_or_not_a_card_is_ticked() {
+    let mut s = one_output();
+    let (frozen, files) = frozen("deadline");
+    s.script.borrow_mut().frozen = frozen;
+    assert_eq!(s.core.veil_deadline(), None, "nothing is held while closed");
+    s.core.open();
+    // No turn has been taken: no card was ticked, and the deadline is already there.
+    let deadline = s
+        .core
+        .veil_deadline()
+        .expect("the cards are held from the moment they open");
+    s.core.veil_check(deadline - Duration::from_millis(1));
+    assert_eq!(
+        s.core.veil_deadline(),
+        Some(deadline),
+        "a moment before the deadline they are still held"
+    );
+    s.core.veil_check(deadline);
+    assert_eq!(
+        s.core.veil_deadline(),
+        None,
+        "at the deadline they are shown"
+    );
+    s.rig.turn();
+    for node in cards(&s.rig) {
+        assert_eq!(
+            opacities(&s.rig, node),
+            [0.0, 1.0],
+            "hidden once, then shown once, with no wait"
+        );
+    }
+    s.core.close();
+    let _ = std::fs::remove_dir_all(files[0].parent().unwrap());
+}

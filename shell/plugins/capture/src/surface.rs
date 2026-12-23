@@ -170,10 +170,17 @@ const VEIL_LIMIT: std::time::Duration = std::time::Duration::from_millis(750);
 /// What holds the selector back while the frozen pictures are read, until all of them are on their cards (`Image` loaded the
 /// file before the QML's window was shown, so the picture was there on its first frame).
 struct Veil {
-    /// When its first card was ticked: the time it is held back from.
-    since: Option<Instant>,
+    /// When the cards were opened: the time they are held back from, whether or not any card is ticked after it.
+    since: Instant,
     /// Per output, whether its card has its picture, or has none to wait for.
     whole: Vec<bool>,
+}
+
+impl Veil {
+    /// Whether the cards have been held back for as long as they may be.
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) >= VEIL_LIMIT
+    }
 }
 
 /// The tool: model, cards and files.
@@ -521,7 +528,10 @@ impl Core {
         if whole.iter().all(|whole| *whole) {
             return;
         }
-        *self.veil.borrow_mut() = Some(Veil { since: None, whole });
+        *self.veil.borrow_mut() = Some(Veil {
+            since: self.clock(),
+            whole,
+        });
         for overlay in self.overlays.borrow().iter() {
             self.handle.set_popup_number(overlay.card, "opacity", 0.0);
         }
@@ -545,23 +555,32 @@ impl Core {
             if let Some(slot) = veil.whole.get_mut(index) {
                 *slot |= whole;
             }
-            let since = *veil.since.get_or_insert(now);
-            if !veil.whole.iter().all(|whole| *whole)
-                && now.saturating_duration_since(since) < VEIL_LIMIT
-            {
+            if !veil.whole.iter().all(|whole| *whole) && !veil.expired(now) {
                 return;
             }
         }
         self.lift_veil();
     }
 
-    /// When the veil gives up waiting for the pictures, once its first card has been ticked.
-    fn veil_deadline(&self) -> Option<Instant> {
+    /// A card or the toolbar was ticked at `now`: the cards are shown if the pictures have been waited for long enough, whether or
+    /// not any card heard that its picture landed.
+    pub fn veil_check(&self, now: Instant) {
+        let expired = self
+            .veil
+            .borrow()
+            .as_ref()
+            .is_some_and(|veil| veil.expired(now));
+        if expired {
+            self.lift_veil();
+        }
+    }
+
+    /// When the veil gives up waiting for the pictures, counted from the moment the cards were opened.
+    pub fn veil_deadline(&self) -> Option<Instant> {
         self.veil
             .borrow()
             .as_ref()
-            .and_then(|veil| veil.since)
-            .map(|since| since + VEIL_LIMIT)
+            .map(|veil| veil.since + VEIL_LIMIT)
     }
 
     /// Shows the cards that were held back.
@@ -2095,16 +2114,12 @@ impl Content for OverlayContent {
             self.waiting = !whole;
             self.core.card_tick(self.set, self.screen, whole, now);
         }
+        self.core.veil_check(now);
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        // A card that still waits for its picture is ticked again when the veil would give up on it, whatever else is due.
-        let deadline = if self.waiting {
-            self.core.veil_deadline()
-        } else {
-            None
-        };
-        [self.inner.next_frame_due(), deadline]
+        // Ticked again when the veil would give up on the pictures, whatever else is due.
+        [self.inner.next_frame_due(), self.core.veil_deadline()]
             .into_iter()
             .flatten()
             .min()
@@ -2195,6 +2210,7 @@ impl Content for BarContent {
         }
         self.core.pump_tip(now);
         self.inner.tick(now);
+        self.core.veil_check(now);
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -2205,6 +2221,7 @@ impl Content for BarContent {
         [
             self.core.tip.borrow().next_due(),
             self.inner.next_frame_due(),
+            self.core.veil_deadline(),
         ]
         .into_iter()
         .flatten()
