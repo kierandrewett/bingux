@@ -23,7 +23,6 @@ SHELL_COMMANDS = (
     "bingux-popouts",
     "bingux-search-ui",
     "bingux-switcher-ui",
-    "bingux-capture-ui",
 )
 
 # What only the Bingux OS image needs: the login screen programs and their system files. `make install`
@@ -158,7 +157,6 @@ def configure_bingux_units():
             "bingux.service",
             "bingux-search-ui.service",
             "bingux-switcher-ui.service",
-            "bingux-capture-ui.service",
         ],
         check=False,
     )
@@ -213,6 +211,8 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         build / "bingux-shell.sxa": qml.parent / "bingux-shell.sxa",
         build / "bingux-audio-meter": prefix / "bin/bingux-audio-meter",
         build / "bingux-image-clipboard": prefix / "libexec/bingux/bingux-image-clipboard",
+        # What the shell plugins start when they need the screen's pixels or have to type into another app (`shell/tools/client`).
+        cargo / "release/bingux-shell-client": prefix / "libexec/bingux/bingux-shell-client",
         cargo / "release/bingux-config": prefix / "bin/bingux-config",
         cargo / "release/bingux-helper": prefix / "bin/bingux-helper",
         cargo / "release/bingux-searchd": prefix / "bin/bingux-searchd",
@@ -334,6 +334,7 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             or destination
             in (
                 prefix / "libexec/bingux/bingux-image-clipboard",
+                prefix / "libexec/bingux/bingux-shell-client",
                 prefix / "libexec/bingux/xdg-desktop-portal-bingux",
                 prefix / "libexec/bingux/bingux-global-shortcuts",
             )
@@ -520,7 +521,6 @@ def integration_paths(prefix, managed=False):
         "bingux-statusd.service",
         "bingux-search-ui.service",
         "bingux-switcher-ui.service",
-        "bingux-capture-ui.service",
         "bingux-lock.service",
         "xdg-desktop-portal-bingux.service",
         "bingux-global-shortcuts.service",

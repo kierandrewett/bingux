@@ -34,7 +34,7 @@ GNOBLIN_LIB_DIR ?= $(if $(GNOBLIN_PREFIX),$(GNOBLIN_PREFIX)/lib)
 shell-plugins:
 	@test -n '$(GNOBLIN_LIB_DIR)' || { echo 'make shell-plugins: set GNOBLIN_PREFIX to the Gnoblin install the plugins are built for (GNOBLIN_LIB_DIR if its libraries are not in PREFIX/lib)' >&2; exit 1; }
 	GNOBLIN_CORE_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_STD_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_SERVICES_LIB_DIR='$(GNOBLIN_LIB_DIR)' \
-		$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/Cargo.toml $(addprefix -p bingux-shell-,$(SHELL_PLUGIN_CRATES)) --target-dir $(CARGO_TARGET)
+		$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/Cargo.toml $(addprefix -p bingux-shell-,$(SHELL_PLUGIN_CRATES) client) --target-dir $(CARGO_TARGET)
 
 native: $(BUILD_DIR)/bingux-image-clipboard
 	mkdir -p $(BUILD_DIR)/text $(BUILD_DIR)/effects $(BUILD_DIR)/wayland-sync
