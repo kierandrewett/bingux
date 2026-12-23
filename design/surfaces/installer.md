@@ -124,11 +124,12 @@ These are the differences that are meant. The parity index names them, and each 
 
 - The picture chosen on the Account page is never sent: the plan has no avatar field (`ST:243-262`). The page says "shown on this
   screen only".
-- The daemon error codes with no title or action in `errorTitle` (`SC:118-137`, `Error:40-49`) fall to "Installation failed" with
-  the title "Installation failed": `no_free_space`, `not_gpt`, `cannot_shrink`, `bad_request`, `not_permitted`, `no_install` and
-  `cancel_refused_after_commit`. The plugin invents no titles for them: they are for the owner to name. Their action is not the
-  QML's: `no_free_space`, `not_gpt` and `cannot_shrink` are refused before the first write, so the button is "Choose another disk"
-  (a retry of the same plan fails the same way).
+- The daemon error codes that have no title in `errorTitle` (`SC:118-137`, `Error:40-49`) get the title "Installation failed":
+  `no_free_space`, `not_gpt`, `cannot_shrink`, `bad_request`, `not_permitted`, `no_install` and `cancel_refused_after_commit`. The
+  plugin invents no titles for them: they are for the owner to name. Their action is not the QML's for three of them:
+  `no_free_space`, `not_gpt` and `cannot_shrink` are refused before the first write, so the button is "Choose another disk" (a
+  retry of the same plan fails the same way). A `cannot_shrink` that arrives after the commit point (the shrink itself failed) is
+  what the QML did with every code it did not list: "Try again", with the notice that the disk may be partly written.
 
 ## Where the plugin differs from the QML for safety
 
