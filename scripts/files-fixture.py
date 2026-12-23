@@ -10,6 +10,7 @@ thumbnails have pictures to draw); the rest are .txt files of 0 to 96 bytes with
 dates spread over three years. Runs again over an existing folder without
 touching what is there.
 """
+
 import os
 import struct
 import sys
@@ -25,8 +26,7 @@ def png(width: int, height: int, tint: int) -> bytes:
     rows = b""
     for y in range(height):
         row = b"".join(
-            bytes(((x * 255 // width + tint * 40) % 256, y * 255 // height, (tint * 90) % 256))
-            for x in range(width)
+            bytes(((x * 255 // width + tint * 40) % 256, y * 255 // height, (tint * 90) % 256)) for x in range(width)
         )
         rows += b"\x00" + row
 
@@ -34,9 +34,12 @@ def png(width: int, height: int, tint: int) -> bytes:
         body = kind + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
 
 
 for folder in ("Desktop", "Documents", "Downloads", "Pictures", "Big"):

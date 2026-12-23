@@ -58,11 +58,7 @@ from app_env import isolated  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 SESSION_SH = Path("/var/tmp/InspectorHarness/session.sh")
 SESSIONS = SESSION_SH.parent / "sessions"
-DEFAULT_BINARY = (
-    Path(os.environ.get("CARGO_TARGET_DIR", "/var/tmp/bingux-settings-target"))
-    / "debug"
-    / "bingux-files"
-)
+DEFAULT_BINARY = Path(os.environ.get("CARGO_TARGET_DIR", "/var/tmp/bingux-settings-target")) / "debug" / "bingux-files"
 W, H = 1400, 900
 BG = 250  # the list's background luminance
 INK = 40  # luminance distance from the background that is ink
@@ -214,22 +210,44 @@ class Frame:
     gray: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.gray = (
-            self.rgb[:, :, 0] * 0.299 + self.rgb[:, :, 1] * 0.587 + self.rgb[:, :, 2] * 0.114
-        ).astype(np.int16)
+        self.gray = (self.rgb[:, :, 0] * 0.299 + self.rgb[:, :, 1] * 0.587 + self.rgb[:, :, 2] * 0.114).astype(np.int16)
 
 
 def decode(recording: Path) -> list[Frame]:
     """Every frame of the recording (the compositor only emits changed frames)."""
     probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(recording)],
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v",
+            "-show_entries",
+            "packet=pts_time",
+            "-of",
+            "csv=p=0",
+            str(recording),
+        ],
         capture_output=True,
         text=True,
         check=True,
     )
     times = [float(line) for line in probe.stdout.split() if line.strip()]
     proc = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-i", str(recording), "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(recording),
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
         stdout=subprocess.PIPE,
     )
     frames: list[Frame] = []
@@ -266,7 +284,9 @@ def runs_1d(mask: np.ndarray, gap: int = 0) -> list[tuple[int, int]]:
     return out
 
 
-def ink_boxes(gray: np.ndarray, region: Box, row_gap: int, col_gap: int, background: int = BG, delta: int = INK) -> list[Box]:
+def ink_boxes(
+    gray: np.ndarray, region: Box, row_gap: int, col_gap: int, background: int = BG, delta: int = INK
+) -> list[Box]:
     """Ink in `region`, as bands along y, each split into runs along x."""
     x0, y0, x1, y1 = region
     sub = gray[y0:y1, x0:x1]
@@ -329,7 +349,7 @@ def structure(gray: np.ndarray) -> dict[str, list[Box]]:
     s["crumb.items"] = ink_boxes(gray, (190, 58, 1230, 92), 1, 26, background=int(np.median(gray[58:92, 190:1230])))
     s["sidebar.rows"] = ink_boxes(gray, (0, 104, 199, H - 4), 2, 60)
     # The selected place: a soft fill (about 20 under the background).
-    sel = (np.abs(gray[104:H, 0:199] - 230) <= 3)
+    sel = np.abs(gray[104:H, 0:199] - 230) <= 3
     sel_rows = np.flatnonzero(sel.mean(axis=1) > 0.5)
     s["sidebar.selected"] = [(0, 104 + int(sel_rows[0]), 199, 104 + int(sel_rows[-1]) + 1)] if sel_rows.size else []
     # The Name cell: the others come and go with the sort arrow and the window.
@@ -495,7 +515,9 @@ def build_scenarios() -> list[Scenario]:
             prev_tab,
             settle=4.0,
         ),
-        Scenario("switch-grid", "to a Pictures tab in grid view", [("Pictures", "grid"), docs], 1, prev_tab, settle=3.0),
+        Scenario(
+            "switch-grid", "to a Pictures tab in grid view", [("Pictures", "grid"), docs], 1, prev_tab, settle=3.0
+        ),
         Scenario("middle-click", "middle click a folder", [("Projects", "")], 0, middle_folder),
         Scenario("close-tab", "Ctrl+W", [docs, downs], 1, close_tab),
     ]
@@ -545,7 +567,9 @@ def analyse(name: str, frames: list[Frame]) -> dict:
     for k in range(start, len(frames)):
         prev, cur = structures[k - 1], structures[k]
         for element in STABLE:
-            for px, what, a, b in compare(prev[element], cur[element], 1 if element.startswith(("toolbar", "sidebar")) else 0):
+            for px, what, a, b in compare(
+                prev[element], cur[element], 1 if element.startswith(("toolbar", "sidebar")) else 0
+            ):
                 # A move is a shift unless this frame is the last: every element must hold
                 # still from the first frame, so the final frame is judged against the
                 # frame before the action too.
@@ -563,17 +587,37 @@ def analyse(name: str, frames: list[Frame]) -> dict:
                     )
                 )
         # Row height: the distance between the first rows.
-        for (pa, pb) in ((prev[ROW_PITCH], cur[ROW_PITCH]),):
+        for pa, pb in ((prev[ROW_PITCH], cur[ROW_PITCH]),):
             if len(pa) >= 3 and len(pb) >= 3:
                 pitch_a = pa[2][1] - pa[1][1]
                 pitch_b = pb[2][1] - pb[1][1]
                 if abs(pitch_a - pitch_b) >= 2:
                     shifts.append(
-                        Shift(name, k - start, frames[k].t_ms - t0, "list row pitch", abs(pitch_b - pitch_a), f"{pitch_a} -> {pitch_b} px", pa[1], pb[1], False)
+                        Shift(
+                            name,
+                            k - start,
+                            frames[k].t_ms - t0,
+                            "list row pitch",
+                            abs(pitch_b - pitch_a),
+                            f"{pitch_a} -> {pitch_b} px",
+                            pa[1],
+                            pb[1],
+                            False,
+                        )
                     )
             if len(pa) >= 3 and len(pb) >= 3 and pa[0][1] != pb[0][1]:
                 shifts.append(
-                    Shift(name, k - start, frames[k].t_ms - t0, "first list row", abs(pb[0][1] - pa[0][1]), f"y {pb[0][1] - pa[0][1]:+d}", pa[0], pb[0], False)
+                    Shift(
+                        name,
+                        k - start,
+                        frames[k].t_ms - t0,
+                        "first list row",
+                        abs(pb[0][1] - pa[0][1]),
+                        f"y {pb[0][1] - pa[0][1]:+d}",
+                        pa[0],
+                        pb[0],
+                        False,
+                    )
                 )
     # Mark a shift that the settled frame does not keep as a transient (a glitch).
     final = structures[settled]
@@ -582,8 +626,13 @@ def analyse(name: str, frames: list[Frame]) -> dict:
         if shift.element in STABLE:
             shift.transient = final[shift.element] == pre[shift.element]
     result["shifts"] = [s.__dict__ for s in shifts]
-    result["list_states"] = [(frames[k].index - start, frames[k].t_ms - t0, list_state(structures[k])) for k in range(max(0, start - 1), len(frames))]
-    result["tab_boxes"] = [(frames[k].index - start, [b[0] for b in structures[k]["tabs"]]) for k in range(max(0, start - 1), len(frames))]
+    result["list_states"] = [
+        (frames[k].index - start, frames[k].t_ms - t0, list_state(structures[k]))
+        for k in range(max(0, start - 1), len(frames))
+    ]
+    result["tab_boxes"] = [
+        (frames[k].index - start, [b[0] for b in structures[k]["tabs"]]) for k in range(max(0, start - 1), len(frames))
+    ]
     result["start"] = start
     return result
 
@@ -612,12 +661,16 @@ def strip(name: str, frames: list[Frame], result: dict, path: Path, limit: int =
         image = image.resize((cell_w, cell_h - 16))
         x, y = (i % cols) * cell_w, (i // cols) * cell_h
         sheet.paste(image, (x, y + 16))
-        draw.text((x + 4, y + 2), f"{name}: frame {rel}  t={frame.t_ms - frames[start].t_ms:+d} ms  {result['list_states'][min(i, len(result['list_states']) - 1)][2]}", fill=(0, 0, 0))
+        draw.text(
+            (x + 4, y + 2),
+            f"{name}: frame {rel}  t={frame.t_ms - frames[start].t_ms:+d} ms  {result['list_states'][min(i, len(result['list_states']) - 1)][2]}",
+            fill=(0, 0, 0),
+        )
     sheet.save(path)
 
 
 def render(results: list[dict], binary: Path) -> str:
-    lines = [f"# Files tab layout shifts", "", f"Binary: `{binary}`", ""]
+    lines = ["# Files tab layout shifts", "", f"Binary: `{binary}`", ""]
     total = 0
     for result in results:
         lines.append(f"## {result['scenario']}: {result.get('description', '')}")
@@ -627,13 +680,19 @@ def render(results: list[dict], binary: Path) -> str:
         shifts = result["shifts"]
         total += len(shifts)
         lines += ["", f"{result['frames']} frames recorded, action first visible in frame {result['start']}.", ""]
-        states = [s for s in result["list_states"] if not s[2].startswith("header, ") or s[0] < 0]
-        bad = [s for s in result["list_states"] if s[0] >= 0 and (s[2] == "blank" or s[2].startswith("no header") or s[2] == "header only")]
+        bad = [
+            s
+            for s in result["list_states"]
+            if s[0] >= 0 and (s[2] == "blank" or s[2].startswith("no header") or s[2] == "header only")
+        ]
         if bad:
             lines.append("List not drawn whole: " + "; ".join(f"frame {f} ({t:+d} ms): {text}" for f, t, text in bad))
             lines.append("")
         if shifts:
-            lines += ["| frame | t (ms) | element | px | what | kept at the end |", "| ---: | ---: | --- | ---: | --- | --- |"]
+            lines += [
+                "| frame | t (ms) | element | px | what | kept at the end |",
+                "| ---: | ---: | --- | ---: | --- | --- |",
+            ]
             for shift in shifts:
                 lines.append(
                     f"| {shift['frame']} | {shift['t_ms']:+d} | {shift['element']} | {shift['px']} | {shift['what']} | {'no (glitch)' if shift['transient'] else 'yes'} |"
@@ -650,11 +709,21 @@ def main() -> None:
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
     parser.add_argument("--out", type=Path, default=Path("/tmp/FilesShift"))
     parser.add_argument("--home", type=Path, default=Path("/var/tmp/FilesShift-home"))
-    parser.add_argument("--big", type=Path, default=None, help="an existing folder of 20,000 files (default: one of the other fixtures' Big/)")
+    parser.add_argument(
+        "--big",
+        type=Path,
+        default=None,
+        help="an existing folder of 20,000 files (default: one of the other fixtures' Big/)",
+    )
     parser.add_argument("--scenarios", default="", help="comma separated names; default all")
     parser.add_argument("--session", default="FilesShift")
     parser.add_argument("--keep", action="store_true", help="keep the recordings")
-    parser.add_argument("--reanalyse", type=Path, default=None, help="analyse the .mkv recordings of an earlier --keep run instead of running")
+    parser.add_argument(
+        "--reanalyse",
+        type=Path,
+        default=None,
+        help="analyse the .mkv recordings of an earlier --keep run instead of running",
+    )
     args = parser.parse_args()
     if args.reanalyse:
         args.out.mkdir(parents=True, exist_ok=True)

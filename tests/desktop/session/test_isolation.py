@@ -15,7 +15,8 @@ from bxdesktop import Session
 from bxdesktop.hostguard import HOST_SESSION_VARIABLES, HostSnapshot, compare
 from bxdesktop.session import processes_in_namespace
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: it starts the QML desktop. What it proves is the harness's sandbox, so it moves to the plugins desktop before the QML goes.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
 
 HOST_RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 HOST_HOME = Path(os.environ.get("HOME", "/nonexistent"))

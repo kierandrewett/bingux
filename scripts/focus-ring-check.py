@@ -188,7 +188,12 @@ def main() -> int:
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         futures = [
-            pool.submit(run, job, workdir, args.timeout * (30 if job["name"].startswith("taxonomy") or job["name"] == "browser" else 1))
+            pool.submit(
+                run,
+                job,
+                workdir,
+                args.timeout * (30 if job["name"].startswith("taxonomy") or job["name"] == "browser" else 1),
+            )
             for job in jobs
         ]
         for future in concurrent.futures.as_completed(futures):

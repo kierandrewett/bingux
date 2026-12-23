@@ -1,6 +1,6 @@
 # Native components
 
-C and C++ QML plugins, built by the top-level `Makefile` rather than Cargo. Standalone C helpers live in `../helpers/`.
+C and C++ QML plugins, built by the top-level `Makefile` rather than Cargo. Standalone C programs live in `../helpers/`, and the rule for where a program goes is there.
 
 | Directory       | What it is                                                         |
 | --------------- | ------------------------------------------------------------------ |

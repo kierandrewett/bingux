@@ -8,7 +8,8 @@ wallpaper; see docs/desktop-testing.md, observations.)
 
 import pytest
 
-pytestmark = pytest.mark.needs_gnoblin
+# needs_quickshell: it opens the QML shell's panels through its IPC. Not qml_removal yet: the control centre is not a plugin.
+pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_quickshell]
 
 PANELS = ["search", "calendar", "controls", "notifications"]
 

@@ -71,9 +71,7 @@ from app_env import isolated  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = (
-    Path(os.environ.get("CARGO_TARGET_DIR", "/var/tmp/bingux-settings-target"))
-    / "debug"
-    / "bingux-settings"
+    Path(os.environ.get("CARGO_TARGET_DIR", "/var/tmp/bingux-settings-target")) / "debug" / "bingux-settings"
 )
 DEFAULT_SIZES = ["390x800", "360x640", "800x390"]
 NARROW_BELOW = 740  # theme::NARROW_BELOW: below this width the window is a phone
@@ -358,7 +356,9 @@ def check_reach(frames: list[dict], probe: Probe, first: int, last: int) -> Find
             continue
         bottom = rgb[-1, 12].astype(np.int16)
         if np.abs(bottom - np.array(probe.sheet_color, dtype=np.int16)).max() > 6:
-            return Finding("sheet-reach", False, f"frame {frame['i']}: the sheet stops short of the bottom edge", frame["i"])
+            return Finding(
+                "sheet-reach", False, f"frame {frame['i']}: the sheet stops short of the bottom edge", frame["i"]
+            )
     return Finding("sheet-reach", True, "the sheet reaches the bottom edge in every frame")
 
 
@@ -389,7 +389,9 @@ def check_rest(frames: list[dict], probe: Probe, ends: str) -> Finding:
     last = frames[-1]["rgb"]
     top = find_sheet(last, probe.sheet_color)
     if ends == "closed":
-        return Finding("sheet-rest", top is None, "the sheet is gone" if top is None else f"the sheet is still at {top}")
+        return Finding(
+            "sheet-rest", top is None, "the sheet is gone" if top is None else f"the sheet is still at {top}"
+        )
     if top is None:
         return Finding("sheet-rest", False, "the sheet closed and should have rested")
     ok = abs(top - probe.top) <= REST_TOLERANCE
@@ -439,7 +441,9 @@ def check_margins(
             flat = np.array(np.median(zone.reshape(-1, 3), axis=0), dtype=np.int16)
             ink = (np.abs(zone - flat).max(axis=2) > 14).mean()
             if ink > 0.01:
-                return Finding("margins", False, f"frame {frame['i']}: content in the {side} margin ({ink * 100:.1f}%)", frame["i"])
+                return Finding(
+                    "margins", False, f"frame {frame['i']}: content in the {side} margin ({ink * 100:.1f}%)", frame["i"]
+                )
         checked += 1
     return Finding("margins", True, f"{checked} settled frames, margins clear")
 
@@ -511,7 +515,7 @@ def build_scenarios(size: str, probe: Probe | None, opens: tuple[str, str]) -> l
         for px, py in points[1:]:
             steps += [f"{move} {px},{py}", f"wait {waits}"]
         last = points[-1]
-        steps += [f"mark release", f"{up} {last[0]},{last[1]}", "wait 900"]
+        steps += ["mark release", f"{up} {last[0]},{last[1]}", "wait 900"]
         return "; ".join(steps)
 
     def ramp(y0: int, y1: int, steps: int) -> list[tuple[int, int]]:
@@ -684,9 +688,7 @@ def render(results: list[dict], binary: Path, notes: list[str]) -> str:
         for finding in result["findings"]:
             mark = "pass" if finding.ok else "**FAIL**"
             failed += 0 if finding.ok else 1
-            lines.append(
-                f"| {result['size']} | {result['name']} | {finding.check} | {mark} | {finding.detail} |"
-            )
+            lines.append(f"| {result['size']} | {result['name']} | {finding.check} | {mark} | {finding.detail} |")
     lines += ["", f"{failed} failing checks.", "", "## Frame strips", ""]
     for result in results:
         if result["strip"]:
@@ -728,7 +730,9 @@ def main() -> int:
             notes.append(f"{size}: no dropdown sheet could be opened; the sheet scenarios are skipped")
             opens = SHORT
         elif opens == SHORT:
-            notes.append(f"{size}: no display on this machine; the sheet scenarios use the two-option clock format list")
+            notes.append(
+                f"{size}: no display on this machine; the sheet scenarios use the two-option clock format list"
+            )
         scenarios = build_scenarios(size, probe, opens)
         for scenario in scenarios:
             if only and scenario.name not in only:

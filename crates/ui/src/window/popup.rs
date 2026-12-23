@@ -20,12 +20,12 @@ use freya::animation::*;
 use freya::prelude::*;
 
 use super::{PopupWindow, Window, WindowLike, WindowManager};
-use crate::nav::Location;
 use crate::controls::button::{action_button, icon_button, primary_button};
 use crate::focus::ScopeClosing;
 use crate::icons::Icon;
 use crate::layout::divider;
 use crate::motion::use_presence;
+use crate::nav::Location;
 use crate::shell::overlays::{OverlayLayers, OverlayStack, Overlays};
 use crate::shell::window::HeaderBar;
 use crate::style::*;
@@ -458,7 +458,6 @@ fn resize_handles(resize: State<Option<ResizeDrag>>, (width, height): (f32, f32)
     ]
 }
 
-
 /// Draws one popup: its scrim, its panel, and the `Window` it provides to its
 /// content. Rendered by [`WindowHost`](super::WindowHost).
 #[derive(PartialEq)]
@@ -584,7 +583,8 @@ impl Component for PopupFrame {
                 )
             } else {
                 Element::from(
-                    action_button(crate::tr!("ui-dialog-cancel"), move |_: ()| window.close()).compact(),
+                    action_button(crate::tr!("ui-dialog-cancel"), move |_: ()| window.close())
+                        .compact(),
                 )
             }
         });
@@ -745,9 +745,7 @@ impl Component for PopupFrame {
                                 .tw(&tokens, &[w_full(), h_flex(), clip()])
                                 .child(crate::focus::trap(entry.content.clone())),
                         )
-                        .maybe_child(
-                            sheet.then(|| rect().height(Size::px(sheet_foot()))),
-                        ),
+                        .maybe_child(sheet.then(|| rect().height(Size::px(sheet_foot())))),
                 )
             } else {
                 Element::from(
@@ -764,13 +762,10 @@ impl Component for PopupFrame {
                                 // the room it is measured in, and the popup never shrinks
                                 // to its content (SP-07).
                                 .on_sized(move |event: Event<SizedEventData>| {
-                                    content_height
-                                        .set_if_modified(Some(event.area.height()));
+                                    content_height.set_if_modified(Some(event.area.height()));
                                 })
                                 .child(crate::focus::trap_inline(entry.content.clone()))
-                                .maybe_child(sheet.then(|| {
-                                    rect().height(Size::px(sheet_foot()))
-                                })),
+                                .maybe_child(sheet.then(|| rect().height(Size::px(sheet_foot())))),
                         ),
                 )
             });
@@ -886,8 +881,7 @@ impl Component for PopupFrame {
         } else {
             root.tw(&tokens, &[bg(Paint::Scrim)]).opacity(progress)
         };
-        root
-            .on_pointer_down(move |_: Event<PointerEventData>| outside_down.set(true))
+        root.on_pointer_down(move |_: Event<PointerEventData>| outside_down.set(true))
             .on_press(move |_: Event<PressEventData>| {
                 let began_outside = *outside_down.peek();
                 outside_down.set(false);
@@ -933,7 +927,10 @@ mod tests {
     fn a_height_asked_for_wins_over_the_content() {
         let height = panel_height(Some(300.0), Some(120.0), CHROME, LIMIT, 0.0);
         assert_eq!(height.panel, 300.0);
-        assert_eq!(panel_height(Some(700.0), Some(120.0), CHROME, LIMIT, 0.0).panel, LIMIT);
+        assert_eq!(
+            panel_height(Some(700.0), Some(120.0), CHROME, LIMIT, 0.0).panel,
+            LIMIT
+        );
     }
 
     #[test]
@@ -952,6 +949,9 @@ mod tests {
 
     #[test]
     fn a_tiny_limit_never_squeezes_the_panel_below_its_chrome() {
-        assert_eq!(panel_height(None, Some(50.0), CHROME, 10.0, 0.0).panel, CHROME);
+        assert_eq!(
+            panel_height(None, Some(50.0), CHROME, 10.0, 0.0).panel,
+            CHROME
+        );
     }
 }

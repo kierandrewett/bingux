@@ -73,7 +73,10 @@ fn graphics() -> String {
     let mut names: Vec<String> = cards
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.strip_prefix("card").is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit())))
+        .filter(|name| {
+            name.strip_prefix("card")
+                .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
+        })
         .collect();
     names.sort();
     for card in names {
@@ -85,10 +88,17 @@ fn graphics() -> String {
         };
         let driver = std::fs::read_link(format!("{device}/driver"))
             .ok()
-            .and_then(|link| link.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .and_then(|link| {
+                link.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
             .unwrap_or_default();
         let (vendor, id) = (read("vendor"), read("device"));
-        let pci = if vendor.is_empty() || id.is_empty() { String::new() } else { format!("{vendor}:{id}") };
+        let pci = if vendor.is_empty() || id.is_empty() {
+            String::new()
+        } else {
+            format!("{vendor}:{id}")
+        };
         match (driver.is_empty(), pci.is_empty()) {
             (true, true) => continue,
             (false, true) => return driver,
@@ -199,11 +209,17 @@ pub(crate) fn paragraphs(text: &str) -> Vec<String> {
         if block.is_empty() {
             return;
         }
-        let verbatim = block.iter().any(|line| line.starts_with("  ") || line.starts_with('\t'));
+        let verbatim = block
+            .iter()
+            .any(|line| line.starts_with("  ") || line.starts_with('\t'));
         let joined = if verbatim {
             block.join("\n")
         } else {
-            block.iter().map(|line| line.trim()).collect::<Vec<_>>().join(" ")
+            block
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         found.push(joined);
         block.clear();
@@ -299,8 +315,22 @@ mod tests {
     fn a_fact_that_is_not_known_is_left_out() {
         let text = details_text(&AppInfo::default().name("Files"), &Environment::default());
         assert!(text.starts_with("Files\n"), "{text}");
-        for absent in ["App ID", "Commit", "Built", "License", "OS:", "Session", "Display scale", "Graphics", "Theme", "Density"] {
-            assert!(!text.contains(absent), "{absent} should be left out of\n{text}");
+        for absent in [
+            "App ID",
+            "Commit",
+            "Built",
+            "License",
+            "OS:",
+            "Session",
+            "Display scale",
+            "Graphics",
+            "Theme",
+            "Density",
+        ] {
+            assert!(
+                !text.contains(absent),
+                "{absent} should be left out of\n{text}"
+            );
         }
     }
 
@@ -314,14 +344,20 @@ mod tests {
 
     #[test]
     fn a_theme_without_an_accent_is_just_the_theme() {
-        let environment = Environment { accent: String::new(), ..env() };
+        let environment = Environment {
+            accent: String::new(),
+            ..env()
+        };
         assert!(details_text(&info(), &environment).contains("\nTheme: Dark\n"));
     }
 
     #[test]
     fn hard_wrapped_lines_become_one_paragraph() {
         let text = "First line\nsecond line.\n\n\n  indented\n  table\n\nLast.";
-        assert_eq!(paragraphs(text), ["First line second line.", "  indented\n  table", "Last."]);
+        assert_eq!(
+            paragraphs(text),
+            ["First line second line.", "  indented\n  table", "Last."]
+        );
     }
 
     #[test]
@@ -331,6 +367,12 @@ mod tests {
                     Licence texts\n=============\n\nfoo 1.0: not a crate line\n";
         let (summary, crates) = dependency_list(text);
         assert_eq!(summary, "MIT AND ISC");
-        assert_eq!(crates, ["ab_glyph 0.2.32: Apache-2.0", "accesskit 0.24.1: Apache-2.0 OR MIT"]);
+        assert_eq!(
+            crates,
+            [
+                "ab_glyph 0.2.32: Apache-2.0",
+                "accesskit 0.24.1: Apache-2.0 OR MIT"
+            ]
+        );
     }
 }

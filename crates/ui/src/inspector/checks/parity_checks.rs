@@ -83,7 +83,11 @@ pub(crate) fn metrics(cx: &Context) -> Vec<Metric> {
         // A row's insets depend on what it holds (one line or tall, which
         // control ends it, which kind of icon starts it), so each kind is its
         // own class: the comparison is between rows of one shape.
-        let class = if ROWS.contains(&class) { row_class(cx, node, area) } else { class.to_owned() };
+        let class = if ROWS.contains(&class) {
+            row_class(cx, node, area)
+        } else {
+            class.to_owned()
+        };
         let mut push = |name: &'static str, value: f32| {
             out.push(Metric {
                 class: class.clone(),

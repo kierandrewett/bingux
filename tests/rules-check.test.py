@@ -27,16 +27,35 @@ _spec.loader.exec_module(rc)
 
 def small_book() -> "rc.RuleBook":
     def rule(rule_id, priority="P1", repeats=2, status="none"):
-        return {"id": rule_id, "section": rule_id[:2], "rule": f"rule {rule_id}", "quote": "q", "priority": priority,
-                "repeats": repeats, "status": status, "enforced_by": "hand text", "proposed_check": "p"}
+        return {
+            "id": rule_id,
+            "section": rule_id[:2],
+            "rule": f"rule {rule_id}",
+            "quote": "q",
+            "priority": priority,
+            "repeats": repeats,
+            "status": status,
+            "enforced_by": "hand text",
+            "proposed_check": "p",
+        }
 
     ids = ["SP-01", "SP-02", "SP-03", "SP-04", "SP-05", "AL-01", "AL-02", "AL-03", "AL-04", "AL-05"]
-    return rc.RuleBook({
-        "version": 1, "notes": "n",
-        "sections": [{"code": "SP", "title": "Spacing", "group": "Layout", "count": 5},
-                     {"code": "AL", "title": "Alignment", "group": "Layout", "count": 5}],
-        "rules": [rule(i, "P0" if i == "AL-05" else "P1", 5 if i == "AL-05" else 2, "enforced" if i == "SP-01" else "none") for i in ids],
-    })
+    return rc.RuleBook(
+        {
+            "version": 1,
+            "notes": "n",
+            "sections": [
+                {"code": "SP", "title": "Spacing", "group": "Layout", "count": 5},
+                {"code": "AL", "title": "Alignment", "group": "Layout", "count": 5},
+            ],
+            "rules": [
+                rule(
+                    i, "P0" if i == "AL-05" else "P1", 5 if i == "AL-05" else 2, "enforced" if i == "SP-01" else "none"
+                )
+                for i in ids
+            ],
+        }
+    )
 
 
 def fake_registry(book, derived: dict[str, dict[str, list[str]]]) -> "rc.Registry":
@@ -53,11 +72,26 @@ def fake_registry(book, derived: dict[str, dict[str, list[str]]]) -> "rc.Registr
 
 
 def run_record(check_id, state, findings=(), exit_code=0, scope=""):
-    return {"id": check_id, "title": check_id, "state": state, "exit": exit_code, "seconds": 1.0, "argv": [], "scope": scope,
-            "ran_at": "", "log": "", "reused": False,
-            "counts": {"fail": sum(f["severity"] == "fail" for f in findings), "allowed": sum(f["severity"] == "allowed" for f in findings),
-                       "known-open": sum(f["severity"] == "known-open" for f in findings), "unattributed": 0},
-            "notes": [], "findings": list(findings)}
+    return {
+        "id": check_id,
+        "title": check_id,
+        "state": state,
+        "exit": exit_code,
+        "seconds": 1.0,
+        "argv": [],
+        "scope": scope,
+        "ran_at": "",
+        "log": "",
+        "reused": False,
+        "counts": {
+            "fail": sum(f["severity"] == "fail" for f in findings),
+            "allowed": sum(f["severity"] == "allowed" for f in findings),
+            "known-open": sum(f["severity"] == "known-open" for f in findings),
+            "unattributed": 0,
+        },
+        "notes": [],
+        "findings": list(findings),
+    }
 
 
 def finding(check, key, ids, severity="fail", where="cap:node", reason=""):
@@ -82,16 +116,32 @@ class Statuses(unittest.TestCase):
         self.registry = fake_registry(self.book, self.derived)
         self.runs = [
             run_record("clean-check", "clean"),
-            run_record("red-check", "red", [finding("red-check", "k2", ["SP-02"]), finding("red-check", "k2", ["SP-02"], where="b:n"),
-                                            finding("red-check", "k2", ["SP-02"], where="c:n"), finding("red-check", "k2", ["SP-02"], where="d:n")], 1),
-            run_record("allow-check", "clean", [finding("allow-check", "k4", ["SP-04"], "allowed", reason="drawn that way")]),
-            run_record("known-check", "clean", [finding("known-check", "k5", ["SP-05"], "known-open", reason="open defect")]),
+            run_record(
+                "red-check",
+                "red",
+                [
+                    finding("red-check", "k2", ["SP-02"]),
+                    finding("red-check", "k2", ["SP-02"], where="b:n"),
+                    finding("red-check", "k2", ["SP-02"], where="c:n"),
+                    finding("red-check", "k2", ["SP-02"], where="d:n"),
+                ],
+                1,
+            ),
+            run_record(
+                "allow-check", "clean", [finding("allow-check", "k4", ["SP-04"], "allowed", reason="drawn that way")]
+            ),
+            run_record(
+                "known-check", "clean", [finding("known-check", "k5", ["SP-05"], "known-open", reason="open defect")]
+            ),
             run_record("idle-check", "not-run"),
             run_record("broken-check", "errored", exit_code=2),
             run_record("half-check-a", "clean"),
             run_record("half-check-b", "not-run"),
         ]
-        self.rows = {row["id"]: row for row in rc.compute_statuses(self.book, self.registry, self.runs, {"AL-05": "a person looks"})}
+        self.rows = {
+            row["id"]: row
+            for row in rc.compute_statuses(self.book, self.registry, self.runs, {"AL-05": "a person looks"})
+        }
 
     def status(self, rule_id):
         return self.rows[rule_id]["status"]
@@ -138,7 +188,10 @@ class Statuses(unittest.TestCase):
         quiet = {"rules": [dict(self.rows["SP-01"]), dict(self.rows["SP-05"], status=rc.KNOWN_OPEN)], "checks": green}
         self.assertEqual(rc.exit_code_of(quiet, False), 0)
         self.assertEqual(rc.exit_code_of(quiet, True), 1)
-        p0 = {"rules": [dict(self.rows["SP-01"]), dict(self.rows["AL-05"], status=rc.UNENFORCED, priority="P0")], "checks": green}
+        p0 = {
+            "rules": [dict(self.rows["SP-01"]), dict(self.rows["AL-05"], status=rc.UNENFORCED, priority="P0")],
+            "checks": green,
+        }
         self.assertEqual(rc.exit_code_of(p0, False), 0)
         self.assertEqual(rc.exit_code_of(p0, True), 1)
 
@@ -153,7 +206,9 @@ class Statuses(unittest.TestCase):
 class FindingsFromOutput(unittest.TestCase):
     def setUp(self):
         self.book = small_book()
-        self.registry = fake_registry(self.book, {"lint": {"inset": ["SP-01"], "*": ["SP-02"]}, "texty": {"slide": ["SP-03"]}})
+        self.registry = fake_registry(
+            self.book, {"lint": {"inset": ["SP-01"], "*": ["SP-02"]}, "texty": {"slide": ["SP-03"]}}
+        )
         self.registry.derived["texty"].messages["slide"] = r"did not slide"
 
     def check(self, check_id="lint", parser="json"):
@@ -169,7 +224,10 @@ class FindingsFromOutput(unittest.TestCase):
             {"rule": "inset", "capture": "c", "target": "t", "what": "known", "known": "open defect"},
         ]
         found = rc.findings_from_json(self.check(), rows, self.registry)
-        self.assertEqual([f["ids"] for f in found], [["AL-01", "AL-02"], ["SP-01"], ["SP-02"], ["AL-04", "AL-05"], ["SP-01"], ["SP-01"]])
+        self.assertEqual(
+            [f["ids"] for f in found],
+            [["AL-01", "AL-02"], ["SP-01"], ["SP-02"], ["AL-04", "AL-05"], ["SP-01"], ["SP-01"]],
+        )
         self.assertEqual([f["severity"] for f in found], ["fail", "fail", "fail", "fail", "allowed", "known-open"])
         self.assertEqual(found[4]["reason"], "by design")
 
@@ -183,13 +241,18 @@ class FindingsFromOutput(unittest.TestCase):
             all quiet
             """)
         found, problems = rc.findings_from_text(self.check("texty", "text"), output, self.registry)
-        self.assertEqual([(f["key"], f["ids"], f["severity"]) for f in found],
-                         [("cited", ["AL-01"], "fail"), ("slide", ["SP-03"], "fail"), ("cited", ["SP-03"], "known-open")])
+        self.assertEqual(
+            [(f["key"], f["ids"], f["severity"]) for f in found],
+            [("cited", ["AL-01"], "fail"), ("slide", ["SP-03"], "fail"), ("cited", ["SP-03"], "known-open")],
+        )
         self.assertEqual(problems, ["unused ALLOWED entry: x y z"])
 
     def test_frame_gate_rows_over_the_fail_level_are_findings_and_warnings_are_not(self):
         self.registry.derived["lint"].keys["page-mount"] = {"SP-04"}
-        rows = [{"page": "a", "size": "default", "level": "fail", "note": "slow"}, {"page": "b", "size": "default", "level": "warn", "note": "x"}]
+        rows = [
+            {"page": "a", "size": "default", "level": "fail", "note": "slow"},
+            {"page": "b", "size": "default", "level": "warn", "note": "x"},
+        ]
         found = rc.findings_from_frame_gate(self.check(parser="frame-gate"), rows, self.registry)
         self.assertEqual([(f["location"], f["ids"]) for f in found], [("a@default", ["SP-04"])])
 
@@ -199,7 +262,8 @@ class RegistryIsReadFromTheChecks(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "checks").mkdir()
-        (self.root / "checks" / "one.py").write_text(textwrap.dedent('''\
+        (self.root / "checks" / "one.py").write_text(
+            textwrap.dedent('''\
             """Holds SP-02 (said in the docstring only) and ZZ-99."""
             RULE_IDS = {"declared": ["AL-01"], "*": ["AL-02"]}
             RULE_MESSAGES = {"declared": r"went wrong"}
@@ -218,8 +282,10 @@ class RegistryIsReadFromTheChecks(unittest.TestCase):
 
             def run_fixtures():
                 return [finding("fixture-key", ["AL-05"], "made up")]
-            '''))
-        (self.root / "checks" / "meta.rs").write_text(textwrap.dedent('''\
+            ''')
+        )
+        (self.root / "checks" / "meta.rs").write_text(
+            textwrap.dedent("""\
             Rule::Hover => Meta {
                 key: "state-hover",
                 label: "No hover state",
@@ -228,7 +294,8 @@ class RegistryIsReadFromTheChecks(unittest.TestCase):
             },
             Rule::Odd => Meta { key: "odd-key", label: "Odd \\"one\\"", ids: "AL-01", why: "w", fix: "f" },
             _ => Meta { key: "", label: "", ids: "", why: "", fix: "" },
-            '''))
+            """)
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -323,20 +390,33 @@ def RULES_TEXT() -> str:
 
 def coverage_book() -> "rc.RuleBook":
     def rule(rule_id, status, enforced_by):
-        return {"id": rule_id, "section": rule_id[:2], "rule": "r", "quote": "q", "priority": "P1", "repeats": 1,
-                "status": status, "enforced_by": enforced_by, "proposed_check": "p"}
+        return {
+            "id": rule_id,
+            "section": rule_id[:2],
+            "rule": "r",
+            "quote": "q",
+            "priority": "P1",
+            "repeats": 1,
+            "status": status,
+            "enforced_by": enforced_by,
+            "proposed_check": "p",
+        }
 
-    return rc.RuleBook({
-        "version": 1, "notes": "n", "sections": [{"code": "SP", "title": "S", "group": "G", "count": 6}],
-        "rules": [
-            rule("SP-01", "enforced", "script: layout-lint:inset-asymmetry [SP-01] and ui-lint (source)"),
-            rule("SP-02", "enforced", "scripts/state-check.py touch-target; unit: tokens.rs"),
-            rule("SP-03", "none", "none"),
-            rule("SP-04", "design-only", "Docs only"),
-            rule("SP-05", "partial", "unit: notice_tests.rs"),
-            rule("SP-06", "enforced", "pixel-check.py text-contrast; number-roll"),
-        ],
-    })
+    return rc.RuleBook(
+        {
+            "version": 1,
+            "notes": "n",
+            "sections": [{"code": "SP", "title": "S", "group": "G", "count": 6}],
+            "rules": [
+                rule("SP-01", "enforced", "script: layout-lint:inset-asymmetry [SP-01] and ui-lint (source)"),
+                rule("SP-02", "enforced", "scripts/state-check.py touch-target; unit: tokens.rs"),
+                rule("SP-03", "none", "none"),
+                rule("SP-04", "design-only", "Docs only"),
+                rule("SP-05", "partial", "unit: notice_tests.rs"),
+                rule("SP-06", "enforced", "pixel-check.py text-contrast; number-roll"),
+            ],
+        }
+    )
 
 
 class DeclaredCoverage(unittest.TestCase):
@@ -345,12 +425,15 @@ class DeclaredCoverage(unittest.TestCase):
 
     def setUp(self):
         self.book = coverage_book()
-        self.registry = fake_registry(self.book, {
-            "layout-lint": {"inset-asymmetry": ["SP-01", "SP-03"]},
-            "ui-lint": {"direct-styling": ["SP-05"]},
-            "state-check": {"touch-target": ["SP-02"]},
-            "pixel-check": {"text-contrast": ["SP-06"]},
-        })
+        self.registry = fake_registry(
+            self.book,
+            {
+                "layout-lint": {"inset-asymmetry": ["SP-01", "SP-03"]},
+                "ui-lint": {"direct-styling": ["SP-05"]},
+                "state-check": {"touch-target": ["SP-02"]},
+                "pixel-check": {"text-contrast": ["SP-06"]},
+            },
+        )
 
     def test_a_rule_that_names_a_check_that_does_not_cite_it_is_reported(self):
         found = rc.validate_coverage(self.book, self.registry)
@@ -370,7 +453,10 @@ class DeclaredCoverage(unittest.TestCase):
         book = coverage_book()
         registry = fake_registry(book, {"layout-lint": {"inset-asymmetry": ["SP-04"]}})
         found = rc.validate_coverage(book, registry)
-        self.assertEqual(sorted(line.split(" ")[0] for line in found["declared_enforced_no_check"]), ["SP-01", "SP-02", "SP-05", "SP-06"])
+        self.assertEqual(
+            sorted(line.split(" ")[0] for line in found["declared_enforced_no_check"]),
+            ["SP-01", "SP-02", "SP-05", "SP-06"],
+        )
 
     def test_aliases_name_a_check_the_way_the_book_does(self):
         found = rc.validate_coverage(self.book, self.registry)
@@ -382,13 +468,20 @@ class DeclaredCoverage(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(self.book.data)), before, "the input was changed")
         self.assertEqual(sorted(changed), ["SP-01", "SP-02", "SP-03", "SP-05", "SP-06"])
         for rule_after, rule_before in zip(after["rules"], before["rules"]):
-            self.assertEqual({k: v for k, v in rule_after.items() if k != "enforced_by"},
-                             {k: v for k, v in rule_before.items() if k != "enforced_by"})
+            self.assertEqual(
+                {k: v for k, v in rule_after.items() if k != "enforced_by"},
+                {k: v for k, v in rule_before.items() if k != "enforced_by"},
+            )
         by_id = {r["id"]: r["enforced_by"] for r in after["rules"]}
-        self.assertEqual(by_id["SP-01"], "script: layout-lint:inset-asymmetry [SP-01] and ui-lint (source) || registry: layout-lint[inset-asymmetry]")
+        self.assertEqual(
+            by_id["SP-01"],
+            "script: layout-lint:inset-asymmetry [SP-01] and ui-lint (source) || registry: layout-lint[inset-asymmetry]",
+        )
         self.assertEqual(by_id["SP-03"], "registry: layout-lint[inset-asymmetry]")
         self.assertEqual(by_id["SP-04"], "Docs only")
-        self.assertEqual({r["id"]: r["status"] for r in after["rules"]}, {r["id"]: r["status"] for r in before["rules"]})
+        self.assertEqual(
+            {r["id"]: r["status"] for r in after["rules"]}, {r["id"]: r["status"] for r in before["rules"]}
+        )
 
     def test_sync_twice_is_the_same_and_a_vanished_citation_takes_its_segment_away(self):
         once, _ = rc.sync_coverage(self.book.data, self.registry)
@@ -407,8 +500,12 @@ class DeclaredCoverage(unittest.TestCase):
             path = Path(tmp) / "rules.json"
             path.write_text(rc.dump_rules(self.book.data))
             original = path.read_text()
-            with mock.patch.object(rc, "RULES_JSON", path), mock.patch.object(rc, "MANUAL_JSON", Path(tmp) / "none.json"), \
-                    mock.patch.object(rc, "build_registry", return_value=self.registry), contextlib.redirect_stdout(io.StringIO()):
+            with (
+                mock.patch.object(rc, "RULES_JSON", path),
+                mock.patch.object(rc, "MANUAL_JSON", Path(tmp) / "none.json"),
+                mock.patch.object(rc, "build_registry", return_value=self.registry),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
                 self.assertEqual(rc.main(["--registry"]), 0)
                 self.assertEqual(path.read_text(), original, "--registry wrote rules.json")
                 self.assertEqual(rc.main(["--sync-coverage"]), 0)
@@ -422,9 +519,13 @@ class DeclaredCoverage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rules.json"
             path.write_text(json.dumps(self.book.data))
-            with mock.patch.object(rc, "RULES_JSON", path), mock.patch.object(rc, "MANUAL_JSON", Path(tmp) / "none.json"), \
-                    mock.patch.object(rc, "build_registry", return_value=self.registry), contextlib.redirect_stdout(io.StringIO()), \
-                    contextlib.redirect_stderr(io.StringIO()):
+            with (
+                mock.patch.object(rc, "RULES_JSON", path),
+                mock.patch.object(rc, "MANUAL_JSON", Path(tmp) / "none.json"),
+                mock.patch.object(rc, "build_registry", return_value=self.registry),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 self.assertEqual(rc.main(["--sync-coverage"]), 2)
             self.assertEqual(path.read_text(), json.dumps(self.book.data))
 
@@ -433,7 +534,8 @@ class Allowlists(unittest.TestCase):
     def test_python_allowlists_are_listed_with_their_reasons_and_matched_findings_are_counted(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "c.py").write_text(textwrap.dedent('''\
+            (root / "c.py").write_text(
+                textwrap.dedent("""\
                 _WHY = "shared reason"
                 ALLOWED = [
                     {"rule": "k1", "capture": "cap", "where": "Node", "why": "drawn that way on purpose"},
@@ -442,18 +544,25 @@ class Allowlists(unittest.TestCase):
                 KNOWN = [_known("k2", "Thing", _WHY)]
                 BLOCKING_ALLOWED = {"a/b.rs": "the worker pool"}
                 OTHER = [{"rule": "no", "why": "not a list that matters"}]
-                '''))
+                """)
+            )
             check = rc.Check("c", "t", "c.py", parser="json")
             with mock.patch.object(rc, "ROOT", root):
                 entries = rc.python_allowlists(check, None)
         by_reason = {e["reason"]: e for e in entries}
-        self.assertEqual(set(by_reason), {"drawn that way on purpose", "never matched", "shared reason", "the worker pool"})
+        self.assertEqual(
+            set(by_reason), {"drawn that way on purpose", "never matched", "shared reason", "the worker pool"}
+        )
         self.assertEqual(by_reason["shared reason"]["kind"], "known-open")
         self.assertEqual(by_reason["the worker pool"]["where"], "a/b.rs")
         book = small_book()
         registry = fake_registry(book, {"c": {"k1": ["SP-01"]}})
-        runs = [run_record("c", "clean", [finding("c", "k1", ["SP-01"], "allowed", reason="drawn that way on purpose")] * 3)]
-        report = rc.build_report(book, registry, runs, {}, {"name": "full", "selected": 1, "jobs": 2, "reuse": ""}, _tree(), entries)
+        runs = [
+            run_record("c", "clean", [finding("c", "k1", ["SP-01"], "allowed", reason="drawn that way on purpose")] * 3)
+        ]
+        report = rc.build_report(
+            book, registry, runs, {}, {"name": "full", "selected": 1, "jobs": 2, "reuse": ""}, _tree(), entries
+        )
         counted = {e["reason"]: e["matched"] for e in report["allowlists"]}
         self.assertEqual(counted["drawn that way on purpose"], 3)
         self.assertEqual(counted["never matched"], 0)
@@ -466,26 +575,65 @@ class Allowlists(unittest.TestCase):
 
 
 def _tree() -> dict:
-    return {"commit": "abc", "branch": "b", "dirty_files": 0, "target_dir": "/t", "newest_source": "now",
-            "binaries": {"bingux-settings": {"built": "x", "older_than_source": False}}}
+    return {
+        "commit": "abc",
+        "branch": "b",
+        "dirty_files": 0,
+        "target_dir": "/t",
+        "newest_source": "now",
+        "binaries": {"bingux-settings": {"built": "x", "older_than_source": False}},
+    }
 
 
 class ReportRoundTrip(unittest.TestCase):
     def test_the_report_is_plain_json_and_renders_the_same_after_a_round_trip(self):
         book = small_book()
         registry = fake_registry(book, {"c": {"k": ["SP-01", "SP-02"]}, "d": {"j": ["AL-01"]}})
-        runs = [run_record("c", "red", [finding("c", "k", ["SP-02"]), finding("c", "k", ["SP-02"], "allowed", reason="why")], 1),
-                run_record("d", "not-run")]
-        entries = [{"check": "c", "list": "ALLOWED", "kind": "allowed", "rule": "k", "where": "n", "reason": "why", "source": "c.py:1"}]
-        with mock.patch.object(rc, "layout_keys_without_ids", return_value=["clipped"]), mock.patch.object(rc, "stray_citations", return_value=[]):
-            report = rc.build_report(book, registry, runs, {"AL-05": "look"}, {"name": "full", "selected": 2, "jobs": 2, "reuse": ""}, _tree(), entries)
+        runs = [
+            run_record(
+                "c", "red", [finding("c", "k", ["SP-02"]), finding("c", "k", ["SP-02"], "allowed", reason="why")], 1
+            ),
+            run_record("d", "not-run"),
+        ]
+        entries = [
+            {
+                "check": "c",
+                "list": "ALLOWED",
+                "kind": "allowed",
+                "rule": "k",
+                "where": "n",
+                "reason": "why",
+                "source": "c.py:1",
+            }
+        ]
+        with (
+            mock.patch.object(rc, "layout_keys_without_ids", return_value=["clipped"]),
+            mock.patch.object(rc, "stray_citations", return_value=[]),
+        ):
+            report = rc.build_report(
+                book,
+                registry,
+                runs,
+                {"AL-05": "look"},
+                {"name": "full", "selected": 2, "jobs": 2, "reuse": ""},
+                _tree(),
+                entries,
+            )
         loaded = json.loads(json.dumps(report))
         self.assertEqual(loaded, report)
         self.assertEqual(rc.render_markdown(loaded), rc.render_markdown(report))
         self.assertEqual(rc.render_summary(loaded), rc.render_summary(report))
         text = rc.render_markdown(report)
-        for heading in ("## Counts", "## Checks", "## Sections", "## Top failing rules", "## Unenforced P0 and P1 rules, by repeats",
-                        "## Allowlist entries", "## Registry integrity", "SP-02"):
+        for heading in (
+            "## Counts",
+            "## Checks",
+            "## Sections",
+            "## Top failing rules",
+            "## Unenforced P0 and P1 rules, by repeats",
+            "## Allowlist entries",
+            "## Registry integrity",
+            "SP-02",
+        ):
             self.assertIn(heading, text)
         self.assertIn("enforced+failing (1)", text)
         self.assertIn("not run", text)
@@ -495,8 +643,19 @@ class ReportRoundTrip(unittest.TestCase):
     def test_the_terminal_summary_has_one_row_per_section_and_a_total(self):
         book = small_book()
         registry = fake_registry(book, {"c": {"k": ["SP-01"]}})
-        with mock.patch.object(rc, "layout_keys_without_ids", return_value=[]), mock.patch.object(rc, "stray_citations", return_value=[]):
-            report = rc.build_report(book, registry, [run_record("c", "clean")], {}, {"name": "full", "selected": 1, "jobs": 2, "reuse": ""}, _tree(), [])
+        with (
+            mock.patch.object(rc, "layout_keys_without_ids", return_value=[]),
+            mock.patch.object(rc, "stray_citations", return_value=[]),
+        ):
+            report = rc.build_report(
+                book,
+                registry,
+                [run_record("c", "clean")],
+                {},
+                {"name": "full", "selected": 1, "jobs": 2, "reuse": ""},
+                _tree(),
+                [],
+            )
         lines = rc.render_summary(report).splitlines()
         self.assertTrue(any(line.startswith("SP ") for line in lines))
         self.assertTrue(any(line.startswith("AL ") for line in lines))
@@ -515,19 +674,23 @@ class OfflineMode(unittest.TestCase):
         self.marker = self.root / "app-started"
         self.counter = self.root / "count"
         (scripts / "quiet.py").write_text('print("quiet: nothing to say")\n')
-        (scripts / "loud.py").write_text(textwrap.dedent(f'''\
+        (scripts / "loud.py").write_text(
+            textwrap.dedent(f"""\
             import pathlib, sys
             RULE_IDS = {{"loud-key": ["SP-02"]}}
             c = pathlib.Path({str(self.counter)!r})
             c.write_text(str(int(c.read_text() or 0) + 1) if c.exists() else "1")
             print("[SP-02] one thing is wrong")
             sys.exit(1)
-            '''))
-        (scripts / "needs_app.py").write_text(textwrap.dedent(f'''\
+            """)
+        )
+        (scripts / "needs_app.py").write_text(
+            textwrap.dedent(f"""\
             import pathlib
             RULE_IDS = {{"app-key": ["AL-01"]}}
             pathlib.Path({str(self.marker)!r}).write_text("started")
-            '''))
+            """)
+        )
         self.checks = [
             rc.Check("quiet", "q", "scripts/quiet.py", offline_args=[], sources=[]),
             rc.Check("loud", "l", "scripts/loud.py", offline_args=[]),
@@ -540,16 +703,19 @@ class OfflineMode(unittest.TestCase):
 
     def main(self, *args):
         out = io.StringIO()
-        with mock.patch.object(rc, "ROOT", self.root), mock.patch.object(rc, "CHECKS", self.checks), \
-                mock.patch.object(rc, "CHECK_BY_ID", {c.id: c for c in self.checks}), \
-                mock.patch.object(rc, "RuleBook", rc.RuleBook), \
-                mock.patch.object(rc, "RULES_JSON", ROOT / "design" / "rules.json"), \
-                mock.patch.object(rc, "MANUAL_JSON", self.root / "none.json"), \
-                mock.patch.object(rc, "layout_keys_without_ids", return_value=[]), \
-                mock.patch.object(rc, "stray_citations", return_value=[]), \
-                mock.patch.object(rc, "tree_state", return_value=_tree()), \
-                mock.patch.object(rc, "rust_allowlists", return_value=[]), \
-                contextlib.redirect_stdout(out):
+        with (
+            mock.patch.object(rc, "ROOT", self.root),
+            mock.patch.object(rc, "CHECKS", self.checks),
+            mock.patch.object(rc, "CHECK_BY_ID", {c.id: c for c in self.checks}),
+            mock.patch.object(rc, "RuleBook", rc.RuleBook),
+            mock.patch.object(rc, "RULES_JSON", ROOT / "design" / "rules.json"),
+            mock.patch.object(rc, "MANUAL_JSON", self.root / "none.json"),
+            mock.patch.object(rc, "layout_keys_without_ids", return_value=[]),
+            mock.patch.object(rc, "stray_citations", return_value=[]),
+            mock.patch.object(rc, "tree_state", return_value=_tree()),
+            mock.patch.object(rc, "rust_allowlists", return_value=[]),
+            contextlib.redirect_stdout(out),
+        ):
             code = rc.main(["--out", str(self.root / "out"), *args])
         return code, out.getvalue()
 
@@ -575,14 +741,20 @@ class OfflineMode(unittest.TestCase):
         watched = (design / "rules-report.md", design / "rules-report.json", design / "rules.json")
         before = {p: p.read_bytes() if p.exists() else None for p in watched}
         self.main("--offline")
-        with mock.patch.object(rc, "REPORT_MD", self.root / "full.md"), mock.patch.object(rc, "REPORT_JSON", self.root / "full.json"):
+        with (
+            mock.patch.object(rc, "REPORT_MD", self.root / "full.md"),
+            mock.patch.object(rc, "REPORT_JSON", self.root / "full.json"),
+        ):
             self.main()
         after = {p: p.read_bytes() if p.exists() else None for p in before}
         self.assertEqual(before, after)
         self.assertTrue((self.root / "out" / "rules-report.md").exists())
 
     def test_a_full_run_runs_the_app_check_too(self):
-        with mock.patch.object(rc, "REPORT_MD", self.root / "full.md"), mock.patch.object(rc, "REPORT_JSON", self.root / "full.json"):
+        with (
+            mock.patch.object(rc, "REPORT_MD", self.root / "full.md"),
+            mock.patch.object(rc, "REPORT_JSON", self.root / "full.json"),
+        ):
             code, _ = self.main()
         self.assertTrue(self.marker.exists())
         self.assertTrue((self.root / "full.json").exists())
@@ -603,15 +775,18 @@ class OfflineMode(unittest.TestCase):
         reuse = self.root / "out"
         again = self.root / "again"
         out = io.StringIO()
-        with mock.patch.object(rc, "ROOT", self.root), mock.patch.object(rc, "CHECKS", self.checks), \
-                mock.patch.object(rc, "CHECK_BY_ID", {c.id: c for c in self.checks}), \
-                mock.patch.object(rc, "RULES_JSON", ROOT / "design" / "rules.json"), \
-                mock.patch.object(rc, "MANUAL_JSON", self.root / "none.json"), \
-                mock.patch.object(rc, "layout_keys_without_ids", return_value=[]), \
-                mock.patch.object(rc, "stray_citations", return_value=[]), \
-                mock.patch.object(rc, "tree_state", return_value=_tree()), \
-                mock.patch.object(rc, "rust_allowlists", return_value=[]), \
-                contextlib.redirect_stdout(out):
+        with (
+            mock.patch.object(rc, "ROOT", self.root),
+            mock.patch.object(rc, "CHECKS", self.checks),
+            mock.patch.object(rc, "CHECK_BY_ID", {c.id: c for c in self.checks}),
+            mock.patch.object(rc, "RULES_JSON", ROOT / "design" / "rules.json"),
+            mock.patch.object(rc, "MANUAL_JSON", self.root / "none.json"),
+            mock.patch.object(rc, "layout_keys_without_ids", return_value=[]),
+            mock.patch.object(rc, "stray_citations", return_value=[]),
+            mock.patch.object(rc, "tree_state", return_value=_tree()),
+            mock.patch.object(rc, "rust_allowlists", return_value=[]),
+            contextlib.redirect_stdout(out),
+        ):
             rc.main(["--out", str(again), "--only", "loud", "--reuse", str(reuse)])
         self.assertEqual(self.counter.read_text(), "1", "the check ran again")
         report = json.loads((again / "rules-report.json").read_text())
@@ -652,12 +827,16 @@ class IncompleteRuns(unittest.TestCase):
         self.assertEqual(self.rules(record)["SP-01"], rc.PASSING)
 
     def test_a_capture_that_timed_out_means_partly_run_not_passing(self):
-        record = self.evaluate("no captures: taxonomy (timed out after 600s), see x\n\n12 captures, 0 findings\n", 1, [])
+        record = self.evaluate(
+            "no captures: taxonomy (timed out after 600s), see x\n\n12 captures, 0 findings\n", 1, []
+        )
         self.assertEqual((record["state"], record["complete"]), ("errored", False))
         self.assertEqual(self.rules(record)["SP-01"], rc.ERRORED)
 
     def test_findings_still_fail_a_rule_when_the_run_was_incomplete(self):
-        record = self.evaluate("no captures: taxonomy (timed out)\n", 1, [{"rule": "k", "capture": "c", "target": "t", "what": "bad"}])
+        record = self.evaluate(
+            "no captures: taxonomy (timed out)\n", 1, [{"rule": "k", "capture": "c", "target": "t", "what": "bad"}]
+        )
         self.assertEqual((record["state"], record["complete"]), ("red", False))
         self.assertEqual(self.rules(record)["SP-01"], rc.FAILING)
 
@@ -686,12 +865,13 @@ class IncompleteRuns(unittest.TestCase):
         self.assertEqual(record["findings"][0]["ids"], ["SP-02"])
 
     def test_arg_adds_options_to_one_checks_command_only(self):
-        ctx = rc.Context(out=self.raw, jobs=2, build=False, offline=False, reuse=None, extra={"cap": ["--timeout", "1800"]})
+        ctx = rc.Context(
+            out=self.raw, jobs=2, build=False, offline=False, reuse=None, extra={"cap": ["--timeout", "1800"]}
+        )
         cap = rc.Check("cap", "t", "scripts/x.py", jobs_flag=True)
         other = rc.Check("other", "t", "scripts/y.py", jobs_flag=True)
         self.assertEqual(rc.command_for(cap, ctx, self.raw / "cap.json")[-4:], ["--jobs", "2", "--timeout", "1800"])
         self.assertEqual(rc.command_for(other, ctx, self.raw / "o.json")[-2:], ["--jobs", "2"])
-
 
 
 class StaleBinaries(unittest.TestCase):
@@ -717,6 +897,7 @@ class StaleBinaries(unittest.TestCase):
 
     def set_times(self, built: float, source: float):
         import os
+
         os.utime(self.binary, (built, built))
         os.utime(self.source, (source, source))
         for manifest in self.root.glob("*/*/Cargo.toml"):
@@ -761,7 +942,12 @@ class StaleBinaries(unittest.TestCase):
         self.assertEqual(status["SP-01"], rc.PARTLY_RUN)
         self.assertEqual(record["stale"], ["bingux-settings"])
         self.assertIn("older than their sources", record["notes"][0])
-        report = {"rules": rc.compute_statuses(small_book(), fake_registry(small_book(), {"cap": {"k": ["SP-01"]}}), [record], {}), "checks": [record]}
+        report = {
+            "rules": rc.compute_statuses(
+                small_book(), fake_registry(small_book(), {"cap": {"k": ["SP-01"]}}), [record], {}
+            ),
+            "checks": [record],
+        }
         self.assertEqual(rc.exit_code_of(report, False), 1)
 
     def test_allow_stale_reports_the_run_as_measured(self):
@@ -803,16 +989,28 @@ class UnitTestsAsARegistrySource(unittest.TestCase):
         (src / "gamma.rs").write_text("#[test]\nfn skipped() {}\n")
         (src / "none.rs").write_text("fn no_test() {}\n")
         self.map = self.root / "rules-tests.json"
-        self.map.write_text(json.dumps({"package": "bingux-ui", "features": "testing", "tests": [
-            {"module": "controls::alpha", "rules": ["SP-01"], "covers": "a"},
-            {"module": "controls::beta", "rules": ["SP-02", "AL-01"], "covers": "b"},
-            {"module": "controls::gamma", "rules": ["AL-02"], "covers": "c"},
-            {"module": "controls::gone", "rules": ["AL-03"], "covers": "d"},
-        ]}))
+        self.map.write_text(
+            json.dumps(
+                {
+                    "package": "bingux-ui",
+                    "features": "testing",
+                    "tests": [
+                        {"module": "controls::alpha", "rules": ["SP-01"], "covers": "a"},
+                        {"module": "controls::beta", "rules": ["SP-02", "AL-01"], "covers": "b"},
+                        {"module": "controls::gamma", "rules": ["AL-02"], "covers": "c"},
+                        {"module": "controls::gone", "rules": ["AL-03"], "covers": "d"},
+                    ],
+                }
+            )
+        )
         self.book = small_book()
         self.check = rc.Check("unit-tests", "t", "rules-tests.json", kind="unit-tests")
         self.derived = rc.derive_unit_tests(self.map)
-        self.registry = rc.Registry(self.book, {"unit-tests": self.derived}, {"unknown": [], "uncited": [], "documented": [], "unkeyed": [], "tests_unmatched": []})
+        self.registry = rc.Registry(
+            self.book,
+            {"unit-tests": self.derived},
+            {"unknown": [], "uncited": [], "documented": [], "unkeyed": [], "tests_unmatched": []},
+        )
         self.raw = self.root / "raw"
         self.raw.mkdir()
 
@@ -821,7 +1019,9 @@ class UnitTestsAsARegistrySource(unittest.TestCase):
 
     def record(self, log: str, exit_code: int = 101):
         (self.raw / "unit-tests.log").write_text(log)
-        return rc.evaluate(self.check, {"exit": exit_code, "seconds": 1, "argv": [], "scope": ""}, self.raw, self.registry)
+        return rc.evaluate(
+            self.check, {"exit": exit_code, "seconds": 1, "argv": [], "scope": ""}, self.raw, self.registry
+        )
 
     def statuses(self, record):
         return {r["id"]: r for r in rc.compute_statuses(self.book, self.registry, [record], {})}
@@ -843,7 +1043,9 @@ class UnitTestsAsARegistrySource(unittest.TestCase):
         src = self.root / "crates" / "ui" / "src" / "controls"
         (src / "delta.rs").write_text('#[cfg(test)]\n#[path = "delta_tests.rs"]\nmod tests;\n')
         (src / "delta_tests.rs").write_text("#[test]\nfn one() {}\n")
-        (src / "epsilon.rs").write_text("pub fn f() {}\n#[cfg(test)]\nmod edge_tests {\n    #[test]\n    fn one() {}\n}\n")
+        (src / "epsilon.rs").write_text(
+            "pub fn f() {}\n#[cfg(test)]\nmod edge_tests {\n    #[test]\n    fn one() {}\n}\n"
+        )
         found = lambda module: rc.test_files_for({"package": "bingux-ui", "module": module}, self.root)  # noqa: E731
         self.assertTrue(found("controls::delta::tests"))
         self.assertEqual(found("controls::delta_tests"), [])
@@ -853,7 +1055,9 @@ class UnitTestsAsARegistrySource(unittest.TestCase):
     def test_pass_and_fail_come_per_rule_from_the_tests_of_its_modules(self):
         rows = self.statuses(self.record(self.LOG))
         self.assertEqual(rows["SP-01"]["status"], rc.PASSING)
-        self.assertEqual([(t["module"], t["passed"]) for t in rows["SP-01"]["tests"]], [("controls::alpha", 2)])  # not other::controls::alpha
+        self.assertEqual(
+            [(t["module"], t["passed"]) for t in rows["SP-01"]["tests"]], [("controls::alpha", 2)]
+        )  # not other::controls::alpha
         self.assertEqual((rows["SP-02"]["status"], rows["AL-01"]["status"]), (rc.FAILING, rc.FAILING))
         self.assertEqual(rows["SP-02"]["tests"][0]["failed"], 1)
         self.assertEqual(rows["SP-02"]["first"][0]["location"], "controls::beta::sinks")
@@ -908,6 +1112,7 @@ class SplitFindings(unittest.TestCase):
     def test_no_layout_rule_of_the_inspector_is_left_without_a_rule_or_a_reason(self):
         path = ROOT / "crates/ui/src/inspector/layout_checks.rs"
         import re
+
         keys = set(re.findall(r'Rule::\w+\s*=>\s*"([a-z][a-z0-9-]*)"', path.read_text()))
         derived = self.registry.derived["layout-lint"]
         for key in keys:
@@ -920,10 +1125,12 @@ class SplitFindings(unittest.TestCase):
 
     def test_overflow_findings_carry_their_scenario_and_are_counted_by_kind(self):
         check = next(c for c in rc.CHECKS if c.id == "overflow-check")
-        rows = [{"rule": "wrapped", "capture": "scale200-taxonomy:a", "what": "w", "target": "t"},
-                {"rule": "wrapped", "capture": "scale200-settings-x-phone:p", "what": "w", "target": "t"},
-                {"rule": "wrapped", "capture": "pseudo-taxonomy:a", "what": "w", "target": "t"},
-                {"rule": "outside-parent", "capture": "pseudo-taxonomy:a", "what": "o", "target": "t"}]
+        rows = [
+            {"rule": "wrapped", "capture": "scale200-taxonomy:a", "what": "w", "target": "t"},
+            {"rule": "wrapped", "capture": "scale200-settings-x-phone:p", "what": "w", "target": "t"},
+            {"rule": "wrapped", "capture": "pseudo-taxonomy:a", "what": "w", "target": "t"},
+            {"rule": "outside-parent", "capture": "pseudo-taxonomy:a", "what": "o", "target": "t"},
+        ]
         found = rc.findings_from_json(check, rows, self.registry)
         self.assertEqual([f["scenario"] for f in found], ["scale200", "scale200", "pseudo", "pseudo"])
         self.assertEqual(found[0]["ids"], ["TX-02"])
@@ -936,6 +1143,7 @@ class SplitFindings(unittest.TestCase):
         self.assertEqual(kinds[("outside-parent", "pseudo")]["ids"], [])
         unmapped = {u["key"]: u for u in rc.unmapped_report(self.registry, [run]) if u["check"] == "overflow-check"}
         self.assertEqual(unmapped["outside-parent"]["fail"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
