@@ -172,7 +172,9 @@ class Routing(unittest.TestCase):
         self.assertEqual(run(["ipc", "shortcuts", "requestShortcuts", "a1", request], fake)[:2], (0, '{"ok":true}\n'))
         self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["request", "a1", request]))
         run(["ipc", "shortcuts", "requestResult", "42"], fake)
-        self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["result", "42"]), "the export reads a number as text")
+        self.assertEqual(
+            fake.calls()[-1], ("window-tools::shortcuts", ["result", "42"]), "the export reads a number as text"
+        )
         run(["ipc", "shortcuts", "cancelRequest", "a1"], fake)
         self.assertEqual(fake.calls()[-1], ("window-tools::shortcuts", ["cancel", "a1"]))
 
