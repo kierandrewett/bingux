@@ -37,8 +37,6 @@ use freya::prelude::Layer;
 // Relative layers, lowest first.
 /// A tab being dragged in a strip: above the tabs it slides across.
 pub(crate) const TAB_HELD: i16 = 32;
-/// Where a dragged-in tab would land, above all of them.
-pub(crate) const TAB_MARKER: i16 = TAB_HELD + 1;
 /// A moving sheet's own header strip.
 pub(crate) const SLIDE_HEADER: i16 = 500;
 /// The veil over the screen beneath a predictive-back drag.
@@ -351,7 +349,6 @@ mod tests {
     fn overlay_levels_are_ordered() {
         assert!(LEVEL_MENU < LEVEL_POPUP && LEVEL_POPUP < LEVEL_DIALOG);
         assert!(LEVEL_DIALOG < LEVEL_TOAST && LEVEL_TOAST < LEVEL_MENU_OVER_DIALOG);
-        assert!(TAB_HELD < TAB_MARKER);
         assert!(SLIDE_HEADER < BACK_VEIL && BACK_VEIL <= POPUP_OUTLINE && POPUP_OUTLINE < HEADER);
         assert!(
             HEADER < SLIDE_SHEET && SLIDE_SHEET < SLIDE_CONTROLS && SLIDE_CONTROLS < BACK_SHIELD

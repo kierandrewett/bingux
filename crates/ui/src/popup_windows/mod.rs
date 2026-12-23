@@ -69,6 +69,7 @@ pub(crate) use wayland::WaylandBackend;
 
 /// Logical pixels of transparent surface around a popup's card, for its shadow. The card's
 /// `Raised` elevation reaches 32 px below it.
+#[cfg(any(feature = "winit", test))]
 pub(crate) const MARGIN: f32 = 36.0;
 
 /// What a popup's components add to a pointer position of their window to get the position
@@ -201,12 +202,14 @@ impl PopupContent {
     }
 
     /// Makes this content what `previous` was to the popup root that shows it: the root's redraw state is this content's.
+    #[cfg(feature = "embed")]
     pub(crate) fn take_over(&self, previous: &Self) {
         let wake = previous.inner.borrow().wake;
         self.inner.borrow_mut().wake = wake;
     }
 
     /// Redraws the popup with what it shows now.
+    #[cfg(feature = "embed")]
     pub(crate) fn redraw(&self) {
         self.publish(self.element());
     }

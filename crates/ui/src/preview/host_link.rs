@@ -78,7 +78,6 @@ const ENV_PREFIXES: &[&str] = &["GST_", "PIPEWIRE_", "PULSE_"];
 pub struct Frame {
     pub width: u32,
     pub height: u32,
-    pub pts_ns: u64,
     /// `width * height * 4` bytes of opaque RGBA.
     pub pixels: Bytes,
 }
@@ -88,7 +87,6 @@ pub struct Frame {
 pub struct PageImage {
     /// The request that asked for it.
     pub request: u32,
-    pub page: u32,
     pub width: u32,
     pub height: u32,
     pub pixels: Bytes,
@@ -326,16 +324,6 @@ impl HostLink {
     pub fn take_frame(&self) -> Option<Frame> {
         self.inner.frame_announced.store(false, Ordering::Release);
         lock(&self.inner.frame).take()
-    }
-
-    /// Whether the helper has ended.
-    pub fn is_over(&self) -> bool {
-        self.inner.over.load(Ordering::Acquire) || self.inner.reader_done.load(Ordering::Acquire)
-    }
-
-    /// The helper's process id once it started: for tests and the debug log.
-    pub fn pid(&self) -> Option<u32> {
-        *lock(&self.inner.pid)
     }
 
     /// Ask the helper to leave and end it. Called when the viewer goes away.
@@ -743,7 +731,7 @@ fn read(inner: &Arc<Inner>, channel: &Channel) {
                 height,
                 stride,
                 size,
-                pts_ns,
+                pts_ns: _,
             } => {
                 let valid = (slot as usize) < slots.len()
                     && stride == width.saturating_mul(4)
@@ -780,7 +768,6 @@ fn read(inner: &Arc<Inner>, channel: &Channel) {
                 *lock(&inner.frame) = Some(Frame {
                     width,
                     height,
-                    pts_ns,
                     pixels: Bytes::from(pixels),
                 });
                 if !inner.frame_announced.swap(true, Ordering::AcqRel) {
@@ -789,7 +776,7 @@ fn read(inner: &Arc<Inner>, channel: &Channel) {
                 inner.open_deadline.store(0, Ordering::Release);
             }
             Message::PageReady {
-                page,
+                page: _,
                 width,
                 height,
                 stride,
@@ -809,7 +796,6 @@ fn read(inner: &Arc<Inner>, channel: &Channel) {
                 if let Some((_, bytes)) = copy_out(fds.remove(0), size) {
                     inner.events.push(LinkEvent::Page(PageImage {
                         request,
-                        page,
                         width,
                         height,
                         pixels: Bytes::from(bytes),

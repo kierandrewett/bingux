@@ -33,7 +33,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::raw::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, Once};
+use std::sync::{LazyLock, Once};
 use std::time::{Duration, Instant};
 
 use freya_winit::plugins::PluginEvent;
@@ -74,22 +74,6 @@ static CONFIG: LazyLock<Option<Config>> = LazyLock::new(|| {
         log: std::env::var_os("BINGUX_UI_WATCHDOG_LOG").map(Into::into),
     })
 });
-
-/// A stretch the monitor has logged, for the Performance tab.
-#[derive(Clone)]
-pub struct Stretch {
-    pub ms: u64,
-    pub kind: &'static str,
-    pub place: String,
-}
-
-static WORST: Mutex<Vec<Stretch>> = Mutex::new(Vec::new());
-
-/// The longest stretches seen so far, longest first. Empty when the watchdog
-/// is off.
-pub fn worst() -> Vec<Stretch> {
-    WORST.lock().map(|list| list.clone()).unwrap_or_default()
-}
 
 /// Start the monitor on the first plugin event, which arrives on the UI thread.
 pub fn on_event(_event: &PluginEvent<'_>) {
@@ -251,15 +235,6 @@ fn monitor(tid: c_int, config: &'static Config) {
                         config,
                         &format!("[watchdog] UI thread {kind} {ms} ms in {place} (total)"),
                     );
-                    if let Ok(mut list) = WORST.lock() {
-                        list.push(Stretch {
-                            ms,
-                            kind,
-                            place: place.clone(),
-                        });
-                        list.sort_by(|a, b| b.ms.cmp(&a.ms));
-                        list.truncate(16);
-                    }
                 }
             }
             reported = 0;

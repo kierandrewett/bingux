@@ -96,6 +96,7 @@ impl Zoom {
     }
 
     /// The percentage on screen at `scale`.
+    #[cfg(test)]
     pub fn percent_at(scale: f32) -> u32 {
         (scale / PX_PER_POINT * 100.0).round() as u32
     }

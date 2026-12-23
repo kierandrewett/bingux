@@ -173,6 +173,7 @@ pub(crate) trait Role: Sized + 'static {
         control: &mut Control<Self::Message>,
     );
     /// The app is asked to hand the session back and the role does it. A role with no session ignores it.
+    #[cfg(feature = "session-lock")]
     fn unlock(core: &mut Core<Self>);
     /// The tree of one output's surface.
     fn root(

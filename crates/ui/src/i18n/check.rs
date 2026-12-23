@@ -340,7 +340,7 @@ fn arguments(text: &str) -> BTreeSet<String> {
     let mut part = String::new();
     let mut inside = false;
     let mut escaped = false;
-    let mut finish = |part: &mut String, names: &mut BTreeSet<String>| {
+    let finish = |part: &mut String, names: &mut BTreeSet<String>| {
         if let Some((name, _)) = part.split_once('=') {
             let name = name.trim();
             if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {

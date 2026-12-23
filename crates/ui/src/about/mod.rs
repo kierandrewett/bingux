@@ -54,7 +54,9 @@ pub use details::{Environment, Facts, details_text};
 pub use info::{AppInfo, CargoMeta, info, registered};
 pub use view::{AboutBody, Page, open_at, open_with};
 
+#[cfg(feature = "winit")]
 pub(crate) use details::read_facts;
+#[cfg(feature = "winit")]
 pub(crate) use info::register;
 
 use freya::prelude::*;

@@ -4,7 +4,7 @@
 //! is grouped, so a run of characters at a growing caret is one step, as it is in a text field. An operation says whether
 //! it changed anything; the view saves and draws again when it did.
 
-use super::model::{Block, Document, Kind, Mark, Pos, Run, Selection, Style};
+use super::model::{Block, Document, Kind, Mark, Pos, Selection, Style};
 
 /// How many steps the history keeps.
 const HISTORY: usize = 500;

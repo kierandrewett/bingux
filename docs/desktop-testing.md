@@ -544,6 +544,10 @@ that was running. `allowed` is expected in this sandbox and carries its reason (
 display); it is counted, not dropped. `known` is a real defect that is understood: it does not fail the run, every
 run lists it, and an entry that stops matching is reported as stale. There is no rule without a reason.
 
+To see what the compositor and the plugins do in a failing test, run the suite with `GNOBLIN_LOG=debug` (a level for every component, or
+`component:level` pairs: Gnoblin's `docs/guides/logging.md`): the variable reaches every session of the run, like `RUST_BACKTRACE` and
+`BINGUX_SHELL_TIMING`, and the session's `logs/gnoblin.log` then holds the debug lines.
+
 ## Coverage
 
 Status is what the suites do today. "Covered" names the tests; "partly" says what is missing; "not yet" is work
@@ -555,7 +559,7 @@ that can be done with this framework; "hardware" can only be verified on a real 
 | Shell panels (bar popups)     | IPC status, screenshot change                               | `desktop`                           | Partly             | `session/test_search.py`, `test_top_bar.py` (calendar, metrics, keyboard menu, tray) and `test_notifications.py` (history) open and close theirs; the control centre is `test_control_centre.py` once its plugin merges |
 | Dock                          | IPC list, screenshot of the dock strip                      | `desktop`, `launch`                 | Partly             | `session/test_dock.py`: icon appears, windows counted, icon leaves. Pinning, folders, menus, media, badges, launch errors not yet (legacy `dock-*`)                                                                     |
 | Search                        | IPC status, keys                                            | `desktop`                           | Partly             | `session/test_search.py`: Super opens it, Escape closes it, results from a stand-in `bingux-searchd`                                                                                                                    |
-| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. The window starts at y=60 under `safe-areas` (strict xfail)                          |
+| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. It can open at y=60 under `safe-areas` (gnoblin#898, a race: non-strict xfail)       |
 | Settings, in the desktop      | OCR of page text, click, screenshot diff                    | `plugin_stack`, `launch`, fakes     | Partly             | `session/test_settings.py` (plugins desktop with the dock): opens on Network with a dock tile, a row opens the Wi-Fi subpage, Back returns. Other pages, values and saving not yet                                      |
 | Settings, headless            | Frame sequences, layout probes                              | `settings_binary` (`--snapshot`)    | Partly             | `apps/`: scroll continuity runs by default; layout stability and page slides are `slow`; the rest of `scripts/` (layout-lint, overflow, state, pixel, copy, focus ring, tooltip) is run by `make check`, not by pytest  |
 | Files, Taxonomy               | Same probes as Settings                                     | `--snapshot` binaries               | Not yet            | Covered only by `make check` through `scripts/`                                                                                                                                                                         |

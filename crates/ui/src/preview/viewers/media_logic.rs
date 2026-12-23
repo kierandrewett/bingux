@@ -37,6 +37,7 @@ pub(super) fn bar_visible(inputs: BarInputs) -> bool {
 }
 
 /// How long until the bar should be checked again, if it is waiting to hide.
+#[cfg(test)]
 pub(super) fn hide_in_ms(inputs: BarInputs) -> Option<u64> {
     (bar_visible(inputs) && inputs.playing && !inputs.hovered && !inputs.engaged && !inputs.failed)
         .then(|| HIDE_AFTER_MS.saturating_sub(inputs.idle_ms))

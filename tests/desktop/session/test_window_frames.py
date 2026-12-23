@@ -115,6 +115,15 @@ def frame_of(session: Session, client) -> dict | None:
     return next((frame for frame in status(session)["frames"] if frame["app_id"] == client.window["app_id"]), None)
 
 
+def placed(frame: dict | None) -> bool:
+    """Whether a frame's bar is above its window's content and as tall as its chrome. A bar made while the plugin's fonts were still
+    loading has neither until its root has been laid out, which a busy machine can take a while to do."""
+    if frame is None or not frame["bar"]:
+        return False
+    chrome, bar = frame["chrome"], frame["bar"]
+    return chrome > 0 and bar["y"] == -chrome and bar["height"] == chrome
+
+
 def add_rule(session: Session, name: str, x: int, y: int, width: int, height: int) -> None:
     """A window rule that opens the app `name` with its content at (x, y) and at a size, floating. A window request through
     `gnoblinctl window call ... move` is refused while a plugin holds the tree, so a window is put where a test wants it by a rule."""
@@ -145,7 +154,7 @@ def open_terminal(
         10,
         f"{name} to take focus",
     )
-    session.wait_until(lambda: frame_of(session, client), 10, f"{name} to have a frame")
+    session.wait_until(lambda: placed(frame_of(session, client)), 60, f"{name} to have a frame")
     time.sleep(0.4)
     return client
 
