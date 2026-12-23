@@ -121,8 +121,7 @@ def run_probe(env: Env) -> dict[str, Any]:
     firmware = probe.detect_firmware()
     doc = probe.list_block_devices(runner)
     source = probe.live_source_device(runner)
-    disks = probe.probe_disks(runner, scratch_root=env.scratch_root, scan_os=True,
-                              live_source=source, doc=doc)
+    disks = probe.probe_disks(runner, scratch_root=env.scratch_root, scan_os=True, live_source=source, doc=doc)
     return {
         "firmware": firmware,
         "live_disk": probe.find_live_disk(doc, source),
@@ -228,8 +227,7 @@ def _teardown(env: Env, mounts: _Mounts, *, strict: bool) -> None:
         if result.returncode != 0 and strict:
             detail = (result.stderr or "").strip()[-300:]
             holders = _mapper_holders(runner, mounts.luks_name)
-            raise InstallerError(
-                "storage_failed", f"could not close the LUKS mapper: {detail}; held by: {holders}")
+            raise InstallerError("storage_failed", f"could not close the LUKS mapper: {detail}; held by: {holders}")
         mounts.luks_name = None
 
 
@@ -260,8 +258,7 @@ def _plan_shrink(plan: Plan, disk: probe.DiskInfo, table: layout.GptTable) -> _S
     """Check that the partition named by the plan can shrink to the requested size. Reads only."""
     target = plan.shrink.partition
     info = next((p for p in disk.partitions if p["path"] == target), None)
-    part = next((p for p in table.partitions
-                 if layout.partition_path(plan.disk, p.number) == target), None)
+    part = next((p for p in table.partitions if layout.partition_path(plan.disk, p.number) == target), None)
     if info is None or part is None:
         raise InstallerError("cannot_shrink", f"{target} is not a partition of {plan.disk}")
     if info["mountpoint"]:
@@ -281,8 +278,7 @@ def _plan_shrink(plan: Plan, disk: probe.DiskInfo, table: layout.GptTable) -> _S
     return _Shrink(part=part, fstype=fstype, new_end=new_end)
 
 
-def _plan_manual(plan: Plan, disk: probe.DiskInfo, table: layout.GptTable) -> tuple[
-        layout.FreePartition, ...]:
+def _plan_manual(plan: Plan, disk: probe.DiskInfo, table: layout.GptTable) -> tuple[layout.FreePartition, ...]:
     """Check the plan's partition list against the probed disk, then map it onto the GPT. Reads only."""
     by_path = {p["path"]: p for p in disk.partitions}
     entries: list[layout.ManualEntry] = []
@@ -301,12 +297,15 @@ def _plan_manual(plan: Plan, disk: probe.DiskInfo, table: layout.GptTable) -> tu
                 raise InstallerError("invalid_plan", f"{part.device} is not a vfat ESP; it cannot be reused")
             if part.action == "reuse" and part.role == "home":
                 if info["fstype"] not in HOME_FILESYSTEMS:
-                    raise InstallerError("invalid_plan",
-                                         f"{part.device} holds {info['fstype'] or 'no'} filesystem; "
-                                         "a reused home needs ext4, btrfs or xfs")
+                    raise InstallerError(
+                        "invalid_plan",
+                        f"{part.device} holds {info['fstype'] or 'no'} filesystem; "
+                        "a reused home needs ext4, btrfs or xfs",
+                    )
                 fs = info["fstype"]
-        entries.append(layout.ManualEntry(number=number, role=part.role, action=part.action,
-                                          size_bytes=part.size_bytes, fs=fs))
+        entries.append(
+            layout.ManualEntry(number=number, role=part.role, action=part.action, size_bytes=part.size_bytes, fs=fs)
+        )
     return layout.manual_layout(table, tuple(entries), encrypted=plan.encrypted)
 
 
@@ -330,8 +329,7 @@ def _install(raw: Any, emit: Emit, env: Env) -> dict[str, Any]:
         secrets = plan.secrets()
         doc = probe.list_block_devices(runner)
         live = probe.live_source_device(runner)
-        disks = probe.probe_disks(runner, scratch_root=env.scratch_root, scan_os=True,
-                                  live_source=live, doc=doc)
+        disks = probe.probe_disks(runner, scratch_root=env.scratch_root, scan_os=True, live_source=live, doc=doc)
         disk = probe.find_disk(disks, plan.disk)
         if disk.is_live_medium:
             raise InstallerError("disk_is_live_medium", f"{plan.disk} is the live medium")
@@ -365,29 +363,45 @@ def _install(raw: Any, emit: Emit, env: Env) -> dict[str, Any]:
                 free_parts = _plan_manual(plan, disk, table)
             else:
                 free_parts = layout.free_space_layout(
-                    table, uefi=plan.uefi, encrypted=plan.encrypted,
-                    swap_partition_bytes=swap_partition_bytes)
+                    table, uefi=plan.uefi, encrypted=plan.encrypted, swap_partition_bytes=swap_partition_bytes
+                )
+        # Told before the commit point, so a client stops offering Cancel while the commit is asked for; a cancel that still lands
+        # first is honoured by begin_commit().
+        phase("commit", None, "starting to write to the disk")
         env.state.begin_commit()
         if shrink is not None:
             phase("shrink", None, f"shrinking {plan.shrink.partition}")
             storage.shrink_partition(
-                runner=runner, disk=plan.disk, part=shrink.part, fstype=shrink.fstype,
-                size_bytes=plan.shrink.size_bytes, new_end=shrink.new_end)
+                runner=runner,
+                disk=plan.disk,
+                part=shrink.part,
+                fstype=shrink.fstype,
+                size_bytes=plan.shrink.size_bytes,
+                new_end=shrink.new_end,
+            )
         if free_parts is None:
             phase("partition", None, f"erasing and partitioning {plan.disk}")
             lay = _guard(
-                "storage_failed", storage.commit_layout,
-                disk=plan.disk, size_bytes=disk.size_bytes, uefi=plan.uefi,
-                filesystem=plan.filesystem, encrypted=plan.encrypted,
+                "storage_failed",
+                storage.commit_layout,
+                disk=plan.disk,
+                size_bytes=disk.size_bytes,
+                uefi=plan.uefi,
+                filesystem=plan.filesystem,
+                encrypted=plan.encrypted,
                 passphrase=plan.encryption.passphrase,
                 swap_partition_bytes=swap_partition_bytes,
             )
         else:
             phase("partition", None, f"partitioning the free space on {plan.disk}")
             lay = _guard(
-                "storage_failed", storage.commit_partitions,
-                runner=runner, disk=plan.disk, partitions=free_parts,
-                filesystem=plan.filesystem, encrypted=plan.encrypted,
+                "storage_failed",
+                storage.commit_partitions,
+                runner=runner,
+                disk=plan.disk,
+                partitions=free_parts,
+                filesystem=plan.filesystem,
+                encrypted=plan.encrypted,
                 passphrase=plan.encryption.passphrase,
             )
         mounts.luks_name = lay.luks_name
@@ -396,12 +410,15 @@ def _install(raw: Any, emit: Emit, env: Env) -> dict[str, Any]:
         if lay.boot_path is None and (plan.uefi or plan.encrypted):
             raise InstallerError("storage_failed", "install has no /boot partition")
         root_uuid = _guard("storage_failed", storage.blkid_value, runner, lay.fs_path, "UUID")
-        luks_uuid = (_guard("storage_failed", storage.blkid_value, runner, lay.luks_path, "UUID")
-                     if plan.encrypted else None)
-        boot_uuid = (_guard("storage_failed", storage.blkid_value, runner, lay.boot_path, "UUID")
-                     if lay.boot_path else None)
-        home_uuid = (_guard("storage_failed", storage.blkid_value, runner, lay.home_path, "UUID")
-                     if lay.home_path else None)
+        luks_uuid = (
+            _guard("storage_failed", storage.blkid_value, runner, lay.luks_path, "UUID") if plan.encrypted else None
+        )
+        boot_uuid = (
+            _guard("storage_failed", storage.blkid_value, runner, lay.boot_path, "UUID") if lay.boot_path else None
+        )
+        home_uuid = (
+            _guard("storage_failed", storage.blkid_value, runner, lay.home_path, "UUID") if lay.home_path else None
+        )
         if plan.swap == "partition" and lay.swap_path is None:
             raise InstallerError("storage_failed", "swap partition was not created")
         swap_source = None
@@ -410,24 +427,27 @@ def _install(raw: Any, emit: Emit, env: Env) -> dict[str, Any]:
             swap_source = layout.SWAPFILE
         elif plan.swap == "partition" and plan.encrypted:
             swap_source = f"/dev/mapper/{layout.SWAP_MAPPER}"
-            swap_partuuid = _guard("storage_failed", storage.blkid_value, runner,
-                                   lay.swap_path, "PARTUUID")
+            swap_partuuid = _guard("storage_failed", storage.blkid_value, runner, lay.swap_path, "PARTUUID")
             crypttab_text = layout.crypttab(swap_partuuid=swap_partuuid)
         elif plan.swap == "partition":
-            swap_uuid = _guard("storage_failed", storage.blkid_value, runner,
-                               lay.swap_path, "UUID")
+            swap_uuid = _guard("storage_failed", storage.blkid_value, runner, lay.swap_path, "UUID")
             swap_source = f"UUID={swap_uuid}"
 
         phase("mount", None, "mounting the target")
-        _guard("payload_failed", payload.mount_target, runner, lay, env.target,
-               filesystem=plan.filesystem)
+        _guard("payload_failed", payload.mount_target, runner, lay, env.target, filesystem=plan.filesystem)
         mounts.target = True
         _guard("payload_failed", payload.mount_source, runner, env.sfs, env.source)
         mounts.source = True
 
         phase("copy", 0, "copying the live system")
-        _guard("payload_failed", payload.copy_payload, runner, env.source, env.target,
-               lambda pct: phase("copy", pct, f"copying the live system ({pct}%)"))
+        _guard(
+            "payload_failed",
+            payload.copy_payload,
+            runner,
+            env.source,
+            env.target,
+            lambda pct: phase("copy", pct, f"copying the live system ({pct}%)"),
+        )
         _guard("payload_failed", payload.copy_kernel, env.target)
         payload.unmount_source(runner, env.source)
         mounts.source = False
@@ -437,10 +457,15 @@ def _install(raw: Any, emit: Emit, env: Env) -> dict[str, Any]:
         _guard("config_failed", configure.strip_live_and_packages, runner, env.target)
 
         phase("configure", None, "configuring the system")
-        fstab = layout.fstab(root_fs_uuid=root_uuid, filesystem=plan.filesystem,
-                             boot_uuid=boot_uuid, boot_fstype=lay.boot_fstype or "vfat",
-                             home_uuid=home_uuid, home_fstype=lay.home_fstype or "ext4",
-                             swap_source=swap_source)
+        fstab = layout.fstab(
+            root_fs_uuid=root_uuid,
+            filesystem=plan.filesystem,
+            boot_uuid=boot_uuid,
+            boot_fstype=lay.boot_fstype or "vfat",
+            home_uuid=home_uuid,
+            home_fstype=lay.home_fstype or "ext4",
+            swap_source=swap_source,
+        )
         _guard("config_failed", configure.write_identity, env.target, plan, fstab_text=fstab)
         _guard("config_failed", configure.write_locale, runner, env.target, plan)
         _guard("config_failed", configure.set_ntp, runner, env.target, plan.ntp)
@@ -455,14 +480,16 @@ def _install(raw: Any, emit: Emit, env: Env) -> dict[str, Any]:
 
         phase("bootloader", None, "installing the bootloader")
         cmdline = layout.cmdline(
-            root_fs_uuid=root_uuid, luks_uuid=luks_uuid, filesystem=plan.filesystem,
-            encrypted=plan.encrypted, kernel_args=plan.kernel_args,
+            root_fs_uuid=root_uuid,
+            luks_uuid=luks_uuid,
+            filesystem=plan.filesystem,
+            encrypted=plan.encrypted,
+            kernel_args=plan.kernel_args,
         )
         if plan.uefi:
             _guard("bootloader_failed", bootloader.install_uefi, runner, env.target, cmdline)
         else:
-            _guard("bootloader_failed", bootloader.install_bios, runner, env.target,
-                   plan.disk, cmdline)
+            _guard("bootloader_failed", bootloader.install_bios, runner, env.target, plan.disk, cmdline)
 
         phase("finish", None, "unmounting")
         _teardown(env, mounts, strict=True)

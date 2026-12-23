@@ -123,8 +123,8 @@ Probe result data (protocol 1; the fields below are additive, so a client that i
 - `disks[].partitions`: each entry `{"path","fstype","label","size_bytes","mountpoint","used_bytes","free_bytes","os","shrinkable","min_bytes"}`. `label` is the filesystem label or `null`. `used_bytes` and `free_bytes` are the filesystem usage or `null`. `os` is the OS name found on the filesystem (as `other_os`) or `null`. `shrinkable` is `true` when the installer can shrink the filesystem for `alongside`; `min_bytes` is then the smallest size it can shrink to, otherwise `null`. A value the probe cannot read is `null`; it is never guessed.
 - `capabilities`: what this installer build implements end to end, matching the Status section. A choice is listed only when its install is implemented and covered by the install matrix. Shape: `{"storage_modes":["erase","free_space","alongside","manual"],"filesystems":["ext4","btrfs","xfs"],"swap":["none","zram","file","partition"],"encryption":{"uefi":true,"bios":true},"dual_boot":false}`. The UI offers a choice only when it is listed. When `capabilities` is missing, the UI assumes exactly that Shape, so an older daemon still gets the Status list.
 
-Install phases, in order: `validate`, `preflight`, `partition` (the commit point, the first destructive write), `mount`, `copy`, `strip`, `configure`, `bootloader`, `finish`.
-Cancel is honoured only before the commit point. Only one install runs at a time.
+Install phases, in order: `validate`, `preflight`, `commit` (sent just before the commit point, so a client stops offering Cancel), `shrink` (only for `alongside`), `partition` (the first destructive write unless a shrink came first), `mount`, `copy`, `strip`, `configure`, `bootloader`, `finish`.
+Cancel is honoured only before the commit point; one that arrives after the `commit` event but before the point is still honoured. Only one install runs at a time.
 
 Install result data: `{"disk":...,"firmware":...,"filesystem":...}`. The daemon never reboots.
 

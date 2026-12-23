@@ -586,10 +586,12 @@ impl Wizard {
     }
 
     /// Whether the failure arrived before the daemon wrote anything: `Some(true)` for one in the planning phases, `Some(false)` for
-    /// one after them, none when the connection was lost or the daemon failed inside itself, where the phase says nothing.
+    /// one after them, none when the connection was lost or the daemon failed inside itself, where the phase says nothing. A
+    /// cancel is only ever accepted before the first write, wherever the phase was left.
     pub fn disk_untouched(&self) -> Option<bool> {
         match self.install.error_code.as_str() {
             "unavailable" | "internal" => None,
+            "cancelled" => Some(true),
             _ => Some(UNTOUCHED_PHASES.contains(&self.install.phase.as_str())),
         }
     }
@@ -1549,6 +1551,13 @@ mod tests {
         assert_eq!(wizard.error_action(), ErrorAction::Retry);
         assert!(wizard.error_hint().contains("partly written"));
         assert_eq!(wizard.chrome().primary, "Try again");
+    }
+
+    #[test]
+    fn a_cancel_that_lands_at_the_commit_point_left_the_disk_alone() {
+        let mut wizard = probed();
+        fail(&mut wizard, "commit", "cancelled");
+        assert_eq!(wizard.error_hint(), "Nothing on the disk was changed.");
     }
 
     #[test]
