@@ -859,6 +859,7 @@ impl Component for AccountSheet {
                     index,
                     on_event: self.on_event.clone(),
                     on_current: make_current.clone(),
+                    width: body_width,
                 }
                 .into_element()
             })
@@ -1001,6 +1002,8 @@ struct SheetRow {
     index: usize,
     on_event: EventHandler<SheetEvent>,
     on_current: EventHandler<usize>,
+    /// The row's width: the text of the selected row is as wide as what the avatar and the tick leave.
+    width: f32,
 }
 
 impl Component for SheetRow {
@@ -1049,8 +1052,16 @@ impl Component for SheetRow {
                     .label_filled(&tokens, row.status.clone(), palette.ink_muted)
                     .max_lines(1),
             );
+        // A flex share does not leave room for the tick that follows it (it lands past the row's edge), so the selected row's
+        // text has the width that is left, worked out from the row's: padding, avatar, gap, gap, tick.
+        let text_width = if row.selected {
+            Size::px(self.width - 2.0 * 12.0 - 40.0 - 2.0 * 12.0 - IconSize::Text.px())
+        } else {
+            Size::flex(1.0)
+        };
         let text = rect()
-            .width(Size::flex(1.0))
+            // ui-lint: allow(the selected row's text takes what the avatar and the tick leave of a row of known width)
+            .width(text_width)
             .tw(&tokens, &[flex_col(), gap(Space::new(1.0, 1.0))])
             .child(name)
             .child(state);
@@ -1067,9 +1078,18 @@ impl Component for SheetRow {
         .child(session_avatar(row.name.clone(), row.picture.clone()).size(40.0))
         .child(text)
         .maybe_child(row.selected.then(|| {
-            symbolic_icon("object-select-symbolic")
-                .size(IconSize::Text)
-                .colour(palette.ink)
+            // The icon is rasterised after the row is laid out and takes its room then, so the tick has a box of its own that
+            // the text's share of the row leaves free: without it the tick lands past the row's right edge.
+            rect()
+                // ui-lint: allow(the tick's own box: the icon is rasterised after layout, so the row must reserve its room)
+                .width(Size::px(IconSize::Text.px()))
+                // ui-lint: allow(the tick's own box: the icon is rasterised after layout, so the row must reserve its room)
+                .height(Size::px(IconSize::Text.px()))
+                .child(
+                    symbolic_icon("object-select-symbolic")
+                        .size(IconSize::Text)
+                        .colour(palette.ink),
+                )
         }));
         let face = if self.current {
             outlined_frame(face, 12.0, palette.glass_outline_focus, None)
@@ -1234,7 +1254,8 @@ impl Component for PowerPanel {
                     PanelRow {
                         title: action.title(),
                         icon: action.icon().to_owned(),
-                        destructive: action.confirms(),
+                        // Only the confirming row is in the danger ink: the list's rows are plain (`BsmPowerMenu.qml:98-118`).
+                        destructive: false,
                         a11y_id: ids[index],
                         up,
                         down,

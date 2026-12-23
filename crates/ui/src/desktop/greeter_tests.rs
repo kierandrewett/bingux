@@ -329,6 +329,47 @@ fn the_account_sheet_is_440_wide_with_rows_of_60_over_a_handle_of_24() {
     }
 }
 
+/// `AccountPicker.qml:227-237`: the account the screen shows has a tick at the right end of its row, and no other row has one.
+#[test]
+fn the_selected_row_has_a_tick_at_its_right_end() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_lock_bare("account-sheet", sheet_open, SCREEN, scale, scheme, flat);
+        let tree = shot.tree();
+        let rows: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("SheetRow"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(rows.len(), 4);
+        shot.show("tick");
+        let bitmap = shot.bitmap();
+        // The tick is 14 px wide, 12 px (the padding) from the row's right edge. It is what differs from the row's own fill in
+        // that column of the row's middle.
+        let has_tick = |row: &freya::torin::prelude::Area| {
+            let from = row.max_x() - 12.0 - 14.0 - 2.0;
+            let to = row.max_x() - 12.0 + 2.0;
+            let middle = row.min_y() + row.height() / 2.0;
+            let base = bitmap.pixel(
+                ((to + 4.0) * scale).round() as usize,
+                (middle * scale).round() as usize,
+            );
+            (-6..=6).any(|step| {
+                bitmap
+                    .extent(middle + step as f32, from, to, |pixel| {
+                        !close(pixel, base, 40)
+                    })
+                    .is_some()
+            })
+        };
+        let look = format!("{scheme:?}, flat {flat}, {scale}x");
+        assert!(has_tick(&rows[0]), "the selected row has its tick ({look})");
+        for row in &rows[1..] {
+            assert!(!has_tick(row), "only the selected row has a tick ({look})");
+        }
+    }
+}
+
 fn sheet_closed() -> Element {
     account_sheet(
         SheetView {
@@ -772,4 +813,36 @@ fn the_clock_and_the_card_go_back_behind_the_account_sheet() {
     let _ = area_of(&tree, None, Some("Alex Morgan"));
     let _ = area_of(&tree, Some("SheetRow"), None);
     shot.show("sheet");
+}
+
+/// `BsmPowerMenu.qml:98-118`: the list's rows are plain; only the row that confirms Restart or Shut Down is in the danger ink.
+#[test]
+fn the_power_panels_list_rows_are_plain_at_rest() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_lock_bare("power-panel", power_open, SCREEN, scale, scheme, flat);
+        let tree = shot.tree();
+        let rows: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("PanelRow"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(rows.len(), 3, "Suspend, Restart and Shut Down");
+        let bitmap = shot.bitmap();
+        let at = |x: f32, y: f32| {
+            bitmap.pixel((x * scale).round() as usize, (y * scale).round() as usize)
+        };
+        // Between two rows is the panel's own tint; a row with no fill of its own reads the same.
+        let gap = at(
+            rows[0].max_x() - 10.0,
+            (rows[0].max_y() + rows[1].min_y()) / 2.0,
+        );
+        for row in &rows[1..] {
+            let fill = at(row.max_x() - 10.0, (row.min_y() + row.max_y()) / 2.0);
+            assert!(
+                close(fill, gap, 6),
+                "a list row has no fill of its own: {fill:?} against {gap:?}"
+            );
+        }
+    }
 }
