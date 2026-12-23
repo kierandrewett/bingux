@@ -254,9 +254,11 @@ the numbers do not show. The rules instead:
       write, which the budget does not count: 2.9 to 4.5 ms against the 5 ms. `other_us` is the turn's wall time less the parts the
       split names, so on a loaded machine it is the time the thread sat runnable in the run queue (one turn of 94 ms had 5.3 ms of CPU
       and 89 ms of `runnable_wait_us`), not CPU; and the host's per-call split of a turn named only the picture write as a call of
-      more than 0.3 ms. The CPU that is over the budget is the first picture of a panel on a cold process: the Calendar's is 8 to
-      11 ms, the System panel's first turns are 4 to 7 ms, and opening the System panel was one or two plugin callbacks of 25 to
-      29 ms of CPU each (logged as `shell: slow callback`, not as turns) in three of four cold opens, on both renderers.
+      more than 0.3 ms. What is over the budget is the first picture of a panel on a cold process, one turn each: the Calendar's is
+      7 to 28 ms of CPU without the write and the System panel's 6 to 31 ms, on both renderers, logged as `shell: slow turn` (and as
+      `shell: slow callback` when the thread also waited 100 ms for a CPU). The plugin's own work when a panel is first shown is
+      small: starting the monitor's workers (`Panes::ensure`) is 0.2 to 0.6 ms of CPU, and the drain that
+      runs when a worker wakes the shell took under 0.5 ms of CPU in each of 36 cold opens.
     - The plugin thread never waits for the warm-up thread, and never does its work. Everything the warm-up makes (the font files and
       family names, the typefaces, fontconfig, the localiser) takes a child process (`fc-list`, `fc-match`) and disk reads, which on a
       loaded machine with a cold page cache are seconds of waiting (measured: the warm-up thread takes 6 to 9 s of wall time and 0.16 s
