@@ -91,6 +91,8 @@ whole output that is mostly flat black, however large the words on it are. A but
 stretched to dark on light, and the button is found by its fill. Where a card is, how big it is and that it has gone are read from
 pixels: the menu is 220 by 276 px and 1 px from the point of its request, slid under the bar's 40 px; the hint is 20 px from the
 output's corner; the dialog is 420 px wide and in the middle; the label and the introduction are in the middle too.
+The middle is the middle of the output as it is now: the plugin's carrier on each output follows the output's mode and scale changes
+(`output_changed`), so a card opened after a mode change is centred on the new size.
 
 The window list of `gnoblinctl` carries no maximised or minimised flag, so Maximize and Restore are read from the window's width and
 Hide from the output going flat black.
