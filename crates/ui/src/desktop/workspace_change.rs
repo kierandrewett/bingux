@@ -110,13 +110,19 @@ impl Component for WorkspaceChangeCard {
                                 number = i64::from(self.number)
                             ),
                         )
-                        .max_lines(1),
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .width(Size::px(inner)),
                 ),
             )
             .child(
-                rect()
-                    .width(Size::px(inner))
-                    .child(DESK_HEADING.label(&tokens, self.name.clone()).max_lines(1)),
+                rect().width(Size::px(inner)).child(
+                    DESK_HEADING
+                        .label(&tokens, self.name.clone())
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .width(Size::px(inner)),
+                ),
             );
         let card = match self.width {
             Some(width) => card.width(Size::px(width)),

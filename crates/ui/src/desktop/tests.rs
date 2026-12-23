@@ -4729,7 +4729,7 @@ fn a_workspace_change_card_keeps_to_the_width_it_is_given_and_elides_the_name() 
             .bounds(
                 DeskPaint::Text.color(&tokens),
                 40,
-                (card.0 + 2.0, card.1 + 2.0, card.2 - 2.0, card.3 - 2.0),
+                (card.0 + 2.0, card.1 + 2.0, card.2 - 5.0, card.3 - 2.0),
             )
             .expect("the name is drawn");
         assert!(
