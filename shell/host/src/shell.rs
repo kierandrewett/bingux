@@ -2396,6 +2396,21 @@ impl<S: Stage> Shell<S> {
                 );
             }
         }
+        if visible {
+            // The changes written while the surface was hidden did not all reach what the software renderer showed when it came
+            // back (the old header label stood under the new one, a body was part drawn): the whole picture is written again,
+            // so what is shown is what the content drew.
+            let shown: Vec<Nid> = self.surfaces[index]
+                .slots
+                .values()
+                .map(|slot| slot.node)
+                .collect();
+            for node in shown {
+                if let Some(pane) = self.panes.get_mut(&node) {
+                    pane.owed = Owed::Whole;
+                }
+            }
+        }
     }
 
     /// Moves the nodes of a surface to `offset` from where its anchor, size and margin put them, without making anything again.

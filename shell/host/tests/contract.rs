@@ -17,8 +17,7 @@ use bingux_shell_host::stage::Level;
 use bingux_shell_host::{
     Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
     Frame, Handle, Input, Insets, Look, Margin, Motion, MountSpec, Nid, OutputInfo, Outputs,
-    PopupMotion,
-    PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
+    PopupMotion, PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
 };
 use gnoblin_testkit::compositor::ROOT;
 use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
@@ -639,14 +638,14 @@ fn a_hidden_surface_is_neither_drawn_nor_hit_and_comes_back_as_it_was() {
     rig.turn();
     assert!(!visible_of(&rig, frame), "the frame carries it");
     assert!(visible_of(&rig, bar_node), "another surface stays");
-    let renders = seen.borrow().renders;
+    let resizes = seen.borrow().resizes.len();
     rig.shell.handle().set_surface_visible(side, true);
     rig.turn();
     assert!(visible_of(&rig, frame));
     assert_eq!(
-        seen.borrow().renders,
-        renders,
-        "what it showed is there again"
+        seen.borrow().resizes.len(),
+        resizes,
+        "it comes back as it was: its content is not sized again"
     );
 
     // A surface without a frame hides its own node.
@@ -654,6 +653,25 @@ fn a_hidden_surface_is_neither_drawn_nor_hit_and_comes_back_as_it_was() {
     rig.turn();
     assert!(!visible_of(&rig, bar_node));
     assert!(visible_of(&rig, node));
+}
+
+#[test]
+fn a_surface_that_is_shown_again_writes_its_whole_picture_again() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let side = rig.shell.add_surface(side_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("side DP-1");
+    rig.shell.handle().set_surface_visible(side, false);
+    rig.turn();
+    let hidden = rig.stage().picture_writes(node);
+    rig.shell.handle().set_surface_visible(side, true);
+    rig.turn();
+    assert!(
+        rig.stage().picture_writes(node) > hidden,
+        "the picture the compositor shows is written again when the surface comes back, whether or not the content changed"
+    );
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
 
 #[test]
