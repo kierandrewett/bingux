@@ -113,11 +113,16 @@ pub fn reserve(
         let path = folder.join(file_name(kind, format, &now(), random()));
         (folder, path)
     };
+    use std::os::unix::fs::OpenOptionsExt;
+    // A capture a request asked for is a private picture: only its owner reads it, as Gnoblin's own portal screenshots are made
+    // (the mode is cut by the umask, never widened by it).
+    let mode = if portal { 0o600 } else { 0o666 };
     for _ in 0..16 {
         let temporary = folder.join(format!(".bingux-capture-{:06x}.{extension}", random()));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode)
             .open(&temporary)
         {
             Ok(_) => {
@@ -182,6 +187,19 @@ mod tests {
             file_name(Kind::Recording, Format::Png, "2026-12-23 01-45-56", 2),
             "Recording 2026-12-23 01-45-56-000002.mp4"
         );
+    }
+
+    #[test]
+    fn the_file_a_portal_request_is_written_to_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let own = reserve(Kind::Screenshot, Format::Png, "", true).expect("a file");
+        let mode = std::fs::metadata(&own.temporary)
+            .expect("the file exists")
+            .permissions()
+            .mode();
+        let _ = std::fs::remove_file(&own.temporary);
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+        assert!(own.final_path.starts_with(std::env::temp_dir()));
     }
 
     #[test]
