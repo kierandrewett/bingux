@@ -162,16 +162,19 @@ pub(super) struct Exempt {
     /// A component name that must be the node's own or one of the components
     /// it is built in.
     pub component: &'static str,
+    /// Why the rule does not apply there; the tests read it.
+    #[cfg(test)]
+    pub reason: &'static str,
 }
 
 /// Where a rule does not apply by design. A finding in a component listed
 /// here is not reported at all (the lint's own allowlist,
 /// `ALLOWED` in `scripts/layout-lint.py`, is for one capture at a time).
 pub(super) const EXEMPT: &[Exempt] = &[Exempt {
-    // The header rail's side inset is 8 px (the list edge) while its 36 px buttons sit in a 48 px bar, 6 px above
-    // and below: design/rules.md padding model, "Header bar".
     rule: Rule::TrailingInset,
     component: "HeaderBar",
+    #[cfg(test)]
+    reason: "The header rail's side inset is 8 px (the list edge) while its 36 px buttons sit in a 48 px bar, 6 px above and below: design/rules.md padding model, 'Header bar'.",
 }];
 
 /// Whether `rule` leaves `node` alone, by a component the node is built in.
