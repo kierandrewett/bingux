@@ -452,9 +452,15 @@ impl Component for CaptureOverlay {
                 )
         });
 
-        // The picture fills the output; the shades and the rest are drawn over it.
+        // The picture fills the output; the shades and the rest are drawn over it. Each opening makes a new file, so the decoded
+        // picture of a whole output goes as soon as the selector does and is not kept for the cache's hour. It has no loader: the
+        // host shows the card once the picture is in it, and a file that cannot be read leaves the live desktop under the shades
+        // instead of an error line.
         let picture = view.picture.clone().map(|path| {
             ImageViewer::new(path)
+                .asset_age(AssetAge::zero())
+                .loading_placeholder(rect().into_element())
+                .error_renderer(|_: String| rect().into_element())
                 .width(Size::px(width))
                 .height(Size::px(height))
                 .aspect_ratio(AspectRatio::None)
