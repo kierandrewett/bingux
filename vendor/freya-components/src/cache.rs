@@ -2,19 +2,12 @@ use std::{
     any::Any,
     cell::RefCell,
     collections::HashMap,
-    hash::{
-        DefaultHasher,
-        Hash,
-        Hasher,
-    },
+    hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::Duration,
 };
 
-use freya_core::{
-    integration::FxHashSet,
-    prelude::*,
-};
+use freya_core::{integration::FxHashSet, prelude::*};
 
 /// Defines the duration for which an Asset will remain cached after it's user has stopped using it.
 /// The default is 1h (3600s).
@@ -244,6 +237,15 @@ impl AssetCacher {
                 asset.users = AssetUsers::Listeners(listeners);
             }
         }
+    }
+
+    /// How many assets are being made or have yet to be: a host that shows a picture only once it is whole waits for this to be 0.
+    pub fn loading(&self) -> usize {
+        self.registry
+            .peek()
+            .values()
+            .filter(|asset_state| matches!(&asset_state.asset, Asset::Loading | Asset::Pending))
+            .count()
     }
 
     /// Read the number of successfully cached assets.

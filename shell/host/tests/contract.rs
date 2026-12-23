@@ -16,8 +16,8 @@ use bingux_shell_host::Stage as _;
 use bingux_shell_host::stage::Level;
 use bingux_shell_host::{
     Align, Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Curve, Damage, Edge,
-    Frame, Handle, Input, Look, Margin, Motion, Nid, OutputInfo, Outputs, PopupMotion, PopupSpec,
-    Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
+    Frame, Handle, Input, Look, Margin, Motion, MountSpec, Nid, OutputInfo, Outputs, PopupMotion,
+    PopupSpec, Rect, Rgba, Shadow, Side, Size, SurfaceSpec,
 };
 use gnoblin_testkit::compositor::ROOT;
 use gnoblin_tree_client::tree_mirror::{EventFields, MirrorValue, TreeEvent, TreeIncoming, TxOp};
@@ -2483,6 +2483,160 @@ fn the_keyboard_is_written_again_when_the_compositor_answers_without_holding_it(
         warnings[0].contains("did not keep the keyboard"),
         "{warnings:?}"
     );
+}
+
+// ---- mounted contents ----------------------------------------------------------------------------------------------------
+
+const WINDOW: u64 = 60;
+
+fn titlebar_spec(rig: &Rig) -> MountSpec {
+    let mut spec = MountSpec::new("titlebar", Nid(WINDOW), (400.0, 33.0));
+    spec.set = vec![
+        ("placement", bingux_shell_host::stage::Val::from("frame")),
+        ("x", bingux_shell_host::stage::Val::Num(0.0)),
+        ("y", bingux_shell_host::stage::Val::Num(-33.0)),
+    ];
+    let _ = rig;
+    spec
+}
+
+#[test]
+fn a_content_is_mounted_on_a_node_under_a_node_the_host_does_not_own() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(WINDOW, "Terminal", "term");
+    rig.start();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let made: Rc<RefCell<Option<Nid>>> = Rc::default();
+    let mut spec = titlebar_spec(&rig);
+    let told = Rc::clone(&made);
+    spec.on_node = Some(Rc::new(move |node| *told.borrow_mut() = Some(node)));
+    let handle = rig.shell.handle();
+    handle.mount(spec, Box::new(Probe::new(&seen)));
+    rig.turn();
+
+    let node = made
+        .borrow()
+        .unwrap_or_else(|| panic!("the plugin was told the node: {:?}", rig.warnings()));
+    assert_eq!(rig.comp.parent_of(node.0), Some(WINDOW), "under the window");
+    assert_eq!(text(&rig, node, "placement"), "frame");
+    assert_eq!(rect_of(&rig, node), (0.0, -33.0, 400.0, 33.0));
+    let picture = picture(&mut rig, node);
+    assert_eq!((picture.width, picture.height), (400, 33));
+    assert_eq!(
+        seen.borrow()
+            .resizes
+            .first()
+            .map(|(w, h, s, _)| (*w, *h, *s)),
+        Some((400.0, 33.0, 1.0))
+    );
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+    let writes = rig.stage().picture_writes(node);
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(
+        rig.stage().picture_writes(node),
+        writes,
+        "a mounted content at rest writes nothing"
+    );
+}
+
+#[test]
+fn a_mounted_content_hears_the_pointer_follows_its_nodes_scale_and_is_resized_by_its_plugin() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(WINDOW, "Terminal", "term");
+    rig.start();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let made: Rc<RefCell<Option<Nid>>> = Rc::default();
+    let mut spec = titlebar_spec(&rig);
+    let told = Rc::clone(&made);
+    spec.on_node = Some(Rc::new(move |node| *told.borrow_mut() = Some(node)));
+    let handle = rig.shell.handle();
+    let id = handle.mount(spec, Box::new(Probe::new(&seen)));
+    rig.turn();
+    let node = made
+        .borrow()
+        .unwrap_or_else(|| panic!("the node: {:?}", rig.warnings()));
+
+    pointer(&rig, node, "press", 12.0, 6.0, 0x110);
+    rig.turn();
+    assert_eq!(
+        seen.borrow().inputs.last(),
+        Some(&Input::PointerButton {
+            x: 12.0,
+            y: 6.0,
+            button: Button::Left,
+            pressed: true
+        })
+    );
+
+    rig.comp
+        .external_set(node.0, "buffer_scale", MirrorValue::Double(2.0));
+    rig.turn();
+    assert_eq!(
+        picture(&mut rig, node).width,
+        800,
+        "the picture follows the node's scale at once"
+    );
+    assert_eq!(
+        seen.borrow().resizes.last().map(|(_, _, s, _)| *s),
+        Some(2.0)
+    );
+
+    handle.resize_mount(id, (620.0, 33.0));
+    rig.turn();
+    assert_eq!(
+        rect_of(&rig, node),
+        (0.0, -33.0, 620.0, 33.0),
+        "the node is as wide as the plugin said"
+    );
+    let after = picture(&mut rig, node);
+    assert_eq!((after.width, after.height), (1240, 66));
+    assert_eq!(
+        seen.borrow()
+            .resizes
+            .last()
+            .map(|(w, h, s, _)| (*w, *h, *s)),
+        Some((620.0, 33.0, 2.0))
+    );
+}
+
+#[test]
+fn a_mounted_content_goes_with_its_parent_and_when_the_plugin_unmounts_it() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.comp.create_window(WINDOW, "Terminal", "term");
+    rig.comp.create_window(WINDOW + 1, "Other", "other");
+    rig.start();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let handle = rig.shell.handle();
+    let kept = handle.mount(
+        MountSpec::new("kept", Nid(WINDOW + 1), (100.0, 20.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    handle.mount(
+        MountSpec::new("lost", Nid(WINDOW), (100.0, 20.0)),
+        Box::new(Probe::new(&seen)),
+    );
+    rig.turn();
+    assert_eq!(rig.warnings(), Vec::<String>::new(), "the mounts were made");
+    let (kept_node, lost_node) = (rig.node("kept#1"), rig.node("lost#2"));
+    rig.comp.destroy(WINDOW);
+    rig.turn();
+    assert!(
+        rig.comp.named("lost#2").is_none(),
+        "the node went with its window"
+    );
+    assert_eq!(
+        rect_of(&rig, kept_node).2,
+        100.0,
+        "the other mount is untouched"
+    );
+    handle.unmount(kept);
+    rig.turn();
+    assert!(
+        rig.comp.named("kept#1").is_none(),
+        "an unmounted content's node is destroyed"
+    );
+    let _ = lost_node;
+    assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
 #[test]

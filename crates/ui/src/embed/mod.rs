@@ -77,7 +77,7 @@ use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 
-pub use crate::host::WindowRequest;
+pub use crate::host::{TitlebarClick, WindowRequest};
 pub use crate::platform::appearance::{
     Watch as AppearanceWatch, watch_session as watch_session_appearance,
 };
@@ -88,7 +88,9 @@ pub use crate::popup_windows::place::{
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub(crate) use core::shared_collection;
-pub use core::{prepare_thread, warm_process_caches};
+pub use core::{
+    abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches, warm_process_caches_with,
+};
 pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
@@ -101,18 +103,26 @@ pub struct FrameStages {
 }
 
 /// How long the passes of a pump took since the last [`take_pump_stages`], in milliseconds, on this thread: running the components and
-/// diffing the tree (`build`), applying what changed to the layout tree (`apply`), catching up with fonts that arrived (`fonts`), and
-/// laying out and measuring (`measure`).
+/// diffing the tree (`build`), applying what changed to the layout tree (`apply`), catching up with fonts that arrived (`fonts`),
+/// laying out and measuring (`measure`), running the tasks and timers that were ready (`tasks`), handing the queued input to the
+/// components (`events`) and updating the accessibility tree (`access`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PumpStages {
     pub build_ms: f64,
     pub apply_ms: f64,
     pub fonts_ms: f64,
     pub measure_ms: f64,
+    pub tasks_ms: f64,
+    pub events_ms: f64,
+    pub access_ms: f64,
+    /// Making a root: the process's globals, its fonts and text engine, and the first pump of its tree.
+    pub root_globals_ms: f64,
+    pub root_fonts_ms: f64,
+    pub root_pump_ms: f64,
 }
 
 thread_local! {
-    static PUMP: std::cell::Cell<[f64; 4]> = const { std::cell::Cell::new([0.0; 4]) };
+    static PUMP: std::cell::Cell<[f64; 10]> = const { std::cell::Cell::new([0.0; 10]) };
 }
 
 /// Adds the time since `began` to pass `index` of the pump.
@@ -126,12 +136,29 @@ pub(crate) fn pump_stage(index: usize, began: Instant) {
 
 /// The pump pass times of this thread since the last call.
 pub fn take_pump_stages() -> PumpStages {
-    let [build_ms, apply_ms, fonts_ms, measure_ms] = PUMP.with(|stages| stages.replace([0.0; 4]));
+    let [
+        build_ms,
+        apply_ms,
+        fonts_ms,
+        measure_ms,
+        tasks_ms,
+        events_ms,
+        access_ms,
+        root_globals_ms,
+        root_fonts_ms,
+        root_pump_ms,
+    ] = PUMP.with(|stages| stages.replace([0.0; 10]));
     PumpStages {
         build_ms,
         apply_ms,
         fonts_ms,
         measure_ms,
+        tasks_ms,
+        events_ms,
+        access_ms,
+        root_globals_ms,
+        root_fonts_ms,
+        root_pump_ms,
     }
 }
 
@@ -381,6 +408,15 @@ pub struct Cursor {
     pub visible: bool,
 }
 
+/// A component found in a root's layout ([`EmbedRoot::components`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// Where it is, in logical pixels of the root.
+    pub rect: Rect,
+    /// Its accessible label, empty when it has none.
+    pub label: String,
+}
+
 /// What changed in a frame: rectangles `[x, y, width, height]` in buffer pixels. Empty means
 /// nothing changed, and there is nothing to send. The first frame, after a resize or a scale
 /// change, and after [`EmbedRoot::invalidate`] is one rectangle: the whole buffer.
@@ -421,6 +457,8 @@ pub struct EmbedRoot {
     /// The tokens every component of the root and of its popups reads; `None` for a popup root,
     /// which reads its opener's.
     tokens: Option<SharedTokens>,
+    /// What the host says of the window the root is in; `None` for a popup root, which reads its opener's.
+    flags: Option<WindowFlags>,
     open_popups: Rc<RefCell<HashSet<Token>>>,
     overlay_open: Rc<Cell<bool>>,
     /// What a popup root was mounted for, so it can be kept and shown again ([`reopen_popup`](Self::reopen_popup)).
@@ -445,16 +483,23 @@ impl EmbedRoot {
         let root: Rc<dyn Fn() -> Element> =
             Rc::new(move || EmbedShell { app: app.clone() }.into_element());
         let mut tokens = None;
+        let mut flags = None;
         let probe = overlay_open.clone();
         let core = Core::new(root, size, scale, |runner| {
             let shared =
                 runner.provide_root_context(|| SharedTokens(State::create(appearance.tokens())));
             runner.provide_root_context(|| OverlayProbe(probe));
             tokens = Some(shared);
+            // A surface of the shell has the keyboard's window in front of it and fills no output until its host says so.
+            flags = Some(runner.provide_root_context(|| WindowFlags {
+                maximized: State::create(false),
+                active: State::create(true),
+            }));
         });
         Self {
             core,
             tokens,
+            flags,
             open_popups: Rc::default(),
             overlay_open,
             popup: None,
@@ -682,10 +727,48 @@ impl EmbedRoot {
         );
     }
 
+    /// Says whether the window the root is in fills its output (maximised or fullscreen): the window buttons of a header bar
+    /// in the tree show Restore instead of Maximise while it does (`use_maximized` of a window). A root starts at false. A host
+    /// that frames a window with a root of its own sets it from the window.
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.set_flag(|flags| flags.maximized, maximized);
+    }
+
+    /// Says whether the window the root is in is the one the user is working in (it has the keyboard): a header bar in the tree
+    /// draws its title and its window buttons dimmed while it is not. A root starts at true, because a surface of the shell is
+    /// drawn whether or not a window has the keyboard; a host that frames a window with a root of its own sets it from the
+    /// window's focus. This is not [`focus_in`](Self::focus_in), which says the root has the keyboard.
+    pub fn set_window_active(&mut self, active: bool) {
+        self.set_flag(|flags| flags.active, active);
+    }
+
+    fn set_flag(&mut self, pick: impl FnOnce(&WindowFlags) -> State<bool>, value: bool) {
+        let Some(flags) = &self.flags else {
+            return;
+        };
+        let mut state = pick(flags);
+        self.core.run_in(|| {
+            state.set_if_modified(value);
+        });
+    }
+
     /// The root has the keyboard. (The root is never "unfocused" for what refreshes itself while its
     /// window is: a shell surface is on screen for as long as it exists.)
     pub fn focus_in(&mut self) {
         self.core.set_focused(true);
+    }
+
+    /// Whether the root was mounted while the host's font warm-up ran and is waiting for its end, which wakes it: it has built
+    /// nothing yet, so a host that gives up on a root that shows nothing should not count this time.
+    pub fn waits_for_fonts(&self) -> bool {
+        self.core.waits_for_fonts()
+    }
+
+    /// Whether the root has built its tree and every picture in it (an icon rasterised on a worker) has landed and been drawn into
+    /// it: the next [`render`](Self::render) is whole. A host that shows a root only whole (an OSD card, whose icon would
+    /// otherwise appear after the card) waits for this after a [`tick`](Self::tick).
+    pub fn is_whole(&self) -> bool {
+        self.core.is_whole()
     }
 
     /// The root lost the keyboard: the keys still held are released.
@@ -766,6 +849,27 @@ impl EmbedRoot {
             || !self.open_popups.borrow().is_empty()
     }
 
+    /// Where the components named `name` are laid out, top to bottom and left to right: each one's rectangle in logical pixels
+    /// of the root and its accessible label (a window button's is what it does). A component names its root element with
+    /// [`ComponentName::component`](crate::component::ComponentName::component); `HeaderBar`, `WindowControls` and
+    /// `WindowControl` do. A host reads from here what only the layout knows, such as how tall the chrome of its root came out
+    /// to be, instead of stating it.
+    pub fn components(&self, name: &str) -> Vec<Found> {
+        self.core
+            .components(name)
+            .into_iter()
+            .map(|(area, label)| Found {
+                rect: Rect {
+                    x: area.min_x(),
+                    y: area.min_y(),
+                    width: area.width(),
+                    height: area.height(),
+                },
+                label,
+            })
+            .collect()
+    }
+
     /// What the tree asked of its window since the last call, in order.
     pub fn take_requests(&mut self) -> Vec<WindowRequest> {
         std::mem::take(&mut *self.core.link.requests.borrow_mut())
@@ -783,6 +887,19 @@ impl EmbedRoot {
     }
 }
 
+/// What the host says of the window a root is in, as contexts the tree reads through the hooks of [`crate::host`]
+/// (`use_maximized`, `use_window_active`).
+#[derive(Clone, Copy)]
+pub(crate) struct WindowFlags {
+    pub(crate) maximized: State<bool>,
+    pub(crate) active: State<bool>,
+}
+
+/// The flags of the embed root the calling component runs in; `None` in an application window.
+pub(crate) fn window_flags() -> Option<WindowFlags> {
+    try_consume_context::<WindowFlags>()
+}
+
 /// The root's content: tokens, fonts and the overlay host around the host's `app`.
 #[derive(Clone)]
 struct EmbedShell {
@@ -797,16 +914,27 @@ impl PartialEq for EmbedShell {
 
 impl Component for EmbedShell {
     fn render(&self) -> impl IntoElement {
-        // Every root a host makes is a desktop root: a surface, a card, a menu. Their sizes are
+        // Every root a host makes is a desktop root: a surface, a card, a menu, a titlebar. Their sizes are
         // fixed by the design and not by the width of the buffer, which is the card's and may be
-        // narrower than a phone, so the host pins the regular density and a mouse here, once. A
-        // popup root takes it from its opener's contexts, so a menu card reads it too.
-        use_provide_context(|| {
-            crate::style::WindowDensity::new(
-                crate::style::SizeClass::Regular,
-                crate::style::PointerKind::Mouse,
-            )
+        // narrower than a phone, so the host pins the regular density and a mouse for the window
+        // here, once. The pin is a forced density of the root's window (`force_density`, the
+        // mechanism of a device preview): the window host below this component keeps its window's
+        // density in a context of its own, so a context given here alone would reach only what this
+        // component builds, and every component of the app, a `Screen` and its header among them,
+        // would read the class the host derives from the width of the buffer. A popup root takes it
+        // from its opener's contexts, so a menu card reads it too.
+        let density = use_hook(|| {
+            let window = Platform::get().current_window();
+            crate::style::force_density(
+                window.id,
+                Some((
+                    crate::style::SizeClass::Regular,
+                    crate::style::PointerKind::Mouse,
+                )),
+            );
+            crate::style::window_density(window.id)
         });
+        use_provide_context(move || density);
         // The buffer is laid over the desktop: the window has no backdrop of its own to paint in it.
         use_provide_context(|| crate::window::ClearBackdrop);
         let shared = use_consume::<SharedTokens>();
@@ -830,6 +958,12 @@ pub(crate) fn deliver(window: u64, request: WindowRequest) -> Result<(), WindowR
         }
         None => Err(request),
     }
+}
+
+/// Whether `window` is the id of an embed root.
+#[cfg(all(test, feature = "testing"))]
+pub(crate) fn is_root(window: u64) -> bool {
+    core::link_of(window).is_some()
 }
 
 /// Asks the host of root `window` to close its surface. False when it is not an embed root.

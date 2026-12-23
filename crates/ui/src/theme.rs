@@ -1174,7 +1174,7 @@ pub fn font_family() -> &'static str {
     FAMILY.get_or_compute(|| {
         let configured = crate::platform::appearance::configured_font_family();
         configured.unwrap_or_else(|| {
-            if !font_files(DEFAULT_FONT_FAMILY, 1).is_empty() {
+            if has_font_files(DEFAULT_FONT_FAMILY) {
                 return DEFAULT_FONT_FAMILY.to_string();
             }
             std::process::Command::new("fc-match")
@@ -1217,23 +1217,53 @@ pub(crate) fn fallback_families() -> Vec<std::borrow::Cow<'static, str>> {
     }
 }
 
-/// The font files fontconfig has for `family`, upright faces only, at most
-/// `limit` of them: regular weight first, then bold, then the rest by
-/// distance from regular. Only files whose family really is `family` are
-/// kept, so a missing family gives an empty list instead of a substitute.
-pub fn font_files(family: &str, limit: usize) -> Vec<Vec<u8>> {
-    let Ok(output) = std::process::Command::new("fc-list")
+/// What `fc-list` says of `family`, one line for each face (`file`, `family`, `style`, `slant` and `weight`, tab separated): asked once
+/// for each family in the process. Each ask is a child process that makes fontconfig read its configuration and font caches, and
+/// with a cold disk or a stale cache that is the part of finding the interface font that takes as long as the machine takes, so it
+/// is not made again to read the same answer for another purpose. Asked outside the lock: a thread that finds the answer unmade
+/// asks too, and the first to finish is the one everyone reads.
+fn fontconfig_listing(family: &str) -> std::sync::Arc<str> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+    static LISTINGS: LazyLock<Mutex<HashMap<String, Arc<str>>>> = LazyLock::new(Mutex::default);
+    if let Some(known) = LISTINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(family)
+    {
+        return Arc::clone(known);
+    }
+    let listing: Arc<str> = std::process::Command::new("fc-list")
         .args([
             "-f",
             "%{file}\t%{family}\t%{style}\t%{slant}\t%{weight}\n",
             family,
         ])
         .output()
-    else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    pick_font_files(&text, family, limit)
+        .map(|output| String::from_utf8_lossy(&output.stdout).into())
+        .unwrap_or_default();
+    Arc::clone(
+        LISTINGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(family.to_owned())
+            .or_insert(listing),
+    )
+}
+
+/// Whether fontconfig has a font file for `family` that [`font_files`] would read: the same answer without reading it.
+pub(crate) fn has_font_files(family: &str) -> bool {
+    pick_font_files(&fontconfig_listing(family), family, 1)
+        .into_iter()
+        .any(|file| std::path::Path::new(file).is_file())
+}
+
+/// The font files fontconfig has for `family`, upright faces only, at most
+/// `limit` of them: regular weight first, then bold, then the rest by
+/// distance from regular. Only files whose family really is `family` are
+/// kept, so a missing family gives an empty list instead of a substitute.
+pub fn font_files(family: &str, limit: usize) -> Vec<Vec<u8>> {
+    pick_font_files(&fontconfig_listing(family), family, limit)
         .into_iter()
         .filter_map(|file| std::fs::read(file).ok())
         .collect()

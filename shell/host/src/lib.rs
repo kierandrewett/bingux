@@ -51,10 +51,10 @@ pub use late_waker::LateWaker;
 pub use look::{Border, Caps, Look, Shadow};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
-pub use run::{on_shutdown, start, timed_entry};
+pub use run::{on_shutdown, start, timed_entry, watch};
 pub use shell::{
-    Band, Factory, Handle, Hooks, Motion, Outputs, PopupId, PopupMotion, PopupSpec, Shell,
-    SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
+    Band, Factory, Handle, Hooks, Motion, MountId, MountSpec, Outputs, PopupId, PopupMotion,
+    PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};
 pub use worker::{JOIN_WAIT, Stop, Worker, join_within};

@@ -32,8 +32,17 @@ use crate::thumbs::{Bucket, cache_root, is_failed_in, lookup_in, thumbnail_name}
 /// What a thumbnailer is given as `%s` and where its picture goes: the `large` class.
 pub const BUCKET: Bucket = Bucket::Large;
 
-/// How long a thumbnailer may run before it is stopped.
+/// How much CPU time a thumbnailer may use before it is stopped. The clock is the program's own CPU time, not the wall clock: on a
+/// machine that is compiling something, or reading a cold disk, a thumbnailer that needs a tenth of a second of work takes
+/// many seconds to finish, and stopping it then recorded a failure for a file that was fine (the card never got its picture).
+/// A program that sleeps or waits on something that never comes is stopped by [`WALL_FACTOR`] times this on the wall clock.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How many times [`TIMEOUT`] a thumbnailer may take on the wall clock, whatever it did with the time.
+pub const WALL_FACTOR: u32 = 6;
+
+/// The unit of the CPU times `/proc/<pid>/stat` reports (`USER_HZ`: fixed by the kernel's interface at 100 a second).
+const USER_HZ: u64 = 100;
 
 /// The folder of `fail` records this module writes.
 const FAIL_FOLDER: &str = "bingux-files";
@@ -43,7 +52,8 @@ const FAIL_FOLDER: &str = "bingux-files";
 pub enum Failure {
     /// No thumbnailer claims the type, or the cache has no place: nothing was tried.
     Unsupported,
-    /// A thumbnailer ran and gave nothing usable (it failed, wrote no PNG or took too long). The failure is recorded.
+    /// A thumbnailer ran and gave nothing usable (it failed, wrote no PNG or used more time than [`TIMEOUT`] allows). The failure is
+    /// recorded.
     Failed,
 }
 
@@ -289,7 +299,27 @@ impl Thumbnailers {
     }
 }
 
-/// Runs `program` on `input` to write a PNG at `output`, and ends it when it has run past `timeout`.
+/// The CPU time a process has used, its own and that of the children it has waited for; zero when it cannot be read.
+fn cpu_time(pid: u32) -> Duration {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return Duration::ZERO;
+    };
+    // The fields after the command name, which is in parentheses and may hold anything: state is the first, then
+    // `utime`, `stime`, `cutime` and `cstime` are the 12th to the 15th.
+    let Some((_, rest)) = stat.rsplit_once(')') else {
+        return Duration::ZERO;
+    };
+    let ticks: u64 = rest
+        .split_whitespace()
+        .skip(11)
+        .take(4)
+        .filter_map(|field| field.parse::<u64>().ok())
+        .sum();
+    Duration::from_millis(ticks * 1000 / USER_HZ)
+}
+
+/// Runs `program` on `input` to write a PNG at `output`, and ends it when it has used `timeout` of CPU time or run for
+/// [`WALL_FACTOR`] times that on the wall clock.
 fn run(
     program: &Program,
     input: &Path,
@@ -313,7 +343,9 @@ fn run(
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success().then_some(()).ok_or(()),
-            Ok(None) if started.elapsed() < timeout => {
+            Ok(None)
+                if cpu_time(child.id()) < timeout && started.elapsed() < timeout * WALL_FACTOR =>
+            {
                 std::thread::sleep(Duration::from_millis(10))
             }
             _ => {
@@ -674,6 +706,55 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "it was killed, not waited for"
+        );
+        assert!(is_failed_in(&root, &path, Some(modified)));
+    }
+
+    /// A thumbnailer on a busy machine is slow on the wall clock and cheap in CPU time: the limit must not fail it.
+    #[test]
+    fn a_program_that_is_slow_but_uses_no_cpu_time_is_not_stopped_by_the_clock() {
+        let scratch = Scratch::new("waiting");
+        let (path, modified) = source(&scratch);
+        fs::write(scratch.0.join("bare.png"), blank_png()).expect("a picture");
+        let script = format!(
+            "sleep 0.6\ncp '{}' \"$2\"\n",
+            scratch.0.join("bare.png").display()
+        );
+        let tools = thumbnailers(&scratch, &script);
+        let root = scratch.0.join("cache");
+        // 0.6 s of waiting is longer than the 0.2 s of CPU time the program is allowed, and shorter than the wall clock's limit.
+        let made = tools.generate_in(
+            &root,
+            &path,
+            "image/png",
+            modified,
+            Duration::from_millis(200),
+        );
+        assert!(
+            made.is_ok(),
+            "a slow program that did the work is not a failure: {made:?}"
+        );
+        assert!(
+            !is_failed_in(&root, &path, Some(modified)),
+            "and no failure is recorded"
+        );
+    }
+
+    #[test]
+    fn a_program_that_uses_its_cpu_time_is_stopped() {
+        let scratch = Scratch::new("burning");
+        let (path, modified) = source(&scratch);
+        let tools = thumbnailers(&scratch, "while :; do :; done\n");
+        let root = scratch.0.join("cache");
+        assert_eq!(
+            tools.generate_in(
+                &root,
+                &path,
+                "image/png",
+                modified,
+                Duration::from_millis(200)
+            ),
+            Err(Failure::Failed)
         );
         assert!(is_failed_in(&root, &path, Some(modified)));
     }
