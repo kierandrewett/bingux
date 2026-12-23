@@ -5,13 +5,16 @@
 
 With `BINGUX_SHELL_TIMING=1` the shell host starts a watchdog that looks at the plugin thread while a callback still holds it
 (`bingux_shell_host::stall`) and logs one `shell: stalled callback` line with the thread's state, the kernel function it sleeps
-in, the system call it is inside and the return addresses on its stack as `module+0xfileoffset`. This reads those lines from
+in, the system call it is inside and the return addresses on its stack as `module+0xfileoffset`; it also logs a
+`shell: slept in callback` line, the same facts, each time the thread has been asleep for 8 ms inside a callback. `blocked` names
+the other threads that were in uninterruptible sleep, with their stacks. This reads those lines from
 the given `gnoblin.log` files (a directory is searched for them) and resolves each address to a function and a source line with
 `addr2line`, which needs the modules where the log names them (the build that ran the session). The compositor loads a plugin from
 a copy it names `gen-<n>-lib<crate>.so` and removes afterwards: the script then looks for `lib<crate>.so` in the directories of
 `--libs` (default `$BINGUX_SHELL_TARGET/release`, then the current directory).
 
-The `slow callback` line that follows when the callback ends says how its wall time split into CPU, run queue and sleep.
+The `slow callback` line that follows when the callback ends says how its wall time split into CPU, run queue and sleep, and with
+`slept_in` which kernel functions the watchdog's samples found the thread asleep in.
 """
 
 from __future__ import annotations
@@ -23,10 +26,13 @@ import sys
 from pathlib import Path
 
 STALL = re.compile(
-    r"shell: stalled callback \((?P<held>[^)]*)\): state=(?P<state>\S+) wchan=(?P<wchan>\S+) syscall=(?P<syscall>.*?) "
-    r"stack=\[(?P<stack>[^\]]*)\] others=\[(?P<others>[^\]]*)\](?P<rest>.*)$"
+    r"shell: (?P<kind>stalled|slept in) callback \((?P<held>[^)]*)\): state=(?P<state>\S+) wchan=(?P<wchan>\S+) "
+    r"syscall=(?P<syscall>.*?) stack=\[(?P<stack>.*?)\] others=\[(?P<others>.*?)\](?P<rest>(?: blocked=\[.*?\])?.*)$"
 )
-SLOW = re.compile(r"shell: slow callback.*?(wall_us=\d+ cpu_us=\d+ runnable_wait_us=\d+ asleep_us=\d+)")
+BLOCKED = re.compile(r" blocked=\[(?P<blocked>.*?)\]")
+SLOW = re.compile(
+    r"shell: slow callback.*?(wall_us=\d+ cpu_us=\d+ runnable_wait_us=\d+ asleep_us=\d+ voluntary_switches=\d+)(?P<slept>.*slept_in=\[[^\]]*\])?"
+)
 FRAME = re.compile(r"^(?P<module>.+)\+0x(?P<offset>[0-9a-f]+)$")
 PC = re.compile(r"\bpc=(?P<place>\S+\+0x[0-9a-f]+)")
 
@@ -111,7 +117,7 @@ def main() -> int:
                     continue
                 seen += 1
                 plugin = re.search(r'plugin="?([\w-]+)', line)
-                print(f"{log}:{index + 1}: {plugin.group(1) if plugin else '?'}: {match['held']}")
+                print(f"{log}:{index + 1}: {plugin.group(1) if plugin else '?'}: {match['kind']}: {match['held']}")
                 print(f"  state={match['state']} wchan={match['wchan']} syscall={match['syscall']}")
                 where = PC.search(match["syscall"])
                 found = FRAME.match(where["place"]) if where else None
@@ -121,11 +127,20 @@ def main() -> int:
                     found = FRAME.match(frame)
                     print("   ", resolve(found["module"], int(found["offset"], 16)) if found else frame)
                 print(f"  other threads: {match['others']}")
+                blocked = BLOCKED.search(match["rest"])
+                for thread in blocked["blocked"].split(" | ") if blocked and blocked["blocked"] else []:
+                    head, _, rest = thread.partition(": ")
+                    print(f"  blocked thread {head}")
+                    for frame in rest.split()[:frames]:
+                        found = FRAME.match(frame)
+                        print("     ", resolve(found["module"], int(found["offset"], 16)) if found else frame)
                 later = next((SLOW.search(rest) for rest in lines[index + 1 : index + 60] if SLOW.search(rest)), None)
                 if later:
-                    print(f"  the callback then ended: {later.group(1)}")
+                    print(f"  the callback then ended: {later.group(1)}{later['slept'] or ''}")
     if not seen:
-        print("no `shell: stalled callback` line: run the session with BINGUX_SHELL_TIMING=1")
+        print(
+            "no `shell: stalled callback` or `shell: slept in callback` line: run the session with BINGUX_SHELL_TIMING=1"
+        )
     return 0 if seen else 1
 
 
