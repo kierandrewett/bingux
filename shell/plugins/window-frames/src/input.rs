@@ -11,7 +11,7 @@ use gnoblin::tree::{NodeEvent, NodeId};
 use gnoblin::{Gnoblin, Host};
 
 use crate::bar::Sink;
-use crate::frame::{Frames, Shared, client_of, handles};
+use crate::frame::{Frames, Shared, client_of, handles, sync};
 use crate::gesture::{BTN_LEFT, CLOSE_FADE_MS, CLOSE_RESTORE_MS, CLOSE_SCALE, RESTORE_SECONDS};
 use crate::model::Handle;
 
@@ -51,6 +51,15 @@ impl Sink for FrameSink {
     fn request(&self, request: WindowRequest) {
         self.turn("request", |shared| {
             on_request(shared, &self.host, self.id, request)
+        });
+    }
+
+    fn laid_out(&self) {
+        self.turn("layout", |shared| {
+            if !shared.borrow().frames.contains_key(&self.id) {
+                return Ok(());
+            }
+            sync(shared, &self.host, self.id)
         });
     }
 }
