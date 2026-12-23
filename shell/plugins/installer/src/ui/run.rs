@@ -133,6 +133,9 @@ pub fn summary(cx: &Cx) -> Element {
         .width(Size::fill())
         .height(Size::fill())
         .direction(Direction::Vertical)
+        // The scrolling part takes what the consent row and its gap leave: a flex size takes a share only in a flex parent, in
+        // any other it takes all that is left and pushes the rows after it out of the body.
+        .content(Content::flex())
         .child(
             rect()
                 .width(Size::fill())
