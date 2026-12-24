@@ -209,16 +209,15 @@ pub fn open(
     spec.input = kind != Kind::Change;
     spec.close_on_escape = false;
     // A card is hidden until its first picture is written, whole: the compositor draws its chrome around whatever picture it has.
-    spec.motion = Some(if matches!(kind, Kind::Label | Kind::Change) && !reduced {
-        PopupMotion {
+    spec.shown_with_picture = true;
+    if matches!(kind, Kind::Label | Kind::Change) && !reduced {
+        spec.motion = Some(PopupMotion {
             seconds: 0.16,
             curve: Curve::OutCubic,
             slide: 0.0,
             close: Some((0.18, Curve::OutCubic)),
-        }
-    } else {
-        PopupMotion::shown_at_once()
-    });
+        });
+    }
     let size = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
     let id = Rc::new(Cell::new(None::<PopupId>));
     spec.hooks.on_close = Some(Rc::new({

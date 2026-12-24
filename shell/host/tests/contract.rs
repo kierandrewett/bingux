@@ -3289,3 +3289,64 @@ fn a_content_that_says_a_frame_is_due_now_is_ticked_in_the_turn_that_asks() {
         "a content that animates was not ticked: its frame was due only at the instant of the look"
     );
 }
+
+/// A content whose picture is never finished and which has no frame due: it waits for something that does not come.
+struct Stalled;
+
+impl Content for Stalled {
+    fn resize(&mut self, _width: f64, _height: f64, _scale: f64, _caps: &Caps) {}
+
+    fn input(&mut self, _input: &Input) {}
+
+    fn tick(&mut self, _now: Instant) {}
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        frame.mark_unfinished();
+        Damage::none()
+    }
+}
+
+fn stalled_popup(rig: &mut Rig) -> Nid {
+    let mut spec = plain_popup();
+    spec.shown_with_picture = true;
+    let id = rig.shell.handle().open_popup(spec, Box::new(Stalled));
+    rig.turn();
+    rig.shell.popup_node(id).expect("the popup's node")
+}
+
+#[test]
+fn a_content_that_waits_for_something_does_not_make_the_thread_come_back_for_it() {
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    stalled_popup(rig);
+    for _ in 0..3 {
+        rig.turn();
+    }
+    let wake = rig.shell.next_wake().expect("the popup's own deadline");
+    assert!(
+        wake >= rig.now + Duration::from_secs(1),
+        "the next turn is not wanted before the deadline of a popup that is waiting for its picture"
+    );
+}
+
+#[test]
+fn a_popup_that_is_hidden_until_its_first_picture_is_shown_when_the_picture_does_not_come() {
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    let node = stalled_popup(rig);
+    assert_eq!(
+        rig.comp.number(node.0, "opacity"),
+        0.0,
+        "it is hidden while its picture is awaited"
+    );
+    rig.advance(Duration::from_secs(3));
+    assert_eq!(
+        rig.comp.number(node.0, "opacity"),
+        1.0,
+        "and it is shown when the picture is late, as it is"
+    );
+}

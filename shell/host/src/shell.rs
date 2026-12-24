@@ -41,6 +41,10 @@ pub const SETTLE: Duration = Duration::from_millis(30);
 /// How long past its motion a closing popup waits for the compositor's `track_ended` before it is removed anyway.
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
 
+/// How long a popup that is hidden until its first picture waits for it before it is shown without: the card's chrome around an
+/// empty picture is better than a card that never comes.
+const SHOW_AT_LAST: Duration = Duration::from_secs(2);
+
 /// How much later than the turn's instant a content's frame may be due and still be painted in that turn. A content that is
 /// animating answers [`Content::next_frame_due`] with "now", read when the shell asks, which is after the turn began: against the
 /// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
@@ -222,18 +226,6 @@ pub struct PopupMotion {
 }
 
 impl PopupMotion {
-    /// No motion, but a popup that waits for its first picture: its node is hidden when it opens and shown, at once, by the
-    /// first picture the content writes. For a card whose chrome (the look the host gives the node) would show empty around
-    /// the picture it has until then.
-    pub fn shown_at_once() -> Self {
-        Self {
-            seconds: 0.0,
-            curve: Curve::Linear,
-            slide: 0.0,
-            close: None,
-        }
-    }
-
     /// The duration and curve of the fade out.
     pub fn closing(&self) -> (f64, Curve) {
         self.close.unwrap_or((self.seconds, self.curve))
@@ -308,6 +300,10 @@ pub struct PopupSpec {
     /// track on the frame: the card's top edge stays put in every frame, with no second track to keep in step and whatever
     /// height the card takes while it grows. It needs `motion`.
     pub zoom_from: Option<f64>,
+    /// Whether the popup is hidden when it opens and shown, at once, by the first picture its content writes (or after
+    /// [`SHOW_AT_LAST`] without one), when it has no opening `motion`: for a card whose chrome (the look the host gives the node)
+    /// would show empty around the picture it has until then. A popup with an opening motion waits for its picture anyway.
+    pub shown_with_picture: bool,
     /// Whether Escape closes it (after its content has heard the key).
     pub close_on_escape: bool,
     /// Whether it takes the keyboard.
@@ -354,6 +350,7 @@ impl PopupSpec {
             look: Look::default(),
             motion: None,
             zoom_from: None,
+            shown_with_picture: false,
             close_on_escape: true,
             keyboard: true,
             grab: false,
@@ -1055,6 +1052,8 @@ const KEYBOARD_ATTEMPTS: u8 = 3;
 
 enum Deadline {
     Remove(PopupId),
+    /// Shows a popup that is hidden until its first picture, if the picture has not come ([`SHOW_AT_LAST`]).
+    Show(PopupId),
 }
 
 /// The shell.
@@ -2239,7 +2238,7 @@ impl<S: Stage> Shell<S> {
         let any = !requests.is_empty();
         for request in requests {
             match request {
-                Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content),
+                Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content, now),
                 Request::ClosePopup(id) => self.close_popup(id, now),
                 Request::CloseAllPopups => self.close_all_popups(now),
                 Request::Mount { id, spec, content } => self.mount(id, *spec, content),
@@ -2251,7 +2250,7 @@ impl<S: Stage> Shell<S> {
                 }
                 Request::OpenPopupWith { id, build } => {
                     if let Some((spec, content)) = build() {
-                        self.open_popup(id, Box::new(spec), content);
+                        self.open_popup(id, Box::new(spec), content, now);
                     }
                 }
                 Request::ResizePopup { id, size } => self.resize_popup(id, size),
@@ -2692,7 +2691,13 @@ impl<S: Stage> Shell<S> {
 
     // ---- popups -----------------------------------------------------------------------------------------------------
 
-    fn open_popup(&mut self, id: PopupId, spec: Box<PopupSpec>, content: Box<dyn Content>) {
+    fn open_popup(
+        &mut self,
+        id: PopupId,
+        spec: Box<PopupSpec>,
+        content: Box<dyn Content>,
+        now: Instant,
+    ) {
         let live: Vec<&OutputInfo> = self
             .outputs
             .iter()
@@ -2772,7 +2777,7 @@ impl<S: Stage> Shell<S> {
         let (start_y, hidden) = match motion {
             Some(motion) if rect.y >= spec.anchor.y => (rest_y - motion.slide, true),
             Some(motion) => (rest_y + motion.slide, true),
-            None => (rest_y, false),
+            None => (rest_y, spec.shown_with_picture),
         };
         let zoom = motion.and(spec.zoom_from);
         let made = self
@@ -2846,12 +2851,20 @@ impl<S: Stage> Shell<S> {
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
-        let opening = motion.map(|motion| Opening {
-            motion,
-            frame,
-            zoom,
-            y: (motion.slide != 0.0).then_some(rest_y),
-        });
+        let held = PopupMotion {
+            seconds: 0.0,
+            curve: Curve::Linear,
+            slide: 0.0,
+            close: None,
+        };
+        let opening = motion
+            .or_else(|| spec.shown_with_picture.then_some(held))
+            .map(|motion| Opening {
+                motion,
+                frame,
+                zoom,
+                y: (motion.slide != 0.0).then_some(rest_y),
+            });
         let spec_views = spec.views.clone();
         self.popups.push(PopupState {
             id,
@@ -2866,6 +2879,14 @@ impl<S: Stage> Shell<S> {
             opening,
             views: Vec::new(),
         });
+        if self
+            .popups
+            .last()
+            .is_some_and(|popup| popup.opening.is_some())
+        {
+            self.deadlines
+                .push((now + SHOW_AT_LAST, Deadline::Show(id)));
+        }
         self.apply_views(id, &spec_views);
         self.refocus();
         if let Some(on_open) = self
@@ -3317,7 +3338,7 @@ impl<S: Stage> Shell<S> {
         };
         let popup = self.popups.remove(at);
         self.deadlines
-            .retain(|(_, Deadline::Remove(other))| *other != id);
+            .retain(|(_, deadline)| !matches!(deadline, Deadline::Remove(other) | Deadline::Show(other) if *other == id));
         for node in popup.views.iter().rev() {
             let _ = self.stage.destroy(*node);
         }
@@ -3334,15 +3355,38 @@ impl<S: Stage> Shell<S> {
     }
 
     fn run_deadlines(&mut self, now: Instant) {
-        let due: Vec<PopupId> = self
+        let due: Vec<Deadline> = self
             .deadlines
             .iter()
             .filter(|(at, _)| *at <= now)
-            .map(|(_, Deadline::Remove(id))| *id)
+            .map(|(_, deadline)| match deadline {
+                Deadline::Remove(id) => Deadline::Remove(*id),
+                Deadline::Show(id) => Deadline::Show(*id),
+            })
             .collect();
         self.deadlines.retain(|(at, _)| *at > now);
-        for id in due {
-            self.finish_close(id);
+        for deadline in due {
+            match deadline {
+                Deadline::Remove(id) => self.finish_close(id),
+                Deadline::Show(id) => self.show_unpainted(id),
+            }
+        }
+    }
+
+    /// Shows a popup whose first picture has not been written in [`SHOW_AT_LAST`]: a popup that is hidden until its picture comes is
+    /// never left hidden for good, whatever holds the picture back.
+    fn show_unpainted(&mut self, id: PopupId) {
+        let waiting = self
+            .popups
+            .iter_mut()
+            .find(|popup| popup.id == id && popup.is_open())
+            .and_then(|popup| popup.opening.take().map(|opening| (popup.node, opening)));
+        if let Some((node, opening)) = waiting {
+            self.log(
+                Level::Warn,
+                "shell: a popup's first picture was not written in time, and it is shown as it is",
+            );
+            self.play_opening(node, &opening);
         }
     }
 
@@ -3616,7 +3660,12 @@ impl<S: Stage> Shell<S> {
                 // turn goes on with it.
                 pane.owed = owed;
                 self.timing.rendered(render, timing::take_stages());
-                self.deferred = true;
+                // A content that is part way through painting asks for its next frame, and the thread comes back for it at once. One
+                // that waits for something else (a size, a producer) has no frame due and is woken by what it waits for: a turn
+                // that came back for it would find nothing to do and be taken again.
+                if pane.content.next_frame_due().is_some() {
+                    self.deferred = true;
+                }
                 continue;
             }
             if damage.is_empty() && owed != Owed::Whole {
@@ -3687,6 +3736,11 @@ impl<S: Stage> Shell<S> {
         }
         for (node, opening) in opened {
             self.play_opening(node, &opening);
+            if let Some(id) = self.popups.iter().find(|p| p.node == node).map(|p| p.id) {
+                self.deadlines.retain(
+                    |(_, deadline)| !matches!(deadline, Deadline::Show(other) if *other == id),
+                );
+            }
         }
         self.await_pictures(&sent);
         let settled = !lost.is_empty();
