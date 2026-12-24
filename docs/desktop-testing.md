@@ -201,7 +201,9 @@ from the disk (the machine took the time), or the watchdog looked at least every
 watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
-`PATH`.
+`PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so
+a test can have an application that the bus starts when a message goes to its name; its `Exec` runs with the bus's environment, which
+has no `WAYLAND_DISPLAY` until the test calls `UpdateActivationEnvironment` as a login does.
 
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the

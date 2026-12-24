@@ -100,6 +100,9 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         notifications: bool = False,
         notifications_first: bool = False,
         blocks: tuple[Block, ...] = (),
+        extra_files: dict[str, str] | None = None,
+        programs: dict[str, str] | None = None,
+        dbus_services: dict[str, str] | None = None,
     ) -> Session:
         plugins = [native_plugin("dock", dock_binary)]
         if notifications:
@@ -115,6 +118,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
                 plugins.append(native_plugin("bingux-notifications", binary))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
+        files.update(extra_files or {})
         files[".config/bingux/bingux.toml"] = text if text is not None else preferences()
         label = f"dock-{request.node.name}{name}"
         session = Session(
@@ -130,6 +134,8 @@ def start(request, plugin_stack, artifact_root, dock_binary):
                 **(env or {}),
             },
             home_files=files,
+            programs=programs or {},
+            dbus_services=dbus_services or {},
         )
         sessions.append(session)
         session.start()
