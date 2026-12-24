@@ -69,9 +69,13 @@ def token():
 
 def stand_in(code: str, token: str) -> subprocess.Popen:
     """A Python process standing for the test process: it runs `code` (with `procguard` and `load` imported), prints `ready`, and
-    waits to be told what to do. It is not itself guarded, as pytest is not."""
+    waits to be told what to do. It is not itself guarded, as pytest is not.
+
+    It takes Ctrl+C as an interpreter started from a terminal does, whatever its parent left set: a job started in the background
+    inherits SIGINT ignored, and an interpreter that starts with SIGINT ignored never raises KeyboardInterrupt."""
     program = (
-        "import sys, time\n"
+        "import signal, sys, time\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
         f"sys.path.insert(0, {str(DESKTOP)!r})\n"
         "from bxdesktop import load, procguard\n"
         + textwrap.dedent(code)
