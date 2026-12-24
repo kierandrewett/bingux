@@ -1015,7 +1015,26 @@ class Session:
         time.sleep(settle)
 
     def type(self, text: str, settle: float = 0.15) -> None:
-        self.run(["wtype", "--", text])
+        """Type `text`, one key at a time, each key's press and release sent together.
+
+        A program that repeats a held key by its own clock (the shell host does, after 500 ms) starts to repeat a key whose release
+        arrives late, and the process that sends the release is as late as the machine is busy. `wtype` sends a key and waits for the
+        compositor before it sends the release, so on a busy machine it holds the key down for as long as that wait. The keyboard of
+        `tests/lib/virtual-keyboard.c` writes a tap as one message: nothing can come between the press and the release. Text with a
+        character that has no key on the US layout is typed by `wtype`.
+        """
+        keys = wlinput.strokes(text)
+        if keys is None or self._keyboard is None:
+            self.run(["wtype", "--", text])
+        else:
+            shifted = False
+            for keysym, shift in keys:
+                if shift != shifted:
+                    self._keyboard.send(f"{'down' if shift else 'up'} Shift_L")
+                    shifted = shift
+                self._keyboard.send(f"tap {keysym}")
+            if shifted:
+                self._keyboard.send("up Shift_L")
         time.sleep(settle)
 
     def move(self, x: int, y: int, settle: float = 0.1) -> None:
