@@ -2,9 +2,10 @@
 # Start the Bingux login greeter session for greetd.
 #
 # greetd runs this as the greeter account on the configured VT with
-# GREETD_SOCK set. Gnoblin provides the compositor in greeter mode and
-# autostarts bingux-greeter from the packaged greeter configuration. The
-# installer rewrites the paths below for its selected prefix.
+# GREETD_SOCK set. Gnoblin provides the compositor, and the greeter is one of
+# its plugins (bingux-shell-greetd-greeter), loaded by the session file below
+# and speaking to greetd on GREETD_SOCK. The installer rewrites the paths
+# below for its selected prefix.
 set -eu
 # shellcheck disable=SC3045 # dash and bash both accept -c; no core dumps from the login screen
 ulimit -c 0
@@ -32,22 +33,23 @@ fi
 # screen, so stop the old one first.
 pkill -x -u "$(id -u)" bingux-statusd 2>/dev/null || true
 GNOBLIN="${BINGUX_GREETER_COMPOSITOR:-gnoblin}"
-GREETER_LUA=/usr/local/share/bingux/greeter/gnoblin.lua
+GREETER_CONFIG=/usr/local/share/bingux/greeter/gnoblin.kdl
 SESSION_BIN=/usr/local/bin/bingux-session
 
 # The compositor paints the remembered account's wallpaper under the greeter
 # so its first frame is the picture, not black. The generated file lives in
-# the greeter account's runtime directory and loads the packaged
-# configuration first; if bingux-session fails the packaged file is used as is.
-config="$GREETER_LUA"
+# the greeter account's runtime directory: it includes the packaged session
+# file and then names the picture, which replaces the packaged colour. If
+# bingux-session fails the packaged file is used as it is.
+config="$GREETER_CONFIG"
 runtime="${XDG_RUNTIME_DIR:-}"
 if [ -n "$runtime" ] && [ -d "$runtime" ] && background="$("$SESSION_BIN" greeter-background 2>/dev/null)"; then
     mkdir -p "$runtime/bingux-greeter"
-    config="$runtime/bingux-greeter/gnoblin.lua"
+    config="$runtime/bingux-greeter/gnoblin.kdl"
     {
-        printf 'gnoblin.load(%s)\n' "\"$GREETER_LUA\""
+        printf 'include "%s"\n' "$GREETER_CONFIG"
         printf '%s' "$background"
     } >"$config.tmp"
     mv "$config.tmp" "$config"
 fi
-exec "$GNOBLIN" --greeter --config "$config" "$@"
+exec "$GNOBLIN" --config "$config" "$@"

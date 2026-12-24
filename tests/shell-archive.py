@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Run the production greeter shells from a staged package install.
+"""Run the production bsm greeter from a staged package install.
 
 This is the path a package takes: `install-shell.py --destdir` stages the build
-under a scratch root, then the installed `bingux-greeter` and `bingux-bsm-greeter`
-commands start `bingux-shell`, which unpacks the shell archive into the scratch
-cache and runs the greeter entry files from there, inside a headless Sway session
-with the fake greetd from greeter-ui.py. The lock screen is a separate Rust
-program (`shell/lock`) and is covered by `tests/desktop/lock-session.sh`.
+under a scratch root, then the installed `bingux-bsm-greeter` wrapper starts the
+greeter inside a headless Sway session, against the fake bsm control server
+(`tests/bsm-fake-control.py`). The login screen of an image without bsm is the
+`greetd-greeter` plugin and is covered by its session test. The lock screen is a
+separate Rust program (`shell/lock`) and is covered by `tests/desktop/lock-session.sh`.
 
-The check is that each shell stays up, loads without QML errors (a TypeError or
-a missing-signal warning in the log fails the run) and paints more than the
-plain background. The log, a screenshot and a checks.json for each shell are
-written to BUILD_DIR/shell-archive/ so a failed run can be inspected.
+The check is that the greeter stays up, says hello to bsm and paints more than the
+plain background. The log, a screenshot and a checks.json are written to
+BUILD_DIR/shell-archive/ so a failed run can be inspected.
 """
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -28,13 +26,6 @@ import time
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def load_fake_greetd():
-    spec = importlib.util.spec_from_file_location("greeter_ui", ROOT / "tests/greeter-ui.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.FakeGreetd
 
 
 def png_is_flat(path):
@@ -137,29 +128,6 @@ def main():
         runtime.mkdir(mode=0o700)
         state = home / "state"
         (state / "bingux").mkdir(parents=True)
-        (state / "bingux/greeter.json").write_text(json.dumps({"user": "luna", "session": "gnoblin"}))
-        # A passwd-free account list, as in greeter-ui.py. bingux-shell puts
-        # its own bin directory first on PATH, so the stand-in replaces the
-        # staged bingux-session and hands everything else to the real one.
-        session = prefix / "bin/bingux-session"
-        session.rename(prefix / "bin/bingux-session.real")
-        (home / "users.json").write_text(
-            json.dumps({"users": [{"name": "luna", "displayName": "Luna Lovegood", "icon": "", "wallpaper": ""}]})
-        )
-        session.write_text(
-            f'#!/bin/sh\ncase "$1" in\n    users) cat {home / "users.json"};;\n'
-            f'    *) exec {prefix}/bin/bingux-session.real "$@";;\nesac\n'
-        )
-        session.chmod(0o755)
-        sessions = home / "share/wayland-sessions"
-        sessions.mkdir(parents=True)
-        (sessions / "gnoblin.desktop").write_text(
-            "[Desktop Entry]\nName=Gnoblin\nExec=/bin/true\nDesktopNames=Gnoblin;\n"
-        )
-        sock = str(runtime / "greetd.sock")
-        greetd = load_fake_greetd()(sock)
-        greetd.start()
-
         (home / "sway.conf").write_text("output HEADLESS-1 resolution 1280x800\n")
         environment = os.environ | {
             "HOME": str(home),
@@ -170,7 +138,6 @@ def main():
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
             "WLR_LIBINPUT_NO_DEVICES": "1",
-            "GREETD_SOCK": sock,
             "BINGUX_SOFTWARE_RENDERING": os.environ.get("BINGUX_SOFTWARE_RENDERING", "1"),
             "QT_QPA_PLATFORM": "wayland",
         }
@@ -228,72 +195,45 @@ def main():
                 "BSM_GREETER_CACHE": str(bsm_assets),
             }
 
-            all_ok = True
-            for name in ("bingux-greeter", "bingux-bsm-greeter"):
-                command = prefix / "bin" / name
-                shell_environment = environment
-                if name == "bingux-bsm-greeter":
-                    # The installed wrapper names its prefix (/usr here); run a copy
-                    # that names the staged one instead.
-                    staged = home / name
-                    staged.write_text(command.read_text().replace("PREFIX=/usr\n", f"PREFIX={prefix}\n"))
-                    staged.chmod(0o755)
-                    shell_environment = bsm_environment
-                    launch = [str(staged)]
-                else:
-                    launch = [str(command), "--no-color"]
-                shell = subprocess.Popen(
-                    launch,
-                    env=shell_environment,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                )
-                time.sleep(args.seconds)
-                alive = shell.poll() is None
-                shot = artifacts / f"{name}.png"
-                subprocess.run(["grim", str(shot)], env=environment, check=False)
-                shell.terminate()
-                try:
-                    output, _ = shell.communicate(timeout=5)
-                except subprocess.TimeoutExpired:
-                    shell.kill()
-                    output, _ = shell.communicate()
-                (artifacts / f"{name}.log").write_text(output)
-                qml_errors = [
-                    line
-                    for line in output.splitlines()
-                    if "TypeError" in line
-                    or "ReferenceError" in line
-                    or "no signal of the target" in line
-                    or " ERROR scene:" in line
-                    or "is not a type" in line
-                ]
-                if name == "bingux-bsm-greeter":
-                    wrapper_ok = command.is_file() and not command.is_symlink() and os.access(command, os.X_OK)
-                    first_check = ("command is an installed wrapper", wrapper_ok)
-                else:
-                    first_check = ("command is a bingux-shell symlink", os.readlink(command) == "bingux-shell")
-                checks = {
-                    first_check[0]: first_check[1],
-                    "ran from the unpacked archive": name == "bingux-bsm-greeter"
-                    or ("cache/bingux/shell/" in output and "Launching config" in output),
-                    "alive after start": alive,
-                    "no QML errors": not qml_errors,
-                    "painted content": shot.is_file() and not png_is_flat(shot),
-                }
-                if name == "bingux-bsm-greeter":
-                    checks["greeter said hello to bsm"] = bsm_log.is_file() and '"recv": "hello"' in bsm_log.read_text()
-                (artifacts / f"{name}.checks.json").write_text(
-                    json.dumps({"checks": checks, "qml_errors": qml_errors[:20], "screenshot": str(shot)}, indent=2)
-                    + "\n"
-                )
-                print(name)
-                for label, ok in checks.items():
-                    print(("  ok   " if ok else "  FAIL ") + label)
-                for line in qml_errors[:10]:
-                    print("    " + line.strip())
-                all_ok = all_ok and all(checks.values())
+            command = prefix / "bin/bingux-bsm-greeter"
+            # The installed wrapper names its prefix (/usr here); run a copy
+            # that names the staged one instead.
+            staged = home / "bingux-bsm-greeter"
+            staged.write_text(command.read_text().replace("PREFIX=/usr\n", f"PREFIX={prefix}\n"))
+            staged.chmod(0o755)
+            shell = subprocess.Popen(
+                [str(staged)],
+                env=bsm_environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            time.sleep(args.seconds)
+            alive = shell.poll() is None
+            shot = artifacts / "bingux-bsm-greeter.png"
+            subprocess.run(["grim", str(shot)], env=environment, check=False)
+            shell.terminate()
+            try:
+                output, _ = shell.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                shell.kill()
+                output, _ = shell.communicate()
+            (artifacts / "bingux-bsm-greeter.log").write_text(output)
+            checks = {
+                "command is an installed wrapper": command.is_file()
+                and not command.is_symlink()
+                and os.access(command, os.X_OK),
+                "alive after start": alive,
+                "painted content": shot.is_file() and not png_is_flat(shot),
+                "greeter said hello to bsm": bsm_log.is_file() and '"recv": "hello"' in bsm_log.read_text(),
+            }
+            (artifacts / "bingux-bsm-greeter.checks.json").write_text(
+                json.dumps({"checks": checks, "screenshot": str(shot)}, indent=2) + "\n"
+            )
+            print("bingux-bsm-greeter")
+            for label, ok in checks.items():
+                print(("  ok   " if ok else "  FAIL ") + label)
+            all_ok = all(checks.values())
             print(f"artifacts: {artifacts}")
             return 0 if all_ok else 1
         finally:

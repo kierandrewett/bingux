@@ -283,6 +283,9 @@ class Session:
     # Programs to put first on the session's PATH (its `/tmp/bin`), by name, as the text of a shell script: a program a test slows
     # down, or replaces with one that records its calls.
     programs: dict[str, str] = field(default_factory=dict)
+    # Shell lines run in the sandbox just before the compositor starts: a program the compositor's plugins expect to find already
+    # running, as the greeter finds greetd.
+    before_compositor: str = ""
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -551,6 +554,7 @@ class Session:
                 if self.audio
                 else ""
             )
+            + (self.before_compositor and self.before_compositor.rstrip("\n") + "\n")
             + "unset WAYLAND_DISPLAY DISPLAY\n"
             f'exec gnoblin --config "{self.home}/.config/gnoblin/config.kdl" >/logs/gnoblin.log 2>&1\n'
         )

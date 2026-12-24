@@ -1,0 +1,55 @@
+// Gnoblin configuration of the Bingux login greeter session. greetd runs bingux-greeter-session as the greeter account, which starts
+// the compositor with
+//
+//     gnoblin --config /usr/share/bingux/greeter/gnoblin.kdl
+//
+// (the script writes a file of its own that includes this one and adds the remembered account's wallpaper, so the first frame is
+// the picture and not black). The session runs before anyone has signed in, so it starts nothing but the greeter and what it shows.
+// `gnoblinctl config validate` checks this file. The installer rewrites the packaged paths for its selected prefix.
+
+// The colour under the card until the greeter draws the account's wallpaper over it. The generated file that includes this one puts
+// the remembered account's picture here, which is Gnoblin's bundled wallpaper plugin.
+wallpaper {
+    colour "#161616"
+}
+
+// The status daemon first: it publishes the keyboard layouts the bar shows.
+autostart {
+    statusd {
+        command "/usr/local/bin/bingux-statusd"
+    }
+}
+
+// The shell's top bar in the context of a greeter: the clock, the network, volume and Bluetooth cluster and the controls pill are
+// live, the search button and the bell are drawn dimmed and do nothing, and the tray, the privacy marks and the recording indicator
+// are left out. The metrics pill has no feed before a login.
+top-bar {
+    path "/usr/lib/bingux/plugins/libbingux_shell_top_bar.so"
+    prefix "/usr"
+    context "greeter"
+    metrics false
+}
+
+// The Control Centre the bar's controls pill opens. In the greeter context it keeps the volume and microphone rows, the battery,
+// Power options (Suspend, Log Out, Restart, Shut Down), the network, Do Not Disturb and power mode.
+control-centre {
+    path "/usr/lib/bingux/plugins/libbingux_shell_control_centre.so"
+    prefix "/usr"
+    context "greeter"
+}
+
+// The login card and the wallpaper of every output. `socket` is greetd's, default $GREETD_SOCK, which greetd sets for its greeter.
+greetd-greeter {
+    path "/usr/lib/bingux/plugins/libbingux_shell_greetd_greeter.so"
+    session-program "/usr/local/bin/bingux-session"
+}
+
+// Gnoblin's bundled plugins that would answer the same keys or draw over the card.
+overview false
+launcher false
+lock-screen false
+notification-toasts false
+window-switcher false
+window-frames false
+window-menu false
+alerts false

@@ -10,7 +10,7 @@
 //! bingux-session biometrics USER SERVICE  PAM biometric methods that can serve USER
 //! bingux-session remember USER SESSION    store the last successful login choice
 //! bingux-session recall                   read the stored login choice
-//! bingux-session greeter-background       Lua that paints the remembered account's wallpaper
+//! bingux-session greeter-background       KDL that paints the remembered account's wallpaper
 //! bingux-session wallpaper                the calling user's wallpaper from bingux-config
 //! bingux-session export                   publish the greeter snapshot and Gnoblin background
 //! bingux-session publish [--dry-run]      hand the login-screen appearance to bsm (bsmctl)
@@ -61,7 +61,7 @@ fn main() {
                 .unwrap_or("");
             print!(
                 "{}",
-                snapshot::greeter_background_lua(&snapshot::greeter_image(wallpaper))
+                snapshot::greeter_background_kdl(&snapshot::greeter_image(wallpaper))
             );
             return;
         }

@@ -75,10 +75,10 @@ Read [Extensions](extensions.md) for the manifest and lifecycle contract.
 
 ## Session contexts
 
-Two `bingux-shell` processes share the widget code: the desktop shell and the
-login greeter (`bingux-greeter`). The `SessionContext` singleton names which one
-is running (`desktop`, `greeter`, or `kiosk` for a kiosk host); `GreeterShell`
-sets it before anything else loads. The lock screen is a separate Rust program
+The desktop shell and the login greeter share the widget code. The `SessionContext` singleton of the QML shell names the running
+context (`desktop` or `kiosk` for a kiosk host). The login greeter is no QML shell: it is the `greetd-greeter` plugin, and the bar
+and the Control Centre it shows are the `top-bar` and `control-centre` plugins with `context "greeter"` in the greeter session's
+Gnoblin configuration. The lock screen is a separate Rust program
 (`shell/lock`) that draws its bar with `bingux-ui`. The `locked` context of
 `DesktopLayout.js` and `SessionServices` still lists what that bar shows and may
 do, but no QML shell enters it any more.

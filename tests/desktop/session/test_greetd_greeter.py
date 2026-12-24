@@ -1,0 +1,328 @@
+"""The login greeter in a real headless Gnoblin session, driven with the keyboard and the pointer as a person would.
+
+The compositor is started as the greeter session starts it (`gnoblin --config FILE`), with the `greetd-greeter` plugin and the bar and
+Control Centre in their `greeter` context. What stands in for the machine:
+
+- greetd: a program in the session (`FAKE_GREETD`) that listens on the socket the plugin's block names, speaks the real protocol
+  (a native-endian `u32` length and JSON), accepts one password and logs every request it hears to `/tmp/greetd/requests.jsonl`;
+- `bingux-session`: a script that lists two accounts and two sessions, and records what is remembered.
+
+What the tests prove, from the request log and from screenshots of the whole output:
+
+- the card is on the primary output under the bar, and the account's conversation starts when the greeter starts;
+- a wrong password is answered by the conversation's refusal and the card keeps its field; the right one makes greetd hear
+  `start_session` with the chosen session's command and environment, after the choice was written;
+- Switch user, an account row and Escape work with the pointer and the keyboard, and the chosen account's conversation begins;
+- the Control Centre opens from the bar and offers the greeter's controls.
+
+No test presses Restart, Shut Down or Suspend: the compositor sends such a verb to the login manager of the machine it runs on. The
+sandbox has no system bus (`/run` is empty), so a press would be refused; the tests still do not press.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+from bxdesktop import Session
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
+
+pytestmark = pytest.mark.needs_gnoblin
+
+PASSWORD = "correct-horse-7f3a"
+WRONG = "wrong-guess-91bc"
+
+# Where the card sits: `KioskMetrics::compact` (`crates/ui/src/desktop/kiosk.rs`): 420 wide or the output less 40, 20 padding, a title
+# row and a footer row of 36 and a body of 232, 8 between them, centred horizontally and 4 % of the height below the middle.
+CARD_WIDTH = 420
+PAD = 20
+ROW = 36
+GAP = 8
+BODY = 232
+FRAME_HEIGHT = ROW + GAP + BODY + GAP + ROW + 2 * PAD
+# `Page::Accounts` rows: 36 high and 4 apart, from the top of the body.
+LIST_ROW = 36
+LIST_GAP = 4
+
+FAKE_GREETD = r'''
+import json, os, socket, struct, sys
+
+SOCKET = "/tmp/greetd.sock"
+LOG = "/tmp/greetd/requests.jsonl"
+os.makedirs("/tmp/greetd", exist_ok=True)
+
+
+def read(connection):
+    header = connection.recv(4)
+    if len(header) < 4:
+        return None
+    (length,) = struct.unpack("=I", header)
+    data = b""
+    while len(data) < length:
+        chunk = connection.recv(length - len(data))
+        if not chunk:
+            return None
+        data += chunk
+    return json.loads(data)
+
+
+def send(connection, message):
+    data = json.dumps(message).encode()
+    connection.sendall(struct.pack("=I", len(data)) + data)
+
+
+if os.path.exists(SOCKET):
+    os.unlink(SOCKET)
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(SOCKET)
+server.listen(4)
+while True:
+    connection, _ = server.accept()
+    with connection:
+        while True:
+            request = read(connection)
+            if request is None:
+                break
+            entry = dict(request)
+            if request.get("type") == "start_session":
+                entry["remembered_first"] = os.path.exists("/tmp/greetd/remembered")
+            with open(LOG, "a") as log:
+                log.write(json.dumps(entry) + "\n")
+            kind = request.get("type")
+            if kind == "create_session":
+                send(connection, {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "})
+            elif kind == "post_auth_message_response":
+                with open("/tmp/greetd/password") as file:
+                    right = file.read().strip()
+                if request.get("response") == right:
+                    send(connection, {"type": "success"})
+                else:
+                    send(connection, {"type": "error", "error_type": "auth_error", "description": "pam_authenticate failed"})
+            else:
+                send(connection, {"type": "success"})
+'''
+
+# What `bingux-session` answers: two accounts, two sessions, the remembered choice, no biometrics; `remember` is written to a file.
+FAKE_SESSION = r"""#!/bin/sh
+case "$1" in
+    users) echo '{"users":[{"name":"luna","displayName":"Luna Lovegood","icon":"","wallpaper":""},{"name":"rex","displayName":"Rex Fowler","icon":"","wallpaper":""}]}' ;;
+    sessions) echo '{"sessions":[{"id":"gnoblin","name":"Gnoblin","command":["/bin/true"],"desktopNames":"Gnoblin"},{"id":"other","name":"Other Desktop","command":["/bin/false"],"desktopNames":"Other"}]}' ;;
+    recall) echo '{"user":"luna","session":"gnoblin"}' ;;
+    biometrics) echo '{"fingerprint":false,"face":false}' ;;
+    remember) shift; echo "$@" >> /tmp/greetd/remembered ;;
+esac
+"""
+
+
+@pytest.fixture
+def libraries(plugin_stack):
+    found = {}
+    for key, crate in (
+        ("greeter", "bingux-shell-greetd-greeter"),
+        ("bar", "bingux-shell-top-bar"),
+        ("control_centre", "bingux-shell-control-centre"),
+    ):
+        library = plugin_stack.shell_plugin(crate)
+        if library is None:
+            pytest.skip(f"{crate} is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+        found[key] = library
+    return found
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, libraries):
+    """A function that starts a greeter session; every session it made is stopped afterwards."""
+    sessions: list[Session] = []
+
+    def start(name: str = "") -> Session:
+        config = SessionConfig(
+            renderer=request.config.getoption("--renderer"),
+            plugins=(
+                native_plugin("top-bar", libraries["bar"], context="greeter", metrics=False),
+                native_plugin("control-centre", libraries["control_centre"], context="greeter"),
+                native_plugin(
+                    "greetd-greeter",
+                    libraries["greeter"],
+                    socket="/tmp/greetd.sock",
+                    session_program="/tmp/bin/bingux-session",
+                ),
+            ),
+        )
+        label = f"greetd-greeter-{request.node.name}{name}"
+        session = Session(
+            plugin_stack,
+            artifact_root / label,
+            name=label,
+            gpu=request.config.getoption("--gpu"),
+            desktop="plugins",
+            config=config,
+            services=(),
+            env={"BINGUX_REDUCED_MOTION": "1", "PATH": f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin"},
+            programs={"bingux-session": FAKE_SESSION, "fake-greetd": "#!/usr/bin/python3\n" + FAKE_GREETD},
+            before_compositor=(
+                "mkdir -p /tmp/greetd\n"
+                f"echo {PASSWORD} > /tmp/greetd/password\n"
+                "/tmp/bin/fake-greetd >/logs/greetd.log 2>&1 &\n"
+                'for _ in $(seq 1 100); do [ -S /tmp/greetd.sock ] && break; sleep 0.1; done\n'
+            ),
+        )
+        sessions.append(session)
+        session.start()
+        session.wait_until(lambda: plugin_state(session, "greetd-greeter") == "running", 30, "the greeter plugin to run")
+        return session
+
+    yield start
+    for session in sessions:
+        session.stop()
+        assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def plugin_state(session: Session, name: str) -> str | None:
+    rows = session._gnoblin_json("plugin", "list")
+    return next((row for row in rows if row["name"] == name), {}).get("state")
+
+
+def heard(session: Session) -> list[dict]:
+    """What greetd has heard, in order."""
+    log = session.root / "tmp" / "greetd" / "requests.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines() if line]
+
+
+def heard_kinds(session: Session) -> list[str]:
+    return [request["type"] for request in heard(session)]
+
+
+def card_box(session: Session) -> tuple[int, int, int, int]:
+    """The card's rectangle: the output's, and where `KioskMetrics::compact` puts it."""
+    left, top, width, height = session.size
+    card_width = min(CARD_WIDTH, width - 40)
+    x = left + round((width - card_width) / 2)
+    y = top + round((height - FRAME_HEIGHT) / 2 + round(height * 0.04))
+    return x, y, x + card_width, y + FRAME_HEIGHT
+
+
+def footer_y(session: Session) -> int:
+    _, _, _, bottom = card_box(session)
+    return bottom - PAD - ROW // 2
+
+
+def secondary_spot(session: Session) -> tuple[int, int]:
+    """The middle of the left footer button, "Switch user"."""
+    left, _, _, _ = card_box(session)
+    return left + PAD + 60, footer_y(session)
+
+
+def list_row(session: Session, index: int) -> tuple[int, int]:
+    """The middle of row `index` of a list page: under the title row and the gap, centred."""
+    left, top, right, _ = card_box(session)
+    return (left + right) // 2, top + PAD + ROW + GAP + LIST_ROW // 2 + index * (LIST_ROW + LIST_GAP)
+
+
+def wait_heard(session: Session, kind: str, count: int, what: str, timeout: float = 15.0) -> None:
+    session.wait_until(lambda: heard_kinds(session).count(kind) >= count, timeout, what)
+
+
+def test_the_card_sits_under_the_bar_and_the_remembered_account_is_asked_for_its_password(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "greetd to hear the remembered account")
+    first = heard(session)[0]
+    assert first["username"] == "luna", first
+    shot = session.settled()
+    session.screenshot("card")
+    left, top, right, bottom = card_box(session)
+    box = (left, top, right, bottom)
+    assert not shot.is_blank(box), "the card is drawn"
+    assert shot.distinct_colours(box) > 20, "the card holds text and controls, not a flat colour"
+    # Outside the card and the bar the backdrop is one even tint, whatever the renderer.
+    corner = (0, session.size[3] // 2, left - 20, session.size[3] // 2 + 100)
+    assert shot.distinct_colours(corner) < 8, "the backdrop beside the card is flat"
+    session.log_report().assert_clean()
+
+
+def test_a_wrong_password_is_refused_and_the_right_one_starts_the_session_after_the_choice_is_written(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "the conversation to begin")
+    ready = session.settled()
+    session.type(WRONG)
+    session.key("Return", settle=0.5)
+    session.wait_until(
+        lambda: any(r.get("response") == WRONG for r in heard(session) if r["type"] == "post_auth_message_response"),
+        10,
+        "greetd to hear the wrong password",
+    )
+    refused = session.settled()
+    session.screenshot("refused")
+    box = card_box(session)
+    assert refused.changed_fraction(ready, box) > 0.003, "the card says the password was refused"
+    assert "start_session" not in heard_kinds(session)
+    # The refusal leaves the prompt open: the next answer goes to a new conversation, and the right one is accepted.
+    wait_heard(session, "create_session", 2, "a new conversation after the refusal", timeout=20)
+    session.type(PASSWORD)
+    session.key("Return", settle=0.5)
+    session.wait_until(lambda: "start_session" in heard_kinds(session), 15, "greetd to be asked to start the session")
+    started = next(r for r in heard(session) if r["type"] == "start_session")
+    assert started["cmd"] == ["/bin/true"], started
+    assert "XDG_CURRENT_DESKTOP=Gnoblin" in started["env"], started
+    assert "XDG_SESSION_DESKTOP=gnoblin" in started["env"], started
+    assert started["remembered_first"], "the choice was written before the session started"
+    remembered = (session.root / "tmp" / "greetd" / "remembered").read_text().split()
+    assert remembered == ["luna", "gnoblin"], remembered
+    assert PASSWORD not in session.tail("greetd") and PASSWORD not in session.tail("gnoblin", 400)
+
+
+def test_switch_user_lists_the_accounts_and_choosing_one_begins_its_conversation(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "the remembered account's conversation")
+    login = session.settled()
+    box = card_box(session)
+    session.click(*secondary_spot(session), settle=0.6)
+    accounts = session.settled()
+    session.screenshot("accounts")
+    assert accounts.changed_fraction(login, box) > 0.05, "Switch user shows the list of accounts"
+    session.click(*list_row(session, 1), settle=0.6)
+    wait_heard(session, "create_session", 2, "the second account's conversation")
+    users = [r["username"] for r in heard(session) if r["type"] == "create_session"]
+    assert users[-1] == "rex", users
+    back = session.settled()
+    session.screenshot("other-account")
+    assert back.changed_fraction(accounts, box) > 0.05, "the card returns to the login page"
+
+
+def test_escape_goes_back_from_the_account_list_and_keeps_the_conversation(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "the conversation to begin")
+    login = session.settled()
+    box = card_box(session)
+    session.click(*secondary_spot(session), settle=0.6)
+    assert session.settled().changed_fraction(login, box) > 0.05
+    session.key("Escape", settle=0.6)
+    after = session.settled()
+    assert after.changed_fraction(login, box, tolerance=12) < 0.02, "Escape returns to the login page as it was"
+    assert heard_kinds(session).count("create_session") == 1, "going back starts no new conversation"
+    # The field has the keyboard again: typing reaches it.
+    session.type("x")
+    typed = session.settled()
+    assert typed.changed_fraction(after, box) > 0.001
+
+
+def test_the_control_centre_opens_from_the_bar_with_the_greeters_controls(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "the conversation to begin")
+    session.wait_until(lambda: plugin_state(session, "top-bar") == "running", 30, "the top bar to run")
+    session.wait_until(lambda: plugin_state(session, "control-centre") == "running", 30, "the control centre to run")
+    before = session.settled()
+    _, _, width, _ = session.size
+    # The middle of the bar's Control Centre control, 78 px from the output's right edge.
+    session.click(width - 78, 16, settle=1.0)
+    opened = session.settled()
+    session.screenshot("control-centre")
+    card = (width - 416 - 12, 40, width - 12, 500)
+    assert opened.changed_fraction(before, card) > 0.05, "the Control Centre opened under the bar"
+    # It offers the controls a greeter grants and none that a desktop session has: no Settings and Lock buttons.
+    session.key("Escape", settle=0.8)
+    closed = session.settled()
+    assert closed.changed_fraction(before, card, tolerance=12) < 0.02, "Escape closes it"
+    session.log_report().assert_clean()

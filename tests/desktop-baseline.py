@@ -20,19 +20,21 @@ Requires headless sway, grim, qs (QS_TEST_BIN overrides) and PIL.
 
 Hermetic: the run always re-executes itself under dbus-run-session, with the
 system bus pointed at a missing socket, so no host tray items, MPRIS or BlueZ
-services leak into the bar. Metrics come from the greeter-ui FakeMetrics stub,
+services leak into the bar. Metrics come from the FakeMetrics stub below,
 so CPU/RAM read fixed values. Regenerate references only in this environment.
 """
 
 import argparse
-import importlib.util
+import json
 import os
+import socket
 import sys
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 
 from PIL import Image, ImageChops
@@ -58,12 +60,70 @@ def ensure_hermetic():
     os.execvpe("dbus-run-session", ["dbus-run-session", "--", sys.executable, *sys.argv], environment)
 
 
+def metrics_record(sample):
+    return (
+        json.dumps(
+            {
+                "protocolVersion": 1,
+                "type": "metrics",
+                "cpuPercent": 12.0,
+                "memoryTotalBytes": 8 << 30,
+                "memoryUsedBytes": 2 << 30,
+                "networkReceiveBytesPerSecond": 0,
+                "networkTransmitBytesPerSecond": 0,
+                "desktopStateAvailable": False,
+                "inputSources": [],
+                "currentInputSource": None,
+                "screenSharing": False,
+                "microphoneInUse": False,
+                "locationInUse": False,
+                "extra": {"sampledAtMs": sample},
+            },
+            separators=(",", ":"),
+        ).encode()
+        + b"\n"
+    )
+
+
+class FakeMetrics(threading.Thread):
+    """Serves metrics-v1 records so the status bar shows values, not '--'."""
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.path = path
+        self.stop = threading.Event()
+
+    def run(self):
+        self.path.parent.mkdir(mode=0o700, exist_ok=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(self.path))
+        listener.listen(4)
+        listener.settimeout(0.2)
+        with listener:
+            while not self.stop.is_set():
+                try:
+                    connection, _ = listener.accept()
+                except socket.timeout:
+                    continue
+                connection.settimeout(None)
+                threading.Thread(target=self.feed, args=(connection,), daemon=True).start()
+        self.path.unlink(missing_ok=True)
+
+    def feed(self, connection):
+        sample = 1
+        with connection:
+            while not self.stop.is_set():
+                try:
+                    connection.sendall(metrics_record(sample))
+                except OSError:
+                    return
+                sample += 1
+                self.stop.wait(1)
+
+
 def fake_metrics(runtime):
-    """Start the greeter-ui metrics-v1 stub so the bar shows fixed CPU/RAM values."""
-    spec = importlib.util.spec_from_file_location("greeter_ui", ROOT / "tests/greeter-ui.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    stub = module.FakeMetrics(runtime / "bingux/metrics-v1.sock")
+    """Start the metrics-v1 stub so the bar shows fixed CPU/RAM values."""
+    stub = FakeMetrics(runtime / "bingux/metrics-v1.sock")
     stub.start()
     return stub
 

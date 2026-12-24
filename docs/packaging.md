@@ -228,7 +228,7 @@ The Bingux OS image (`distro/`) builds its own `bingux`, `bsm` and `bingux-os`
 packages from PKGBUILDs, from the same source archive, because its dependency set
 and its Gnoblin build differ. It does not use the repository packages or pkgsmith.
 Its `bingux` is built with `make install OS_IMAGE=1`, which adds what the repository
-package leaves out: the greeter programs and `gnoblin/greeter.lua`, the greetd,
+package leaves out: the greeter plugin, `bingux-greeter-session` and `gnoblin/greeter.kdl`, the greetd,
 polkit and tmpfiles files and the wallpaper units for the login screen (`data/os/`).
 `bsm` has its own PKGBUILD and `scripts/install-bsm.sh` (`make bsm`,
 `make install-bsm`); `bingux-os` holds the image defaults. The same sources therefore

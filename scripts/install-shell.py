@@ -25,9 +25,9 @@ SHELL_COMMANDS = (
     "bingux-switcher-ui",
 )
 
-# What only the Bingux OS image needs: the login screen programs and their system files. `make install`
-# adds them with --os-image (OS_IMAGE=1); the `bingux` package and a user install do not have them.
-OS_SHELL_COMMANDS = ("bingux-greeter",)
+# What only the Bingux OS image needs: the login screen's programs and system files. `make install` adds them with --os-image
+# (OS_IMAGE=1); the `bingux` package and a user install do not have them. The greeter itself is a plugin (SHELL_PLUGINS).
+OS_SHELL_COMMANDS = ()
 OS_USER_UNITS = (
     "bingux-greeter-export.service",
     "bingux-greeter-export.path",
@@ -44,6 +44,7 @@ SHELL_PLUGINS = (
     "control-centre",
     "dock",
     "emoji",
+    "greetd-greeter",
     "notifications",
     "osd",
     "search",
@@ -54,6 +55,10 @@ SHELL_PLUGINS = (
     "window-frames",
     "window-tools",
 )
+
+# Plugins that ship in the same directory but run in a session of their own, with their block in that session's config (the login
+# greeter's, gnoblin/greeter.kdl), not in gnoblin/bingux.kdl: the desktop session must not start them.
+OWN_SESSION_PLUGINS = ("greetd-greeter",)
 
 # The lines the user's config.kdl gets. Gnoblin reads `conf.d/*.kdl` beside the file that includes it, which is where the installer
 # links bingux.kdl and where a user's own drop-ins go. The include stands at the top of config.kdl so that a line of the user's own,
@@ -279,7 +284,7 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
                 source / "scripts/bingux-bsm-greeter": prefix / "bin/bingux-bsm-greeter",
                 # The program the wrapper starts: a layer-shell client that draws with bingux-ui (shell/greeter).
                 cargo / "release/bingux-bsm-greeter": prefix / "libexec/bingux/bingux-bsm-greeter",
-                source / "gnoblin/greeter.lua": prefix / "share/bingux/greeter/gnoblin.lua",
+                source / "gnoblin/greeter.kdl": prefix / "share/bingux/greeter/gnoblin.kdl",
                 source / "data/os/greetd/config.toml": prefix / "share/bingux/greeter/greetd.toml",
                 source / "data/os/polkit/50-bingux-greeter.rules": prefix
                 / "share/polkit-1/rules.d/50-bingux-greeter.rules",
@@ -359,14 +364,15 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
             generated = generated.replace("/usr/libexec/bingux/", str(prefix / "libexec/bingux") + "/")
             generated = generated.replace("/usr/bin/", str(prefix / "bin") + "/")
             write_generated(destination, generated)
-        elif path == source / "gnoblin/greeter.lua":
-            # The greeter account has no shell profile; the autostart path must
-            # point at this install's wrapper.
+        elif path == source / "gnoblin/greeter.kdl":
+            # The greeter account has no shell profile; the plugins and the programs the session starts are named by this install's
+            # paths, as gnoblin/bingux.kdl's are.
             generated = path.read_text()
-            for name in ("bingux-greeter", "bingux-statusd"):
-                generated = generated.replace(
-                    json.dumps("/usr/local/bin/" + name), json.dumps(str(prefix / ("bin/" + name)))
-                )
+            generated = re.sub(
+                r'(?m)^(\s+prefix )"/usr"$', lambda match: match.group(1) + json.dumps(str(prefix)), generated
+            )
+            generated = generated.replace("/usr/lib/bingux/plugins/", str(plugin_dir(qml)) + "/")
+            generated = generated.replace("/usr/local/bin/", str(prefix / "bin") + "/")
             write_generated(destination, generated)
         elif path in (
             source / "data/portal/org.freedesktop.impl.portal.desktop.bingux.service",
@@ -388,8 +394,8 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
                 destination,
                 path.read_text()
                 .replace(
-                    "GREETER_LUA=/usr/local/share/bingux/greeter/gnoblin.lua",
-                    "GREETER_LUA=" + shlex.quote(str(prefix / "share/bingux/greeter/gnoblin.lua")),
+                    "GREETER_CONFIG=/usr/local/share/bingux/greeter/gnoblin.kdl",
+                    "GREETER_CONFIG=" + shlex.quote(str(prefix / "share/bingux/greeter/gnoblin.kdl")),
                 )
                 .replace(
                     "SESSION_BIN=/usr/local/bin/bingux-session",
