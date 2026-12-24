@@ -21,6 +21,7 @@
 
 pub mod args;
 pub mod blur;
+pub mod chores;
 pub mod content;
 pub mod curve;
 #[cfg(feature = "embed")]
@@ -34,6 +35,7 @@ pub mod install;
 pub mod late_waker;
 mod look;
 pub mod notifications;
+pub mod outputs;
 pub mod panels;
 pub mod place;
 pub mod placeholder;
@@ -47,12 +49,14 @@ pub mod timing;
 pub mod worker;
 
 pub use blur::Blur;
+pub use chores::Chores;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
 pub use curve::Curve;
 pub use gnoblin_stage::GnoblinStage;
 pub use inset::Insets;
 pub use late_waker::LateWaker;
 pub use look::{Border, Caps, Look, Shadow};
+pub use outputs::{OutputCache, on_change as on_outputs_change, outputs};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
 pub use run::{on_shutdown, start, timed_entry, watch};

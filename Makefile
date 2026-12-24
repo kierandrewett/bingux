@@ -29,12 +29,12 @@ all: native shell shell-plugins daemons
 # The shell's surfaces that are Gnoblin plugins: one library each (libbingux_shell_<name>.so), loaded by the compositor and linked
 # against Gnoblin's own libraries, which GNOBLIN_PREFIX names (the prefix that holds bin/gnoblin and lib/libgnoblin-core.so.1;
 # GNOBLIN_LIB_DIR when they are somewhere else, such as lib64). The names are SHELL_PLUGINS in scripts/install-shell.py.
-SHELL_PLUGIN_CRATES ?= control-centre dock installer notifications osd search sidebar switcher top-bar wallpaper window-frames window-tools
+SHELL_PLUGIN_CRATES ?= capture control-centre dock emoji installer notifications osd search sidebar switcher top-bar wallpaper window-frames window-tools
 GNOBLIN_LIB_DIR ?= $(if $(GNOBLIN_PREFIX),$(GNOBLIN_PREFIX)/lib)
 shell-plugins:
 	@test -n '$(GNOBLIN_LIB_DIR)' || { echo 'make shell-plugins: set GNOBLIN_PREFIX to the Gnoblin install the plugins are built for (GNOBLIN_LIB_DIR if its libraries are not in PREFIX/lib)' >&2; exit 1; }
 	GNOBLIN_CORE_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_STD_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_SERVICES_LIB_DIR='$(GNOBLIN_LIB_DIR)' \
-		$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/Cargo.toml $(addprefix -p bingux-shell-,$(SHELL_PLUGIN_CRATES)) --target-dir $(CARGO_TARGET)
+		$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/Cargo.toml $(addprefix -p bingux-shell-,$(SHELL_PLUGIN_CRATES) client) --target-dir $(CARGO_TARGET)
 
 native: $(BUILD_DIR)/bingux-image-clipboard
 	mkdir -p $(BUILD_DIR)/text $(BUILD_DIR)/effects $(BUILD_DIR)/wayland-sync

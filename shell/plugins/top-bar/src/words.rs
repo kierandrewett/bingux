@@ -2,7 +2,7 @@
 
 use bingux_ui::desktop::TooltipDetail;
 
-use crate::model::Model;
+use crate::model::{Capture, Model};
 use crate::ui::Slot;
 use bingux_shell_panes::readout;
 use bingux_shell_panes::ui::Tip;
@@ -41,17 +41,7 @@ pub fn tip_for(slot: &Slot, model: &Model) -> Option<Tip> {
             Some(Tip::new("Notifications").supporting(unread))
         }
         Slot::More => Some(Tip::new("More status controls")),
-        Slot::Capture => {
-            let capture = model.capture.peek();
-            let text = if capture.state == "finalizing" {
-                "Saving screen recording"
-            } else if capture.busy() && !capture.recording() {
-                "Cancel capture"
-            } else {
-                "Stop screen recording"
-            };
-            Some(Tip::new(text))
-        }
+        Slot::Capture => Some(Tip::new(capture_text(&model.capture.peek()))),
         Slot::Privacy(index) => {
             let privacy = model.privacy.peek();
             match index {
@@ -99,5 +89,64 @@ pub fn suppressed(slot: &Slot, model: &Model) -> bool {
                 .is_some_and(|index| open.contains(&Panel::Tray(index)))
         }
         _ => false,
+    }
+}
+
+/// What the recording indicator's tooltip says (`RecordingIndicator.tooltip`): saving, cancelling a capture that is not a recording
+/// yet, the trim a stop at the hovered time makes, or the plain stop.
+pub fn capture_text(capture: &Capture) -> String {
+    if capture.state == "finalizing" {
+        "Saving screen recording".to_owned()
+    } else if capture.busy() && !capture.recording() {
+        "Cancel capture".to_owned()
+    } else if let Some(hover) = &capture.hover {
+        format!("Stop at {} \u{b7} Trim this hover and click", hover.time)
+    } else {
+        "Stop screen recording".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::StopHover;
+
+    fn capture(state: &str) -> Capture {
+        Capture {
+            state: state.to_owned(),
+            clean_stop: true,
+            ..Capture::default()
+        }
+    }
+
+    #[test]
+    fn the_stop_says_what_it_does_in_each_phase() {
+        assert_eq!(capture_text(&capture("recording")), "Stop screen recording");
+        assert_eq!(capture_text(&capture("countdown")), "Cancel capture");
+        assert_eq!(capture_text(&capture("starting")), "Cancel capture");
+        assert_eq!(
+            capture_text(&capture("finalizing")),
+            "Saving screen recording"
+        );
+    }
+
+    #[test]
+    fn a_hover_on_a_recording_offers_to_trim_at_the_time_it_came() {
+        let mut recording = capture("recording");
+        recording.hover = Some(StopHover {
+            at_ms: 1_000,
+            time: "0:07".to_owned(),
+        });
+        assert_eq!(
+            capture_text(&recording),
+            "Stop at 0:07 \u{b7} Trim this hover and click"
+        );
+        let mut saving = capture("finalizing");
+        saving.hover = recording.hover;
+        assert_eq!(
+            capture_text(&saving),
+            "Saving screen recording",
+            "saving comes first, as in the indicator"
+        );
     }
 }

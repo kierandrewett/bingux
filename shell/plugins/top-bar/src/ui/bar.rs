@@ -480,7 +480,8 @@ fn capture_pill(ctx: &Ctx, capture: &Capture, label: &str) -> bingux_ui::embed::
         indicator = indicator.icon("media-record-symbolic");
     }
     if !finalizing {
-        indicator = indicator.on_press(move |()| press.stop_capture(None));
+        let hovered = capture.hover.as_ref().map(|hover| hover.at_ms);
+        indicator = indicator.on_press(move |()| press.stop_capture(hovered));
     }
     indicator.into_element()
 }

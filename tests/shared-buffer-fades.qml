@@ -119,10 +119,6 @@ ShellRoot {
     SearchOverlay {
         id: search
     }
-    CaptureTool {
-        id: capture
-        opened: root.mode === "capture"
-    }
     IpcHandler {
         target: "fades"
         function diagnostic(): string {
@@ -182,8 +178,6 @@ ShellRoot {
                 root.find(search.contentItem, "searchPreviewSurface").opacity = value;
             if (root.mode === "search")
                 root.find(search.contentItem, "searchSurface").opacity = value;
-            if (root.mode === "capture")
-                root.find(capture.previewItem, "captureToolbar").opacity = value;
         }
     }
 }

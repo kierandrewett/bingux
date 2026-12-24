@@ -41,10 +41,7 @@ ShellRoot {
                 compare(shellRoot.theme.searchRowSeparator.a, 1);
                 compare(shellRoot.theme.searchSelectionOutline.a, 1);
                 compare(shellRoot.theme.searchResultOpacity, 1);
-                compare(shellRoot.theme.captureWindowShade.a, 1);
-                compare(shellRoot.theme.captureRegionShade.a, 1);
                 compare(shellRoot.theme.recordingShade.a, 1);
-                compare(shellRoot.theme.captureHighlight.a, 1);
             } else {
                 verify(shellRoot.theme.shellSurface.a < 1);
                 verify(shellRoot.theme.popupSurface.a < 1);
@@ -55,10 +52,7 @@ ShellRoot {
                 compare(shellRoot.theme.searchRowSeparator.a, 0.08);
                 compare(shellRoot.theme.searchSelectionOutline.a, 56 / 255);
                 compare(shellRoot.theme.searchResultOpacity, 0.58);
-                compare(shellRoot.theme.captureWindowShade.a, 153 / 255);
-                compare(shellRoot.theme.captureRegionShade.a, 136 / 255);
                 compare(shellRoot.theme.recordingShade.a, 51 / 255);
-                compare(shellRoot.theme.captureHighlight.a, 0.30);
                 compare(shellRoot.lockTheme.background.a, 1);
                 compare(shellRoot.lockTheme.surface.a, 38 / 255);
             }

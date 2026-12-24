@@ -27,9 +27,14 @@ def library_name(plugin):
 
 
 def block_name(plugin):
-    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications` and `window-frames` are
-    the names of Gnoblin's own sections, so the plugins of those names are `bingux-notifications` and `bingux-window-frames`."""
-    return {"notifications": "bingux-notifications", "window-frames": "bingux-window-frames"}.get(plugin, plugin)
+    """The name of a plugin's block in config.kdl, which is the plugin's name to Gnoblin. `notifications`, `capture` and `window-frames`
+    are the names of Gnoblin's own sections, so the plugins of those names are `bingux-notifications`, `bingux-capture` and
+    `bingux-window-frames`."""
+    return {
+        "notifications": "bingux-notifications",
+        "capture": "bingux-capture",
+        "window-frames": "bingux-window-frames",
+    }.get(plugin, plugin)
 
 
 # Every build output the installer copies, as placeholder files.
@@ -41,6 +46,7 @@ BUILD_OUTPUTS = (
     "bingux-image-clipboard",
     "bingux-shell/quickshell/src/bingux-shell",
     "bingux-shell.sxa",
+    "cargo/release/bingux-shell-client",
     "cargo/release/bingux-searchd",
     "cargo/release/bingux-statusd",
     "cargo/release/bingux-session",
@@ -104,7 +110,17 @@ class InstallTest(unittest.TestCase):
         )
         # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
         prefix = bin_dir.removesuffix("/bin")
-        starting = ("wallpaper", "top-bar", "dock", "switcher", "window-tools", "search")
+        starting = (
+            "wallpaper",
+            "top-bar",
+            "control-centre",
+            "dock",
+            "switcher",
+            "bingux-capture",
+            "emoji",
+            "window-tools",
+            "search",
+        )
         self.assertEqual(
             sorted(name for name, body in blocks.items() if "    prefix " in body),
             sorted(starting),
@@ -288,10 +304,6 @@ class InstallTest(unittest.TestCase):
             switcher_unit = (stage / "usr/lib/systemd/user/bingux-switcher-ui.service").read_text()
             self.assertIn("ExecStart=/usr/bin/bingux-search-ui", search_unit)
             self.assertIn("ExecStart=/usr/bin/bingux-switcher-ui", switcher_unit)
-            for name in ("capture", "emoji"):
-                unit = (stage / f"usr/lib/systemd/user/bingux-{name}-ui.service").read_text()
-                self.assertIn(f"ExecStart=/usr/bin/bingux-{name}-ui", unit)
-                self.assertTrue((stage / f"usr/bin/bingux-{name}-ui").is_symlink())
             lock_unit = (stage / "usr/lib/systemd/user/bingux-lock.service").read_text()
             self.assertIn("ExecStart=/usr/bin/bingux-lock", lock_unit)
             self.assertNotIn("WantedBy=", lock_unit)

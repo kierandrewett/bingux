@@ -26,7 +26,7 @@ with (root / "shadow-qml.log").open("w") as log:
 
     try:
         time.sleep(1)
-        for kind in ["search", "emoji", "switcher"]:
+        for kind in ["search", "switcher"]:
             ipc("present", kind)
             time.sleep(0.8)
             state = json.loads(ipc("shadow", "true"))

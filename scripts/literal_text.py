@@ -200,6 +200,12 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
+        r"^crates/ui/src/desktop/emoji\.rs$",
+        r"^(Noto Color Emoji|Smileys & Emotion|People & Body|Animals & Nature|Food & Drink|Travel & Places)$",
+        "the name of a font family and the group names of the emoji catalogue's data: keys that are matched, not text a person reads",
+    ),
+    (
+        "*",
         r"^crates/ui/src/embed/core\.rs$",
         r"^\u65e5\u672c\u8a9e \u0627\u0644$",
         "a sample of Japanese and Arabic text the font warm-up lays out off screen so the system fallback fonts load early; "

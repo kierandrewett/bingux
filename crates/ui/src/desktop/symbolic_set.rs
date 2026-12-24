@@ -204,6 +204,42 @@ pub(super) const SET: &[(&str, &[u8])] = &[
         include_bytes!("../../icons/camera-web-symbolic.svg"),
     ),
     (
+        "capture-back",
+        include_bytes!("../../icons/capture-back.svg"),
+    ),
+    (
+        "capture-camera",
+        include_bytes!("../../icons/capture-camera.svg"),
+    ),
+    (
+        "capture-close",
+        include_bytes!("../../icons/capture-close.svg"),
+    ),
+    (
+        "capture-cursor",
+        include_bytes!("../../icons/capture-cursor.svg"),
+    ),
+    (
+        "capture-screen",
+        include_bytes!("../../icons/capture-screen.svg"),
+    ),
+    (
+        "capture-selection",
+        include_bytes!("../../icons/capture-selection.svg"),
+    ),
+    (
+        "capture-settings",
+        include_bytes!("../../icons/capture-settings.svg"),
+    ),
+    (
+        "capture-video",
+        include_bytes!("../../icons/capture-video.svg"),
+    ),
+    (
+        "capture-window",
+        include_bytes!("../../icons/capture-window.svg"),
+    ),
+    (
         "changes-prevent-symbolic",
         include_bytes!("../../icons/changes-prevent-symbolic.svg"),
     ),

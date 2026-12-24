@@ -70,10 +70,12 @@ top-bar {
 }
 
 // The Control Centre: the quick-settings card and the pages behind it, opened by the top bar's Control Centre control. It takes no
-// setting here: the tiles it shows are the `desktop.control_centre` and `desktop.control_order` preferences. Written after the top
-// bar, which asks it nothing, and before the plugins that follow.
+// setting here: the tiles it shows are the `desktop.control_centre` and `desktop.control_order` preferences. Its `prefix` says where
+// Settings and the lock screen it starts are installed. Written after the top bar, which asks it nothing, and before the plugins that
+// follow.
 control-centre {
     path "/usr/lib/bingux/plugins/libbingux_shell_control_centre.so"
+    prefix "/usr"
 }
 
 // The dock. Its only setting is the `prefix` it finds the sound meter under (it is the first plugin to start the meter, and the
@@ -96,6 +98,24 @@ osd {
 // Alt+Tab and Super+Tab. Its two preferences (`enabled`, `showDelay`) are in `bingux/switcher.json` of the config directory.
 switcher {
     path "/usr/lib/bingux/plugins/libbingux_shell_switcher.so"
+    prefix "/usr"
+}
+
+// The capture tool (Alt+S): the selector over every output, its toolbar and the settings page. It takes no setting here. A screenshot,
+// a recording and the picture the selector freezes are made by `bingux-shell-client`, a program the plugin starts (a plugin cannot be a
+// Wayland client of its own compositor); the `prefix` says where it is installed. The settings page has no Desktop portal backend
+// choice (design/surfaces/capture.md). `capture` is Gnoblin's own section
+// for how a capture treats secure layers, so the plugin's block is `bingux-capture`.
+bingux-capture {
+    path "/usr/lib/bingux/plugins/libbingux_shell_capture.so"
+    prefix "/usr"
+}
+
+// The emoji picker (Super+period). It takes no setting here. A choice is typed into the focused text field by `bingux-shell-client`,
+// which the plugin starts and which acts as the input method for as long as it takes; the `prefix` says where it is installed. With no
+// text field, or with another input method bound, the picker says so in a notification (design/surfaces/emoji.md).
+emoji {
+    path "/usr/lib/bingux/plugins/libbingux_shell_emoji.so"
     prefix "/usr"
 }
 

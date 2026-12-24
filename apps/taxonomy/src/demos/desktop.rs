@@ -227,6 +227,10 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::SwitchTravel,
         DeskMotion::SwitchWidth,
         DeskMotion::Roll,
+        DeskMotion::GridScroll,
+        DeskMotion::CaptureMarker,
+        DeskMotion::CapturePage,
+        DeskMotion::CaptureResize,
         DeskMotion::MarqueeDwell,
         DeskMotion::MarqueeRest,
     ] {
@@ -1670,6 +1674,243 @@ pub const GREETER: &[Spec] = &[
             .into_element()
         };
         on_flat_stage(hstack(S4).child(card(false)).child(card(true)))
+    }),
+];
+
+// ---- The emoji picker -----------------------------------------------------
+
+/// A page of emoji for a specimen: the glyph and its name.
+fn emoji_sample(count: usize) -> std::rc::Rc<Vec<EmojiCell>> {
+    const ROWS: [(&str, &str); 24] = [
+        ("😀", "grinning face"),
+        ("😃", "grinning face with big eyes"),
+        ("😄", "grinning face with smiling eyes"),
+        ("😁", "beaming face with smiling eyes"),
+        ("😆", "grinning squinting face"),
+        ("😅", "grinning face with sweat"),
+        ("🤣", "rolling on the floor laughing"),
+        ("😂", "face with tears of joy"),
+        ("🙂", "slightly smiling face"),
+        ("🙃", "upside-down face"),
+        ("😉", "winking face"),
+        ("😊", "smiling face with smiling eyes"),
+        ("😇", "smiling face with halo"),
+        ("🥰", "smiling face with hearts"),
+        ("😍", "smiling face with heart-eyes"),
+        ("🤩", "star-struck"),
+        ("😘", "face blowing a kiss"),
+        ("😗", "kissing face"),
+        ("☺️", "smiling face"),
+        ("😚", "kissing face with closed eyes"),
+        ("😙", "kissing face with smiling eyes"),
+        ("🥲", "smiling face with tear"),
+        ("😋", "face savoring food"),
+        ("😛", "face with tongue"),
+    ];
+    std::rc::Rc::new(
+        ROWS.iter()
+            .cycle()
+            .take(count)
+            .map(|(emoji, name)| EmojiCell {
+                emoji: (*emoji).to_string(),
+                name: (*name).to_string(),
+            })
+            .collect(),
+    )
+}
+
+fn emoji_view(cells: std::rc::Rc<Vec<EmojiCell>>) -> EmojiView {
+    EmojiView {
+        query: String::new(),
+        cells,
+        selected: 0,
+        category: String::new(),
+        tone: 0,
+        tone_open: false,
+        focus: EmojiFocus::Search,
+        error: String::new(),
+        empty: "No matching emoji".to_string(),
+        hint: "Enter to insert".to_string(),
+        reveal: 0,
+        reset: 0,
+    }
+}
+
+fn emoji_actions() -> EmojiActions {
+    EmojiActions {
+        on_query: EventHandler::new(|_: String| {}),
+        on_hover: EventHandler::new(|_: usize| {}),
+        on_choose: EventHandler::new(|_: usize| {}),
+        on_category: EventHandler::new(|_: String| {}),
+        on_tone_button: EventHandler::new(|()| {}),
+        on_tone: EventHandler::new(|_: usize| {}),
+        on_outside: EventHandler::new(|()| {}),
+    }
+}
+
+fn emoji_card(view: EmojiView) -> Element {
+    popup_card(emoji_picker(view, emoji_actions()).into_element())
+        .draw(ChromeDraw::Tree)
+        .width_px(EMOJI_CARD_WIDTH)
+        .height_px(EMOJI_CARD_HEIGHT)
+        .into_element()
+}
+
+pub const EMOJI: &[Spec] = &[
+    Spec::forced("All emoji, the first chosen", || {
+        on_stage(emoji_card(emoji_view(emoji_sample(64))))
+    }),
+    Spec::forced("The skin-tone row open, a tone chosen", || {
+        let mut view = emoji_view(emoji_sample(64));
+        view.tone = 3;
+        view.tone_open = true;
+        view.focus = EmojiFocus::ToneOption(3);
+        on_stage(emoji_card(view))
+    }),
+    Spec::forced("The keyboard on a category, an emoji chosen", || {
+        let mut view = emoji_view(emoji_sample(64));
+        view.category = "Smileys & Emotion".to_string();
+        view.selected = 9;
+        view.focus = EmojiFocus::Category;
+        on_stage(emoji_card(view))
+    }),
+    Spec::forced("No results and an error", || {
+        let mut view = emoji_view(std::rc::Rc::new(Vec::new()));
+        view.query = "zzz".to_string();
+        let mut broken = emoji_view(std::rc::Rc::new(Vec::new()));
+        broken.error = "Could not load emoji.".to_string();
+        on_stage(vstack(S4).child(emoji_card(view)).child(emoji_card(broken)))
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(emoji_card(emoji_view(emoji_sample(64))))
+    }),
+];
+
+// ---- The capture tool -------------------------------------------------------
+
+/// The output a capture specimen stands for, and the close button's side.
+const CAPTURE_OUTPUT: (f32, f32) = (480.0, 300.0);
+const CAPTURE_CLOSE: f32 = 32.0;
+
+fn capture_view(target: CaptureTarget) -> CaptureOverlayView {
+    CaptureOverlayView {
+        size: CAPTURE_OUTPUT,
+        active: true,
+        target,
+        region: CaptureRect::new(120.0, 70.0, 240.0, 150.0),
+        window: None,
+        top: 0.0,
+        message: String::new(),
+        handle: None,
+        picture: None,
+    }
+}
+
+/// An output's worth of the desktop under a selector: the stage colour, which a shade reads over.
+fn capture_output(child: impl IntoElement) -> Element {
+    rect()
+        .width(Size::px(CAPTURE_OUTPUT.0))
+        .height(Size::px(CAPTURE_OUTPUT.1))
+        .tw(&use_tokens(), &[bg(Paint::Desk(DeskPaint::Stage))])
+        .child(child)
+        .into_element()
+}
+
+fn capture_toolbar_view(pages: CapturePages, options: CaptureOptionsView) -> CaptureToolbarView {
+    CaptureToolbarView {
+        target: CaptureTarget::Region,
+        kind: if options.video {
+            CaptureKind::Recording
+        } else {
+            CaptureKind::Screenshot
+        },
+        window_enabled: true,
+        kind_enabled: true,
+        ready: true,
+        shutter_enabled: true,
+        cursor: false,
+        pages,
+        options,
+    }
+}
+
+pub const CAPTURE: &[Spec] = &[
+    Spec::forced("The selector over a region, a handle lit", || {
+        let mut view = capture_view(CaptureTarget::Region);
+        view.handle = Some(0);
+        on_stage(capture_output(capture_overlay(view)))
+    }),
+    Spec::forced("The screen target", || {
+        on_stage(capture_output(capture_overlay(capture_view(
+            CaptureTarget::Screen,
+        ))))
+    }),
+    Spec::forced("A window chosen, and a message", || {
+        let mut view = capture_view(CaptureTarget::Window);
+        view.window = Some(CaptureWindowView {
+            rect: CaptureRect::new(60.0, 50.0, 300.0, 180.0),
+            title: "Files".to_string(),
+            icon: "org.gnome.Nautilus".to_string(),
+        });
+        view.message = "Live preview".to_string();
+        on_stage(capture_output(capture_overlay(view)))
+    }),
+    Spec::forced("The recording guide", || {
+        on_stage(capture_output(capture_guide(CaptureGuideView {
+            size: CAPTURE_OUTPUT,
+            region: CaptureRect::new(120.0, 70.0, 240.0, 150.0),
+        })))
+    }),
+    Spec::forced("The toolbar, compact", || {
+        on_stage(
+            popup_card(
+                capture_toolbar(
+                    capture_toolbar_view(CapturePages::compact(), CaptureOptionsView::default()),
+                    CaptureToolbarActions::inert(),
+                )
+                .into_element(),
+            )
+            .draw(ChromeDraw::Tree)
+            .width_px(CAPTURE_COMPACT_WIDTH)
+            .height_px(CAPTURE_COMPACT_HEIGHT),
+        )
+    }),
+    Spec::forced(
+        "The settings page, a screenshot's and a recording's",
+        || {
+            let shot = CaptureOptionsView::default();
+            let video = CaptureOptionsView {
+                video: true,
+                audio_available: true,
+                advanced: true,
+                ..CaptureOptionsView::default()
+            };
+            let page = |options: CaptureOptionsView| {
+                let height = capture_settings_height(&options);
+                capture_toolbar(
+                    capture_toolbar_view(CapturePages::settings(height), options),
+                    CaptureToolbarActions::inert(),
+                )
+                .into_element()
+            };
+            on_stage(hstack(S4).child(page(shot)).child(page(video)))
+        },
+    ),
+    Spec::forced("The close button", || {
+        on_stage(
+            rect()
+                .width(Size::px(CAPTURE_CLOSE))
+                .height(Size::px(CAPTURE_CLOSE))
+                .child(capture_close_button(
+                    EventHandler::new(|()| {}),
+                    EventHandler::new(|_: Option<(AnchorRect, String)>| {}),
+                )),
+        )
+    }),
+    Spec::forced("Flat palette", || {
+        on_flat_stage(capture_output(capture_overlay(capture_view(
+            CaptureTarget::Region,
+        ))))
     }),
 ];
 

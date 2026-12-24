@@ -230,6 +230,12 @@ ALLOWED: list[dict] = [
         "why": "A font family name in the typography tokens (the terminal's face): a name quoted as it is, not copy.",
     },
     {
+        "rule": "title-case",
+        "capture": r"emoji\.rs",
+        "where": r"Noto Color Emoji",
+        "why": "The name of a font family, which fontconfig matches by its own spelling.",
+    },
+    {
         "rule": "computer-label",
         "capture": r"settings\.ftl:\d+ bluetooth-kind-computer$",
         "where": r"Computer",
