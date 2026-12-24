@@ -82,7 +82,11 @@ ASLEEP_LIMIT_US = 100_000
 
 ASLEEP = re.compile(r"shell: slow callback\b.*?\basleep_us=(\d+)")
 BLOCKED = re.compile(r"\b(voluntary_switches|major_faults)=(\d+)")
-WATCHED = re.compile(r"\bwatch_looks=\d+")
+WATCHED = re.compile(r"\bwatch_looks=(\d+) watch_gap_ms=(\d+)")
+WALL = re.compile(r"\bwall_us=(\d+)")
+# The longest the watchdog may go without a look for its count to clear a callback: a wait of half the limit cannot fall between two
+# looks, so a callback it saw asleep for less than half the limit did not wait that long.
+WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
 SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
@@ -140,13 +144,19 @@ class LogReport:
         )
 
 
-def watchdog_saw_asleep_us(line: str) -> int:
-    """How long the host's watchdog found the plugin thread asleep during the callback of a `slow callback` line, in microseconds."""
+def watchdog_saw_asleep_us(line: str) -> int | None:
+    """How long the host's watchdog found the plugin thread asleep during the callback of a `slow callback` line, in microseconds:
+    the callback's wall time times the share of the watchdog's looks that found it asleep. The looks come further apart than their
+    nominal `sample_ms` on a loaded machine, so the count of asleep looks times `sample_ms` would read a long sleep as a short one.
+    None when the line does not say how many looks there were."""
+    watched, wall = WATCHED.search(line), WALL.search(line)
+    if not watched or not wall or int(watched.group(1)) == 0:
+        return None
     match = SLEPT_IN.search(line)
-    if not match:
-        return 0
-    samples = sum(int(count) for _, _, count in (item.rpartition("=") for item in match.group(1).split()))
-    return samples * int(match.group(2)) * 1000
+    asleep = (
+        sum(int(count) for _, _, count in (item.rpartition("=") for item in match.group(1).split())) if match else 0
+    )
+    return int(wall.group(1)) * asleep // int(watched.group(1))
 
 
 def asleep_finding(line: str, source: str) -> Finding | None:
@@ -159,9 +169,12 @@ def asleep_finding(line: str, source: str) -> Finding | None:
         # The thread never gave up its CPU and read no page from the disk: the time went to the machine (a virtual machine whose host
         # is busy takes it from a thread that is running), not to a wait of the code.
         return None
-    if WATCHED.search(line) and watchdog_saw_asleep_us(line) * 2 < ASLEEP_LIMIT_US:
-        # The host's watchdog was sampling the thread and found it asleep for less than half the limit: the rest of the time it was
-        # on a CPU or in the run queue, or the machine kept the watchdog itself from looking.
+    watched = WATCHED.search(line)
+    seen = watchdog_saw_asleep_us(line)
+    if watched and int(watched.group(2)) <= WATCH_GAP_LIMIT_MS and seen is not None and seen * 2 < ASLEEP_LIMIT_US:
+        # The host's watchdog looked at the thread at least every WATCH_GAP_LIMIT_MS and its share of asleep looks puts the sleep under
+        # half the limit: the rest of the time it was on a CPU or in the run queue. A watchdog the machine kept from looking clears
+        # nothing.
         return None
     return Finding(
         "error",

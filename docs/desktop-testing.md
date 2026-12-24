@@ -177,7 +177,9 @@ reaches every session of a test run) gets `shell: stalled callback` with the sam
 `addr2line`.
 
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
-`asleep_us` passes 100 ms, however loaded the machine is. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+`asleep_us` passes 100 ms, however loaded the machine is, with two exceptions: the thread made no voluntary switch and read no page
+from the disk (the machine took the time), or the watchdog looked at least every 25 ms and found it asleep for less than 50 ms. A
+watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
 `PATH`.

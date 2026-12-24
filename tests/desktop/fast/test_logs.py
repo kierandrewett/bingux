@@ -117,13 +117,24 @@ def test_time_the_machine_took_from_a_thread_that_never_blocked_is_not_a_sleep()
 
 
 def test_a_callback_the_watchdog_did_not_find_asleep_is_not_a_sleep_and_one_it_did_is():
-    base = SLEEPING.replace("prepare_us=0", "prepare_us=0 voluntary_switches=5 forced_switches=1 major_faults=0")
-    brief = base.replace("generation=28", "slept_in=[D:-=1] sample_ms=2 watch_looks=12 watch_gap_ms=92  generation=28")
-    assert logs.classify(brief.format(asleep=155000), "gnoblin.log") is None
-    long = base.replace(
-        "generation=28", "slept_in=[S:futex_do_wait=70 D:-=5] sample_ms=2 watch_looks=90 watch_gap_ms=4  generation=28"
-    )
-    assert logs.classify(long.format(asleep=155000), "gnoblin.log").kind == "error"
+    base = SLEEPING.replace(
+        "prepare_us=0", "prepare_us=0 voluntary_switches=5 forced_switches=1 major_faults=0"
+    ).replace("wall_us=2084777", "wall_us=160000")
+
+    def watched(fields: str) -> str:
+        return base.replace("generation=28", f"{fields}  generation=28").format(asleep=155000)
+
+    # 1 of 70 looks found it asleep: about 2 ms of the 160 ms.
+    assert logs.classify(watched("slept_in=[D:-=1] sample_ms=2 watch_looks=70 watch_gap_ms=4"), "gnoblin.log") is None
+    # 75 of 90 looks: about 133 ms.
+    long = watched("slept_in=[S:futex_do_wait=70 D:-=5] sample_ms=2 watch_looks=90 watch_gap_ms=4")
+    assert logs.classify(long, "gnoblin.log").kind == "error"
+    # Looks 8 ms apart, not the nominal 2: 19 of 20 asleep is about 152 ms, not 19 x 2 = 38 ms.
+    sparse = watched("slept_in=[S:futex_do_wait=19] sample_ms=2 watch_looks=20 watch_gap_ms=8")
+    assert logs.classify(sparse, "gnoblin.log").kind == "error"
+    # A watchdog that went 92 ms without a look could have missed the wait: its count clears nothing.
+    starved = watched("slept_in=[D:-=1] sample_ms=2 watch_looks=12 watch_gap_ms=92")
+    assert logs.classify(starved, "gnoblin.log").kind == "error"
     # Without the watchdog's fields the counts decide, as before.
     assert logs.classify(base.format(asleep=155000), "gnoblin.log").kind == "error"
 
