@@ -209,7 +209,7 @@ fn frame_with(data: Data, view: View, look: &Look, scale: f64, reduced_motion: b
         scale,
     };
     if reduced_motion {
-        frame.paint_settled();
+        frame.paint_whole();
     } else {
         frame.paint();
     }
@@ -225,20 +225,28 @@ impl Frame {
         }
     }
 
-    /// [`paint`](Self::paint), repeated until the picture is the same 150 ms later (five seconds at most). `EmbedRoot::settle`
-    /// ends after three quiet turns, or when its time is up, and on a loaded machine either comes before a worker has
-    /// rasterised an icon: a picture drawn at once after it can lack one. For a root with no animation running.
-    fn paint_settled(&mut self) {
-        let end = Instant::now() + Duration::from_secs(5);
-        let mut before: Option<Vec<u8>> = None;
+    /// [`paint`](Self::paint), repeated until the root says its picture is whole: its tree is built and every picture in it (an icon
+    /// rasterised on a worker) has landed and been drawn ([`EmbedRoot::is_whole`]), so the frame is what a user sees. Between two
+    /// paints it waits as the shell does, for the root's wake (the worker's end) or its next frame, never for a time: a picture that
+    /// has not changed in 150 ms says nothing on a machine where the worker has not had the processor yet. For a root with no
+    /// animation running. It gives up after 30 s, which only a root that never becomes whole reaches.
+    fn paint_whole(&mut self) {
+        let (wake, woken) = std::sync::mpsc::channel();
+        self.root.set_waker(move || {
+            let _ = wake.send(());
+        });
+        let end = Instant::now() + Duration::from_secs(30);
         loop {
             self.paint();
-            if before.as_deref() == Some(self.pixels.as_slice()) || Instant::now() >= end {
+            if self.root.is_whole() {
                 return;
             }
-            before = Some(self.pixels.clone());
-            self.root.settle(Duration::from_millis(150));
-            std::thread::sleep(Duration::from_millis(150));
+            let left = end.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the root never became whole");
+            let wait = self.root.next_frame_due().map_or(left, |due| {
+                due.saturating_duration_since(Instant::now()).min(left)
+            });
+            let _ = woken.recv_timeout(wait);
         }
     }
 
@@ -785,7 +793,7 @@ fn a_page_opened_over_the_overview_is_the_page_and_the_back_button_returns_to_th
     for (to, wanted) in [(Some(Page::Network), &direct), (None, &overview)] {
         view.set(page(to));
         moved.root.settle(Duration::from_millis(400));
-        moved.paint_settled();
+        moved.paint_whole();
         assert_eq!(
             moved.card_height(),
             wanted.card_height(),
