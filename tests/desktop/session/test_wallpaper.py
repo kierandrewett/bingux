@@ -424,6 +424,71 @@ def test_a_right_click_on_the_bare_desktop_opens_the_menu_at_the_pointer_and_esc
     assert session.settled().changed_fraction(before, tolerance=4) < 0.002
 
 
+def card_at(session: Session, before, x: int, y: int) -> bool:
+    """Whether one menu card shows, and only it, with its corner at (x, y): a card that still fades out elsewhere widens the box."""
+    box = popup_box(session, before, session.capture())
+    if box is None:
+        return False
+    left, top, right, bottom = box
+    return (
+        abs(left - x) <= 3
+        and abs(top - y) <= 3
+        and bottom - top == CARD_HEIGHT + 2 * STROKE
+        and right - left <= CARD_MIN_WIDTH + 2 * STROKE + 8
+    )
+
+
+def test_right_clicks_straight_after_each_other_close_and_open_the_menu_in_turn(start):
+    """A right click while the menu is up closes it, and the next one opens it again where it landed as soon as the first card has
+    started to fade out: the plugin lets presses through the catcher from the turn that starts the fade, so a fading card swallows
+    no click.
+
+    Each round waits for the fade to show before its second click. A press that comes before the plugin has handled the release
+    before it still lands on the catcher (`design/surfaces/wallpaper.md`), and no person clicks that fast."""
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    width, height = physical(session)
+    wait_for_picture(session, covered(session.root / "home" / "Pictures" / "a.png", width, height))
+    before = session.settled()
+    # Each place is clear of the card the other place opens, so a click there lands on the catcher and not on a row; and both leave
+    # room for the whole card right of and below them (the bar's and the dock's room included), so the card's corner lands on the
+    # click. Nearer an edge the card slides in from it and its corner is elsewhere.
+    left, top, output_width, output_height = session.size
+    card_width, card_height = CARD_MIN_WIDTH + 2 * STROKE, CARD_HEIGHT + 2 * STROKE
+    first = (left + 120, top + 120)
+    second = (first[0] + card_width + 40, first[1] + 40)
+    assert (
+        second[0] + card_width + 40 <= left + output_width and second[1] + card_height + 120 <= top + output_height
+    ), f"both cards fit on the {output_width}x{output_height} output"
+    places = [first, second]
+    _, opened = open_menu(session, before, *places[0])
+    for round_ in range(6):
+        x, y = places[(round_ + 1) % 2]
+        session.click(x, y, button="right")  # on the open menu's catcher: closes it
+        session.wait_until(
+            lambda opened=opened: popup_box(session, opened, session.capture()) is not None,
+            5,
+            f"round {round_}: the open card to start fading out",
+            interval=0.02,
+        )
+        session.click(x, y, button="right")  # on the desktop while that card fades: opens the menu here
+        session.wait_until(
+            lambda x=x, y=y: card_at(session, before, x, y),
+            5,
+            f"round {round_}: the menu open at {(x, y)} and the other card gone",
+            interval=0.05,
+        )
+        opened = session.settled()
+    # The menu is open at the last round's place: a click at the other place is away from its card, on the catcher.
+    away = next(place for place in places if place != (x, y))
+    session.click(*away, button="right")
+    session.wait_until(
+        lambda: popup_box(session, before, session.capture()) is None,
+        5,
+        "the last click closes the menu",
+        interval=0.05,
+    )
+
+
 def test_a_left_click_on_the_bare_desktop_opens_nothing(start):
     session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
     before = session.settled()

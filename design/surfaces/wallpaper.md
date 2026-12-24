@@ -89,6 +89,14 @@ The menu is the shell's menu component (`bingux_ui::desktop::desk_menu`, list la
 opened with `show_desk_menu` at `DeskMenuAt::Desktop` through the host's popup backend: a card node over an outside-click catcher
 at the overlay band, closed by Escape, an outside press or a row. The keyboard goes to the card while it is open and back after.
 
+Each right click toggles the menu: a right click while the menu is up lands on the catcher and closes it on the release, and the
+next one reaches the desktop while that card still fades out and opens the menu at the new place. The catcher takes no input from
+the plugin turn that starts the fade (a fading card's catcher lets presses through). The catcher is a node of the plugin, so a
+press that the compositor routes before the plugin has handled the release before it still lands on the catcher and opens
+nothing; that is one plugin turn, far shorter than the time between two clicks of a person. A right press that reaches the
+desktop while the menu is still being opened closes it. The small root that asks for the menu is made at the first right press
+and kept, so the card it drew is kept between opens too.
+
 The menu goes when another plugin's panel opens (`bingux.panel.opened`; `design/shell.md`, "Decisions"): each output's catcher
 dismisses its menu on its next turn, as an outside press does. The desktop menu emits no panel event itself. The QML's
 `DesktopMenu` did not close the other panels either, and a press on the bare desktop outside a plugin's card is already an

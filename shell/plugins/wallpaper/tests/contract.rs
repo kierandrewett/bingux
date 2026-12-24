@@ -717,7 +717,7 @@ fn another_panel_opening_takes_the_menu_away_and_starts_nothing() {
     let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], true);
     open_menu(&mut setup, 700.0, 500.0);
     setup.wallpaper.close_menu();
-    // The card fades out, and the root that held it goes half a second after.
+    // The card fades out.
     for _ in 0..16 {
         setup.rig.advance(Duration::from_millis(50));
     }
@@ -726,8 +726,85 @@ fn another_panel_opening_takes_the_menu_away_and_starts_nothing() {
         "the menu is put away"
     );
     assert!(setup.launches.started.borrow().is_empty());
-    // A press on the bare desktop opens it again: the root that held it was let go.
+    // A press on the bare desktop opens it again.
     open_menu(&mut setup, 300.0, 300.0);
+    assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}
+
+/// Advances the rig 16 ms at a time until `done` holds, at most `limit` times; how many steps it took.
+fn steps_until(setup: &mut Setup, limit: u32, done: impl Fn(&Setup) -> bool) -> Option<u32> {
+    for step in 0..=limit {
+        if done(setup) {
+            return Some(step);
+        }
+        setup.rig.advance(Duration::from_millis(16));
+    }
+    None
+}
+
+/// A right click (press and release) on `node` at (`x`, `y`).
+fn right_click(setup: &Setup, node: Nid, x: f64, y: f64) {
+    setup.rig.comp.pointer(node.0, "press", x, y, 0x111);
+    setup.rig.comp.pointer(node.0, "release", x, y, 0x111);
+}
+
+#[test]
+fn right_clicks_as_fast_as_they_come_open_and_close_the_menu_in_turn() {
+    // With motion on, so each card that closes is still fading out when the next click comes.
+    let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], false);
+    let desktop = setup.node("bingux-wallpaper desktop DP-1");
+    open_menu(&mut setup, 700.0, 500.0);
+    for round in 0..6 {
+        let catcher = Nid(setup
+            .rig
+            .comp
+            .named("bingux-popups-catcher DP-1")
+            .expect("the catcher of the open menu"));
+        right_click(&setup, catcher, 900.0, 300.0);
+        let closed = steps_until(&mut setup, 2, |s| s.rig.shell.open_popups().is_empty());
+        assert!(
+            closed.is_some(),
+            "round {round}: a right click while the menu is up closes it"
+        );
+        // The next click comes while the card still fades out: it reaches the desktop, not the empty catcher.
+        let at = (600.0 + 20.0 * f64::from(round), 400.0);
+        right_click(&setup, desktop, at.0, at.1);
+        let opened = steps_until(&mut setup, 2, |s| s.rig.shell.open_popups().len() == 1);
+        assert!(
+            opened.is_some(),
+            "round {round}: the click straight after opens the menu again within two frames"
+        );
+        let card = setup
+            .rig
+            .shell
+            .popup_rect(setup.rig.shell.open_popups()[0])
+            .expect("a card");
+        assert_eq!((card.x, card.y), at, "round {round}: at the new pointer");
+    }
+    assert!(setup.launches.started.borrow().is_empty());
+    assert_eq!(setup.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_second_right_press_before_the_menu_is_up_closes_it() {
+    let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], true);
+    let desktop = setup.node("bingux-wallpaper desktop DP-1");
+    // The first open makes the root that asks for menus; the toggle is about the ones after it.
+    open_menu(&mut setup, 700.0, 500.0);
+    setup.wallpaper.close_menu();
+    assert!(
+        steps_until(&mut setup, 4, |s| s.rig.shell.open_popups().is_empty()).is_some(),
+        "the first menu goes"
+    );
+    right_click(&setup, desktop, 700.0, 500.0);
+    right_click(&setup, desktop, 700.0, 500.0);
+    for _ in 0..8 {
+        setup.rig.advance(Duration::from_millis(50));
+    }
+    assert!(
+        setup.rig.shell.open_popups().is_empty(),
+        "two right presses in a row leave the menu closed"
+    );
     assert_eq!(setup.rig.warnings(), Vec::<String>::new());
 }
 
