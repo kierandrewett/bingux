@@ -559,6 +559,26 @@ To see what the compositor and the plugins do in a failing test, run the suite w
 `component:level` pairs: Gnoblin's `docs/guides/logging.md`): the variable reaches every session of the run, like `RUST_BACKTRACE` and
 `BINGUX_SHELL_TIMING`, and the session's `logs/gnoblin.log` then holds the debug lines.
 
+### A slow log
+
+The harness runs `gnoblin` with its standard output and error going straight to `logs/gnoblin.log`, a file, and no program of the
+harness reads either, so the test never waits for its own log. Gnoblin does: the guardian starts the compositor with its standard
+error as a pipe that a thread of the guardian reads and writes on to its own standard error, and the compositor's console log writes
+each line, from the thread that logs it, to that pipe. When the reader is slow (a loaded machine, a journal that is busy) and the pipe
+is full, the write sleeps in `anon_pipe_write`: on the plugin thread that holds every plugin, and the watchdog's `slept in callback`
+line names it. A plugin avoids it by logging through `bingux_shell_host::Say` (`design/shell.md`, "Logging from the plugin thread").
+
+To check that no plugin waits for the log, make a prefix whose guardian writes through a slow reader and run a session file against it:
+
+```sh
+tests/desktop/slow-log-prefix.sh "$GNOBLIN_PREFIX" /tmp/gnoblin-slow 40000
+GNOBLIN_PREFIX=/tmp/gnoblin-slow BINGUX_SHELL_TIMING=watch tests/desktop/shell-session.sh --renderer gles
+grep -rh 'slept in callback' "$BINGUX_TEST_ARTIFACTS" | grep -c anon_pipe_write
+```
+
+The reader takes 40000 bytes a second and shrinks the pipes to one page, so a session fills them. The count is 0 for a plugin that
+never writes to the log on the plugin thread; every other line of the log is unaffected.
+
 ## Coverage
 
 Status is what the suites do today. "Covered" names the tests; "partly" says what is missing; "not yet" is work
