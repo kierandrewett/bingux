@@ -122,6 +122,11 @@ fn turn() {
         let whole = Meter::start();
         running.shell.pump(Instant::now());
         let pumped = whole.wall();
+        // What the embed layer had to say (a font that did not load) goes to the log with the host's own lines.
+        #[cfg(feature = "embed")]
+        for text in bingux_ui::embed::take_notes() {
+            running.host.say(LogLevel::Warn, &text);
+        }
         arm(running);
         let armed = whole.wall();
         prepare(running);

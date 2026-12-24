@@ -89,7 +89,8 @@ pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub(crate) use core::shared_collection;
 pub use core::{
-    abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches, warm_process_caches_with,
+    abandon_warm_up, expect_warm_up, prepare_thread, take_notes, warm_process_caches,
+    warm_process_caches_with,
 };
 pub use shared::Shared;
 
