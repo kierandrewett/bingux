@@ -23,6 +23,7 @@ static RASTER_LIMIT: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 
 thread_local! {
     static RASTERS: Cell<usize> = const { Cell::new(0) };
+    static IN_PLACE: Cell<usize> = const { Cell::new(0) };
 }
 
 fn begin_raster() {
@@ -33,6 +34,13 @@ fn begin_raster() {
 /// made, whether it is made on a worker or in place). A count for tests: a picture made twice shows in it.
 pub fn rasterizations_begun() -> usize {
     RASTERS.with(Cell::get)
+}
+
+/// How many of those the calling thread made itself, drawing the picture in its own turn instead of handing it to a worker. A
+/// viewer does so unless [`SvgViewer::async_rasterization`] is on. A count for tests of a surface whose thread is shared: the
+/// pictures it must not make in a turn show in it, where a time taken depends on the load of the machine.
+pub fn rasterizations_in_place() -> usize {
+    IN_PLACE.with(Cell::get)
 }
 
 /// Color and stroke overrides applied to an SVG before it is rasterized.
@@ -106,6 +114,7 @@ fn picture(width: u32, height: u32, pixels: Vec<u8>) -> anyhow::Result<ImageHand
 
 /// Parse SVG bytes, apply the style overrides and rasterize them at `size`, on this thread.
 fn rasterize_bytes(bytes: &[u8], size: DecodeSize, style: SvgStyle) -> anyhow::Result<ImageHandle> {
+    IN_PLACE.with(|count| count.set(count.get() + 1));
     let (width, height, mut pixels) = pixel_buffer(size);
     rasterize_into(bytes, size, style, &mut pixels)?;
     picture(width, height, pixels)

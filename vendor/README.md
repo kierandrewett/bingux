@@ -243,7 +243,8 @@ colour)` rasterises an SVG on a worker into the asset cache under the key an
   at every change, so a picture that changes every second and is rasterised on a worker blinked once per change (Bingux's
   metric graphs). The viewer holds the picture, which is not reachable from outside it, so the behaviour cannot sit in
   `MetricGraph`. Also `rasterizations_begun()`: how many rasterisations the calling thread has begun, a count for tests
-  (a picture made twice shows in it).
+  (a picture made twice shows in it), and `rasterizations_in_place()`: how many of them the thread drew itself, in its own turn,
+  instead of on a worker (a test of a surface on a shared thread counts them instead of timing a turn).
 
 - `freya-animation/src/hook.rs`: an animation tick adds at most 34 ms to the
   animation's clock, and the first tick adds nothing. Upstream adds the whole
