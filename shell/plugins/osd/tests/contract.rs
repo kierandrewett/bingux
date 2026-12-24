@@ -248,7 +248,13 @@ fn a_card_says_what_it_shows() {
 fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    show_and_wait(&mut rig, &osd, Targets::All, volume(0.63), &["DP-1"]);
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.63),
+        &["DP-1", "HDMI-A-1"],
+    );
     rig.advance(Duration::from_millis(1400));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
@@ -274,7 +280,13 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
 fn a_newer_record_restarts_the_clock_and_plays_no_entrance() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    show_and_wait(&mut rig, &osd, Targets::All, volume(0.2), &["DP-1"]);
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.2),
+        &["DP-1", "HDMI-A-1"],
+    );
     rig.advance(Duration::from_millis(1000));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
@@ -293,7 +305,13 @@ fn a_newer_record_restarts_the_clock_and_plays_no_entrance() {
 fn a_record_during_the_fade_brings_the_card_back_without_an_entrance() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    show_and_wait(&mut rig, &osd, Targets::All, volume(0.2), &["DP-1"]);
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.2),
+        &["DP-1", "HDMI-A-1"],
+    );
     rig.advance(Duration::from_millis(1500));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
