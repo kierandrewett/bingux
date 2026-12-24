@@ -3,8 +3,13 @@
 //! ```kdl
 //! control-centre {
 //!     path "/path/to/libbingux_shell_control_centre.so"
+//!     context "desktop"    // where the card runs: desktop (default), locked, greeter or kiosk
 //! }
 //! ```
+//!
+//! In `locked`, `greeter` and `kiosk` the card shows only what `SessionServices.qml` grants before a login: the volume and
+//! microphone rows, the battery and Power options, the network, Do Not Disturb and power mode tiles. The account, Settings and Lock
+//! buttons, the Bluetooth, VPN, Night Light and Keep Awake tiles, the media card and Customise are left out.
 //!
 //! The block takes no other key: which optional tiles show is a Bingux preference (`desktop.control_centre` and
 //! `desktop.control_order` in `bingux.toml`, which Customise writes), and the sound, network and power state comes from the

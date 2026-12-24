@@ -320,6 +320,9 @@ pub struct Data {
     pub players: Vec<Player>,
     pub selected_player: Option<String>,
     pub account_image: Option<PathBuf>,
+    /// The card is in a session before a login (`greeter`, `kiosk`) or over a locked one: only the controls `SessionServices.qml`
+    /// grants show (volume and the microphone, Do Not Disturb, the network, the battery and Power options, and power mode).
+    pub restricted: bool,
 }
 
 impl Data {

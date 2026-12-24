@@ -43,6 +43,11 @@ fn order(data: &Data) -> Vec<String> {
 
 /// Whether the tile `name` shows (`controlVisible`).
 pub fn visible(data: &Data, name: &str) -> bool {
+    // A restricted card shows only the tiles the session grants: the network, Do Not Disturb and power mode
+    // (`SessionServices.qml:22-27`, `ControlCentreOverview.qml:156-167`).
+    if data.restricted && !matches!(name, "network" | "dnd" | "power") {
+        return false;
+    }
     if name == "awake" && data.awake {
         return true;
     }
@@ -181,5 +186,26 @@ mod tests {
             ..Data::default()
         };
         assert_eq!(names(&data), vec![("network", 0, 0, 1)]);
+    }
+
+    #[test]
+    fn a_restricted_card_shows_only_the_network_do_not_disturb_and_power_mode() {
+        let mut data = Data {
+            restricted: true,
+            awake: true,
+            ..Data::default()
+        };
+        data.shown.night_light = true;
+        data.shown.power = true;
+        data.shown.awake = true;
+        data.vpns.push(Vpn::plain("x", "x", "", false, true));
+        assert_eq!(
+            names(&data),
+            vec![
+                ("network", 0, 0, 1),
+                ("dnd", 1, 0, 2),
+                ("power", 2, 0, 2)
+            ]
+        );
     }
 }

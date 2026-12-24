@@ -32,8 +32,8 @@ pub fn overview(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         )
         .child(separator(0.5))
         .child(tiles(data, actions))
-        .child(media(data, actions))
-        .child(customise(actions))
+        .maybe_child((!data.restricted).then(|| media(data, actions)))
+        .maybe_child((!data.restricted).then(|| customise(actions)))
         .maybe_child((!data.error.is_empty()).then(|| failure(data.error.clone())))
         .into_element()
 }
@@ -54,12 +54,12 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         .height(Size::px(32.0))
         .cross_align(Alignment::Center)
         .spacing(8.0)
-        .child(
+        .maybe_child((!data.restricted).then(|| {
             desk_icon_button("avatar-default-symbolic", "User account", move |()| {
                 account.settings("users")
             })
-            .picture(data.account_image.clone()),
-        )
+            .picture(data.account_image.clone())
+        }))
         .child(rect().width(Size::flex(1.0)).height(Size::px(32.0)))
         .maybe_child(data.battery.present.then(|| {
             desk_button(data.battery.label(), move |()| {
@@ -69,21 +69,23 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
             .flat()
             .short()
         }))
-        .child(desk_icon_button(
-            "preferences-system-symbolic",
-            "Settings",
-            move |()| settings.settings(""),
-        ))
+        .maybe_child((!data.restricted).then(|| {
+            desk_icon_button("preferences-system-symbolic", "Settings", move |()| {
+                settings.settings("")
+            })
+        }))
         .child(desk_icon_button(
             "system-shutdown-symbolic",
             "Power options",
             move |()| session.page(Some(Page::Session), false),
         ))
-        .child(desk_icon_button(
-            "network-wireless-encrypted-symbolic",
-            "Lock",
-            move |()| lock.lock(),
-        ))
+        .maybe_child((!data.restricted).then(|| {
+            desk_icon_button(
+                "network-wireless-encrypted-symbolic",
+                "Lock",
+                move |()| lock.lock(),
+            )
+        }))
         .into_element()
 }
 

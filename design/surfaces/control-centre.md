@@ -76,6 +76,8 @@ A related popup, the system monitors, is anchored to the bar's CPU/RAM pill (§5
 
 Everything else uses its own name as the capability. Media is gated by `permitted("media")` (Ov:486).
 
+The plugin takes the context from its block, `control-centre { context "greeter" }` (`desktop` by default; `locked`, `greeter` and `kiosk` restrict the card). A restricted card leaves out the account, Settings and Lock buttons, the Bluetooth, VPN, Night Light and Keep Awake tiles, the media card and the Customise button, and keeps the volume and microphone rows, the battery, Power options, the network and Do Not Disturb tiles and power mode (`Data::restricted`, `layout::visible`, `ui/overview.rs`).
+
 ## 2. Geometry
 
 ### 2.1 Window
