@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::Worker;
 use gnoblin::stdlib::ShowOptions;
 use gnoblin::stdlib::prelude::*;
@@ -167,7 +168,7 @@ fn try_once(g: &Gnoblin, desktop_id: &str, class: &str, title: &str, attempt: u3
     if let Some(client) = found
         && let Err(error) = activate(&client)
     {
-        g.host().log_at(
+        g.host().say(
             LogLevel::Warn,
             &format!("search: the browser's window could not be raised: {error}"),
         );
@@ -292,7 +293,7 @@ fn look(g: Gnoblin, search: Rc<RefCell<Search>>, mine: u64, serial: Rc<Cell<u64>
         }
     });
     if let Err(error) = result {
-        g.host().log_at(
+        g.host().say(
             LogLevel::Warn,
             &format!("search: the browser could not be looked for: {error}"),
         );

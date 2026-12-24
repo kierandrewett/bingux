@@ -28,6 +28,7 @@ pub trait Desktop {
 
 /// The desktop of a running Gnoblin.
 pub mod gnoblin_desktop {
+    use bingux_shell_host::Say;
     use gnoblin::stdlib::ShowOptions;
     use gnoblin::stdlib::prelude::*;
     use gnoblin::{Client, FocusFilter, Gnoblin, LogLevel};
@@ -111,7 +112,7 @@ pub mod gnoblin_desktop {
             match self.clients() {
                 Ok(clients) => clients.iter().filter_map(window_of).collect(),
                 Err(error) => {
-                    self.g.host().log_at(
+                    self.g.host().say(
                         LogLevel::Warn,
                         &format!("switcher: the windows could not be listed: {error}"),
                     );
@@ -178,7 +179,7 @@ pub mod gnoblin_desktop {
             if let Some(client) = found
                 && let Err(error) = Self::focus_window(&client)
             {
-                self.g.host().log_at(
+                self.g.host().say(
                     LogLevel::Warn,
                     &format!("switcher: the window could not be focused: {error}"),
                 );

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use bingux_shell_host::LateWaker;
+use bingux_shell_host::Say;
 use bingux_shell_panes::desk::{self, Desk};
 use bingux_shell_panes::model::{Hub, Model};
 use bingux_shell_panes::monitor::DEFAULT_MONITORS;
@@ -80,7 +81,7 @@ impl Actions for Link {
         };
         let host = self.host.clone();
         desk.metrics_command(command, move |problem| {
-            host.log_at(LogLevel::Warn, &format!("sidebar: {problem}"));
+            host.say(LogLevel::Warn, &format!("sidebar: {problem}"));
         });
         if let Some(long) = range {
             let mut system = self.system.borrow_mut();
@@ -181,7 +182,7 @@ impl Panes {
         for (every, run) in timers {
             let desk = Rc::clone(&desk);
             if let Err(error) = self.host.every(every, move |_| run(&desk)) {
-                self.host.log_at(
+                self.host.say(
                     LogLevel::Warn,
                     &format!("sidebar: a timer of the monitor could not be armed: {error}"),
                 );

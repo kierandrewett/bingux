@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use bingux_shell_host::Chores;
+use bingux_shell_host::Say;
 use gnoblin::process::{Process, Signal, Stream};
 use gnoblin::{Host, LogLevel};
 
@@ -76,7 +77,7 @@ impl Notifier {
             .stderr(Stream::Inherit)
             .spawn();
         if let Err(error) = started {
-            self.host.log_at(
+            self.host.say(
                 LogLevel::Warn,
                 &format!("capture: the failure could not be notified: {error}"),
             );
@@ -132,8 +133,7 @@ impl Client {
     }
 
     fn warn(&self, text: &str) {
-        self.host
-            .log_at(LogLevel::Warn, &format!("capture: {text}"));
+        self.host.say(LogLevel::Warn, &format!("capture: {text}"));
     }
 
     /// What a worker that did not start is told to the user as, and logged.

@@ -45,6 +45,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{Anchor, Attach, Band, Content, Nid, Shell, Size, SurfaceSpec};
@@ -298,7 +299,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let workers = match worker::Workers::start(host.poster()) {
         Ok(workers) => workers,
         Err(error) => {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("wallpaper: its threads could not be started: {error}"),
             );
@@ -306,7 +307,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         }
     };
     let launcher = Rc::new(system::System::new(host));
-    let wallpaper = Wallpaper::new(&env, Rc::new(workers), launcher, Ready::from_env(ROLE));
+    let wallpaper = Wallpaper::new(
+        &env,
+        Rc::new(workers),
+        launcher,
+        Ready::from_env(host, ROLE),
+    );
     ACTIVE.with(|active| *active.borrow_mut() = Some(wallpaper.clone()));
     // The workers stop with the wallpaper that owns them.
     bingux_shell_host::on_shutdown(|| ACTIVE.with(|active| *active.borrow_mut() = None));

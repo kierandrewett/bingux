@@ -40,6 +40,7 @@ pub mod surface;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::panels;
 
 use gnoblin::process::Stream;
@@ -91,7 +92,7 @@ impl Outside for Events {
     }
 
     fn warn(&self, text: &str) {
-        self.host.log_at(LogLevel::Warn, text);
+        self.host.say(LogLevel::Warn, text);
     }
 }
 
@@ -154,7 +155,7 @@ fn load_catalogue(host: &gnoblin::Host, core: &Rc<Core>) {
         }
         Err(error) => {
             // No thread: read it here, once.
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("emoji: the catalogue is read on the plugin thread, no thread could be started: {error}"),
             );
@@ -199,7 +200,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         load_catalogue(&host, &core);
         if let Err(error) = listen(&g, &core) {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("emoji: it could not listen to the compositor: {error}"),
             );

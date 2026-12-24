@@ -46,6 +46,7 @@ pub mod turns;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::{GnoblinStage, Shell};
 use gnoblin::stdlib::ObjectsStdExt;
 use gnoblin::tree::{Node, NodeId};
@@ -83,7 +84,7 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
     }
     let log = host.clone();
     let turns = Rc::new(Turns::from_env(Box::new(move |warn, line| {
-        log.log_at(if warn { LogLevel::Warn } else { LogLevel::Info }, line);
+        log.say(if warn { LogLevel::Warn } else { LogLevel::Info }, line);
     })));
     let shared: Shared = Rc::new(std::cell::RefCell::new(Frames {
         g: g.clone(),
@@ -154,7 +155,7 @@ fn reconfigure(shared: &Shared, g: &Gnoblin, block: &gnoblin::config::Block) {
     };
     for id in ids {
         if let Err(error) = sync(shared, g.host(), id) {
-            g.log(&format!(
+            g.note(&format!(
                 "window-frames: a frame's handles were not moved: {error}"
             ));
         }

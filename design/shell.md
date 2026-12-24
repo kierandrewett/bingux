@@ -565,6 +565,18 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       thread has not yet started). A hook that finds nothing queued returns at once; a reload runs the same hook, which then waits
       only as long as the write that is under way.
 
+**Logging from the plugin thread.** Gnoblin's console log writes each line from the thread that logs it, to the compositor's
+standard error, which under the guardian is a pipe the guardian reads and passes on (the journal, a file). A line waits while that
+pipe is full, so `Host::log_at` on the plugin thread holds every plugin for as long as the reader is slow (`write(2)` asleep in
+`anon_pipe_write`, seen by the stall watchdog's `slept in callback` line). A plugin therefore logs with `bingux_shell_host::Say`
+(`say(level, text)`, `note(text)`): the line goes into a bounded queue (`log.rs`, 512 lines) and a thread of the plugin writes it
+with `Poster::log_at`, which is callable from any thread. A full queue drops the line and says how many it dropped once the log
+takes lines again; the generation's shutdown gives the queue 200 ms to empty. A thread that may wait (a worker) keeps its
+`Poster`. `shell/clippy.toml` refuses `Host::log_at`, `Host::log`, `Gnoblin::log_at`, `Gnoblin::log`, `eprintln!`, `eprint!` and
+`dbg!` in this workspace (`lock`, `greeter` and `tools/` are programs of their own and are exempt), and `bingux_ui::embed` keeps
+what it has to say for `take_notes`, which the host's turn logs. The compositor's own fix (a queue in front of its console log, as
+its log file has) is Gnoblin's; this is what a plugin does until then.
+
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin
 running (`tests/desktop/session/test_host_hello.py`). A turn that unwinds still clears the flag that records "a turn was asked

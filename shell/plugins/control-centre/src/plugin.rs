@@ -12,6 +12,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
     Attach, Band, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, Motion, Nid,
@@ -448,7 +449,7 @@ impl Plugin {
                 }
             }) {
                 Ok(timer) => *self.poll.borrow_mut() = Some(timer),
-                Err(error) => host.log_at(
+                Err(error) => host.say(
                     LogLevel::Warn,
                     &format!("control-centre: the card's timer could not be started: {error}"),
                 ),
@@ -857,7 +858,7 @@ impl Plugin {
             .stderr(gnoblin::process::Stream::Discard)
             .spawn();
         if let Err(error) = result {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("control-centre: {program} could not be started: {error}"),
             );
@@ -889,7 +890,7 @@ impl Plugin {
     /// A line of the compositor's log at warning level.
     fn warn(&self, line: &str) {
         if let Some(host) = &self.host {
-            host.log_at(LogLevel::Warn, line);
+            host.say(LogLevel::Warn, line);
         }
     }
 }
@@ -1247,7 +1248,7 @@ impl Actions for Plugin {
                 .stderr(gnoblin::process::Stream::Discard)
                 .spawn();
             if let Err(error) = started {
-                host.log_at(
+                host.say(
                     LogLevel::Warn,
                     &format!("control-centre: the address could not be copied: {error}"),
                 );
@@ -1540,7 +1541,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     });
     match sources::start(g, &hub) {
         Ok(started) => plugin.set_services(started),
-        Err(error) => host.log_at(
+        Err(error) => host.say(
             LogLevel::Warn,
             &format!("control-centre: the services could not be read: {error}"),
         ),
