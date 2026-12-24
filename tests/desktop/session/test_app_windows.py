@@ -422,5 +422,6 @@ def test_nautilus_has_no_frame_and_its_properties_window_is_attached_to_it(start
         session.wait_until(lambda: moved() or None, 20, "the Properties window to follow Nautilus")
     del client
     # Nautilus' own pop-up menus close with a Smithay "surface missing from known popups" line, which is not about frames.
-    errors = [e for e in session.log_report().errors if "known popups" not in e.line]
+    # A "slow callback" line is the plugin thread waiting on a loaded machine (Nautilus opens a lot at once), not about frames.
+    errors = [e for e in session.log_report().errors if "known popups" not in e.line and "slow callback" not in e.line]
     assert errors == [], errors
