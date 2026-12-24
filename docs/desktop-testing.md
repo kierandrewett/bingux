@@ -166,7 +166,9 @@ faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntar
 took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
 `cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` a watchdog thread of the host looks at the
 plugin thread every 2 ms while a callback runs and counts the samples that find it asleep by the kernel function it sleeps in: the
-`slow callback` line then ends in `slept_in=[S:futex_do_wait=12 D:lock_mm_and_find_vma=3] sample_ms=2`. A sleep that has lasted 8 ms
+`slow callback` line then ends in `slept_in=[S:futex_do_wait=12 D:lock_mm_and_find_vma=3] sample_ms=2 watch_looks=140 watch_gap_ms=4`
+(`slept_in` is left out when no sample found it asleep; `watch_looks` and `watch_gap_ms` are the number of looks and the longest time
+between two, which tell whether the watchdog ran often enough to see a sleep). A sleep that has lasted 8 ms
 logs `shell: slept in callback` with the thread's state, the kernel function, the system call it is inside and the return addresses on
 its stack (at most 8 a callback), and `blocked=` names the other threads that were then in uninterruptible sleep (reading the disk,
 waiting for the address space's lock) with their stacks. A callback that is still running after 250 ms (`BINGUX_SHELL_STALL_MS`, which
