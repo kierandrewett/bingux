@@ -173,6 +173,7 @@ impl Stamp {
 }
 
 /// What a frame painted: every node it drew, in paint order.
+#[derive(Default)]
 pub struct PaintRecord {
     scale_factor: f64,
     order: Vec<NodeId>,
@@ -251,12 +252,19 @@ fn scaled(tree: &Tree, mut area: Area, scales: &[NodeId]) -> Area {
 }
 
 impl PaintRecord {
-    /// The record of the tree as it is: what a paint of it now draws.
-    pub fn capture(tree: &Tree, scale_factor: f64) -> Self {
+    /// The record of the tree as it is: what a paint of it now draws. `spare` is a record that is no longer needed: its tables are
+    /// emptied and filled again, so a frame allocates nothing for them once the tree has reached its size.
+    pub fn capture(tree: &Tree, scale_factor: f64, spare: Option<PaintRecord>) -> Self {
         let scale = scale_factor as f32;
-        let mut order = Vec::with_capacity(tree.elements.len());
-        let mut stamps =
-            FxHashMap::with_capacity_and_hasher(tree.elements.len(), Default::default());
+        let Self {
+            mut order,
+            mut stamps,
+            ..
+        } = spare.unwrap_or_default();
+        order.clear();
+        stamps.clear();
+        order.reserve(tree.elements.len());
+        stamps.reserve(tree.elements.len());
         for layer in itertools::sorted(tree.layers.keys()) {
             let Some(nodes) = tree.layers.get(layer) else {
                 continue;
@@ -446,7 +454,7 @@ impl PaintRecord {
     /// (`[0, 0, width, height]`).
     pub fn damage_since(&self, last: &PaintRecord, frame: &PaintBox) -> PaintDamage {
         match self.closed_boxes(last) {
-            Some(boxes) => Self::merge(boxes, frame),
+            Some(boxes) => Self::merge(&boxes, &self.blur_reaches(), frame),
             None => PaintDamage::Whole,
         }
     }
@@ -511,10 +519,13 @@ impl PaintRecord {
                 boxes.push(before.bounds);
             }
         }
-        // What a node draws from what is under it is drawn again whole when anything under it is.
+        Some(boxes)
+    }
+
+    /// Where each node that draws from what is under it ([`EffectState::blur`]) reads: its area grown by the reach of its blur.
+    fn blur_reaches(&self) -> Vec<PaintBox> {
         let scale = self.scale_factor as f32;
-        let mut blurs: Vec<PaintBox> = self
-            .stamps
+        self.stamps
             .values()
             .filter_map(|stamp| {
                 let blur = stamp.effect.as_ref()?.blur?;
@@ -522,31 +533,45 @@ impl PaintRecord {
                 let [left, top, right, bottom] = stamp.bounds;
                 Some([left - reach, top - reach, right + reach, bottom + reach])
             })
-            .collect();
-        while let Some(at) = blurs
-            .iter()
-            .position(|blur| boxes.iter().any(|damage| intersects(damage, blur)))
-        {
-            boxes.push(blurs.swap_remove(at));
-        }
-        Some(boxes)
+            .collect()
     }
 
-    /// `boxes` cut to the frame, with the ones that touch merged, as few as [`MOST_BOXES`], and the whole frame when they cover
-    /// a quarter of it or more: painting a large part in a buffer of its own and copying it out costs more than painting the picture where it is.
-    pub fn merge(boxes: Vec<PaintBox>, frame: &PaintBox) -> PaintDamage {
+    /// Adds `damage`, cut to the frame, to `merged`, in one box with every box it touches.
+    fn add(merged: &mut Vec<PaintBox>, damage: &PaintBox, frame: &PaintBox) {
+        let mut damage = clamp(damage, frame);
+        if is_empty(&damage) {
+            return;
+        }
+        while let Some(at) = merged.iter().position(|other| touches(other, &damage)) {
+            damage = union(&merged.swap_remove(at), &damage);
+        }
+        merged.push(damage);
+    }
+
+    /// `boxes` cut to the frame, with the ones that touch merged, and the whole frame when they cover a quarter of it or more:
+    /// painting a large part in a buffer of its own and copying it out costs more than painting the picture where it is.
+    ///
+    /// What a node draws from what is under it is drawn again whole when anything under it is, so a box that meets the reach of
+    /// one of `blurs` takes it in, and the boxes are merged again. This is done on the merged boxes: the box that holds two
+    /// others can meet a reach that neither of them met. A frame is painted in at most [`MOST_BOXES`] boxes, and more are
+    /// merged into the one that holds them, which can meet a reach in its turn.
+    pub fn merge(boxes: &[PaintBox], blurs: &[PaintBox], frame: &PaintBox) -> PaintDamage {
         let mut merged: Vec<PaintBox> = Vec::new();
         for damage in boxes {
-            let mut damage = clamp(&damage, frame);
-            if is_empty(&damage) {
-                continue;
-            }
-            while let Some(at) = merged.iter().position(|other| touches(other, &damage)) {
-                damage = union(&merged.swap_remove(at), &damage);
-            }
-            merged.push(damage);
+            Self::add(&mut merged, damage, frame);
         }
-        if merged.len() > MOST_BOXES {
+        let mut blurs: Vec<PaintBox> = blurs.to_vec();
+        loop {
+            while let Some(at) = blurs
+                .iter()
+                .position(|blur| merged.iter().any(|damage| intersects(damage, blur)))
+            {
+                let blur = blurs.swap_remove(at);
+                Self::add(&mut merged, &blur, frame);
+            }
+            if merged.len() <= MOST_BOXES {
+                break;
+            }
             let all = merged
                 .iter()
                 .skip(1)

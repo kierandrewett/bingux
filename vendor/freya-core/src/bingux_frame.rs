@@ -6,6 +6,8 @@
 //! * `layout`: measuring the node tree, when a frame needed it.
 //! * `render`: the render pipeline over the whole tree: recording the draw of
 //!   every node (the frame view's image included) into the canvas.
+//! * `plan`: what the embed path spends deciding what to paint: recording the tree and comparing it with the last frame's
+//!   record (`bingux_ui::embed`; the windowed driver paints the whole tree and records none).
 //! * `present`: the driver's whole present: `render`, the flush that rasterises
 //!   and uploads, and the swap. With the swap waiting for vertical blank this
 //!   sits near the refresh interval whatever the work is.
@@ -21,12 +23,14 @@ struct Samples {
     layout: Vec<f64>,
     render: Vec<f64>,
     present: Vec<f64>,
+    plan: Vec<f64>,
 }
 
 static SAMPLES: Mutex<Samples> = Mutex::new(Samples {
     layout: Vec::new(),
     render: Vec::new(),
     present: Vec::new(),
+    plan: Vec::new(),
 });
 
 /// Which stage a sample is of.
@@ -35,6 +39,7 @@ pub enum Stage {
     Layout,
     Render,
     Present,
+    Plan,
 }
 
 /// Starts recording.
@@ -53,17 +58,30 @@ pub fn record(stage: Stage, took: Duration) {
         return;
     }
     let ms = took.as_secs_f64() * 1000.0;
-    let mut samples = SAMPLES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut samples = SAMPLES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match stage {
         Stage::Layout => samples.layout.push(ms),
         Stage::Render => samples.render.push(ms),
         Stage::Present => samples.present.push(ms),
+        Stage::Plan => samples.plan.push(ms),
     }
+}
+
+/// The `plan` samples recorded since the last call, in milliseconds.
+pub fn take_plan() -> Vec<f64> {
+    let mut samples = SAMPLES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::take(&mut samples.plan)
 }
 
 /// The samples recorded since the last call, in milliseconds: layout, render, present.
 pub fn take() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let mut samples = SAMPLES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut samples = SAMPLES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     (
         std::mem::take(&mut samples.layout),
         std::mem::take(&mut samples.render),

@@ -198,3 +198,12 @@ pub(crate) fn set_ime_area(window: WindowId, area: Option<Area>) {
     #[cfg(not(feature = "winit"))]
     let _ = (window, area);
 }
+
+/// Asks for a frame of `window` that paints its whole tree again. For a view whose picture changes while its tree does not (frames
+/// from a producer, a canvas that draws from state of its own): a host that paints only what the tree changed would go on showing
+/// the picture it has. An application window paints the whole tree in every frame.
+pub(crate) fn request_repaint(window: &PlatformWindow) {
+    #[cfg(feature = "embed")]
+    crate::embed::repaint(window.id);
+    window.request_redraw();
+}

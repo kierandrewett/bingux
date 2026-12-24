@@ -97,11 +97,14 @@ pub use shared::Shared;
 
 /// How long the frames since the last [`take_frame_stages`] spent in each stage, in milliseconds, one entry per
 /// occurrence: layout of the tree, painting into the buffer, and comparing the buffer with the last frame's for damage.
+/// `plan_ms` is the part of painting spent deciding what to paint (recording the tree and comparing it with the last
+/// frame's record), which `paint_ms` includes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrameStages {
     pub layout_ms: Vec<f64>,
     pub paint_ms: Vec<f64>,
     pub compare_ms: Vec<f64>,
+    pub plan_ms: Vec<f64>,
 }
 
 /// How long the passes of a pump took since the last [`take_pump_stages`], in milliseconds, on this thread: running the components and
@@ -195,7 +198,15 @@ pub fn take_frame_stages() -> FrameStages {
         layout_ms,
         paint_ms,
         compare_ms,
+        plan_ms: freya_core::bingux_frame::take_plan(),
     }
+}
+
+/// The CPU time this thread spent comparing frames painted in parts with whole paints (`BINGUX_UI_PAINT_CHECK`, and every
+/// build with the `testing` feature) since the last call. A host that times its turns takes this out of them: the check
+/// paints each frame a second time to find a node the damage missed, and is not what a frame costs.
+pub fn take_paint_check_time() -> std::time::Duration {
+    core::take_check_time()
 }
 
 /// Everything a plugin builds its elements from, so it names no Freya crate: the elements
@@ -841,6 +852,12 @@ impl EmbedRoot {
         self.core.invalidate();
     }
 
+    /// Gives back the memory that only a frame painted in parts needs. A host that keeps a root it is not painting (a popup that
+    /// closed) calls it: the next frame allocates what it needs again.
+    pub fn release_scratch(&mut self) {
+        self.core.release_scratch();
+    }
+
     /// The boxes the last frame painted, `[left, top, right, bottom]` in pixels, or `None` when it painted all of the tree. For
     /// a test that checks a small change repaints a small part.
     #[cfg(feature = "testing")]
@@ -849,10 +866,10 @@ impl EmbedRoot {
     }
 
     /// What made the last frame paint what it did: the nodes that differed from the frame before, and how. For a test that
-    /// looks for what grew a small change into a large repaint.
+    /// looks for what grew a small change into a large repaint. It is worked out when asked for, not by every frame.
     #[cfg(feature = "testing")]
-    pub fn last_repaint_report(&self) -> &str {
-        &self.core.report
+    pub fn last_repaint_report(&self) -> String {
+        self.core.repaint_report()
     }
 
     /// Paints every frame twice, in the parts that changed and whole, and compares the two (a root of a test does this
@@ -1009,6 +1026,17 @@ pub(crate) fn set_ime_area(window: u64, area: Option<torin::prelude::Area>) -> b
     match core::link_of(window) {
         Some(link) => {
             link.ime.set(area);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Asks that the next frame of root `window` paint its whole tree. False when it is not an embed root.
+pub(crate) fn repaint(window: u64) -> bool {
+    match core::link_of(window) {
+        Some(link) => {
+            link.repaint.set(true);
             true
         }
         None => false,

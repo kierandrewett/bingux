@@ -196,7 +196,7 @@ impl Live {
         if outcome == Pump::Shown {
             super::stats::shown();
             has_frame.set_if_modified(true);
-            self.window.request_redraw();
+            crate::host::request_repaint(&self.window);
         }
         cursor.set_if_modified(self.source.cursor());
         caret.set_if_modified(self.source.caret());

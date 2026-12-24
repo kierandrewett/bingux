@@ -6465,21 +6465,33 @@ frame is compared with it. A node is changed when its element draws differently 
 `render` reads, not event handlers or accessibility; an element that does not say is repainted whenever it is replaced), when its
 layout, its effects or its text style differ, when it is new or gone, or when it moved in the paint order. A node that is
 clipped or scaled by another is repainted when that node's shape changed, not when its own picture did. A node that draws from
-what is under it (a backdrop blur) grows the damage over its whole area.
+what is under it (a backdrop blur) takes in every box that meets its reach.
 
-The changed nodes' old and new areas are the boxes to paint. Boxes that touch are merged, at most eight are kept, and when
-they cover a quarter of the picture the whole tree is painted as before. A box is painted in a scratch buffer of the same size,
+The changed nodes' old and new areas are the boxes to paint. Boxes that touch are merged, then each box that meets the reach of a
+backdrop blur takes that reach in and the boxes are merged again (the merged box can meet a reach that none of the boxes it holds
+met); more than eight boxes are merged into the one that holds them, and when they cover a quarter of the picture the whole tree
+is painted as before. A box is painted in a scratch buffer of the same size,
 cleared in the box and then painted by every node that can draw in it, in order, whole and without a clip; only the box is
 copied into the host's buffer. Painting under a clip was tried first and does not give the same pixels: Skia rasterises a
 border at a rounded corner, a blurred shadow and nested rounded clips a level or two differently when a clip cuts them. Each box
 is copied out before the next is painted, because a node that reaches two boxes is painted whole in both. The damage the host is
 sent is still found by comparing the tiles of the boxes with the last picture, so a repaint that came out the same is no damage.
 
-The first frame, a resize, a new scale, `invalidate` and `set_clear_color` paint the whole tree.
-`BINGUX_UI_PAINT_WHOLE=1` paints the whole tree on every frame. `BINGUX_UI_PAINT_CHECK=1` (always on in the crate's own tests,
-and `EmbedRoot::set_paint_check`) paints every frame both ways, compares them, says on stderr where they differ and what drew
-there, and shows the whole painting. `EmbedRoot::last_repaint` and `last_repaint_report` (the `testing` feature) give a frame's
-boxes and the nodes that made them.
+The first frame, a resize, a new scale, `invalidate` and `set_clear_color` paint the whole tree, and so does a frame a view asks
+for with `host::request_repaint` (a `FrameView` does for each frame its producer made: its picture changes while its tree does
+not). A frame that a redraw was requested for, and in which no node differs, paints the whole tree too, as nothing then says
+what the request is for; an animation or a scroll that steps has a node that differs, so it repaints that node. A failed paint
+keeps the next frame whole.
+
+`BINGUX_UI_PAINT_WHOLE=1` paints the whole tree on every frame. `BINGUX_UI_PAINT_CHECK=1` (`EmbedRoot::set_paint_check`) paints
+every frame that was painted in parts a second time whole, compares them, says on stderr where they differ and what drew there,
+and shows the whole painting. It is on in every test build of the crate and of a plugin (the `testing` feature), where a
+difference is a panic, and in every session of `tests/desktop` (which fails the test that ran the session on the line it logs).
+The comparison is not what a frame costs: `embed::take_paint_check_time` gives its CPU time, which the shell host takes out of a
+turn's. `EmbedRoot::last_repaint` and `last_repaint_report` (the `testing` feature) give a frame's boxes and the nodes that made
+them; the report is worked out when asked for. The buffer the parts are painted in is allocated zeroed (its pages are taken
+when a part is painted), dropped when the frame changes size, and given back by `release_scratch` when a root is kept without
+painting. `take_frame_stages().plan_ms` is the part of painting that recorded the tree and compared it with the last record.
 
 Steady frame cost on the build box (thread CPU, release build, median of paint time per frame that had something to show; three
 runs each, `shell/plugins/top-bar/tests/paint_cost.rs`, `popup_render.rs` and `shell/plugins/window-tools/tests/paint_cost.rs`):

@@ -387,3 +387,26 @@ the window it grew from, focus swallowed between a window and its popups), `exte
   Rec. 709), from `src/effects/data/shaders/multieffect.frag` of qtdeclarative 6.9.3. Upstream has
   `blur` and no way to change an image's colour; the lock screen's field draws the wallpaper blurred and a little more saturated
   behind its glass.
+
+## `freya-core` repainting only what changed
+
+Upstream paints every node of the tree on every frame and knows nothing of which changed. A host that keeps the last picture (the
+embed path of `bingux-ui`) paints only what differs; a patch that moves onto a new upstream version has to carry all of this:
+
+- `freya-core/src/paint_record.rs` (new, `pub mod` in `lib.rs`): `PaintRecord` keeps, for every node a frame painted and in paint
+  order, its element, its layout, the effects it inherits, its text style, its `render_state` and the area it can draw in.
+  `damage_since` compares two records and gives the boxes to paint (`PaintDamage`): changed, new, removed and reordered nodes,
+  nodes drawn through a clip, scale or rotation that changed shape, and the reach of a backdrop blur. `merge` cuts boxes to the
+  frame, merges the ones that touch, keeps at most eight, and gives the whole frame from a quarter of it. `capture` can reuse the
+  tables of an older record, so a frame allocates none for them. `explain` and `describe_at` say why a frame painted what it did
+  and which nodes draw at a pixel (the paint check and the tests of `bingux-ui` use them).
+- `freya-core/src/element.rs` (`ElementExt::paints_like`, `paint_area`, `render_state`) and `elements/{rect,label,paragraph,image}.rs`
+  (their overrides): `paints_like` compares what `render` reads and not event handlers or accessibility, so a node whose element
+  was replaced by one that draws the same is not repainted; `paint_area` is how far an element draws beyond its layout box (an
+  outset shadow, an outer border, text taller than its box); `render_state` is what `render` reads that is not a property (the
+  laid-out paragraph). The defaults are safe: an element that overrides none is repainted whenever it is replaced.
+- `freya-core/src/render_pipeline.rs` (`RenderPipeline::render_within`): paints the whole picture (`render` calls it with `None`) or
+  a box of it: the box is cleared and every node whose recorded area meets it is painted whole, in order, with nothing clipped
+  to the box (a clip changes how Skia rasterises a curve it cuts, so the caller copies the box out of the canvas).
+- `freya-core/src/bingux_frame.rs`: a `plan` stage (`Stage::Plan`, `take_plan`): the part of a frame that recorded the tree and
+  compared it with the last record.
