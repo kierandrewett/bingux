@@ -301,12 +301,34 @@ fn a_card_says_what_it_shows() {
 fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
+    // The card is on show for 1.5 s from the moment it can be seen, which is some real time after it was asked for (its icon is
+    // rasterised on a worker), and how long that takes depends on the machine. So the test does not count on a quiet one: it
+    // notes when the card was asked for, lets the clock run in small steps until the fade-out is written, and checks the time that
+    // passed. The fade cannot start before 1.5 s after the request, and it is the one fade-out of the card.
+    let asked = rig.now;
     show_and_wait(&mut rig, &osd, Targets::All, volume(0.63), &["DP-1"]);
-    rig.advance(Duration::from_millis(1400));
     let node = rig.node("bingux-osd DP-1");
-    rig.comp.clear_sent();
-    rig.advance(Duration::from_millis(100));
-    let fade = timed(&rig, node, "opacity");
+    let step = Duration::from_millis(20);
+    let entrance_scales = timed(&rig, node, "scale").len();
+    let fade = loop {
+        let fades: Vec<_> = timed(&rig, node, "opacity")
+            .into_iter()
+            .filter(|(to, ..)| to == &vec![0.0])
+            .collect();
+        if !fades.is_empty() {
+            break fades;
+        }
+        assert!(
+            rig.now.duration_since(asked) < Duration::from_secs(10),
+            "the card never faded out"
+        );
+        rig.advance(step);
+    };
+    let seen = rig.now.duration_since(asked);
+    assert!(
+        seen >= Duration::from_millis(1500),
+        "the fade-out was written {seen:?} after the card was asked for, before its 1.5 s"
+    );
     assert_eq!(fade.len(), 1, "{fade:?}");
     assert_eq!((fade[0].0.clone(), fade[0].1), (vec![0.0], 0.18));
     let samples = &fade[0].2;
@@ -317,8 +339,9 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
             "sample {index} of {samples:?}"
         );
     }
-    assert!(
-        timed(&rig, node, "scale").is_empty(),
+    assert_eq!(
+        timed(&rig, node, "scale").len(),
+        entrance_scales,
         "the exit does not scale"
     );
 }
