@@ -57,8 +57,6 @@ const CATEGORY_HEIGHT: f32 = 32.0;
 /// The face of every emoji (`font.family: "Noto Color Emoji"`).
 // ui-lint: allow(the name of a font family, not text a person reads)
 const EMOJI_FONT: &str = "Noto Color Emoji";
-/// How long a keyboard move takes to bring its row into view (`gridScroll`: 140 ms out cubic).
-const SCROLL_MS: u64 = 140;
 
 /// One emoji of the grid.
 #[derive(Clone, Debug, PartialEq, Eq)]

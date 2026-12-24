@@ -550,12 +550,19 @@ differ by a few levels), and do not take a colour seen through the glass for the
 behind the switcher's strip is tinted, not painted over). Find a card by what differs from the screen before it came, tell the
 shadow (the old colour scaled down) from the card, and read a card's text, which is light on both.
 
-Two things the harness has learned the hard way, both handled in `Session` and worth knowing:
+Three things the harness has learned the hard way, the first two handled in `Session` and worth knowing:
 
 - Mutter drops the first few key events of a new RemoteDesktop session. The harness sends four harmless Shift taps
   before it hands over.
 - A toolkit that is still starting takes the first pointer presses and drops them. `hover(x, y, region)` waits
   until the screen reacts to the pointer; use it before a click on a freshly opened app.
+- The moment `capture()` returns is not the moment of the frame it holds: on a busy machine it is 0.1 to 0.5 s later, and latest for
+  the first capture of a frame that changed (the GLES renderer's copy). A duration taken between the return of the first capture
+  that has the card and the return of the first that has not measured up to 0.4 s less than what was on screen. A test of how long something
+  is on show, or how soon it comes up, takes captures of its region back to back from a loop inside the session that stamps each
+  with its start and end (`Watch` in `session/test_osd.py`), and reasons with the bounds those stamps give: it was on show at
+  least from the end of the first capture that has it to the start of the last, and at most from the start of the capture before
+  to the end of the first without it.
 
 ## Log policy
 
