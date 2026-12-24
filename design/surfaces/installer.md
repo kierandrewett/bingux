@@ -109,8 +109,12 @@ session test can name stand-ins.
 These are the differences that are meant. The parity index names them, and each has its reason:
 
 - The scroll bar thumb is at the right edge. The QML sets `x: root.width - width` (`ISc:33`), yet a capture of the Disk and
-  Partitions pages shows the thumb about 500 px from the left of the body, in the middle of the page; the cause was not found.
-  The comment of `InstallerScroll` says the bar sits at the right edge, so that is the port.
+  Partitions pages shows the thumb 494 px from the left of the card, in the middle of the page and over the text of the Partitions
+  page. Logging the bar's `x` and the Flickable's width in the running QML installer gives the cause: `x` is evaluated while the
+  page is being built (the Flickable is 442 px wide then, so `x` is 434) and never again, though the width goes on to 994 and
+  1594; the thumb stays 434 px into the body. The comment of `InstallerScroll` says the bar sits at the right edge, so that is
+  the port, and `kiosk_scroll` draws it there on every page that overflows (the Disk page too: its list and its mode column
+  share the one bar).
 - A phase the step list does not know shows the daemon's own sentence in place of the raw word. `shrink` (an install alongside)
   is such a phase (`install.py:372`); the QML showed `shrink` and marked no step. It does not get a step of its own: the wording
   "Shrinking an existing partition" failed the copy check in two rounds (the check says the row is true only of an install
