@@ -152,9 +152,13 @@ impl Content for Measured {
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
         match self.fit {
-            Fit::Asked => return Damage::none(),
+            Fit::Asked => {
+                frame.mark_unfinished();
+                return Damage::none();
+            }
             Fit::Resized => {
                 self.fit = Fit::Owed;
+                frame.mark_unfinished();
                 return Damage::none();
             }
             Fit::Owed => self.fit = Fit::Free,
@@ -204,14 +208,17 @@ pub fn open(
     spec.keyboard = kind == Kind::Dialog;
     spec.input = kind != Kind::Change;
     spec.close_on_escape = false;
-    if matches!(kind, Kind::Label | Kind::Change) && !reduced {
-        spec.motion = Some(PopupMotion {
+    // A card is hidden until its first picture is written, whole: the compositor draws its chrome around whatever picture it has.
+    spec.motion = Some(if matches!(kind, Kind::Label | Kind::Change) && !reduced {
+        PopupMotion {
             seconds: 0.16,
             curve: Curve::OutCubic,
             slide: 0.0,
             close: Some((0.18, Curve::OutCubic)),
-        });
-    }
+        }
+    } else {
+        PopupMotion::shown_at_once()
+    });
     let size = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
     let id = Rc::new(Cell::new(None::<PopupId>));
     spec.hooks.on_close = Some(Rc::new({

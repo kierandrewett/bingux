@@ -168,10 +168,28 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 &format!("window-tools: it could not listen to the compositor: {error}"),
             );
         }
-        // The first-login card waits for the outputs to have their surfaces.
-        let first = Rc::clone(&tools);
-        let _ = host.after(1000, move |_| first.first_login());
+        // The first-login card waits for the outputs to have their surfaces, and for the text engine: a card made before it is
+        // built in the turn the engine arrives, all of it at once.
+        first_login_when_ready(&host, &tools, 1000, ENGINE_LOOKS);
     })
+}
+
+/// How long the first-login card waits between two looks at the text engine, and how many looks it takes before it shows anyway.
+const ENGINE_WAIT_MS: u32 = 250;
+const ENGINE_LOOKS: u32 = 40;
+
+/// Shows the first-login card `wait` ms from now, or, if the text engine is not made by then, a little later (at most
+/// [`ENGINE_LOOKS`] looks).
+fn first_login_when_ready(host: &gnoblin::Host, tools: &Rc<Tools>, wait: u32, looks: u32) {
+    let (host, tools) = (host.clone(), Rc::clone(tools));
+    let again = host.clone();
+    let _ = host.after(wait, move |_| {
+        if looks == 0 || bingux_ui::embed::text_engine_ready() {
+            tools.first_login();
+        } else {
+            first_login_when_ready(&again, &tools, ENGINE_WAIT_MS, looks - 1);
+        }
+    });
 }
 
 /// Everything the tools hear: window requests and states, the keyboard mode, keys and exports.
