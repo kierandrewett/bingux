@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -925,6 +926,15 @@ class Session:
     def windows(self) -> list[dict]:
         return self._objects("window")
 
+    def x11_display(self) -> str:
+        """The X display of the session's Xwayland (`:0`), as Gnoblin logged it when it started the X server. A client started with
+        `DISPLAY` set to it and `GDK_BACKEND=x11` (or Qt's `-platform xcb`) is an X11 window of the session."""
+        log = self.log_path("gnoblin.log").read_text(errors="replace")
+        numbers = re.findall(r"display_number=(\d+)", log)
+        if not numbers:
+            raise SessionError("Gnoblin logged no X display: is Xwayland installed?")
+        return f":{numbers[-1]}"
+
     def layers(self) -> list[dict]:
         """Layer-shell surfaces. This Gnoblin has no `layer` object in `gnoblinctl` (docs/desktop-testing.md, "Gnoblin gaps")."""
         raise SessionError(
@@ -1137,19 +1147,24 @@ class Session:
 
     # -- pictures ------------------------------------------------------------
 
-    def capture(self, stem: str = "grim-out", level: int | None = None) -> imaging.Screenshot:
+    def capture(self, stem: str = "grim-out", level: int | None = None, cursor: bool = False) -> imaging.Screenshot:
         """Capture the whole stage with grim and return it without keeping the file. Use this when polling.
 
         Captures that run at the same time (a test that samples a motion with several threads) each need a `stem` of their own.
         A `level` from 0 to 9 sets grim's PNG compression: a low one is quicker to write, which is what a test that has to catch a
-        motion wants.
+        motion wants. With `cursor` the pointer's picture is in the capture (grim's `-c`), as the compositor draws it.
         """
         # grim runs in the sandbox, which cannot see the artefact directory: it writes into the
         # session's /tmp (root/tmp on the host).
         staged = self.root / "tmp" / f"{stem}.png"
         for attempt in range(3):
             staged.unlink(missing_ok=True)
-            argv = ["grim", *([] if level is None else ["-l", str(level)]), f"/tmp/{stem}.png"]
+            argv = [
+                "grim",
+                *(["-c"] if cursor else []),
+                *([] if level is None else ["-l", str(level)]),
+                f"/tmp/{stem}.png",
+            ]
             done = self.run(argv, check=False, timeout=30)
             if done.returncode != 0 or not staged.exists():
                 raise SessionError(f"grim failed: {done.stderr.strip()}")
