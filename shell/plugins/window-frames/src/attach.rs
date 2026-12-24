@@ -77,14 +77,14 @@ impl Attach {
 ///
 /// The tree refuses a read.
 pub fn parent_of(host: &Host, window: &Window) -> gnoblin::Result<Option<Window>> {
-    if !window.is_alive()? || window.kind()? != "modal" {
+    if !window.is_alive() || window.kind()? != "modal" {
         return Ok(None);
     }
     let Some(parent) = window.parent_window()? else {
         return Ok(None);
     };
     match host.window(parent.id()) {
-        Ok(parent) if parent.is_alive()? => Ok(Some(parent)),
+        Ok(parent) if parent.is_alive() => Ok(Some(parent)),
         _ => Ok(None),
     }
 }
@@ -123,12 +123,12 @@ pub fn gone(shared: &Shared, host: &Host, id: NodeId) {
         release(shared, host, id, parent);
     }
     let orphans = shared.borrow().attach.dialogs_of(id);
-    let mut attach = shared.borrow_mut();
+    let mut frames = shared.borrow_mut();
     for dialog in orphans {
-        attach.dialogs.remove(&dialog);
+        frames.attach.dialogs.remove(&dialog);
     }
-    if let Some(dim) = attach.dims.remove(&id) {
-        drop(attach);
+    if let Some(dim) = frames.attach.dims.remove(&id) {
+        drop(frames);
         end(dim);
     }
 }
@@ -222,7 +222,7 @@ fn acquire(shared: &Shared, host: &Host, dialog: NodeId, parent: &Window) -> gno
     let parent_id = parent.id();
     let listener = {
         let shared = Rc::clone(shared);
-        host.on_node_event(&node, move |host, event| {
+        host.on_node_event(&node, move |host, event| -> gnoblin::Result<()> {
             if event.kind == "press" && event.button == BTN_LEFT {
                 // A press on the dimmed parent is for its dialog, as a window with a modal dialog gives the keyboard to it.
                 let dialog = shared
@@ -271,19 +271,19 @@ fn fit(shared: &Shared, parent: &Window) -> gnoblin::Result<()> {
 /// `dialog` is no longer attached to `parent`: the parent keeps its dim while another dialog is attached, and fades it out when it
 /// was the last.
 fn release(shared: &Shared, host: &Host, dialog: NodeId, parent: NodeId) {
-    let mut attach = shared.borrow_mut();
-    attach.dialogs.remove(&dialog);
-    let Some(dim) = attach.dims.get_mut(&parent) else {
+    let mut frames = shared.borrow_mut();
+    frames.attach.dialogs.remove(&dialog);
+    let Some(dim) = frames.attach.dims.get_mut(&parent) else {
         return;
     };
     dim.dialogs.retain(|held| *held != dialog);
     if !dim.dialogs.is_empty() {
         return;
     }
-    let Some(dim) = attach.dims.remove(&parent) else {
+    let Some(dim) = frames.attach.dims.remove(&parent) else {
         return;
     };
-    drop(attach);
+    drop(frames);
     let _ = dim
         .node
         .set_animated("opacity", 0.0, f64::from(UNDIM_MS) / 1000.0);
@@ -309,9 +309,9 @@ fn end(dim: Dim) {
 /// The plugin stops: every dim goes.
 pub fn retire(shared: &Shared) {
     let dims: Vec<Dim> = {
-        let mut attach = shared.borrow_mut();
-        attach.dialogs.clear();
-        attach.dims.drain().map(|(_, dim)| dim).collect()
+        let mut frames = shared.borrow_mut();
+        frames.attach.dialogs.clear();
+        frames.attach.dims.drain().map(|(_, dim)| dim).collect()
     };
     for dim in dims {
         end(dim);
