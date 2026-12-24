@@ -96,9 +96,7 @@ fn a_popup_asked_for_after_the_output_changed_its_mode_stays_inside_the_new_size
     rig.comp.pointer(bar.0, "move", 1270.0, 10.0, 0);
     rig.comp.pointer(bar.0, "press", 1270.0, 10.0, 0x110);
     rig.comp.pointer(bar.0, "release", 1270.0, 10.0, 0x110);
-    for _ in 0..6 {
-        rig.advance(Duration::from_millis(50));
-    }
+    assert!(rig.until(UP, |rig| !rig.shell.open_popups().is_empty()));
     let open = rig.shell.open_popups();
     assert_eq!(open.len(), 1, "the menu opened");
     let placed = rig.shell.popup_rect(open[0]).expect("a rectangle");
@@ -112,6 +110,10 @@ fn a_popup_asked_for_after_the_output_changed_its_mode_stays_inside_the_new_size
 
 /// One frame of the shell's clock.
 const FRAME: Duration = Duration::from_millis(16);
+
+/// How long a card may take to come up before the test says it never did: the clock moves with the machine's, so on a busy machine
+/// this is what a user would call a hang, not a number of turns.
+const UP: Duration = Duration::from_secs(10);
 
 /// Where the next tick of a card makes the pointer move in it, as input that arrives in the turn the opener goes.
 type Stir = Rc<Cell<Option<(f64, f64)>>>;
@@ -198,9 +200,10 @@ fn open_menu_on_bar(rig: &mut Rig, bar: Nid) -> Nid {
     rig.comp.pointer(bar.0, "move", 100.0, 10.0, 0);
     rig.comp.pointer(bar.0, "press", 100.0, 10.0, 0x110);
     rig.comp.pointer(bar.0, "release", 100.0, 10.0, 0x110);
-    for _ in 0..6 {
-        rig.advance(Duration::from_millis(50));
-    }
+    assert!(
+        rig.until(UP, |rig| !rig.shell.open_popups().is_empty()),
+        "the menu came up"
+    );
     let open = rig.shell.open_popups();
     assert_eq!(open.len(), 1, "the menu opened");
     rig.shell.popup_node(open[0]).expect("the card's node")
@@ -212,11 +215,18 @@ fn hover_first_row(rig: &mut Rig, card: Nid) {
     rig.advance(FRAME);
 }
 
-/// The failures the toolkit's guard caught since the test cleared them: a handler or a render that touched what its opener took
-/// with it.
-fn caught() -> Vec<String> {
+/// The failures the toolkit's guard caught on this test's thread since the log held `since` failures
+/// ([`bingux_ui::resilience::error_count`]): a handler or a render that touched what its opener took with it.
+///
+/// The log is the process's, and the tests of a binary run in parallel, a thread each, and the guard records the panic of a failed
+/// assertion as well. A test that read the whole log would fail on the failure of the test beside it, and one that cleared the log
+/// would take away what that test is about to read: each reads its own thread's failures, counted from where it started.
+fn caught(since: u64) -> Vec<String> {
+    let thread = std::thread::current();
+    let mine = thread.name().unwrap_or("<unnamed>");
     bingux_ui::resilience::recent_errors()
         .into_iter()
+        .filter(|record| record.id > since && record.thread == mine)
         .map(|record| format!("{}: {}", record.component, record.message))
         .collect()
 }
@@ -241,13 +251,13 @@ fn a_popup_whose_opener_root_the_compositor_removed_is_closed_and_never_runs_aga
     let bar = rig.node("bar DP-1");
     let card = open_menu_on_bar(&mut rig, bar);
     hover_first_row(&mut rig, card);
-    bingux_ui::resilience::clear_errors();
+    let since = bingux_ui::resilience::error_count();
 
     // The node goes: the shell gives the surface's slot up, and with it the root the menu grew from.
     rig.comp.destroy(bar.0);
     turns_after_the_opener_went(&mut rig, &stir);
     assert_eq!(
-        caught(),
+        caught(since),
         Vec::<String>::new(),
         "the card read nothing its opener took with it"
     );
@@ -296,14 +306,15 @@ fn the_opener_a_plugin_holds_is_dropped(close_first: bool) {
         pressed: true,
     });
     opener.tick(rig.now);
-    for _ in 0..6 {
-        rig.advance(Duration::from_millis(50));
-    }
+    assert!(
+        rig.until(UP, |rig| !rig.shell.open_popups().is_empty()),
+        "the menu came up"
+    );
     let open = rig.shell.open_popups();
     assert_eq!(open.len(), 1, "the menu opened");
     let card = rig.shell.popup_node(open[0]).expect("the card's node");
     hover_first_row(&mut rig, card);
-    bingux_ui::resilience::clear_errors();
+    let since = bingux_ui::resilience::error_count();
 
     if close_first {
         rig.shell.handle().close_popup(open[0]);
@@ -312,7 +323,7 @@ fn the_opener_a_plugin_holds_is_dropped(close_first: bool) {
     drop(opener);
     turns_after_the_opener_went(&mut rig, &stir);
     assert_eq!(
-        caught(),
+        caught(since),
         Vec::<String>::new(),
         "the card read nothing its opener took with it"
     );
