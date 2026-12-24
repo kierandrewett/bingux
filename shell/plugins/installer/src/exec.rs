@@ -201,18 +201,34 @@ impl Commands {
                 "/tmp/bingux-installer-{}.log",
                 jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
             );
-            let error = std::fs::File::create(&path)
-                .and_then(|mut file| file.write_all(text.as_bytes()))
-                .err()
-                .map(|error| error.to_string());
+            let error = write_log(&path, &text);
             Some(Done::Saved { path, error })
         });
     }
 }
 
+/// Writes `text` to `path`; the error's words when that did not work.
+fn write_log(path: &str, text: &str) -> Option<String> {
+    std::fs::File::create(path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .err()
+        .map(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_that_cannot_be_written_says_why_and_one_that_can_is_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.log");
+        assert_eq!(write_log(good.to_str().unwrap(), "line one\n"), None);
+        assert_eq!(std::fs::read_to_string(&good).unwrap(), "line one\n");
+        let bad = dir.path().join("no-such-directory").join("bad.log");
+        let why = write_log(bad.to_str().unwrap(), "line one\n").expect("the write fails");
+        assert!(why.contains("No such file"), "{why}");
+    }
 
     #[test]
     fn input_goes_to_the_program_s_stdin_and_not_to_its_arguments() {

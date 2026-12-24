@@ -339,6 +339,8 @@ impl Wizard {
     // ---- Pages -------------------------------------------------------------------------------------------------------------
 
     fn activate(&mut self) -> Vec<Effect> {
+        // What a program that did not start said belongs to the page it was started from.
+        self.start_error.clear();
         match self.page {
             Page::Network => {
                 vec![Effect::Scan]
@@ -1709,6 +1711,19 @@ mod tests {
             "The computer could not be restarted: systemctl exit status: 1"
         );
         wizard.on_started(Program::Reboot, None);
+        assert!(wizard.start_error.is_empty());
+    }
+
+    #[test]
+    fn a_program_that_did_not_start_is_not_remembered_on_the_next_page() {
+        let mut wizard = probed();
+        wizard.on_started(
+            Program::LiveSwitch,
+            Some("bingux-live-switch exit status: 1".to_owned()),
+        );
+        assert!(!wizard.start_error.is_empty());
+        wizard.update(Msg::Primary);
+        assert_ne!(wizard.page, Page::Welcome);
         assert!(wizard.start_error.is_empty());
     }
 
