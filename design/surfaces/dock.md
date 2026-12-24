@@ -244,10 +244,27 @@ Each is a decision or a gap; none is hidden.
 - The icon's effects are bingux-ui's: `AppIcon::shadow`, `cut_outs` and `desaturate` (freya-core's `EffectData`: `silhouette_shadow`,
   `cut_outs`, `desaturate`, drawn as a layer round what is inside an element, so they hold for an SVG icon and a raster one alike).
   The dock sets them as `AppIcon.qml:30-95` and `Dock.qml:2284-2289` do, and only with a renderer that draws the glass palette
-  (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`Theme.contentShadow`, 34 % black, 1.2 px down, a
-  Gaussian of 4.48 px, which is `shadowBlur 0.28` of Qt's 32 px blur radius taken as two sigma), a clear ring 2 px wide round each
-  badge (the badge's circle and `cutoutMargin`, scaled by the badge's opacity, so a badge fading in clears its ring as it comes) and
-  the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
+  (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`desktop::ICON_SHADOW`, derived below), a clear ring 2 px
+  wide round each badge (the badge's circle and `cutoutMargin`, scaled by the badge's opacity, so a badge fading in clears its ring
+  as it comes) and the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
+- The shadow's blur is not a Gaussian: `AppIcon.qml:36-39` is a `MultiEffect` with `shadowBlur: 0.28` and `blurMax` left at its default of 32
+  (`qquickmultieffect_p_p.h:160`, `blurMultiplier` 0 at `:161`; Qt 6.9.3, `qtdeclarative/src/effects`). The effect draws a pyramid, not a
+  kernel:
+    - `blurMax` 32 is blur level 2 (`qquickmultieffect.cpp:1687-1705`: above 16 and up to 32), which makes 4 blur items (`:1721`), each a 4-tap
+      filter (`bluritems.frag:21-22`) at offsets of 1 texel of its own output in one axis and 0.33 in the other (`bluritems.vert:17-21`,
+      `offset = (1 + blurMultiplier) / itemSize`, `:1640`), the first at half the padded source rounded up to a multiple of 8
+      (`:1625`) and each next at half of that. The source is padded by `blurMax` on every side (`:1770`).
+    - The shadow's alpha is a weighted sum of the source and the first three items (`multieffect.frag:89-96`), the weights from
+      `lod = sqrt(shadowBlur * blurMax / 64) * 1.2 - 0.2` (`:1574-1577`, 0.249 here) by the hat functions of `getBlurWeights`
+      (`:1579-1605`): 0.3197 the unblurred source, 0.4089, 0.2268 and 0.0446 the three items, and none of the fourth.
+    - Measured by running that pipeline (bilinear taps, texture sizes as above, an opaque icon of 32 to 80 px at scale 1 and 2): the items'
+      own spreads are about 1.6, 3.9 and 7.8 px, and the sum is 32 % a hard edge plus 68 % of something close to a Gaussian. Fitted by
+      least squares over every size and both scales, with the 0.3197 share fixed, that Gaussian is sigma 2.45 to 2.65 px (mean 2.56) and the
+      whole shadow is within 0.02 of Qt's alpha at scale 1 (0.11 at scale 2, where Qt's own textures are finer). One Gaussian does not fit
+      (best sigma 1.7, off by 0.10; the earlier 4.48 px, taking Qt's 32 px radius as two sigma, off by 0.20).
+    - So `ICON_SHADOW` is `SilhouetteShadow { y: 1.2, sharp: 0.3197, sigma: 2.56, colour: black at 34 % }`: the unblurred shape at 32 % of
+      the shadow's strength and a Gaussian of 2.56 px for the other 68 %. Qt's offsets are fractions of the item, so the blur is the same
+      number of logical pixels at every scale. The two parts are drawn as shadows of their own and composed over each other, not added: the difference is the product of their alphas, under 0.03 of the shadow's strength.
 - A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's
   icon (`IconAccent.qml`, `bingux_ui::desktop::icon_accent`: the icon drawn at 32 px, its eight fullest colour buckets, the most
   saturated mid-light one, lifted to 3:1 on the card). The menu follows its rows when a player or a

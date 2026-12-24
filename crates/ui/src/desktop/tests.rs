@@ -3610,10 +3610,10 @@ fn an_icon_casts_a_soft_shadow_of_its_shape_under_it() {
         // The icon's bottom edge is at 16 + 56 = 72 into the square.
         let (x, bottom) = (M + 16.0 + 28.0, M + 16.0 + 56.0);
         let under = |shot: &mut Shot, dy: f32| luminance(shot.at(x, bottom + dy));
-        let (without, with) = (under(&mut plain, 3.0), under(&mut shadowed, 3.0));
+        let (without, with) = (under(&mut plain, 2.0), under(&mut shadowed, 2.0));
         assert!(
             without - with >= 2,
-            "{scheme:?} x{scale}: 3 px under the icon the shadow darkens {without} to {with}"
+            "{scheme:?} x{scale}: 2 px under the icon the shadow darkens {without} to {with}"
         );
         let (without, with) = (under(&mut plain, 17.0), under(&mut shadowed, 17.0));
         assert!(
@@ -3801,12 +3801,12 @@ fn a_docked_icon_has_its_shadow_only_with_effects() {
         // The icon's bottom edge is at 8 + 8 + 56 = 72 of the tile, which is 8 px in from the square's corner.
         let (x, bottom) = (M + 8.0 + 36.0, M + 8.0 + 64.0);
         let (without, with) = (
-            luminance(plain.at(x, bottom + 3.0)),
-            luminance(shadowed.at(x, bottom + 3.0)),
+            luminance(plain.at(x, bottom + 1.0)),
+            luminance(shadowed.at(x, bottom + 1.0)),
         );
         assert!(
             without - with >= 2,
-            "{scheme:?} x{scale}: 3 px under the docked icon the shadow darkens {without} to {with}"
+            "{scheme:?} x{scale}: 1 px under the docked icon the shadow darkens {without} to {with}"
         );
     }
 }
