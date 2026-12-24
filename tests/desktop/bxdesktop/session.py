@@ -283,6 +283,9 @@ class Session:
     # Programs to put first on the session's PATH (its `/tmp/bin`), by name, as the text of a shell script: a program a test slows
     # down, or replaces with one that records its calls.
     programs: dict[str, str] = field(default_factory=dict)
+    # Service files for the session bus (`dev.example.App.service`: the file name, the text), which the bus starts a program from
+    # when a message goes to its name: an application that is D-Bus activatable. Their `Exec` runs with the bus's environment.
+    dbus_services: dict[str, str] = field(default_factory=dict)
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -476,6 +479,10 @@ class Session:
             program = self.root / "tmp" / "bin" / name
             program.write_text(script)
             program.chmod(0o755)
+        extra_services = self.root / "tmp" / "dbus-services"
+        extra_services.mkdir()
+        for name, text in self.dbus_services.items():
+            (extra_services / name).write_text(text)
         services = self.root / "dbus-services"
         services.mkdir()
         host_services = Path("/usr/share/dbus-1/services")
@@ -525,7 +532,7 @@ class Session:
             "<busconfig>\n  <type>session</type>\n  <keep_umask/>\n"
             f"  <listen>unix:path={self.runtime}/bus</listen>\n"
             "  <auth>EXTERNAL</auth>\n"
-            f"  <servicedir>{services}</servicedir>\n{extra}"
+            f"  <servicedir>{services}</servicedir>\n  <servicedir>/tmp/dbus-services</servicedir>\n{extra}"
             '  <policy context="default">\n    <allow send_destination="*" eavesdrop="true"/>\n'
             '    <allow eavesdrop="true"/>\n    <allow own="*"/>\n  </policy>\n'
             '  <limit name="max_incoming_unix_fds">250000000</limit>\n'

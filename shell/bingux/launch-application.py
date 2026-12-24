@@ -20,10 +20,15 @@ from bingux_runtime import require_gi  # noqa: E402
 require_gi(TAG, Gio="2.0", GioUnix="2.0", GLib="2.0")
 from gi.repository import Gio, GioUnix, GLib  # noqa: E402 - require_gi selects the typelib versions first.
 
+# pygobject 3.50 drops `self` from the methods of a desktop entry once GioUnix is imported ("TypeError: ... takes exactly 1
+# argument (0 given)"), so a desktop entry's own methods are called through this class, which every version accepts.
+DesktopAppInfo = GioUnix.DesktopAppInfo
 
 FEEDBACK_PATH = None
 LAST_ERROR = None
 LAUNCH_ACCEPT_TIMEOUT = 5.0
+# How long a D-Bus activatable application has to take its bus name once the session bus is asked to start it.
+BUS_ACTIVATION_TIMEOUT = 15.0
 HOST_MANAGER_TIMEOUT = 5.0
 GRAPHICAL_ENVIRONMENT = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
 
@@ -116,10 +121,73 @@ def report_failure(name, message, notify):
     return 1
 
 
+def bus_application(entry):
+    """The session bus name GIO activates `entry` on, or None when GIO starts it from its `Exec` line.
+
+    GIO's own rule (`app_id` in gdesktopappinfo.c): the entry says `DBusActivatable=true` and its file name, without `.desktop`,
+    is a bus name.
+    """
+    filename = DesktopAppInfo.get_filename(entry)
+    if not filename or not filename.endswith(".desktop") or not DesktopAppInfo.get_boolean(entry, "DBusActivatable"):
+        return None
+    name = os.path.basename(filename).removesuffix(".desktop")
+    return name if Gio.dbus_is_name(name) and not name.startswith(":") else None
+
+
+def start_bus_application(name):
+    """Return once `name` has an owner on the session bus, starting the application through its service file if need be.
+
+    GIO activates an application with `org.freedesktop.Application.Activate` (or `ActivateAction`) and does not wait for the
+    reply: it queues the call, returns, and the launcher exits. A call to a name that nobody owns yet waits in the bus for
+    the service to start, and the bus drops it when its sender has gone by then, so the application starts, is told nothing
+    and quits again when it is idle. The reply to `StartServiceByName` comes when the name has an owner; a call GIO sends after
+    that goes straight to the application, whether or not the launcher is still there.
+    """
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error:
+        return  # GIO finds no bus either and starts the application from its Exec line: there is nothing to wait for.
+
+    def ask(method, signature, values, reply_signature=None):
+        return bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            method,
+            GLib.Variant(signature, values),
+            GLib.VariantType(reply_signature) if reply_signature else None,
+            Gio.DBusCallFlags.NONE,
+            int(BUS_ACTIVATION_TIMEOUT * 1000),
+            None,
+        )
+
+    try:
+        # An application that is running owns its name whether or not a service file names it.
+        if ask("NameHasOwner", "(s)", (name,), "(b)").unpack()[0]:
+            return
+        ask("StartServiceByName", "(su)", (name, 0))
+    except GLib.Error as error:
+        if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
+            raise RuntimeError(
+                f"The application did not take its name on the session bus within {BUS_ACTIVATION_TIMEOUT:g} seconds."
+            ) from error
+        # The bus's answer reads "GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name ... was not provided ...".
+        raise RuntimeError(re.sub(r"^GDBus\.Error:[\w.]+: ", "", error.message)) from error
+
+
+def flush_session_bus():
+    """Return once the calls GIO queued on the session bus are written to it: GIO's own flush is not waited for."""
+    try:
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).flush_sync(None)
+    except GLib.Error as error:
+        raise RuntimeError(f"The application could not be told to open: {error.message}") from error
+
+
 def launch_and_watch(entry, context):
     children = []
     accepted = call_with_timeout(
-        lambda: entry.launch_uris_as_manager_with_fds(
+        lambda: DesktopAppInfo.launch_uris_as_manager_with_fds(
+            entry,
             [],
             context,
             GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.DO_NOT_REAP_CHILD,
@@ -197,7 +265,7 @@ def launch_local(args):
     entry = None
     for candidate in candidates:
         try:
-            entry = GioUnix.DesktopAppInfo.new(candidate)
+            entry = DesktopAppInfo.new(candidate)
         except TypeError:
             continue
         if entry is not None:
@@ -223,18 +291,23 @@ def launch_local(args):
         )
     try:
         context = LaunchContext(args.activation_token)
+        if args.action is not None and args.action not in DesktopAppInfo.list_actions(entry):
+            return report_failure(
+                entry.get_display_name(),
+                f"The desktop action {args.action!r} is not available.",
+                args.notify_errors,
+            )
+        application = bus_application(entry)
+        if application:
+            start_bus_application(application)
         if args.action is not None:
-            if args.action not in entry.list_actions():
-                return report_failure(
-                    entry.get_display_name(),
-                    f"The desktop action {args.action!r} is not available.",
-                    args.notify_errors,
-                )
-            call_with_timeout(lambda: entry.launch_action(args.action, context))
-        elif args.new_window and "new-window" in entry.list_actions():
-            call_with_timeout(lambda: entry.launch_action("new-window", context))
+            call_with_timeout(lambda: DesktopAppInfo.launch_action(entry, args.action, context))
+        elif args.new_window and "new-window" in DesktopAppInfo.list_actions(entry):
+            call_with_timeout(lambda: DesktopAppInfo.launch_action(entry, "new-window", context))
         else:
             launch_and_watch(entry, context)
+        if application:
+            flush_session_bus()
     except (GLib.Error, RuntimeError) as error:
         return report_failure(entry.get_display_name(), str(error), args.notify_errors)
     return 0
