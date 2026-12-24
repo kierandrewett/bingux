@@ -89,8 +89,8 @@ pub use dialog::{
     desk_dialog_switch_row,
 };
 pub use dock::{
-    AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
-    Plate, Tile, dock_strip, filled_dock_strip,
+    AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, ICON_SHADOW, Indicators,
+    LoadingPill, Mini, Plate, Tile, dock_strip, filled_dock_strip,
 };
 pub use folder::{
     COLUMNS as FOLDER_COLUMNS, CardCell, CardGeometry, CardIcon, CardPage, CardRect, CellPlate,

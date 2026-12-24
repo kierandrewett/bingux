@@ -1351,7 +1351,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Application icons",
         category: Category::Icons,
         page: "Application icons",
-        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon; pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
+        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon (.shadow(SilhouetteShadow) .cut_outs(Vec<CutOut>) .desaturate(amount)); pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
         doc: "icons",
         covers: &[
             "AppIcon",
@@ -1360,6 +1360,7 @@ pub static ENTRIES: &[Entry] = &[
             "resolve",
             "PixmapIcon",
             "pixmap_icon",
+            "ICON_SHADOW",
         ],
         body: Body::States(icon_set::APP_ICON),
     },

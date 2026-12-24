@@ -12,6 +12,7 @@ use freya::prelude::*;
 
 use super::Tile;
 use super::*;
+use crate::app_icon::app_icon;
 use crate::controls::{icon_button, segmented, switch};
 use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
@@ -3540,6 +3541,183 @@ fn the_notification_badge_is_a_24_px_circle_4_px_past_the_icons_top_right_corner
             "the circle is over the icon: {inside} of its pixels are where the icon is, of about 300"
         );
         shot.show("badge");
+    }
+}
+
+// ---- An icon's effects: its shadow, a ring cut out of it and the grey of a failed launch --------------------------------
+
+fn icon_square(shadow: bool, cut: bool) -> Element {
+    let mut icon = app_icon("no-such-icon", IconSize::App).edge(56.0);
+    if shadow {
+        icon = icon.shadow(ICON_SHADOW);
+    }
+    if cut {
+        // A badge's circle (24 px, 4 px past the top right corner) and the 2 px round it.
+        icon = icon.cut_outs(vec![CutOut {
+            x: 34.0,
+            y: -6.0,
+            width: 28.0,
+            height: 28.0,
+            radius: 14.0,
+            strength: 1.0,
+        }]);
+    }
+    rect().padding(16.0).child(icon).into_element()
+}
+
+fn icon_square_plain() -> Element {
+    icon_square(false, false)
+}
+
+fn icon_square_shadowed() -> Element {
+    icon_square(true, false)
+}
+
+fn icon_square_cut() -> Element {
+    icon_square(false, true)
+}
+
+fn luminance(colour: Color) -> i32 {
+    (i32::from(colour.r()) * 299 + i32::from(colour.g()) * 587 + i32::from(colour.b()) * 114) / 1000
+}
+
+/// `AppIcon.qml:30-39`: the icon casts a shadow of its own shape, `Theme.contentShadow` 1.2 px down and blurred by 0.28 of 32 px:
+/// the pixels just under the icon are darker than the same pixels with no effects and the ones 17 px away are as they were.
+#[test]
+fn an_icon_casts_a_soft_shadow_of_its_shape_under_it() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render(
+            "icon-plain",
+            icon_square_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut shadowed = render(
+            "icon-shadow",
+            icon_square_shadowed,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The icon's bottom edge is at 16 + 56 = 72 into the square.
+        let (x, bottom) = (M + 16.0 + 28.0, M + 16.0 + 56.0);
+        let under = |shot: &mut Shot, dy: f32| luminance(shot.at(x, bottom + dy));
+        let (without, with) = (under(&mut plain, 3.0), under(&mut shadowed, 3.0));
+        assert!(
+            without - with >= 2,
+            "{scheme:?} x{scale}: 3 px under the icon the shadow darkens {without} to {with}"
+        );
+        let (without, with) = (under(&mut plain, 17.0), under(&mut shadowed, 17.0));
+        assert!(
+            (without - with).abs() <= 1,
+            "{scheme:?} x{scale}: 17 px under the icon the shadow has faded out: {without} against {with}"
+        );
+        // Above the icon the shadow is a good deal lighter than under it (it is 1.2 px down): 12 px over the top edge it has gone.
+        let (without, with) = (
+            luminance(plain.at(x, M + 16.0 - 12.0)),
+            luminance(shadowed.at(x, M + 16.0 - 12.0)),
+        );
+        assert!(
+            (without - with).abs() <= 1,
+            "{scheme:?} x{scale}: over the icon {without} against {with}"
+        );
+    }
+}
+
+/// `AppIcon.qml:41-95`: an icon with a rounded rectangle cut out of it lets what is behind it show through there, and only there.
+#[test]
+fn a_cut_out_of_an_icon_shows_what_is_behind_it() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render(
+            "icon-whole",
+            icon_square_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut cut = render(
+            "icon-cut",
+            icon_square_cut,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The cut-out's centre is 48, 8 into the icon, whose corner is at 16, 16 into the square; the ring is 13 px to its left.
+        let (icon_x, icon_y) = (M + 16.0, M + 16.0);
+        let ring = (icon_x + 48.0 - 13.0, icon_y + 8.0);
+        // What is behind the icon: the square's corner, which the icon does not reach.
+        let behind = plain.at(M + 2.0, M + 2.0);
+        assert!(
+            !close(plain.at(ring.0, ring.1), behind, 6),
+            "{scheme:?} x{scale}: with no cut-out the icon is there"
+        );
+        assert!(
+            close(cut.at(ring.0, ring.1), behind, 6),
+            "{scheme:?} x{scale}: the cut-out is clear: {:?} against what is behind, {behind:?}",
+            cut.at(ring.0, ring.1)
+        );
+        // Further out, 16 px from the centre, the icon is whole again.
+        let beyond = (icon_x + 48.0 - 16.0, icon_y + 8.0);
+        assert!(
+            close(cut.at(beyond.0, beyond.1), plain.at(beyond.0, beyond.1), 6),
+            "{scheme:?} x{scale}: 16 px from the cut-out's centre the icon is as it was"
+        );
+    }
+}
+
+fn red_square() -> Element {
+    rect()
+        .width(Size::px(20.0))
+        .height(Size::px(20.0))
+        .desaturate(1.0)
+        .child(
+            rect()
+                .width(Size::px(20.0))
+                .height(Size::px(20.0))
+                .background(Color::from_rgb(200, 40, 40)),
+        )
+        .into_element()
+}
+
+fn half_red_square() -> Element {
+    rect()
+        .width(Size::px(20.0))
+        .height(Size::px(20.0))
+        .desaturate(0.5)
+        .child(
+            rect()
+                .width(Size::px(20.0))
+                .height(Size::px(20.0))
+                .background(Color::from_rgb(200, 40, 40)),
+        )
+        .into_element()
+}
+
+/// `Dock.qml:2286`: `MultiEffect { saturation: -1 }`: what is inside an element that desaturates by 1 is the grey of its Rec. 601
+/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it.
+#[test]
+fn desaturating_what_is_inside_an_element_greys_it_by_the_amount() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut grey = render_bare("desaturated", red_square, (40.0, 40.0), scheme);
+        let _ = (flat, scale);
+        let got = grey.at(10.0, 10.0);
+        let want = Color::from_rgb(88, 88, 88);
+        assert!(
+            close(got, want, 3),
+            "{scheme:?}: fully desaturated: {got:?}, want about {want:?}"
+        );
+        let mut half = render_bare("half-desaturated", half_red_square, (40.0, 40.0), scheme);
+        let got = half.at(10.0, 10.0);
+        let want = Color::from_rgb(144, 64, 64);
+        assert!(
+            close(got, want, 3),
+            "{scheme:?}: half desaturated: {got:?}, want about {want:?}"
+        );
     }
 }
 

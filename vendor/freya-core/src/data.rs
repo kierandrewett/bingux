@@ -66,8 +66,34 @@ pub struct EffectData {
     pub opacity: Option<f32>,
     pub blur: Option<f32>,
     pub edge_fade: Option<EdgeFade>,
+    pub cut_outs: Vec<CutOut>,
+    pub desaturate: Option<f32>,
+    pub silhouette_shadow: Option<SilhouetteShadow>,
     pub scrollable: bool,
     pub interactive: Interactive,
+}
+
+/// A rounded rectangle that is taken out of what the element draws, so what is behind shows through: `x` and `y` are from the element's
+/// top left corner and every number is in logical pixels. `strength` is how much of it is taken out, from `0.0` to `1.0`, and
+/// scales with a badge fading in or out.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct CutOut {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub strength: f32,
+}
+
+/// A shadow cast by the drawn shape of what is inside an element (its alpha, not its box): offset by `x` and `y` logical pixels,
+/// blurred with a Gaussian of `sigma` logical pixels.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct SilhouetteShadow {
+    pub x: f32,
+    pub y: f32,
+    pub sigma: f32,
+    pub colour: Color,
 }
 
 /// A soft fade of everything inside an element at its top and bottom edges: the part of what is drawn there that shows goes from
@@ -336,6 +362,15 @@ pub struct EffectState {
 
     pub fades: Rc<[NodeId]>,
 
+    /// The elements whose cut-outs are taken out of what is inside them.
+    pub cut_outs: Rc<[NodeId]>,
+
+    /// How far each ancestor that desaturates what is inside it does, from `0.0` (as it is) to `1.0` (grey).
+    pub desaturations: Rc<[f32]>,
+
+    /// The shadows of the shapes inside the ancestors that cast them.
+    pub silhouette_shadows: Rc<[SilhouetteShadow]>,
+
     pub blur: Option<f32>,
 
     pub scrollables: Rc<[NodeId]>,
@@ -365,6 +400,7 @@ impl EffectState {
             Layer::Overlay | Layer::OverlayLevel(_) => {
                 self.clips = Rc::default();
                 self.fades = Rc::default();
+                self.cut_outs = Rc::default();
             }
             Layer::Relative(_) if parent_effect_state.overflow == Overflow::Clip => {
                 let mut clips = parent_effect_state.clips.to_vec();
@@ -403,6 +439,24 @@ impl EffectState {
                 let mut fades = self.fades.to_vec();
                 fades.push(node_id);
                 self.fades = Rc::from(fades);
+            }
+
+            if !effect_data.cut_outs.is_empty() {
+                let mut cut_outs = self.cut_outs.to_vec();
+                cut_outs.push(node_id);
+                self.cut_outs = Rc::from(cut_outs);
+            }
+
+            if let Some(amount) = effect_data.desaturate {
+                let mut desaturations = parent_effect_state.desaturations.to_vec();
+                desaturations.push(amount);
+                self.desaturations = Rc::from(desaturations);
+            }
+
+            if let Some(shadow) = effect_data.silhouette_shadow {
+                let mut shadows = parent_effect_state.silhouette_shadows.to_vec();
+                shadows.push(shadow);
+                self.silhouette_shadows = Rc::from(shadows);
             }
 
             if let Some(opacity) = effect_data.opacity {

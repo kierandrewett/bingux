@@ -305,6 +305,15 @@ struct DockTile {
 /// A badge is a circle 24 px across (`Theme.dockBadgeSize`).
 const BADGE: f32 = 24.0;
 
+/// The icon's drop shadow (`AppIcon.qml:33-39`): `Theme.contentShadow` (black at 34 %), 1.2 px down, blurred by
+/// `shadowBlur: 0.28` of the effect's 32 px, which is a Gaussian of half that radius.
+pub const ICON_SHADOW: SilhouetteShadow = SilhouetteShadow {
+    x: 0.0,
+    y: 1.2,
+    sigma: 0.28 * 32.0 / 2.0,
+    colour: Color::from_argb(87, 0, 0, 0),
+};
+
 /// How many layers over the tile's other nodes a badge is painted. Freya paints by depth first and tree order second, so a node
 /// nested deeper than the badge (the icon's own tile, and the glyph in it, are three and four levels down the tile) would be
 /// painted over it. In `AppIcon.qml` the badges are siblings after the image and so are above it: this puts them above whatever

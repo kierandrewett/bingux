@@ -4011,6 +4011,12 @@ load)` loads a `Resource<T>` in the background: it is `Loading`, then
   (32, in a row) and `IconSize::AppLarge` (64, at the head of a page). An icon that is not
   found draws a tile with the generic application glyph. An icon an application hands over as pixels (a tray item's
   pixmap) is `pixmap_icon(width, height, rgba, size)`: straight-alpha RGBA, row by row, drawn at the size's pixels.
+  An `AppIcon` can also cast a shadow of its own shape (`.shadow(SilhouetteShadow)`: offset, Gaussian sigma and colour), have
+  rounded rectangles taken out of it (`.cut_outs(Vec<CutOut>)`, in logical pixels from its top left, each with a strength that
+  follows a badge fading in) and be drawn grey (`.desaturate(0.0..=1.0)`, the Rec. 601 weights). They are freya-core element
+  effects (`EffectExt::cut_outs`, `desaturate`, `silhouette_shadow`): the element and everything in it is drawn in a layer that the
+  effects are applied to, so an SVG icon and a raster one are treated alike on every renderer, and `desktop::ICON_SHADOW` is the
+  dock's shadow. The dock uses them where the renderer draws the glass palette (`design/surfaces/dock.md`).
 - **A subpage** is a route (`.route("network/wifi")` in the app's
   [route table](#navigation)), opened with `router.push(&location)`. The header
   shows a Back button and the route's title; Alt+Left, Escape over a menu and

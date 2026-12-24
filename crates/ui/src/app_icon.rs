@@ -403,6 +403,9 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
         name: name.into(),
         size,
         edge: None,
+        shadow: None,
+        cut_outs: Vec::new(),
+        desaturate: 0.0,
     }
 }
 
@@ -411,6 +414,9 @@ pub struct AppIcon {
     name: String,
     size: IconSize,
     edge: Option<f32>,
+    shadow: Option<SilhouetteShadow>,
+    cut_outs: Vec<CutOut>,
+    desaturate: f32,
 }
 
 impl AppIcon {
@@ -420,10 +426,53 @@ impl AppIcon {
         self.edge = Some(edge);
         self
     }
+
+    /// Cast a soft shadow of the icon's own shape (its transparency, not its square), under it. The icon is cut and greyed first,
+    /// then shadowed, so the shadow follows what is left of it.
+    pub fn shadow(mut self, shadow: SilhouetteShadow) -> Self {
+        self.shadow = Some(shadow);
+        self
+    }
+
+    /// Take rounded rectangles out of the icon, in logical pixels from its top left corner: a badge over it leaves a clear ring
+    /// round itself, and what is behind the icon shows through it.
+    pub fn cut_outs(mut self, cut_outs: Vec<CutOut>) -> Self {
+        self.cut_outs = cut_outs;
+        self
+    }
+
+    /// Draw the icon less colourful: `0.0` as it is, `1.0` grey (a launch that failed).
+    pub fn desaturate(mut self, amount: f32) -> Self {
+        self.desaturate = amount;
+        self
+    }
+
+    fn effects(&self) -> bool {
+        self.shadow.is_some() || !self.cut_outs.is_empty() || self.desaturate > 0.0
+    }
 }
 
 impl Component for AppIcon {
     fn render(&self) -> impl IntoElement {
+        let drawn = self.drawn();
+        if !self.effects() {
+            return drawn;
+        }
+        let size = self.edge.unwrap_or_else(|| self.size.px());
+        rect()
+            .width(Size::px(size))
+            .height(Size::px(size))
+            .cut_outs(self.cut_outs.clone())
+            .desaturate((self.desaturate > 0.0).then_some(self.desaturate))
+            .silhouette_shadow(self.shadow)
+            .child(drawn)
+            .into_element()
+    }
+}
+
+impl AppIcon {
+    /// The icon alone, with none of the effects.
+    fn drawn(&self) -> Element {
         let tokens = use_tokens();
         let size = self.edge.unwrap_or_else(|| self.size.px());
         // A name of the bundled symbolic set (a notification's `dialog-error-symbolic`, a service's own glyph) is drawn from the

@@ -1,6 +1,7 @@
 use freya_engine::prelude::{
-    Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, SaveLayerRec, Shader,
-    SkColor4f, SkMatrix, SkPoint, TileMode, blur, shaders,
+    BlendMode, Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, Paint,
+    SaveLayerRec, Shader, SkColor, SkColor4f, SkMatrix, SkPoint, SkRRect, SkRect, TileMode, blur,
+    color_filters, image_filters, shaders,
 };
 use rustc_hash::FxHashMap;
 use torin::prelude::Area;
@@ -246,6 +247,51 @@ impl RenderPipeline<'_> {
                         self.canvas.save_layer_alpha_f(layer_bounds, opacity);
                     }
 
+                    // What is inside an element that cuts out, desaturates or casts a shadow of its shape is drawn in a layer of its own,
+                    // which the effects are applied to as it is composed: the shadow is cast by the picture after its cut-outs.
+                    let desaturation = 1.0
+                        - effect_state
+                            .desaturations
+                            .iter()
+                            .fold(1.0_f32, |kept, amount| {
+                                kept * (1.0 - amount.clamp(0.0, 1.0))
+                            });
+                    let shadow = effect_state.silhouette_shadows.last().copied();
+                    if !effect_state.cut_outs.is_empty() || desaturation > 0.0 || shadow.is_some() {
+                        let mut paint = Paint::default();
+                        let mut bounds = layer_bounds;
+                        if desaturation > 0.0 {
+                            // The same Rec. 601 mix as `ImageData::saturation`, from `1 - amount` of the colour to none of it.
+                            let s = 1.0 - desaturation;
+                            let (r, g, b) = (0.299_f32, 0.587_f32, 0.114_f32);
+                            #[rustfmt::skip]
+                            let matrix = [
+                                r + (1.0 - r) * s, g - g * s,         b - b * s,         0.0, 0.0,
+                                r - r * s,         g + (1.0 - g) * s, b - b * s,         0.0, 0.0,
+                                r - r * s,         g - g * s,         b + (1.0 - b) * s, 0.0, 0.0,
+                                0.0,               0.0,               0.0,               1.0, 0.0,
+                            ];
+                            paint.set_color_filter(color_filters::matrix_row_major(&matrix, None));
+                        }
+                        if let Some(shadow) = shadow {
+                            let sigma = shadow.sigma * scale_factor;
+                            paint.set_image_filter(image_filters::drop_shadow(
+                                (shadow.x * scale_factor, shadow.y * scale_factor),
+                                (sigma, sigma),
+                                SkColor4f::from(shadow.colour),
+                                None,
+                                None,
+                                None,
+                            ));
+                            bounds = bounds.with_outset((
+                                sigma * 3.0 + (shadow.x * scale_factor).abs(),
+                                sigma * 3.0 + (shadow.y * scale_factor).abs(),
+                            ));
+                        }
+                        self.canvas
+                            .save_layer(&SaveLayerRec::default().bounds(&bounds).paint(&paint));
+                    }
+
                     // Transform the canvas area given the scale effects
                     for id in effect_state.scales.iter() {
                         let layout_node = self.tree.layout.get(id).unwrap();
@@ -272,6 +318,43 @@ impl RenderPipeline<'_> {
                 hotpath::measure_block!("Element Render", {
                     element.render(render_context);
                 });
+
+                // The cut-outs of the elements this one is inside: each takes its rounded rectangle out of what was just drawn
+                if let Some(effect_state) = effect_state {
+                    for cut_node_id in effect_state.cut_outs.iter() {
+                        let (Some(cut_element), Some(cut_layout), Some(cut_effect)) = (
+                            self.tree.elements.get(cut_node_id),
+                            self.tree.layout.get(cut_node_id),
+                            self.tree.effect_state.get(cut_node_id),
+                        ) else {
+                            continue;
+                        };
+                        let Some(cut_data) = cut_element.effect() else {
+                            continue;
+                        };
+                        let area = self
+                            .scale_transformed_area(cut_layout.visible_area(), &cut_effect.scales);
+                        let scale_factor = self.scale_factor as f32;
+                        for cut in cut_data.cut_outs.iter().filter(|cut| cut.strength > 0.0) {
+                            let rect = SkRect::from_xywh(
+                                area.min_x() + cut.x * scale_factor,
+                                area.min_y() + cut.y * scale_factor,
+                                cut.width * scale_factor,
+                                cut.height * scale_factor,
+                            );
+                            let radius = cut.radius * scale_factor;
+                            let mut paint = Paint::default();
+                            paint.set_anti_alias(true);
+                            paint.set_blend_mode(BlendMode::DstOut);
+                            paint.set_color4f(
+                                SkColor4f::new(0.0, 0.0, 0.0, cut.strength.min(1.0)),
+                                None,
+                            );
+                            self.canvas
+                                .draw_rrect(SkRRect::new_rect_xy(rect, radius, radius), &paint);
+                        }
+                    }
+                }
 
                 self.canvas.restore_to_count(layer);
             }
