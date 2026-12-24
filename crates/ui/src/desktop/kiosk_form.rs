@@ -7,11 +7,13 @@
 //! below is `round(px * ui)`, so the pieces grow with the card as the QML's do. They are general: a first-run setup or a login
 //! built on the kiosk card uses the same ones.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use freya::animation::*;
 use freya::prelude::*;
 
+use super::session::{session_avatar, use_run};
 use super::symbolic::symbolic_icon;
 use super::{control_switch, paint};
 use crate::component::ComponentName;
@@ -294,9 +296,14 @@ impl Component for KioskNotice {
 
 // ---- Option --------------------------------------------------------------------------------------------------------------
 
+/// A row's leading avatar or symbol disc, and the gap between it and the label (`SessionRow.qml:62-83`).
+const LEADING: f32 = 24.0;
+const LEADING_GAP: f32 = 10.0;
+
 /// A large choice row (`InstallerOption.qml` over `SessionRow.qml`): a label, a one-line detail under it and a tick when chosen. A
 /// chosen row is brighter and has an accent bar at its leading edge, so it reads without the tick; the keyboard focus draws a 2 px
-/// white ring and never borrows the pointer's fill.
+/// white ring and never borrows the pointer's fill. With an [avatar](KioskOption::avatar) or an [icon](KioskOption::icon) before
+/// the label, at 36 px high with a 13 px label and 6 px of inset, it is the login's account and session list row.
 pub fn kiosk_option(
     label: impl Into<String>,
     ui: f32,
@@ -313,6 +320,7 @@ pub fn kiosk_option(
         exact_height: None,
         label_px: 19.0,
         inset: 16.0,
+        leading: None,
         on_press: on_press.into(),
     }
 }
@@ -330,7 +338,18 @@ pub struct KioskOption {
     exact_height: Option<f32>,
     label_px: f32,
     inset: f32,
+    leading: Option<Leading>,
     on_press: EventHandler<()>,
+}
+
+/// What stands before a row's label (`SessionRow.qml:63-83`): an account's picture or a symbol in a disc.
+#[derive(PartialEq)]
+enum Leading {
+    Avatar {
+        name: String,
+        picture: Option<PathBuf>,
+    },
+    Icon(String),
 }
 
 impl KioskOption {
@@ -366,6 +385,33 @@ impl KioskOption {
     /// The row's height as measured, in logical pixels, for a list that fits its rows to the room it has.
     pub fn row_height_px(mut self, px: f32) -> Self {
         self.exact_height = Some(px);
+        self
+    }
+
+    /// An account's round picture (a monogram where it has none), 24 px, before the label.
+    pub fn avatar(mut self, name: impl Into<String>, picture: Option<PathBuf>) -> Self {
+        self.leading = Some(Leading::Avatar {
+            name: name.into(),
+            picture,
+        });
+        self
+    }
+
+    /// A symbol in a 24 px disc of white at 0.16 before the label.
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.leading = Some(Leading::Icon(icon.into()));
+        self
+    }
+
+    /// The label's size at scale 1, when it is not 19.
+    pub fn label_px(mut self, px: f32) -> Self {
+        self.label_px = px;
+        self
+    }
+
+    /// The room before the row's content at scale 1, when it is not 16.
+    pub fn inset(mut self, px: f32) -> Self {
+        self.inset = px;
         self
     }
 }
@@ -453,6 +499,28 @@ impl Component for KioskOption {
                         .colour(ink),
                 )
         });
+        // The avatar or the symbol before the label: 24 px, 10 px from the text (`SessionRow.qml:58-83`).
+        let leading = self.leading.as_ref().map(|leading| match leading {
+            Leading::Avatar { name, picture } => session_avatar(name.clone(), picture.clone())
+                .size(LEADING)
+                .into_element(),
+            Leading::Icon(name) => filled_round(
+                rect()
+                    // ui-lint: allow(the symbol's disc is 24 px, SessionRow.qml:70-76)
+                    .width(Size::px(LEADING))
+                    // ui-lint: allow(the symbol's disc is 24 px, SessionRow.qml:70-76)
+                    .height(Size::px(LEADING))
+                    .tw(&tokens, &[center()]),
+                LEADING / 2.0,
+                white(0.16),
+            )
+            .child(
+                symbolic_icon(name.clone())
+                    .size(IconSize::Mark)
+                    .colour(ink),
+            )
+            .into_element(),
+        });
         // The marker and the tick are placed against the face's own edges, so the padding belongs to an inner row.
         let row = rect()
             .width(Size::fill())
@@ -463,8 +531,10 @@ impl Component for KioskOption {
                     flex_row(),
                     items(Align::Center),
                     pl(Space::new(inset, inset)),
+                    gap(Space::new(LEADING_GAP, LEADING_GAP)),
                 ],
             )
+            .maybe_child(leading)
             .child(texts);
         let face = filled_round(
             rect().width(Size::fill()).height(Size::px(height)),
@@ -620,11 +690,22 @@ impl Component for KioskSwitchRow {
 
 // ---- Field ---------------------------------------------------------------------------------------------------------------
 
+/// The shake of a refused answer, in px at progress `at` (0 to 1) of three equal steps: 0, -8, 8, 0 (`GreeterScreen.qml:292-313`).
+pub(super) fn refusal_shake(at: f32) -> f32 {
+    const STEPS: [f32; 4] = [0.0, -8.0, 8.0, 0.0];
+    let scaled = at.clamp(0.0, 1.0) * 3.0;
+    let step = (scaled.floor() as usize).min(2);
+    STEPS[step] + (STEPS[step + 1] - STEPS[step]) * (scaled - step as f32)
+}
+
 /// A text entry with an optional caption above it and a message below (`InstallerField.qml`): a pill 46 px high at scale 1 on
 /// the elevated surface, a 1 px edge that is the accent while the field has the keyboard and the danger colour while it is
 /// `invalid`. The text is the caller's, shown by `value` and reported by `on_change`; the field follows `value` when the caller
 /// changes it (a username derived from a name). Return calls `on_submit` and goes no further, so the card does not take it; Escape
-/// leaves the field and goes on to the card.
+/// leaves the field and goes on to the card. It is also the login's response and username field (`GreeterScreen.qml:167-280`):
+/// 36 px high with a 13 px text and 12 px of padding, [disabled](KioskField::enabled) to 0.55 while no answer is asked for,
+/// [asked for the keyboard](KioskField::focus_request) when a prompt arrives and [shaken](KioskField::refused) when an answer is
+/// refused.
 pub fn kiosk_field(
     value: impl Into<String>,
     ui: f32,
@@ -641,6 +722,10 @@ pub fn kiosk_field(
         max_length: None,
         height: 46.0,
         text_px: 17.0,
+        padding: 14.0,
+        enabled: true,
+        focus: None,
+        refusals: 0,
         on_change: on_change.into(),
         on_submit: None,
     }
@@ -659,6 +744,10 @@ pub struct KioskField {
     max_length: Option<usize>,
     height: f32,
     text_px: f32,
+    padding: f32,
+    enabled: bool,
+    focus: Option<u32>,
+    refusals: u32,
     on_change: EventHandler<String>,
     on_submit: Option<EventHandler<()>>,
 }
@@ -704,6 +793,32 @@ impl KioskField {
         self
     }
 
+    /// The room before and after the text, in logical pixels, when it is not 14.
+    pub fn padding(mut self, px: f32) -> Self {
+        self.padding = px;
+        self
+    }
+
+    /// A field that is not enabled takes no keys and is drawn at 0.55.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Takes the keyboard when the field is shown and whenever `request` changes while it is enabled: a prompt that comes asks for
+    /// the answer where the person already is.
+    pub fn focus_request(mut self, request: u32) -> Self {
+        self.focus = Some(request);
+        self
+    }
+
+    /// How many answers were refused so far: each new count shakes the field once, to the left, the right and back, 60 ms a step
+    /// (`GreeterScreen.qml:281-313`). Under reduced motion it does not move.
+    pub fn refused(mut self, refusals: u32) -> Self {
+        self.refusals = refusals;
+        self
+    }
+
     /// Return in the field.
     pub fn on_submit(mut self, on_submit: impl Into<EventHandler<()>>) -> Self {
         self.on_submit = Some(on_submit.into());
@@ -725,6 +840,25 @@ impl Component for KioskField {
         let a11y_id = use_a11y();
         let height = scaled(self.height, ui);
         let text_px = scaled(self.text_px, ui);
+        let enabled = self.enabled;
+        let request = self.focus;
+        use_side_effect_with_deps(
+            &(request, enabled),
+            move |&(request, enabled): &(Option<u32>, bool)| {
+                if request.is_some() && enabled {
+                    a11y_id.request_focus();
+                }
+            },
+        );
+        let step = DeskMotion::Quick.duration(&tokens) / 2;
+        let moved = use_run(u64::from(self.refusals), step * 3);
+        // A field that is mounted again (the page it is on came back) does not shake for a refusal it was not there for.
+        let mounted_at = use_hook(|| self.refusals);
+        let shake = if self.refusals == mounted_at {
+            0.0
+        } else {
+            refusal_shake(moved)
+        };
         let on_change = self.on_change.clone();
         let on_submit = self.on_submit.clone();
         let max_length = self.max_length;
@@ -753,9 +887,9 @@ impl Component for KioskField {
             corner_radius: Some(Preference::Specific(CornerRadius::new_all(height / 2.0))),
             padding: Some(Preference::Specific(Gaps::new(
                 ((height - line) / 2.0).max(0.0),
-                14.0,
+                self.padding,
                 0.0,
-                14.0,
+                self.padding,
             ))),
         };
         let mut input = Input::new(text)
@@ -764,6 +898,7 @@ impl Component for KioskField {
             .theme_colors(colours)
             .theme_layout(layout)
             .a11y_id(a11y_id)
+            .enabled(enabled)
             .a11y_invalid(self.invalid)
             .on_pre_key_down(move |event: Event<KeyboardEventData>| match &event.key {
                 // Return is the field's: the card does not take it as the primary action (`KioskScreen.qml:169-184`).
@@ -836,7 +971,12 @@ impl Component for KioskField {
             .width(Size::fill())
             .tw(&tokens, &[flex_col(), gap(S1)])
             .maybe_child(caption)
-            .child(px_inherit(rect().width(Size::fill()), text_px).child(input))
+            .child(
+                px_inherit(rect().width(Size::fill()), text_px)
+                    .maybe(!enabled, |row| row.opacity(0.55))
+                    .offset_x(shake)
+                    .child(input),
+            )
             .maybe_child(message)
     }
 }

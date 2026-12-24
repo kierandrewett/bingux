@@ -1051,3 +1051,184 @@ fn body_text_wraps_and_takes_its_tone() {
     );
     shot.show("danger");
 }
+
+fn login_rows() -> Element {
+    rect()
+        .width(Size::px(380.0))
+        .child(
+            kiosk_option("Luna Lovegood", 1.0, |()| {
+                PRESSES.with(|presses| presses.set(presses.get() + 1));
+            })
+            .row_height(36.0)
+            .label_px(13.0)
+            .inset(6.0)
+            .avatar("Luna Lovegood", None)
+            .selected(true),
+        )
+        .child(
+            kiosk_option("Other...", 1.0, |()| {})
+                .row_height(36.0)
+                .label_px(13.0)
+                .inset(6.0)
+                .icon("avatar-default-symbolic"),
+        )
+        .child(
+            kiosk_option("Gnoblin", 1.0, |()| {})
+                .row_height(36.0)
+                .label_px(13.0)
+                .inset(6.0)
+                .selected(true)
+                .ticked(true),
+        )
+        .into_element()
+}
+
+/// `SessionRow.qml:25-83` at its own size: a row 36 high with a 24 px picture or symbol disc 6 px from the edge and the label
+/// 10 px after it; a row with neither starts its label at the inset.
+#[test]
+fn a_login_row_has_a_24_px_picture_or_symbol_before_a_13_px_label() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "kiosk-login-rows",
+            login_rows,
+            (420.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tree = shot.tree();
+        let rows: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("KioskOption"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter().all(|row| (row.height() - 36.0).abs() < 0.5),
+            "a login row is 36 high: {rows:?}"
+        );
+        let avatar = area_of(&tree, Some("SessionAvatar"), None);
+        assert!((avatar.width() - 24.0).abs() < 0.5, "{avatar:?}");
+        assert!(
+            (avatar.min_x() - (rows[0].min_x() + 6.0)).abs() < 0.5,
+            "the picture is 6 px from the row's edge: {avatar:?} {:?}",
+            rows[0]
+        );
+        let first = area_of(&tree, None, Some("Luna Lovegood"));
+        assert!(
+            (first.min_x() - (avatar.max_x() + 10.0)).abs() < 1.0,
+            "the label is 10 px after the picture: {first:?} {avatar:?}"
+        );
+        let plain = area_of(&tree, None, Some("Gnoblin"));
+        assert!(
+            (plain.min_x() - (rows[2].min_x() + 6.0)).abs() < 1.0,
+            "a row with no picture starts its label at the inset: {plain:?}"
+        );
+        shot.show("login-rows");
+    }
+}
+
+/// `SessionLink.qml`: an icon of 16 px and 6 px of gap come before the text, and the link grows by both; a link that is not enabled
+/// takes no press.
+#[test]
+fn a_link_with_an_icon_is_wider_by_the_icon_and_its_gap_and_a_disabled_one_takes_no_press() {
+    fn links() -> Element {
+        rect()
+            .width(Size::px(300.0))
+            .child(session_link("Gnoblin", |()| {}))
+            .child(
+                session_link("Gnoblin", |()| {
+                    PRESSES.with(|presses| presses.set(presses.get() + 1));
+                })
+                .icon("emblem-system-symbolic"),
+            )
+            .child(
+                session_link("Gnoblin", |()| {
+                    PRESSES.with(|presses| presses.set(presses.get() + 1));
+                })
+                .enabled(false),
+            )
+            .into_element()
+    }
+    PRESSES.with(|presses| presses.set(0));
+    let mut shot = render(
+        "kiosk-links",
+        links,
+        (320.0, 140.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let found: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("SessionLink"))
+        .filter_map(|node| node.area)
+        .collect();
+    assert_eq!(found.len(), 3);
+    assert!(
+        (found[1].width() - found[0].width() - 22.0).abs() < 0.5,
+        "the icon and its gap add 22: {found:?}"
+    );
+    shot.press(found[2].min_x() + 10.0, found[2].min_y() + 8.0);
+    shot.release(found[2].min_x() + 10.0, found[2].min_y() + 8.0);
+    assert_eq!(PRESSES.with(Cell::get), 0, "a disabled link takes no press");
+    shot.press(found[1].min_x() + 10.0, found[1].min_y() + 8.0);
+    shot.release(found[1].min_x() + 10.0, found[1].min_y() + 8.0);
+    assert_eq!(PRESSES.with(Cell::get), 1);
+}
+
+fn login_field() -> Element {
+    rect()
+        .width(Size::px(380.0))
+        .child(
+            kiosk_field("", 1.0, |text: String| {
+                TEXTS.with(|texts| texts.borrow_mut().push(text));
+            })
+            .placeholder("Password")
+            .password()
+            .sizes(36.0, 13.0)
+            .padding(12.0)
+            .enabled(false),
+        )
+        .into_element()
+}
+
+/// `GreeterScreen.qml:241-279`: the response field is 36 high, and while no answer is asked for it is drawn at 0.55 and takes no
+/// key.
+#[test]
+fn a_disabled_login_field_is_36_high_and_takes_no_key() {
+    TEXTS.with(|texts| texts.borrow_mut().clear());
+    let mut shot = render(
+        "kiosk-login-field",
+        login_field,
+        (400.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let input = tree
+        .nodes
+        .iter()
+        .filter_map(|node| node.area)
+        .find(|area| (area.height() - 36.0).abs() < 0.5 && area.width() > 360.0)
+        .expect("an input 36 px high");
+    shot.press(input.min_x() + 100.0, input.min_y() + 10.0);
+    shot.release(input.min_x() + 100.0, input.min_y() + 10.0);
+    shot.shot.key(Key::Character("x".to_owned()));
+    assert_eq!(last_text(), None, "a disabled field takes no key");
+}
+
+/// The shake of a refused answer: left 8, right 8, back, each third of the time (`GreeterScreen.qml:292-313`).
+#[test]
+fn a_refused_answer_shakes_the_field_left_right_and_back() {
+    use super::kiosk_form::refusal_shake;
+    assert_eq!(refusal_shake(0.0), 0.0);
+    assert!((refusal_shake(1.0 / 3.0) + 8.0).abs() < 1e-4);
+    assert!((refusal_shake(2.0 / 3.0) - 8.0).abs() < 1e-4);
+    assert_eq!(refusal_shake(1.0), 0.0);
+    assert!((refusal_shake(1.0 / 6.0) + 4.0).abs() < 1e-4);
+}

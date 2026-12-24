@@ -749,6 +749,7 @@ pub fn kiosk_screen(metrics: KioskMetrics, card: KioskCard) -> KioskScreen {
         metrics,
         card: Some(card.into_element()),
         picture: None,
+        pre_blurred: false,
         draw: ChromeDraw::Tree,
     }
 }
@@ -759,6 +760,7 @@ pub fn kiosk_backdrop(metrics: KioskMetrics) -> KioskScreen {
         metrics,
         card: None,
         picture: None,
+        pre_blurred: false,
         draw: ChromeDraw::Tree,
     }
 }
@@ -769,13 +771,21 @@ pub struct KioskScreen {
     metrics: KioskMetrics,
     card: Option<Element>,
     picture: Option<PathBuf>,
+    pre_blurred: bool,
     draw: ChromeDraw,
 }
 
 impl KioskScreen {
-    /// The picture under the card; it is blurred where the screen draws it.
+    /// The picture under the card; it is blurred where the screen draws it, unless it is [already blurred](Self::pre_blurred).
     pub fn picture(mut self, picture: Option<PathBuf>) -> Self {
         self.picture = picture;
+        self
+    }
+
+    /// The picture is the blurred copy that sits beside a sharp one (`KioskScreen.qml:18, 81-89`): it is drawn as it is. The sharp
+    /// picture is blurred in place, as the QML's fallback does while the copy is missing.
+    pub fn pre_blurred(mut self, pre_blurred: bool) -> Self {
+        self.pre_blurred = pre_blurred;
         self
     }
 
@@ -803,18 +813,21 @@ impl Component for KioskScreen {
                     .stop(GradientStop::new(qt_darker(accent, 3.6), 100.0)),
             );
             let picture = self.picture.as_ref().map(|path| {
+                let viewer = ImageViewer::new(path.clone())
+                    .width(Size::px(width))
+                    .height(Size::px(height))
+                    .aspect_ratio(AspectRatio::Max)
+                    .image_cover(ImageCover::Center);
+                let viewer = if self.pre_blurred {
+                    viewer
+                } else {
+                    viewer.blur(BACKDROP_BLUR)
+                };
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .height(Size::px(height))
-                    .child(
-                        ImageViewer::new(path.clone())
-                            .width(Size::px(width))
-                            .height(Size::px(height))
-                            .aspect_ratio(AspectRatio::Max)
-                            .image_cover(ImageCover::Center)
-                            .blur(BACKDROP_BLUR),
-                    )
+                    .child(viewer)
             });
             let scrim = filled_round(
                 rect()
