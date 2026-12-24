@@ -31,7 +31,8 @@ pub fn desktop() -> Resolver {
 #[derive(Default)]
 struct State {
     queue: VecDeque<PathBuf>,
-    /// Files asked for and not settled: waiting or being made.
+    /// Files asked for and not yet taken by the card: waiting, being made, or settled and not taken. A file leaves this set
+    /// in [`Thumbs::take`], when it enters `known`, so a request between the two never asks for it again.
     pending: HashSet<PathBuf>,
     settled: Vec<(PathBuf, Option<PathBuf>)>,
     stopped: bool,
@@ -106,7 +107,14 @@ impl Thumbs {
 
     /// Takes what the threads settled; whether any picture changed.
     pub fn take(&mut self) -> bool {
-        let settled = std::mem::take(&mut self.shared.lock().settled);
+        let settled = {
+            let mut state = self.shared.lock();
+            let settled = std::mem::take(&mut state.settled);
+            for (path, _) in &settled {
+                state.pending.remove(path);
+            }
+            settled
+        };
         if self.known.len() + settled.len() > KEEP {
             self.known.clear();
         }
@@ -123,7 +131,7 @@ impl Thumbs {
         self.known.get(Path::new(path)).cloned().flatten()
     }
 
-    /// Files waiting for a picture.
+    /// Files asked for whose result the card has not taken yet.
     pub fn pending(&self) -> usize {
         self.shared.lock().pending.len()
     }
@@ -151,7 +159,6 @@ fn work(shared: &Shared, waker: &LateWaker, resolver: &Resolver) {
             .ok()
             .flatten();
         let mut state = shared.lock();
-        state.pending.remove(&path);
         state.settled.push((path, picture));
         drop(state);
         waker.wake();
