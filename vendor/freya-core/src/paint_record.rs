@@ -6,9 +6,10 @@
 //! scale) and its text style, and nothing else. A [`PaintRecord`] keeps those for every node a frame painted, in paint order,
 //! with the area each can draw in. Comparing the record of a frame with the record of the one before gives the nodes that
 //! changed, were added, removed or moved in the paint order, and the area they covered before and cover now is what must
-//! be painted again. Whatever else meets that area is painted again with them, in order, clipped to it, so the area ends up
-//! with the pixels a paint of the whole tree gives (a node that draws from what is under it, [`EffectState::blur`], is
-//! the one thing that reads a neighbour, and the damage is grown to cover its whole area).
+//! be painted again. Whatever else meets that area is painted again with them, in order and whole (the caller paints the area in
+//! a buffer of its own and copies it out: a clip that cuts a curve changes what Skia draws), so the area ends up with the
+//! pixels a paint of the whole tree gives. A node that draws from what is under it, [`EffectState::blur`], is the one thing
+//! that reads a neighbour, and the damage is grown to cover its whole area.
 //!
 //! The damage is exact only while the record says everything a node's picture depends on. An element that draws from
 //! something its properties do not hold says so in [`ElementExt::render_state`]; one that draws beyond its box says how far in
@@ -532,7 +533,7 @@ impl PaintRecord {
     }
 
     /// `boxes` cut to the frame, with the ones that touch merged, as few as [`MOST_BOXES`], and the whole frame when they cover
-    /// half of it or more.
+    /// a quarter of it or more: painting a large part in a buffer of its own and copying it out costs more than painting the picture where it is.
     pub fn merge(boxes: Vec<PaintBox>, frame: &PaintBox) -> PaintDamage {
         let mut merged: Vec<PaintBox> = Vec::new();
         for damage in boxes {
@@ -553,7 +554,7 @@ impl PaintRecord {
             merged = vec![all];
         }
         let covered: i64 = merged.iter().map(pixels).sum();
-        if covered * 2 >= pixels(frame) {
+        if covered * 4 >= pixels(frame) {
             return PaintDamage::Whole;
         }
         merged.sort_unstable();

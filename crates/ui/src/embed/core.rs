@@ -1455,7 +1455,9 @@ impl Core {
                 self.difference(pixels, (width, height), record.as_ref(), boxes)
         {
             eprintln!("{message}");
-            assert!(!cfg!(test), "{message}");
+            if cfg!(test) {
+                panic!("{message}");
+            }
             // The picture is repaired: the whole of it is new to the host.
             pixels.copy_from_slice(&whole);
             full = true;
@@ -1597,6 +1599,10 @@ impl Core {
     ) -> Option<(String, Vec<u8>)> {
         let mut whole = vec![0_u8; pixels.len()];
         if !self.paint(&mut whole, size, record, None) {
+            return None;
+        }
+        // One comparison of the slices first: it is the common case, and a debug build is slow at going over a megabyte by byte.
+        if pixels == whole.as_slice() {
             return None;
         }
         let first = pixels.iter().zip(&whole).position(|(a, b)| a != b)?;

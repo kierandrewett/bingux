@@ -1714,6 +1714,8 @@ mod desk_menu {
             appearance(),
         );
         root.set_popup_backend(host.clone());
+        // The motion runs for 240 ms of frames: a frame that is also painted whole to be compared is slower, and the motion ends later.
+        root.set_paint_check(false);
         let mut pixels = Vec::new();
         settle(&mut root, &mut pixels);
         let first = host.asked.borrow()[0].1.placement().size;
@@ -2151,6 +2153,8 @@ fn a_popup_that_writes_state_its_opener_reads_wakes_the_opener_each_time() {
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
     root.set_popup_backend(host.clone());
+    // This test counts the wakes of a host in the time frames take: a frame that is also painted whole to be compared is slower.
+    root.set_paint_check(false);
     let mut opener = DemandHost::new(&mut root);
     assert!(opener.run(&mut root, Duration::from_secs(5)));
     root.pointer_move(300.0, 200.0);
@@ -2163,6 +2167,7 @@ fn a_popup_that_writes_state_its_opener_reads_wakes_the_opener_each_time() {
         let (token, request) = asked.first().expect("the menu asked for a popup");
         EmbedRoot::popup(request, *token, 1.0)
     };
+    popup.set_paint_check(false);
     let mut menu = DemandHost::new(&mut popup);
     assert!(menu.run(&mut popup, Duration::from_secs(5)));
 

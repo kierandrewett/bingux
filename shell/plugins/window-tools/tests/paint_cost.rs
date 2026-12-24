@@ -59,6 +59,8 @@ impl Costs {
 fn the_frames_of_a_hover_and_of_the_focus_moving_cost() {
     let measured = Rc::new(Cell::new((0.0_f32, 0.0_f32)));
     let report = Rc::clone(&measured);
+    bingux_ui::embed::warm_process_caches();
+    let began = thread_cpu();
     let mut root = EmbedRoot::new(
         move || {
             let report = Rc::clone(&report);
@@ -77,6 +79,24 @@ fn the_frames_of_a_hover_and_of_the_focus_moving_cost() {
     );
     let mut pixels = vec![0; root.pixel_buffer_len()];
     let mut costs = Costs::default();
+    eprintln!(
+        "PAINTCOST card new: {} us of the thread's CPU",
+        (thread_cpu() - began).as_micros()
+    );
+    // The first turns one by one: what a plugin pays when the card opens, once the fonts are warm.
+    for turn in 0..6 {
+        let ticking = thread_cpu();
+        root.tick(Instant::now());
+        let ticked = thread_cpu();
+        let shown = !root.render(&mut pixels).is_empty();
+        let painted = thread_cpu();
+        eprintln!(
+            "PAINTCOST card turn {turn}: tick {} us, render {} us, picture {shown}",
+            (ticked - ticking).as_micros(),
+            (painted - ticked).as_micros()
+        );
+        std::thread::sleep(Duration::from_millis(16));
+    }
     for _ in 0..30 {
         costs.frame(&mut root, &mut pixels);
         std::thread::sleep(Duration::from_millis(16));

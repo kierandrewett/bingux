@@ -6438,6 +6438,53 @@ State the host owns reaches the tree through `embed::Shared<T>`: the host keeps 
 closure holds a clone and reads it with `use_value()` (a hook, called on every render), and the next `tick` renders the root
 again. An equal value renders nothing. The OSD plugin feeds its card this way.
 
+### What a frame paints
+
+A frame paints what changed over the picture the host kept, not the whole tree. `EmbedRoot::render` writes into the buffer
+the host passes, which must hold what the last call left in it (`invalidate` says it does not). Freya's render pipeline
+knows nothing of what changed, so the embed layer keeps a `PaintRecord` of each frame (`vendor/freya-core/src/paint_record.rs`):
+for every node, in paint order, the element it held, its layout, the effects it inherits, its text style and the area it can
+draw in (`ElementExt::paint_area`: shadows, outer borders and text taller than its box reach beyond the layout box). The next
+frame is compared with it. A node is changed when its element draws differently (`ElementExt::paints_like`: the properties
+`render` reads, not event handlers or accessibility; an element that does not say is repainted whenever it is replaced), when its
+layout, its effects or its text style differ, when it is new or gone, or when it moved in the paint order. A node that is
+clipped or scaled by another is repainted when that node's shape changed, not when its own picture did. A node that draws from
+what is under it (a backdrop blur) grows the damage over its whole area.
+
+The changed nodes' old and new areas are the boxes to paint. Boxes that touch are merged, at most eight are kept, and when
+they cover a quarter of the picture the whole tree is painted as before. A box is painted in a scratch buffer of the same size,
+cleared in the box and then painted by every node that can draw in it, in order, whole and without a clip; only the box is
+copied into the host's buffer. Painting under a clip was tried first and does not give the same pixels: Skia rasterises a
+border at a rounded corner, a blurred shadow and nested rounded clips a level or two differently when a clip cuts them. Each box
+is copied out before the next is painted, because a node that reaches two boxes is painted whole in both. The damage the host is
+sent is still found by comparing the tiles of the boxes with the last picture, so a repaint that came out the same is no damage.
+
+The first frame, a resize, a new scale, `invalidate` and `set_clear_color` paint the whole tree.
+`BINGUX_UI_PAINT_WHOLE=1` paints the whole tree on every frame. `BINGUX_UI_PAINT_CHECK=1` (always on in the crate's own tests,
+and `EmbedRoot::set_paint_check`) paints every frame both ways, compares them, says on stderr where they differ and what drew
+there, and shows the whole painting. `EmbedRoot::last_repaint` and `last_repaint_report` (the `testing` feature) give a frame's
+boxes and the nodes that made them.
+
+Steady frame cost on the build box (thread CPU, release build, median of paint time per frame that had something to show; three
+runs each, `shell/plugins/top-bar/tests/paint_cost.rs`, `popup_render.rs` and `shell/plugins/window-tools/tests/paint_cost.rs`):
+
+| Scenario                    | Whole tree each frame (us) | Changed parts only (us) |
+| --------------------------- | -------------------------- | ----------------------- |
+| Calendar, hover             | 5164, 5763, 5314           | 1907, 1905, 1829        |
+| System (usage), hover       | 1771, 1601, 1629           | 1074, 1134, 1080        |
+| System (usage), new reading | 1833, 1755, 1696           | 1702, 1545, 1475        |
+| First-login card, settling  | 1112, 1263, 1080           | 712, 832, 799           |
+| First-login card, focus     | 1224, 1158, 1190           | 1153, 1009, 991         |
+| Calendar, month slide       | 7366, 8068, 7821           | 7831, 7374, 7612        |
+
+The month slide moves most of the picture, so it is painted whole as before. With the whole tree painted from half of the
+picture it cost 9369, 10312, 9789 us: a part painted in a scratch buffer and copied out costs more than the picture painted
+where it is, which is why the whole tree is painted from a quarter.
+
+The first-login card's first turns on the same box, with the fonts warm (thread CPU): making the root 3105 to 3858 us, then its
+first picture 3316 to 4304 us, then 560 to 1100 us a frame. Both fit a turn of the plugin thread (5 ms) alone; together they do not,
+and a plugin that makes the card and paints it in one turn spends about 7 ms.
+
 ### Features
 
 | Feature        | What it adds                                                                                                                                                                                                       |

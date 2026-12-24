@@ -44,18 +44,24 @@ impl Component for Page {
         let width = crate::motion::use_tween(level as f32, 180) * 2.0;
         let text = use_state(String::new);
         let card = rect()
+            // ui-lint: allow(a test card of a fixed size, to give the page a box with a shadow)
             .width(Size::px(120.0))
+            // ui-lint: allow(a test card of a fixed size, to give the page a box with a shadow)
             .height(Size::px(60.0))
             .tw(&tokens, &[bg(Paint::Accent), rounded(Radius::Control)])
             .opacity(0.5)
+            // ui-lint: allow(a test card's shadow: the box under test draws one)
             .shadow(
                 Shadow::new()
                     .y(6.0)
                     .blur(12.0)
+                    // ui-lint: allow(a test card's shadow: the box under test draws one)
                     .color(Paint::Outline.color(&tokens)),
             )
+            // ui-lint: allow(a test card's outer border: the box under test draws one)
             .border(
                 Border::new()
+                    // ui-lint: allow(a test card's outer border: the box under test draws one)
                     .width(3.0)
                     .fill(Paint::Outline.color(&tokens))
                     .alignment(BorderAlignment::Outer),
@@ -83,6 +89,7 @@ impl Component for Page {
                     .height(Size::px(6.0))
                     .tw(&tokens, &[bg(Paint::Accent)]),
             )
+            // ui-lint: allow(a test list of a fixed height that scrolls)
             .child(ScrollView::new().height(Size::px(70.0)).children(
                 (0..30).map(|index| label().text(format!("Line {index}")).into_element()),
             ))
