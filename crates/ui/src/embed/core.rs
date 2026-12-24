@@ -672,6 +672,10 @@ const SLICE_MIN_PIXELS: usize = 60_000;
 /// About how many pixels a band of a whole paint holds.
 const BAND_PIXELS: usize = 50_000;
 
+/// How many times a whole paint is taken up after running out of its slice before the next call finishes it at once: a picture
+/// of eight bands needs seven, and the rest are for the changes that are repainted on the way.
+const MAX_RESUMES: u32 = 16;
+
 /// The bands a whole frame of `width` by `height` pixels is painted in, top to bottom: between two and eight, none empty.
 fn bands_of(width: u32, height: u32) -> Vec<PaintBox> {
     let count = (width as usize * height as usize)
@@ -703,6 +707,8 @@ struct Progress {
     full: bool,
     /// The size of the picture in pixels: a frame of another size starts over.
     size: (u32, u32),
+    /// How many times the paint has been taken up after running out of its slice.
+    resumes: u32,
 }
 
 pub(crate) struct Core {
@@ -1559,15 +1565,18 @@ impl Core {
         let frame = [0, 0, width as i32, height as i32];
         let mut compared = false;
         let resumed = unfinished.is_some();
+        let mut resumes = 0;
         let mut carried: Vec<PaintBox> = Vec::new();
         let (mut record, mut plan) = if let Some(progress) = unfinished {
             let Progress {
                 record,
                 painted,
                 left,
+                resumes: taken,
                 ..
-            } = self.resume(progress, &frame);
+            } = self.resume(progress, &frame, reason);
             carried = painted;
+            resumes = taken;
             (Some(record), PaintDamage::Boxes(left))
         } else if paint_mode().whole {
             (None, PaintDamage::Whole)
@@ -1621,7 +1630,9 @@ impl Core {
         }
         #[cfg(not(feature = "testing"))]
         let _ = compared;
-        let until = sliced
+        // A paint that has been taken up [`MAX_RESUMES`] times is finished in this turn, whatever the slice: a tree that changes
+        // in the parts that are painted on every frame would otherwise hand every slice to its own repaints and never finish.
+        let until = (sliced && resumes < MAX_RESUMES)
             .then(|| self.paint_slice.map(|slice| thread_cpu() + slice))
             .flatten();
         let Some(painted) =
@@ -1648,6 +1659,7 @@ impl Core {
                     left,
                     full,
                     size: (width, height),
+                    resumes,
                 });
             }
             self.render_needed = true;
@@ -1780,8 +1792,10 @@ impl Core {
 
     /// Takes up a whole paint the last call left unfinished. The tree may have changed since the bands that are painted: what
     /// differs from the tree they were painted from is painted again where a band has been painted, then come the bands that
-    /// are left. The paint, with the record of the tree as it is now.
-    fn resume(&mut self, progress: Progress, frame: &PaintBox) -> Progress {
+    /// are left. A `reason` that says the tree does not describe the picture (a view's picture changed, or a redraw in which no
+    /// node differs) starts the bands again, as the same reason would have the whole paint of a finished picture. The paint,
+    /// with the record of the tree as it is now.
+    fn resume(&mut self, progress: Progress, frame: &PaintBox, reason: Reason) -> Progress {
         let now = PaintRecord::capture(&self.tree.borrow(), self.scale, self.spare.take());
         let Progress {
             record,
@@ -1789,8 +1803,13 @@ impl Core {
             left,
             full,
             size,
+            resumes,
         } = progress;
         let (painted, left) = match now.damage_since(&record, frame) {
+            _ if reason == Reason::Whole => (Vec::new(), bands_of(size.0, size.1)),
+            PaintDamage::Boxes(changed) if reason == Reason::Asked && changed.is_empty() => {
+                (Vec::new(), bands_of(size.0, size.1))
+            }
             PaintDamage::Boxes(changed) => {
                 let mut again: Vec<PaintBox> = changed
                     .into_iter()
@@ -1815,6 +1834,7 @@ impl Core {
             left,
             full,
             size,
+            resumes: resumes + 1,
         }
     }
 

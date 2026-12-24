@@ -1086,3 +1086,60 @@ fn a_small_picture_is_painted_at_once_whatever_the_slice() {
     );
     assert!(!root.painting());
 }
+
+#[test]
+fn a_picture_whose_tree_changes_in_every_frame_is_still_finished() {
+    // The clock is at the top of the page, in the first band that is painted: every frame repaints it before it goes on.
+    let (mut root, clock, _) = sliced_page(SIZE);
+    let mut pixels = vec![0; root.pixel_buffer_len()];
+    let mut shown = None;
+    for frame in 0..80_u32 {
+        clock.set(frame + 1);
+        root.tick(Instant::now());
+        if !root.render(&mut pixels).is_empty() {
+            shown = Some(frame);
+            break;
+        }
+        std::thread::sleep(FRAME);
+    }
+    assert!(
+        shown.is_some(),
+        "a picture whose first band changes on every frame was never shown"
+    );
+    assert!(
+        !root.painting(),
+        "nothing is left to paint once it is shown"
+    );
+}
+
+#[test]
+fn a_view_whose_picture_changes_while_the_picture_is_painted_in_bands_is_painted_again() {
+    let source = crate::frame_view::PatternSource::stepped(200, 120);
+    let viewer = Viewer {
+        source: source.clone(),
+        clock: Shared::new(0),
+    };
+    let mut root = EmbedRoot::new(
+        move || crate::desktop::desktop_scope(viewer.clone()).into_element(),
+        (360.0, 200.0),
+        1.0,
+        Appearance::default(),
+    );
+    root.set_paint_slice(Some(Duration::ZERO));
+    let mut pixels = vec![0; root.pixel_buffer_len()];
+    let mut shown = false;
+    for frame in 0..80 {
+        root.tick(Instant::now());
+        if !root.render(&mut pixels).is_empty() {
+            shown = true;
+            break;
+        }
+        // The view has a new picture that its tree does not show, between two bands. The root compares the finished picture with
+        // a whole paint of the tree and panics in a test when they differ.
+        if frame == 0 {
+            source.step();
+        }
+        std::thread::sleep(FRAME);
+    }
+    assert!(shown, "the picture was never shown whole");
+}
