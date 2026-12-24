@@ -105,10 +105,15 @@ impl Content for CardContent {
     }
 
     fn tick(&mut self, now: Instant) {
-        if let Ok(mut core) = self.core.try_borrow_mut() {
-            core.pump();
-        }
+        let pump =
+            |core: &Rc<RefCell<Core>>| core.try_borrow_mut().is_ok_and(|mut core| core.pump());
+        pump(&self.core);
         self.inner.tick(now);
+        // The tree handles the input queued for it in its own tick and answers in messages: take those in the same turn, so that
+        // the last key a person typed is in the wizard (and the button it enables is on the card) before the turn ends.
+        if pump(&self.core) {
+            self.inner.tick(now);
+        }
     }
 
     fn next_frame_due(&self) -> Option<Instant> {

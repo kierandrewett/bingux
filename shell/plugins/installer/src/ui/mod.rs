@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bingux_shell_host::LateWaker;
 use bingux_shell_host::embed::EmbedContent;
 use bingux_ui::desktop::{
     ChromeDraw, KioskEvent, KioskMetrics, desktop_scope, flat_desktop_scope, kiosk_card,
@@ -27,21 +28,34 @@ mod zone;
 
 /// Where the tree's messages wait for the next turn of the plugin.
 #[derive(Clone, Default)]
-pub struct Bus(Rc<RefCell<Vec<Msg>>>);
+pub struct Bus {
+    waiting: Rc<RefCell<Vec<Msg>>>,
+    waker: LateWaker,
+}
 
 impl Bus {
+    /// A bus that asks the shell for a turn when a message is pushed: the tree pushes while it handles input, after the turn that
+    /// would take the message has already run, and nothing else may be due.
+    pub fn waking(waker: LateWaker) -> Self {
+        Self {
+            waiting: Rc::default(),
+            waker,
+        }
+    }
+
     pub fn push(&self, message: Msg) {
-        self.0.borrow_mut().push(message);
+        self.waiting.borrow_mut().push(message);
+        self.waker.wake();
     }
 
     pub fn take(&self) -> Vec<Msg> {
-        std::mem::take(&mut self.0.borrow_mut())
+        std::mem::take(&mut self.waiting.borrow_mut())
     }
 }
 
 impl PartialEq for Bus {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.waiting, &other.waiting)
     }
 }
 

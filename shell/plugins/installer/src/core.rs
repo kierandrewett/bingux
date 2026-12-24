@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use bingux_shell_host::LateWaker;
 use bingux_ui::desktop::KioskMetrics;
 use bingux_ui::embed::Shared;
 
@@ -55,6 +56,11 @@ impl Core {
         let effects = self.wizard.start();
         self.run(effects);
         self.publish();
+    }
+
+    /// The tree's messages ask the shell for a turn through `waker` from now on.
+    pub fn wake_on_messages(&mut self, waker: LateWaker) {
+        self.bus = Bus::waking(waker);
     }
 
     pub fn wizard(&self) -> &Wizard {

@@ -194,7 +194,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let (metrics, _, _) = place(&output, config.bar_height);
     let client = Client::new(config.socket.clone(), late.clone());
     let commands = Commands::new(config.programs.clone(), late.clone());
-    let core = Rc::new(RefCell::new(Core::new(client, commands, metrics)));
+    let mut card = Core::new(client, commands, metrics);
+    card.wake_on_messages(late.clone());
+    let core = Rc::new(RefCell::new(card));
     let kept = Rc::clone(&core);
     g.host().log_at(
         LogLevel::Info,
