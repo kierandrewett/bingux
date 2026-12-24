@@ -49,6 +49,8 @@ pub struct Badges {
     pub failure: f32,
     /// A tile dragged over the pinned section would be pinned.
     pub pin: f32,
+    /// The app is a Steam game (`AppIcon.qml:143-152`): the Steam mark, top left.
+    pub steam: f32,
 }
 
 /// An app's tile.
@@ -59,9 +61,12 @@ pub struct AppBody {
     pub show_icon: bool,
     /// The name shown under the icon when the app is shown as text.
     pub label: Option<String>,
-    /// The launch failed: the icon is half as strong.
+    /// The launch failed: the icon is half as strong, and grey where the renderer can desaturate.
     pub faded: bool,
     pub badges: Badges,
+    /// Whether the icon has its drop shadow, the clear ring round each badge and the grey of a failed launch
+    /// (`layer.enabled: !Theme.softwareRendering`): the renderers that draw the glass palette, not the flat one.
+    pub effects: bool,
 }
 
 /// One small icon of a closed folder.
@@ -305,6 +310,9 @@ struct DockTile {
 /// A badge is a circle 24 px across (`Theme.dockBadgeSize`).
 const BADGE: f32 = 24.0;
 
+/// How far the icon is cut away round a badge (`DockBadge.cutoutMargin`: `max(1, round(2 * sizeRatio))`).
+const CUT_OUT_MARGIN: f32 = 2.0;
+
 /// The icon's drop shadow (`AppIcon.qml:33-39`): `Theme.contentShadow` (black at 34 %), 1.2 px down, blurred by
 /// `shadowBlur: 0.28` of the effect's 32 px, which is a Gaussian of half that radius.
 pub const ICON_SHADOW: SilhouetteShadow = SilhouetteShadow {
@@ -405,10 +413,54 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     } else {
         icon
     };
+    let badges = &app.badges;
+    let icon_right = margin + icon;
+    let icon_bottom = margin + icon;
+    // Each badge's box and how visible it is, in the tile's coordinates: what the icon is cut round and where the badges are.
+    let wide = (f32::from(i64::from(badges.notifications.0.max(1)).to_string().len() as u16) * 8.0
+        + 12.0)
+        .max(BADGE);
+    let spots = [
+        (
+            badges.notifications.1,
+            icon_right - wide + 4.0,
+            margin - 4.0,
+            wide,
+        ),
+        (
+            badges.audio,
+            icon_right - BADGE + 4.0,
+            icon_bottom - BADGE + 4.0,
+            BADGE,
+        ),
+        (badges.failure, margin, icon_bottom - BADGE, BADGE),
+        (badges.pin, margin - 4.0, margin - 4.0, BADGE),
+        (badges.steam, margin - 4.0, margin - 4.0, BADGE),
+    ];
     let image = (app.show_icon).then(|| {
+        let mut face = app_icon(app.icon.clone(), IconSize::App).edge(body_height.min(icon));
+        if app.effects {
+            face = face.shadow(ICON_SHADOW).cut_outs(
+                spots
+                    .iter()
+                    .filter(|(strength, ..)| *strength > 0.0)
+                    .map(|(strength, left, top, width)| CutOut {
+                        x: left - margin - CUT_OUT_MARGIN,
+                        y: top - margin - CUT_OUT_MARGIN,
+                        width: width + CUT_OUT_MARGIN * 2.0,
+                        height: BADGE + CUT_OUT_MARGIN * 2.0,
+                        radius: BADGE / 2.0 + CUT_OUT_MARGIN,
+                        strength: *strength,
+                    })
+                    .collect(),
+            );
+            if app.faded {
+                face = face.desaturate(1.0);
+            }
+        }
         at(margin, margin, icon, body_height.max(0.0))
             .opacity(if app.faded { 0.5 } else { 1.0 })
-            .child(app_icon(app.icon.clone(), IconSize::App).edge(body_height.min(icon)))
+            .child(face)
     });
     let text = app.label.as_ref().map(|words| {
         let height = if app.show_icon { 16.0 } else { icon };
@@ -422,9 +474,6 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
                     .text_overflow(TextOverflow::Ellipsis),
             )
     });
-    let badges = &app.badges;
-    let icon_right = margin + icon;
-    let icon_bottom = margin + icon;
     let notification = (badges.notifications.1 > 0.0).then(|| {
         let count = i64::from(badges.notifications.0.max(1));
         let wide = (f32::from(count.to_string().len() as u16) * 8.0 + 12.0).max(BADGE);
@@ -477,12 +526,25 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
             None,
         )
     });
+    // The Steam mark fills the badge's circle with the dock's own surface and shows the application's `steam` icon at the badge's size.
+    let steam = (badges.steam > 0.0).then(|| {
+        badge(
+            tokens,
+            margin - 4.0,
+            margin - 4.0,
+            badges.steam,
+            DeskPaint::Bar.color(tokens),
+            app_icon("steam", IconSize::App).edge(BADGE),
+            None,
+        )
+    });
     rect()
         .position(Position::new_absolute().left(0.0).top(0.0))
         .width(Size::px(item))
         .height(Size::px(item))
         .maybe_child(image)
         .maybe_child(text)
+        .maybe_child(steam)
         .maybe_child(notification)
         .maybe_child(audio)
         .maybe_child(failure)

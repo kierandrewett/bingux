@@ -3180,7 +3180,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Dock strip",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "dock_strip(DockStrip { icon, item, width, height, origin, tiles: [Tile { id, x, slot, shift, slide, opacity, scale, plate: Plate, ring, body: Body::App(AppBody { icon, show_icon, label, faded, badges: Badges }) | Body::Folder(FolderBody), indicators: Indicators, name, description }], divider, accent }); DockChrome::of(&tokens): the surface's fill, two outlines and blur a host draws as node effects: the tiles inside the dock surface of Dock.qml, AppIcon.qml, DockBadge.qml, DockWindowIndicators.qml and DockFolderIcon.qml, drawn from numbers the host animates",
+        api: "dock_strip(DockStrip { icon, item, width, height, origin, tiles: [Tile { id, x, slot, shift, slide, opacity, scale, plate: Plate, ring, body: Body::App(AppBody { icon, show_icon, label, faded, badges: Badges, effects }) | Body::Folder(FolderBody), indicators: Indicators, name, description }], divider, accent }); DockChrome::of(&tokens): the surface's fill, two outlines and blur a host draws as node effects: the tiles inside the dock surface of Dock.qml, AppIcon.qml, DockBadge.qml, DockWindowIndicators.qml and DockFolderIcon.qml, drawn from numbers the host animates",
         doc: "desktop-components",
         covers: &[
             "AppBody",

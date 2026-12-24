@@ -3348,6 +3348,7 @@ fn dock_tile_at(index: usize, plate: Plate, indicators: Indicators, badges: Badg
             label: None,
             faded: false,
             badges,
+            effects: false,
         }),
         indicators,
         name: format!("tile {index}"),
@@ -3717,6 +3718,146 @@ fn desaturating_what_is_inside_an_element_greys_it_by_the_amount() {
         assert!(
             close(got, want, 3),
             "{scheme:?}: half desaturated: {got:?}, want about {want:?}"
+        );
+    }
+}
+
+// ---- The dock's use of them: the shadow of a docked icon and the clear ring round a badge -------------------------------
+
+/// One tile, 8 px in from the corner of a 104 px square, its icon 56 px at 8 px in from the tile's edge.
+fn effects_strip(effects: bool, faded: bool, badges: Badges) -> Element {
+    let mut tile = dock_tile_at(0, Plate::Clear, Indicators::default(), badges);
+    if let Body::App(app) = &mut tile.body {
+        app.effects = effects;
+        app.faded = faded;
+    }
+    dock_strip(DockStrip {
+        icon: 56.0,
+        item: 72.0,
+        width: 88.0,
+        height: 88.0,
+        origin: 8.0,
+        tiles: vec![tile],
+        divider: None,
+        accent: None,
+    })
+    .into_element()
+}
+
+fn docked_plain() -> Element {
+    effects_strip(false, false, Badges::default())
+}
+
+fn docked_shadowed() -> Element {
+    effects_strip(true, false, Badges::default())
+}
+
+fn docked_badged_plain() -> Element {
+    effects_strip(
+        false,
+        false,
+        Badges {
+            notifications: (7, 1.0),
+            ..Badges::default()
+        },
+    )
+}
+
+fn docked_badged_cut() -> Element {
+    effects_strip(
+        true,
+        false,
+        Badges {
+            notifications: (7, 1.0),
+            ..Badges::default()
+        },
+    )
+}
+
+/// `AppIcon.qml:30-39`: a docked icon casts its shadow only where the renderer draws the glass palette (`AppBody::effects`).
+#[test]
+fn a_docked_icon_has_its_shadow_only_with_effects() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render(
+            "docked-plain",
+            docked_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut shadowed = render(
+            "docked-shadow",
+            docked_shadowed,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The icon's bottom edge is at 8 + 8 + 56 = 72 of the tile, which is 8 px in from the square's corner.
+        let (x, bottom) = (M + 8.0 + 36.0, M + 8.0 + 64.0);
+        let (without, with) = (
+            luminance(plain.at(x, bottom + 3.0)),
+            luminance(shadowed.at(x, bottom + 3.0)),
+        );
+        assert!(
+            without - with >= 2,
+            "{scheme:?} x{scale}: 3 px under the docked icon the shadow darkens {without} to {with}"
+        );
+    }
+}
+
+/// `AppIcon.qml:41-95`, `DockBadge.qml:10`: the icon is cut away round a badge, the badge's circle and 2 px more, so what is behind the
+/// icon shows through the ring; with no effects (the flat palette) the icon runs under the badge's edge.
+#[test]
+fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render(
+            "docked-badged",
+            docked_badged_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut cut = render(
+            "docked-cut",
+            docked_badged_cut,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The badge's centre is 56, 16 into the tile; the ring is 12 to 14 px from it, here 13 px to its left, over the icon.
+        let (tile_x, tile_y) = (M + 8.0, M + 8.0);
+        let ring = (tile_x + 56.0 - 13.0, tile_y + 16.0);
+        // What the icon's pixels are, and what is behind it: the corner of the tile, which the icon does not reach.
+        let icon_there = plain.at(ring.0, ring.1);
+        let behind = plain.at(tile_x + 2.0, tile_y + 2.0);
+        assert!(
+            !close(icon_there, behind, 6),
+            "{scheme:?} x{scale}: with no effects the icon runs under the ring ({icon_there:?} against {behind:?})"
+        );
+        let cleared = cut.at(ring.0, ring.1);
+        // The icon's own shadow falls on the ring (the QML's shadow layer is outside its mask), a few levels of grey, so the
+        // comparison has room for it: the icon's pixel there is far from the background and this one is not.
+        assert!(
+            close(cleared, behind, 14),
+            "{scheme:?} x{scale}: the ring is clear: {cleared:?} against what is behind, {behind:?}"
+        );
+        // Further out, 16 px from the centre, the icon is whole again; and the circle itself is the badge's.
+        let beyond = (tile_x + 56.0 - 16.0, tile_y + 16.0);
+        assert!(
+            close(cut.at(beyond.0, beyond.1), plain.at(beyond.0, beyond.1), 6),
+            "{scheme:?} x{scale}: 16 px from the badge's centre the icon is as it was"
+        );
+        assert!(
+            close(
+                cut.at(tile_x + 56.0, tile_y + 16.0 - 11.0),
+                DeskPaint::NotificationBadge.color(&cut.tokens()),
+                12
+            ),
+            "{scheme:?} x{scale}: the badge itself is drawn over its ring"
         );
     }
 }

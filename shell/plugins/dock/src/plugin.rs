@@ -1135,6 +1135,7 @@ impl Plugin {
         if *flat.peek() == caps.program {
             flat.set(!caps.program);
         }
+        self.dock.borrow_mut().set_icon_effects(caps.program);
         self.dock
             .borrow_mut()
             .set_reduced_motion(!caps.program || caps.reduced_motion);

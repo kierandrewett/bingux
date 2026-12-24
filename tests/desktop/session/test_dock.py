@@ -16,6 +16,7 @@ the QML shell".
 
 from __future__ import annotations
 
+import json
 import shutil
 import stat
 import time
@@ -45,6 +46,7 @@ def desktop_entry(name: str) -> str:
 LAUNCHER = """#!/bin/sh
 # What launch-application.py does for the dock: starts the program of the desktop entry, detached.
 export WAYLAND_DISPLAY={display}
+echo "$@" >> /tmp/launches
 while [ "$1" != "--" ]; do shift; done
 shift
 name="${{1%.desktop}}"
@@ -100,6 +102,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         notifications: bool = False,
         notifications_first: bool = False,
         blocks: tuple[Block, ...] = (),
+        files_extra: dict[str, bytes | str] | None = None,
     ) -> Session:
         plugins = [native_plugin("dock", dock_binary)]
         if notifications:
@@ -116,6 +119,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
         files[".config/bingux/bingux.toml"] = text if text is not None else preferences()
+        files.update(files_extra or {})
         label = f"dock-{request.node.name}{name}"
         session = Session(
             plugin_stack,
@@ -1343,4 +1347,52 @@ def test_the_dock_and_its_menu_follow_the_desktops_accent_and_scheme_with_no_res
     gsettings(session, "accent-color", "'red'")
     session.wait_until(lambda: hue_of(accent_of(session.capture(), box)) == "red", 30, "the open menu to turn red")
     session.screenshot("menu-red")
+    session.log_report().assert_clean()
+
+
+# ---- Steam games ---------------------------------------------------------------------------------------------------------------
+
+
+def steam_manifest(app_id: str, name: str) -> str:
+    return f'"AppState"\n{{\n\t"appid"\t\t"{app_id}"\n\t"name"\t\t"{name}"\n}}\n'
+
+
+def test_a_steam_games_window_is_a_tile_named_for_the_game_and_its_click_runs_the_launcher(start):
+    """`steam-games.py` and `SteamApplications.js`: a window whose app id is `steam_app_<id>` belongs to the installed game with that id,
+    which the dock reads from the Steam library (placeholder ids and names here) with no desktop entry for it. The tile is the game's,
+    and a middle click on it (a new window, `desktop.dock_middle_click`) asks the launcher for `steam_app_<id>`, as the QML did."""
+    library = ".local/share/Steam/steamapps"
+    session = start(
+        files_extra={
+            f"{library}/appmanifest_1000002.acf": steam_manifest("1000002", "Example Game Two"),
+            f"{library}/appmanifest_1000003.acf": steam_manifest("1000003", "Example Game Three"),
+        }
+    )
+    wait_dock(session, Geometry(session, 2))
+    game = session.launch(
+        ["foot", "-a", "steam_app_1000002", "-T", "Example Game Two", "sleep", "600"], title="Example Game Two"
+    )
+    geometry = Geometry(session, 3, pinned=2)
+
+    def listed() -> dict | None:
+        text = session.gnoblinctl("plugin", "call", "dock::list")
+        apps = json.loads(text[text.index("{") : text.rindex("}") + 1])["apps"]
+        return next((app for app in apps if app["id"] == "steam_app_1000002"), None)
+
+    found = session.wait_until(listed, 30, "the game's tile")
+    assert found["name"] == "Example Game Two", found
+    assert found["windows"] == 1 and found["pinned"] is False, found
+    session.wait_until(lambda: drawn(session, geometry, 2), 30, "the game's tile to be drawn")
+    session.screenshot("steam-game-tile")
+    # A middle click starts the game again: the launcher is asked for the game by its id.
+    session.move(geometry.tile_x(2), geometry.y, settle=0.3)
+    press(session, "middle")
+    release(session, "middle")
+
+    def asked() -> bool:
+        calls = session.root / "tmp" / "launches"
+        return calls.exists() and any("steam_app_1000002" in line for line in calls.read_text().splitlines())
+
+    session.wait_until(asked, 30, "the launcher to be asked for the game")
+    assert game is not None
     session.log_report().assert_clean()

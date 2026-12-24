@@ -230,7 +230,8 @@ Each is a decision or a gap; none is hidden.
   and spacing aside, when one game has it), belongs to the game: with a desktop shortcut for it (an id `steam_app_<id>` or an `Exec`
   with `steam://rungameid/<id>`) the tile has the shortcut's name and the game's cached icon; with none it is an entry `steam_app_<id>`
   with the game's name and icon, which a click starts through the launcher (`launch-application.py` knows `steam_app_<id>`:
-  `steam steam://rungameid/<id>`). Not ported: the Steam badge (the `steam` icon, top left of the tile, `AppIcon.qml:143-152`).
+  `steam steam://rungameid/<id>`). A game's tile has the Steam mark (`AppBody` `Badges::steam`: the `steam` icon in a 24 px circle in
+  the dock's surface colour, top left of the icon, `AppIcon.qml:143-152`).
 - Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
   without them shows no such badge.
 - The activation token a click passes to the launcher (`LaunchActivation`, `Dock.qml:1583`, `--activation-token=`) is not requested:
@@ -240,8 +241,13 @@ Each is a decision or a gap; none is hidden.
   event a node was pressed with (`Host::activation_token(app_id)`, refused without recent input), or a `spawn` option that sets
   `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID` itself. The launcher starts with no token, as the QML does for an IPC launch. The exact
   request is in the gap list (`launch-activation.md`).
-- The icon's drop shadow, the cut-out round a badge and the greyscale of a failed launch's icon are GPU effects of the QML
-  that bingux-ui has no equivalent of yet.
+- The icon's effects are bingux-ui's: `AppIcon::shadow`, `cut_outs` and `desaturate` (freya-core's `EffectData`: `silhouette_shadow`,
+  `cut_outs`, `desaturate`, drawn as a layer round what is inside an element, so they hold for an SVG icon and a raster one alike).
+  The dock sets them as `AppIcon.qml:30-95` and `Dock.qml:2284-2289` do, and only with a renderer that draws the glass palette
+  (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`Theme.contentShadow`, 34 % black, 1.2 px down, a
+  Gaussian of 4.48 px, which is `shadowBlur 0.28` of Qt's 32 px blur radius taken as two sigma), a clear ring 2 px wide round each
+  badge (the badge's circle and `cutoutMargin`, scaled by the badge's opacity, so a badge fading in clears its ring as it comes) and
+  the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
 - A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's
   icon (`IconAccent.qml`, `bingux_ui::desktop::icon_accent`: the icon drawn at 32 px, its eight fullest colour buckets, the most
   saturated mid-light one, lifted to 3:1 on the card). The menu follows its rows when a player or a
