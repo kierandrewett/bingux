@@ -451,21 +451,6 @@ impl Component for SvgViewer {
                 })
                 .into_element()
         };
-        // The empty box of the picture's size that a picture with its effects baked in sits in.
-        let frame = || -> Element {
-            rect()
-                .accessibility(self.accessibility.clone())
-                .layout(layout.clone())
-                .event_handlers(self.event_handlers.clone())
-                .on_sized(move |event: Event<SizedEventData>| {
-                    measured.set_if_modified(Some(event.visible_area.size));
-                })
-                .on_styled(move |event: Event<StyledEventData>| {
-                    let color = event.text_style.color.as_color().unwrap_or(Color::BLACK);
-                    inherited_color.set_if_modified(Some(color));
-                })
-                .into_element()
-        };
 
         match asset {
             Asset::Cached(asset) => {
@@ -480,7 +465,6 @@ impl Component for SvgViewer {
                         &layout,
                         &self.image_data,
                         self.asset_age,
-                        frame,
                         |effect| picture(handle.clone(), effect),
                     )
                 });

@@ -536,14 +536,6 @@ impl Component for ImageViewer {
                         .style(self.style.clone())
                         .into_element()
                 };
-                // The empty box of the picture's size that a picture with its effects baked in sits in.
-                let frame = || -> Element {
-                    rect()
-                        .accessibility(self.accessibility.clone())
-                        .a11y_role(AccessibilityRole::Image)
-                        .layout(self.layout.clone())
-                        .into_element()
-                };
                 let baked =
                     (self.children.is_empty() && self.style == StyleState::default()).then(|| {
                         bake(
@@ -552,7 +544,6 @@ impl Component for ImageViewer {
                             &self.layout,
                             &self.image_data,
                             self.asset_age,
-                            frame,
                             &picture,
                         )
                     });

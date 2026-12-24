@@ -14,6 +14,7 @@
 //! is exact: the picture baked for a fading cut-out is the one for the cut-out at rest, which is ready by the time it has faded.
 
 use std::{
+    any::Any,
     cell::Cell,
     hash::{Hash, Hasher},
     rc::Rc,
@@ -33,7 +34,7 @@ use freya_engine::prelude::{
     AlphaType, ClipOp, ColorType, Data, ImageInfo, Paint, SaveLayerRec, SkRRect, SkRect,
     raster_from_data, wrap_pixels,
 };
-use torin::prelude::{Position, Size};
+use torin::prelude::Size;
 
 use crate::cache::*;
 
@@ -310,15 +311,14 @@ async fn bake_off_thread(
 /// What a viewer hands over to draw its picture with the effects baked in. `None` when the picture is to be drawn as it is: the
 /// effects are none, the viewer's box has no fixed size, or the picture is drawn in a way the baked one does not follow.
 ///
-/// `frame` is the empty box the picture sits in, with the viewer's layout and handlers. `live` is the picture drawn by the viewer
-/// with the `EffectData` it is given: all the effects as they are drawn live, or the live ones without the shadow.
+/// `live` is the picture drawn by the viewer with the `EffectData` it is given: all the effects as they are drawn live, or the live
+/// ones without the shadow.
 pub(crate) fn bake(
     handle: &ImageHandle,
     effect: &EffectData,
     layout: &LayoutData,
     image_data: &ImageData,
     asset_age: AssetAge,
-    frame: impl FnOnce() -> Element,
     live: impl Fn(&EffectData) -> Element,
 ) -> Option<Element> {
     if LIVE_ONLY.with(Cell::get) {
@@ -347,39 +347,20 @@ pub(crate) fn bake(
     } else {
         live(effect)
     };
+    let template = live(&rest);
     Some(
         BakedPicture {
             handle: handle.clone(),
             effects,
             box_px: (width.get(), height.get()),
             sampling_mode: image_data.sampling_mode.clone(),
-            rest,
             asset_age,
-            frame: frame(),
+            template,
             live: live(effect),
             pending,
         }
         .into_element(),
     )
-}
-
-/// `frame` with `child` inside it.
-fn with_child(frame: Element, child: Element) -> Element {
-    match frame {
-        Element::Element {
-            key,
-            element,
-            mut elements,
-        } => {
-            elements.push(child);
-            Element::Element {
-                key,
-                element,
-                elements,
-            }
-        }
-        other => other,
-    }
 }
 
 #[derive(PartialEq)]
@@ -389,10 +370,9 @@ struct BakedPicture {
     /// The viewer's box, in logical pixels.
     box_px: (f32, f32),
     sampling_mode: SamplingMode,
-    /// The effects the viewer has that are not baked: they stay on the picture as it is drawn.
-    rest: EffectData,
     asset_age: AssetAge,
-    frame: Element,
+    /// The viewer's picture with the effects that are not baked on it: what the baked picture is made from.
+    template: Element,
     /// The picture with every effect drawn live.
     live: Element,
     /// The picture with the effects drawn live except the shadow: what shows while the baked one is made.
@@ -468,26 +448,26 @@ impl Component for BakedPicture {
         }
         match asset_cacher.read_asset(&asset_config) {
             Some(Asset::Cached(asset)) => {
-                let baked = asset
-                    .downcast_ref::<ImageHandle>()
-                    .expect("A baked picture is an image")
-                    .clone();
-                let picture = image(baked)
-                    .image_data(ImageData {
-                        sampling_mode: self.sampling_mode.clone(),
-                        aspect_ratio: AspectRatio::Fit,
-                        image_cover: ImageCover::Fill,
-                        snap_to_grid: true,
-                        ..ImageData::default()
-                    })
-                    .position(
-                        Position::new_absolute()
-                            .left(-(geometry.margin.0 as f32) / scale)
-                            .top(-(geometry.margin.1 as f32) / scale),
-                    )
-                    .effect(self.rest.clone())
-                    .into_element();
-                with_child(self.frame.clone(), picture)
+                let (Some(baked), Element::Element { key, element, elements }) =
+                    (asset.downcast_ref::<ImageHandle>(), &self.template)
+                else {
+                    return self.live.clone();
+                };
+                let Some(template) = (element.as_ref() as &dyn Any).downcast_ref::<ImageElement>()
+                else {
+                    return self.live.clone();
+                };
+                // The viewer's own picture, with the baked one as its image: it keeps its box, its handlers and its accessibility,
+                // and draws the picture at its own size from the room the shadow needs above and left of the box.
+                let mut picture = template.clone();
+                picture.image_handle = baked.clone();
+                picture.image_data.aspect_ratio = AspectRatio::Fit;
+                picture.image_data.bleed = (geometry.margin.0 as f32, geometry.margin.1 as f32);
+                Element::Element {
+                    key: key.clone(),
+                    element: Rc::new(picture),
+                    elements: elements.clone(),
+                }
             }
             // A bake that failed leaves the effects live: exact, and slower.
             Some(Asset::Error(_)) => self.live.clone(),
