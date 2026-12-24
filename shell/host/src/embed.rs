@@ -250,7 +250,8 @@ impl EmbedContent {
     }
 
     /// A root that was made elsewhere (a popup's).
-    pub fn from_root(root: EmbedRoot) -> Self {
+    pub fn from_root(mut root: EmbedRoot) -> Self {
+        root.set_paint_slice(Some(crate::timing::PAINT_SLICE));
         Self {
             root: Held(Some(root)),
             scratch: Vec::new(),
@@ -522,6 +523,9 @@ impl Content for EmbedContent {
         if fits && self.pool.strong_count() > 0 && !damage.is_empty() {
             self.painted.clear();
             self.painted.extend_from_slice(frame.rows());
+        }
+        if self.root.painting() {
+            frame.mark_unfinished();
         }
         Damage(damage.rects().to_vec())
     }

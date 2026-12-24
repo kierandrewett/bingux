@@ -185,6 +185,9 @@ static INTERFACE_FACES: crate::computed::Computed<Vec<SharedFace>> =
 /// and a text engine with them), or when the warm-up ends some other way: from then on a root does not wait for the warm-up.
 static ENGINE_READY: AtomicBool = AtomicBool::new(false);
 
+/// Whether the warm-up has made the system's font manager ([`text_engine_ready`]).
+static SYSTEM_FONTS_READY: AtomicBool = AtomicBool::new(false);
+
 /// Set by [`expect_warm_up`]: a host has started, or is about to start, [`warm_process_caches`] on a thread of its own.
 static EXPECTED: AtomicBool = AtomicBool::new(false);
 
@@ -206,6 +209,15 @@ fn warm_up_in_flight() -> bool {
 /// (an application, a test) has roots that make the fonts themselves, as they always did.
 pub fn expect_warm_up() {
     EXPECTED.store(true, Ordering::Release);
+}
+
+/// Whether the warm-up [`expect_warm_up`] announced has made what a first frame draws with: the text engine, and the system's font
+/// manager (the first use of which reads fontconfig's cache, tens of milliseconds). True in a process that expects no warm-up.
+/// A root mounted before it is built in the turn the engine arrives, all of its first build at once, and its first text paints
+/// wait for the font manager, so a card that is not needed at an exact moment waits for this.
+pub fn text_engine_ready() -> bool {
+    !EXPECTED.load(Ordering::Acquire)
+        || (ENGINE_READY.load(Ordering::Acquire) && SYSTEM_FONTS_READY.load(Ordering::Acquire))
 }
 
 /// Says that the warm-up [`expect_warm_up`] announced will not run (its thread could not start): roots stop waiting for it.
@@ -427,6 +439,7 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     impl Drop for Finish {
         fn drop(&mut self) {
             ENGINE_READY.store(true, Ordering::Release);
+            SYSTEM_FONTS_READY.store(true, Ordering::Release);
             wake_waiting();
         }
     }
@@ -465,6 +478,7 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
         &[] as &[&str],
         i32::from(b'a'),
     );
+    SYSTEM_FONTS_READY.store(true, Ordering::Release);
     done("system fonts");
     warm_other_scripts(&SharedFonts::new());
     done("other scripts");
@@ -652,6 +666,45 @@ enum Reason {
     Whole,
 }
 
+/// The pixels of a frame from which its whole paint is made in bands (a small picture is painted at once).
+const SLICE_MIN_PIXELS: usize = 60_000;
+
+/// About how many pixels a band of a whole paint holds.
+const BAND_PIXELS: usize = 50_000;
+
+/// The bands a whole frame of `width` by `height` pixels is painted in, top to bottom: between two and eight, none empty.
+fn bands_of(width: u32, height: u32) -> Vec<PaintBox> {
+    let count = (width as usize * height as usize)
+        .div_ceil(BAND_PIXELS)
+        .clamp(2, 8) as i32;
+    let rows = (height as i32 + count - 1) / count;
+    (0..count)
+        .map(|band| {
+            [
+                0,
+                band * rows,
+                width as i32,
+                ((band + 1) * rows).min(height as i32),
+            ]
+        })
+        .filter(|band| band[1] < band[3])
+        .collect()
+}
+
+/// A whole paint that ran out of its slice: what is painted of the picture, and what is left to paint.
+struct Progress {
+    /// The tree as the painted parts were painted from it.
+    record: PaintRecord,
+    /// The parts of the picture that are painted.
+    painted: Vec<PaintBox>,
+    /// The parts still to paint, in order.
+    left: Vec<PaintBox>,
+    /// Whether the host lost the picture, as the frame began.
+    full: bool,
+    /// The size of the picture in pixels: a frame of another size starts over.
+    size: (u32, u32),
+}
+
 pub(crate) struct Core {
     id: u64,
     pub(crate) link: Rc<Link>,
@@ -702,6 +755,11 @@ pub(crate) struct Core {
     /// Where the parts of a frame are painted before they are copied into the host's buffer: a frame of the size of the host's,
     /// allocated zeroed (the pages are taken when a part is painted in them) and dropped when the frame changes size.
     scratch: Vec<u8>,
+    /// How much of the thread's CPU time one frame may spend painting the whole tree of a large picture before it leaves the rest
+    /// to the next frame, or `None` for no limit ([`set_paint_slice`](Core::set_paint_slice)).
+    paint_slice: Option<std::time::Duration>,
+    /// A whole paint that has run out of its slice.
+    progress: Option<Progress>,
     /// The parts the last frame painted (tests): `None` when it painted all of the tree.
     #[cfg(feature = "testing")]
     pub(super) repainted: Option<Vec<PaintBox>>,
@@ -835,6 +893,8 @@ impl Core {
             spare: None,
             check: paint_mode().check,
             scratch: Vec::new(),
+            paint_slice: None,
+            progress: None,
             #[cfg(feature = "testing")]
             repainted: None,
             #[cfg(feature = "testing")]
@@ -1442,6 +1502,9 @@ impl Core {
         if self.orphaned() || self.pending {
             return None;
         }
+        if self.progress.is_some() {
+            return Some(self.clock);
+        }
         if self.frame_wanted() {
             Some(self.last_render.map_or(self.clock, |last| last + FRAME))
         } else if self.work_pending {
@@ -1480,13 +1543,33 @@ impl Core {
         let pixels = &mut pixels[..w * h * 4];
 
         let started = freya_core::bingux_frame::enabled().then(Instant::now);
-        let mut full = std::mem::take(&mut self.full_damage);
+        // A whole paint that the last call left unfinished goes on, unless the picture it was painting has been given up (the
+        // host lost the buffer, or the size changed).
+        let unfinished = self
+            .progress
+            .take()
+            .filter(|progress| !self.full_damage && progress.size == (width, height));
+        let mut full = match &unfinished {
+            Some(progress) => progress.full,
+            None => std::mem::take(&mut self.full_damage),
+        };
         let reason = std::mem::take(&mut self.reason);
         // What the tree paints now, against what the buffer holds from the last frame: only what differs is painted again.
         // Without a record of the last frame, with another size or scale, or on a host's say, the whole tree is.
         let frame = [0, 0, width as i32, height as i32];
         let mut compared = false;
-        let (record, plan) = if paint_mode().whole {
+        let resumed = unfinished.is_some();
+        let mut carried: Vec<PaintBox> = Vec::new();
+        let (mut record, mut plan) = if let Some(progress) = unfinished {
+            let Progress {
+                record,
+                painted,
+                left,
+                ..
+            } = self.resume(progress, &frame);
+            carried = painted;
+            (Some(record), PaintDamage::Boxes(left))
+        } else if paint_mode().whole {
             (None, PaintDamage::Whole)
         } else {
             let record = PaintRecord::capture(&self.tree.borrow(), self.scale, self.spare.take());
@@ -1510,6 +1593,18 @@ impl Core {
             };
             (Some(record), plan)
         };
+        // A whole paint of a large picture is made in bands, a few at a time, when the host asked for it: no turn spends more
+        // than its slice on it, and the picture is shown once all of it is painted.
+        let mut sliced = resumed;
+        if !resumed
+            && self.paint_slice.is_some()
+            && record.is_some()
+            && plan == PaintDamage::Whole
+            && w * h >= SLICE_MIN_PIXELS
+        {
+            plan = PaintDamage::Boxes(bands_of(width, height));
+            sliced = true;
+        }
         if let Some(started) = started {
             freya_core::bingux_frame::record(
                 freya_core::bingux_frame::Stage::Plan,
@@ -1526,11 +1621,36 @@ impl Core {
         }
         #[cfg(not(feature = "testing"))]
         let _ = compared;
-        if !self.paint(pixels, (width, height), record.as_ref(), boxes) {
+        let until = sliced
+            .then(|| self.paint_slice.map(|slice| thread_cpu() + slice))
+            .flatten();
+        let Some(painted) =
+            self.paint_until(pixels, (width, height), record.as_ref(), boxes, until)
+        else {
             // Nothing of this frame was painted, and what the buffer holds is not what the record says: the next frame paints the
             // whole tree and reports all of the buffer.
             self.full_damage = true;
             self.spare = record;
+            return Vec::new();
+        };
+        if sliced
+            && let Some(boxes) = boxes
+            && painted < boxes.len()
+        {
+            // Out of its slice: the rest is painted by the next call, from the tree as it is then.
+            let (done, left) = boxes.split_at(painted);
+            carried.extend_from_slice(done);
+            let left = left.to_vec();
+            if let Some(record) = record.take() {
+                self.progress = Some(Progress {
+                    record,
+                    painted: carried,
+                    left,
+                    full,
+                    size: (width, height),
+                });
+            }
+            self.render_needed = true;
             return Vec::new();
         }
         if let Some(boxes) = boxes
@@ -1567,14 +1687,14 @@ impl Core {
 
         let compare_started = freya_core::bingux_frame::enabled().then(Instant::now);
         let damage = match boxes {
-            Some(boxes) if !full => {
+            Some(boxes) if !full && !sliced => {
                 super::damage::compare_within(&mut self.last, pixels, w, h, boxes)
             }
             _ => super::damage::compare(&mut self.last, pixels, w, h, full),
         };
         #[cfg(feature = "testing")]
         {
-            self.repainted = boxes.map(<[PaintBox]>::to_vec);
+            self.repainted = boxes.filter(|_| !sliced).map(<[PaintBox]>::to_vec);
         }
         self.spare = std::mem::replace(&mut self.record, record);
         if let Some(started) = compare_started {
@@ -1610,8 +1730,23 @@ impl Core {
         record: Option<&PaintRecord>,
         boxes: Option<&[PaintBox]>,
     ) -> bool {
+        self.paint_until(pixels, size, record, boxes, None)
+            .is_some()
+    }
+
+    /// [`paint`](Self::paint), but with `until` (a reading of the thread's CPU clock) it stops after the box that passes it, with
+    /// boxes left. How many boxes were painted, or `None` when the buffer cannot be drawn into; a paint of all of the tree has no
+    /// boxes, and says none.
+    fn paint_until(
+        &mut self,
+        pixels: &mut [u8],
+        size: (u32, u32),
+        record: Option<&PaintRecord>,
+        boxes: Option<&[PaintBox]>,
+        until: Option<std::time::Duration>,
+    ) -> Option<usize> {
         let (Some(record), Some(boxes)) = (record, boxes) else {
-            return self.paint_on(pixels, size, None);
+            return self.paint_on(pixels, size, None).then_some(0);
         };
         // A zeroed allocation takes its pages from the system as they are first written: a part painted in a large buffer
         // costs the pages of the part, not a fill of the whole. A frame of another size drops the old buffer for a new one.
@@ -1621,6 +1756,7 @@ impl Core {
         let mut scratch = std::mem::take(&mut self.scratch);
         let columns = size.0 as usize;
         let mut painted = true;
+        let mut count = 0;
         // One box at a time and copied at once: a node that reaches two boxes is painted whole in each pass, over what the pass
         // before left in the buffer.
         for part in boxes {
@@ -1633,9 +1769,53 @@ impl Core {
                 );
                 pixels[from..to].copy_from_slice(&scratch[from..to]);
             }
+            count += 1;
+            if until.is_some_and(|until| thread_cpu() >= until) {
+                break;
+            }
         }
         self.scratch = scratch;
-        painted
+        painted.then_some(count)
+    }
+
+    /// Takes up a whole paint the last call left unfinished. The tree may have changed since the bands that are painted: what
+    /// differs from the tree they were painted from is painted again where a band has been painted, then come the bands that
+    /// are left. The paint, with the record of the tree as it is now.
+    fn resume(&mut self, progress: Progress, frame: &PaintBox) -> Progress {
+        let now = PaintRecord::capture(&self.tree.borrow(), self.scale, self.spare.take());
+        let Progress {
+            record,
+            painted,
+            left,
+            full,
+            size,
+        } = progress;
+        let (painted, left) = match now.damage_since(&record, frame) {
+            PaintDamage::Boxes(changed) => {
+                let mut again: Vec<PaintBox> = changed
+                    .into_iter()
+                    .filter(|changed| {
+                        painted.iter().any(|part| {
+                            changed[0] < part[2]
+                                && part[0] < changed[2]
+                                && changed[1] < part[3]
+                                && part[1] < changed[3]
+                        })
+                    })
+                    .collect();
+                again.extend(left);
+                (painted, again)
+            }
+            PaintDamage::Whole => (Vec::new(), bands_of(size.0, size.1)),
+        };
+        self.spare = Some(record);
+        Progress {
+            record: now,
+            painted,
+            left,
+            full,
+            size,
+        }
     }
 
     /// [`paint`](Self::paint) into one buffer, as the pipeline draws: the whole tree, or `part`, a box of `record`'s tree.
@@ -1683,6 +1863,22 @@ impl Core {
     /// Gives back the memory only a frame painted in parts needs: a root that is kept for later is not painting.
     pub(crate) fn release_scratch(&mut self) {
         self.scratch = Vec::new();
+    }
+
+    /// Lets a frame that paints the whole tree of a large picture take as long as `slice` of the thread's CPU time, and leaves the
+    /// rest of it to the next [`render`](Self::render) (`None`: a frame is painted at once). The picture is reported when all
+    /// of it is painted.
+    pub(crate) fn set_paint_slice(&mut self, slice: Option<std::time::Duration>) {
+        self.paint_slice = slice;
+        if slice.is_none() && self.progress.take().is_some() {
+            self.invalidate();
+        }
+    }
+
+    /// Whether a whole paint is part way done: the next [`render`](Self::render) goes on with it, and the host is to ask for one
+    /// without waiting for a change.
+    pub(crate) fn painting(&self) -> bool {
+        self.progress.is_some()
     }
 
     /// Paints the whole tree anew and compares it with `pixels`, which was painted in `boxes`: what differs, and the whole

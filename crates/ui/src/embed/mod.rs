@@ -91,7 +91,8 @@ pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub(crate) use core::shared_collection;
 pub use core::{
-    abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches, warm_process_caches_with,
+    abandon_warm_up, expect_warm_up, prepare_thread, text_engine_ready, warm_process_caches,
+    warm_process_caches_with,
 };
 pub use shared::Shared;
 
@@ -877,6 +878,21 @@ impl EmbedRoot {
     /// is the picture. For finding a node whose picture the repaint of a changed part does not account for.
     pub fn set_paint_check(&mut self, on: bool) {
         self.core.set_paint_check(on);
+    }
+
+    /// Lets a frame that paints the whole tree of a large picture (the first one, a resize) take `slice` of the thread's CPU time
+    /// at most: it paints the picture in bands, and what it has not painted when the slice has gone is painted by the next
+    /// [`render`](Self::render), which reports nothing until all of the picture is painted ([`painting`](Self::painting) is true
+    /// meanwhile, and [`next_frame_due`](Self::next_frame_due) says to come back at once). A host whose turns share a thread
+    /// with others sets it; the default is a frame painted at once, which is what an application's window wants.
+    pub fn set_paint_slice(&mut self, slice: Option<Duration>) {
+        self.core.set_paint_slice(slice);
+    }
+
+    /// Whether a whole paint is part way done (see [`set_paint_slice`](Self::set_paint_slice)): `pixels` holds a part of the
+    /// picture, and none of it is to be shown yet.
+    pub fn painting(&self) -> bool {
+        self.core.painting()
     }
 
     // ----- what the host reads

@@ -33,6 +33,12 @@ pub const WRITE_MS_PER_MPX: f64 = 6.0;
 /// turn can pass this by one picture, but not by two.
 pub const SLICE: Duration = Duration::from_millis(3);
 
+/// How much CPU time a root spends painting the whole of a large picture in one turn before it leaves the rest to the next turn
+/// (`EmbedRoot::set_paint_slice`): the first picture of a card or a calendar costs several milliseconds the first time, and a
+/// turn that begins one with other work behind it must still end inside [`BUDGET`]. A band of the picture can pass it by one
+/// band.
+pub const PAINT_SLICE: Duration = Duration::from_millis(2);
+
 /// How many pixels of pictures one turn writes before it leaves the rest to the next turn. The plugin thread copies a whole
 /// picture for each write, whatever its damage (about 3 ms of CPU for a million pixels on a busy machine), so this keeps the
 /// writes of a turn to about one budget: one tile of a cover ([`crate::place::TILE_PIXELS`]).

@@ -993,3 +993,96 @@ fn a_view_that_shows_a_new_picture_while_its_tree_has_not_changed_is_painted_aga
         );
     }
 }
+
+/// A root of [`Page`] that paints a large picture one band at a time (a slice with nothing left in it), and the state its page
+/// reads.
+fn sliced_page(size: (f32, f32)) -> (EmbedRoot, Shared<u32>, Shared<bool>) {
+    let (clock, level, lift) = (Shared::new(0), Shared::new(10), Shared::new(false));
+    let page = Page {
+        clock: clock.clone(),
+        level,
+        lift: lift.clone(),
+        widths: Shared::new(Vec::new()),
+    };
+    let mut root = EmbedRoot::new(
+        move || crate::desktop::desktop_scope(page.clone()).into_element(),
+        size,
+        1.0,
+        Appearance::default(),
+    );
+    root.set_paint_slice(Some(Duration::ZERO));
+    (root, clock, lift)
+}
+
+#[test]
+fn a_large_picture_is_painted_in_bands_over_several_frames_and_shown_when_all_of_it_is_painted() {
+    let (mut root, clock, lift) = sliced_page(SIZE);
+    let mut pixels = vec![0; root.pixel_buffer_len()];
+    let mut unfinished = 0;
+    let mut shown = None;
+    for frame in 0..60 {
+        root.tick(Instant::now());
+        let damage = root.render(&mut pixels);
+        if !damage.is_empty() {
+            shown = Some(frame);
+            break;
+        }
+        assert!(
+            root.painting(),
+            "frame {frame}: nothing was shown and no paint is under way"
+        );
+        assert!(
+            root.next_frame_due().is_some(),
+            "a paint under way asks for the next frame at once"
+        );
+        unfinished += 1;
+        match unfinished {
+            // The tree changes while the picture is part painted, over a band that is painted and one that is not.
+            2 => {
+                clock.set(7);
+                lift.set(true);
+            }
+            // The host loses the buffer: the paint starts over.
+            4 => root.invalidate(),
+            _ => {}
+        }
+        std::thread::sleep(FRAME);
+    }
+    assert!(
+        unfinished >= 3,
+        "a picture of four bands takes more than one frame: {unfinished} frames showed nothing"
+    );
+    assert!(shown.is_some(), "the picture was never shown whole");
+    assert!(
+        !root.painting(),
+        "nothing is left to paint once it is shown"
+    );
+    // The root compared the picture with a whole paint of the tree when it was complete (see the module's docs), and it goes on
+    // like any other root: a change afterwards repaints a part.
+    let mut quiet = 0;
+    for _ in 0..120 {
+        root.tick(Instant::now());
+        if root.render(&mut pixels).is_empty() {
+            quiet += 1;
+            if quiet == 3 {
+                break;
+            }
+        } else {
+            quiet = 0;
+        }
+        std::thread::sleep(FRAME);
+    }
+    assert_eq!(quiet, 3, "the page settled");
+}
+
+#[test]
+fn a_small_picture_is_painted_at_once_whatever_the_slice() {
+    let (mut root, ..) = sliced_page((100.0, 100.0));
+    let mut pixels = vec![0; root.pixel_buffer_len()];
+    root.tick(Instant::now());
+    assert!(
+        !root.render(&mut pixels).is_empty(),
+        "a picture under the size that is worth cutting up is shown by its first frame"
+    );
+    assert!(!root.painting());
+}

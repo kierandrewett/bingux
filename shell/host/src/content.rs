@@ -16,6 +16,8 @@ pub struct Frame {
     width: u32,
     height: u32,
     rows: Vec<u8>,
+    /// Set by a content whose picture is part way painted: see [`Frame::mark_unfinished`].
+    unfinished: bool,
 }
 
 impl Frame {
@@ -25,6 +27,7 @@ impl Frame {
             width,
             height,
             rows: vec![0; width as usize * height as usize * 4],
+            unfinished: false,
         }
     }
 
@@ -46,6 +49,18 @@ impl Frame {
     /// The bytes, to paint into.
     pub fn rows_mut(&mut self) -> &mut [u8] {
         &mut self.rows
+    }
+
+    /// Says that the picture is part way painted: a content that paints a large picture over several turns calls this from
+    /// [`Content::render`], with no damage, and the host writes nothing and comes back for the rest at the next turn. The
+    /// picture is shown by the first render that does not say it.
+    pub fn mark_unfinished(&mut self) {
+        self.unfinished = true;
+    }
+
+    /// Whether the last render said the picture is not finished; clears it.
+    pub(crate) fn take_unfinished(&mut self) -> bool {
+        std::mem::take(&mut self.unfinished)
     }
 }
 

@@ -6483,6 +6483,16 @@ not). A frame that a redraw was requested for, and in which no node differs, pai
 what the request is for; an animation or a scroll that steps has a node that differs, so it repaints that node. A failed paint
 keeps the next frame whole.
 
+A whole paint of a large picture (60 000 pixels or more) can be cut into bands. A host whose turns share a thread with others
+calls `EmbedRoot::set_paint_slice(Some(slice))`: a frame that paints the whole tree then paints the picture as two to eight
+horizontal bands, one after the other with the box painter above, and stops after the band that passes `slice` of the thread's CPU
+time. It reports no damage and says so with `EmbedRoot::painting`, `next_frame_due` is due at once, and the next `render` goes on.
+The picture is reported, whole, by the frame that paints its last band, so a host never shows a part of it. The tree can change
+between two frames of a paint: what differs is painted again where a band is already painted, and the bands that are left are
+painted from the tree as it is then. The shell host sets 2 ms (`timing::PAINT_SLICE`) on every root; a root without a slice
+paints a frame at once, which is what an application's window wants. The first picture of the first-login card costs 4 to 8 ms the
+first time, with the glyph and shape caches cold, and is shown after two to four turns of 2 to 3 ms.
+
 `BINGUX_UI_PAINT_WHOLE=1` paints the whole tree on every frame. `BINGUX_UI_PAINT_CHECK=1` (`EmbedRoot::set_paint_check`) paints
 every frame that was painted in parts a second time whole, compares them, says on stderr where they differ and what drew there,
 and shows the whole painting. It is on in every test build of the crate and of a plugin (the `testing` feature), where a

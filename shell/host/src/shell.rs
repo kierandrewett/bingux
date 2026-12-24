@@ -222,6 +222,18 @@ pub struct PopupMotion {
 }
 
 impl PopupMotion {
+    /// No motion, but a popup that waits for its first picture: its node is hidden when it opens and shown, at once, by the
+    /// first picture the content writes. For a card whose chrome (the look the host gives the node) would show empty around
+    /// the picture it has until then.
+    pub fn shown_at_once() -> Self {
+        Self {
+            seconds: 0.0,
+            curve: Curve::Linear,
+            slide: 0.0,
+            close: None,
+        }
+    }
+
     /// The duration and curve of the fade out.
     pub fn closing(&self) -> (f64, Curve) {
         self.close.unwrap_or((self.seconds, self.curve))
@@ -3599,6 +3611,14 @@ impl<S: Stage> Shell<S> {
                 pane.label.clone_from(&label);
                 let _ = self.stage.set(node, "label", Val::Text(label));
             }
+            if pane.frame.take_unfinished() {
+                // A picture a content paints over several turns: nothing is written until all of it is painted, and the next
+                // turn goes on with it.
+                pane.owed = owed;
+                self.timing.rendered(render, timing::take_stages());
+                self.deferred = true;
+                continue;
+            }
             if damage.is_empty() && owed != Owed::Whole {
                 self.timing.rendered(render, timing::take_stages());
                 continue;
@@ -3698,6 +3718,11 @@ impl<S: Stage> Shell<S> {
         ];
         for (target, property, to) in tracks {
             let Some(to) = to else { continue };
+            if motion.seconds <= 0.0 {
+                // No time to fade in: the picture is shown as it is written.
+                let _ = self.stage.set(target, property, Val::Num(to));
+                continue;
+            }
             self.animate(
                 target,
                 &Motion {

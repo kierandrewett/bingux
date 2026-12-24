@@ -142,3 +142,80 @@ fn a_cheap_first_turn_draws_at_once() {
         "a turn that has not used its slice draws the frame it ticked"
     );
 }
+
+/// A content that paints its picture over `parts` renders and says so until the last.
+struct Piecemeal {
+    renders: Rc<RefCell<usize>>,
+    parts: usize,
+    due: Instant,
+}
+
+impl Content for Piecemeal {
+    fn resize(&mut self, _width: f64, _height: f64, _scale: f64, _caps: &Caps) {}
+
+    fn input(&mut self, _input: &Input) {}
+
+    fn tick(&mut self, _now: Instant) {}
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        (*self.renders.borrow() < self.parts).then_some(self.due)
+    }
+
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        let mut renders = self.renders.borrow_mut();
+        *renders += 1;
+        if *renders < self.parts {
+            frame.mark_unfinished();
+            return Damage::none();
+        }
+        frame.rows_mut().fill(255);
+        Damage::full(frame)
+    }
+}
+
+#[test]
+fn a_picture_painted_over_several_turns_is_written_once_all_of_it_is_painted() {
+    let mut rig = Rig::new(&[(OUTPUT, "DP-1", (0.0, 0.0, 800.0, 600.0), 1.0)]);
+    let renders = Rc::new(RefCell::new(0));
+    let (shared, due) = (Rc::clone(&renders), rig.now);
+    let spec = SurfaceSpec::new(
+        "piecemeal",
+        Band::Overlay,
+        Anchor {
+            top: true,
+            right: true,
+            bottom: true,
+            left: true,
+        },
+        Size::default(),
+    );
+    let factory: bingux_shell_host::Factory = Box::new(move |_: &Attach| {
+        Box::new(Piecemeal {
+            renders: Rc::clone(&shared),
+            parts: 3,
+            due,
+        })
+    });
+    rig.shell.add_surface(spec, factory);
+    rig.start();
+    let node = rig.node("piecemeal DP-1");
+    let mut written_by_render = Vec::new();
+    for _ in 0..8 {
+        pump(&mut rig);
+        written_by_render.push((*renders.borrow(), rig.stage().picture_writes(node)));
+    }
+    let first_write = written_by_render
+        .iter()
+        .find(|(_, writes)| *writes > 0)
+        .copied()
+        .unwrap_or_else(|| panic!("a picture was written: {written_by_render:?}"));
+    assert!(
+        first_write.0 >= 3,
+        "nothing is written while the content says its picture is not finished: {written_by_render:?}"
+    );
+    assert_eq!(
+        *renders.borrow(),
+        3,
+        "no turn paints it again once it is whole: {written_by_render:?}"
+    );
+}
