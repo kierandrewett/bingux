@@ -78,6 +78,7 @@ ALLOWED = [
 ASLEEP_LIMIT_US = 100_000
 
 ASLEEP = re.compile(r"shell: slow callback\b.*?\basleep_us=(\d+)")
+VOLUNTARY = re.compile(r"\bvoluntary_switches=(\d+)")
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
@@ -138,6 +139,11 @@ def asleep_finding(line: str, source: str) -> Finding | None:
     """An error finding for a `shell: slow callback` line whose callback was asleep for more than ASLEEP_LIMIT_US."""
     match = ASLEEP.search(line)
     if not match or int(match.group(1)) <= ASLEEP_LIMIT_US:
+        return None
+    # A callback that waited gave up its CPU of its own accord: at least one voluntary switch. With none, the time that was neither
+    # CPU nor run queue was taken from it (a virtual machine's stolen time, a throttled cgroup), and that is the machine's load.
+    voluntary = VOLUNTARY.search(line)
+    if voluntary and int(voluntary.group(1)) == 0:
         return None
     return Finding(
         "error",

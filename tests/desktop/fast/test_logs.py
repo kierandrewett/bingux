@@ -107,6 +107,13 @@ def test_a_callback_that_only_waited_for_a_cpu_or_slept_briefly_does_not():
     assert logs.classify(busy.format(asleep=9), "gnoblin.log") is None
 
 
+def test_time_taken_from_a_callback_that_never_gave_up_its_cpu_is_the_machines_and_not_a_sleep():
+    stolen = SLEEPING.replace("prepare_us=0", "prepare_us=0 voluntary_switches=0 forced_switches=3")
+    assert logs.classify(stolen.format(asleep=154352), "gnoblin.log") is None
+    slept = SLEEPING.replace("prepare_us=0", "prepare_us=0 voluntary_switches=2 forced_switches=0")
+    assert logs.classify(slept.format(asleep=154352), "gnoblin.log").kind == "error"
+
+
 def test_a_named_callback_line_is_read_too(tmp_path: Path):
     named = SLEEPING.replace("shell: slow callback (", "shell: slow callback emit (")
     log = tmp_path / "gnoblin.log"
