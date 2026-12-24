@@ -6,7 +6,7 @@
 [workspace]
 resolver = "3"
 exclude = ["lock", "greeter"]
-members = ["host", "panes", "plugins/capture", "plugins/control-centre", "plugins/dock", "plugins/emoji", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-frames", "plugins/window-tools", "tools/client", "tools/output", "tools/panel-peer", "tools/test-client", "tools/tray-item", "../tests/desktop/plugins/panel-emitter"]
+members = ["host", "panes", "plugins/capture", "plugins/control-centre", "plugins/dock", "plugins/emoji", "plugins/greetd-greeter", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-frames", "plugins/window-tools", "tools/client", "tools/output", "tools/panel-peer", "tools/test-client", "tools/tray-item", "../tests/desktop/plugins/panel-emitter"]
 
 [workspace.package]
 version = "0.1.0"
