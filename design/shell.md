@@ -401,7 +401,11 @@ Ported since: the layout snapshot and one-time import (`control-centre` `import.
   plugin's surface spec says which it uses. Showing the bar and dock on every output is a separate feature, not part
   of the port.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
-  moved and animated by id. A menu is a popup with a catcher.
+  moved and animated by id. A menu is a popup with a catcher. The catcher takes input only while a card of its output is
+  open: while every card of it fades out, a click goes through to what is under it, so the click after an outside click
+  that closed a menu already reaches the desktop or a window. The groups the catcher and the cards sit in cover the output
+  and take no pointer themselves (`input` off), so the compositor's hit test passes over them to the nodes inside and under
+  them.
 - A pointer press that starts a drag keeps the pointer for the node that took it, so the drag goes on outside the node
   (`Handle::grab_pointer` for a surface's node, `Handle::grab_popup_pointer` for a popup's, `Handle::release_pointer` to give
   it back): the content hears the motion and the release in its own coordinates, which then lie outside it. One grab at a
