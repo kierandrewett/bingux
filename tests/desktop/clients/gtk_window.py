@@ -6,6 +6,8 @@
                               `$BX_CLIENT_CONTROL/open` appears and closes it when `$BX_CLIENT_CONTROL/close` does; with
                               `modeless` in `BX_CLIENT_DIALOG` the dialog is transient but not modal
 
+Every mode also keeps `$BX_CLIENT_CONTROL/cursor-size` at the pointer size GTK reads from the desktop's settings.
+
 The application id is `bx.<mode>`, so a test finds the window by it. GDK_BACKEND=x11 runs the same client as an X11 one.
 """
 
@@ -32,7 +34,23 @@ def csd_window(app, title):
     return window
 
 
+def publish_cursor_size():
+    """Writes the pointer size GTK has from the desktop's settings to `$BX_CLIENT_CONTROL/cursor-size`, now and when it changes."""
+    settings = Gtk.Settings.get_default()
+
+    def write(*_):
+        try:
+            with open(os.path.join(CONTROL, "cursor-size"), "w") as out:
+                out.write(str(settings.props.gtk_cursor_theme_size))
+        except OSError:
+            pass  # a session that has no control directory does not read it
+
+    settings.connect("notify::gtk-cursor-theme-size", write)
+    write()
+
+
 def activate(app):
+    publish_cursor_size()
     if MODE == "plain":
         window = Gtk.ApplicationWindow(application=app, title="plain")
         window.set_default_size(520, 360)

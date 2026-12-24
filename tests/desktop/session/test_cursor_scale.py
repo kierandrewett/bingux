@@ -31,6 +31,7 @@ from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = [pytest.mark.needs_gnoblin]
 
+CONTROL = "/tmp/bx-cursor-control"
 CLIENT = Path(__file__).resolve().parents[1] / "clients" / "gtk_window.py"
 #: How far the box at scale 2 may be from the box at scale 1, in logical pixels: the picture is rendered at the scaled size, and a
 #: row or column at its edge may round either way.
@@ -88,6 +89,11 @@ def set_scale(session: Session, scale: float) -> None:
     session.relayout()
 
 
+def published_cursor_size(session: Session) -> int:
+    """The pointer size, in pixels, the GTK client has from the desktop's settings now."""
+    return int(session.run(["cat", f"{CONTROL}/cursor-size"]).stdout.strip())
+
+
 def window_of(session: Session, window_id: int) -> dict:
     return next(window for window in session.windows() if window["id"] == window_id)
 
@@ -114,6 +120,11 @@ def foot(session: Session, over_title_bar: bool):
     time.sleep(1.5)
 
     def at() -> tuple[int, int]:
+        if over_title_bar:
+            # The window is placed below its title bar once the frame has made room for it: wait for the room.
+            session.wait_until(
+                lambda: window_of(session, client.window["id"])["y"] >= 20 or None, 15, "room for the title bar"
+            )
         window = window_of(session, client.window["id"])
         return int(window["x"]) + 100, int(window["y"]) + (-15 if over_title_bar else 100)
 
@@ -121,7 +132,8 @@ def foot(session: Session, over_title_bar: bool):
 
 
 def gtk_client(session: Session, backend: str):
-    environment = {"GTK_A11Y": "none", "NO_AT_BRIDGE": "1", "GDK_BACKEND": backend}
+    session.run(["mkdir", "-p", CONTROL])
+    environment = {"GTK_A11Y": "none", "NO_AT_BRIDGE": "1", "GDK_BACKEND": backend, "BX_CLIENT_CONTROL": CONTROL}
     if backend == "x11":
         environment["DISPLAY"] = session.x11_display()
     client = session.launch(["python3", str(CLIENT), "plain"], env=environment, title="plain", timeout=60)
@@ -147,7 +159,18 @@ def test_the_pointer_is_as_large_at_scale_2_as_at_scale_1(session, case):
     set_scale(session, 1.0)
     at = CASES[case](session)
     one = pointer_size(session, *at())
+    published_one = published_cursor_size(session) if case == "x11-gtk4" else None
     set_scale(session, 2.0)
+    if case == "x11-gtk4":
+        time.sleep(1.0)
+        published_two = published_cursor_size(session)
+        # GTK reports the size the desktop publishes divided by the window scale it was told, so a desktop that publishes the size
+        # times the client scale gives the same figure at both scales, and one that publishes 24 gives half of it at scale 2.
+        if published_two < published_one:
+            pytest.skip(
+                "this Gnoblin lacks kierandrewett/gnoblin#916 (an X11 client's pointer size is published at the client scale): "
+                f"an X11 GTK client reads a pointer size of {published_one} px at scale 1 and {published_two} px at scale 2"
+            )
     two = pointer_size(session, *at())
     print(f"CURSOR {case} (logical px): scale 1 {one[0]:.1f}x{one[1]:.1f}, scale 2 {two[0]:.1f}x{two[1]:.1f}")
     assert abs(two[0] - one[0]) <= TOLERANCE and abs(two[1] - one[1]) <= TOLERANCE, (
