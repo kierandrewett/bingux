@@ -148,10 +148,14 @@ impl Component for Root {
             .maybe_child(overview)
             .maybe_child(detail);
         // The card follows its content's height over 180 ms along out cubic (`ControlCentre.qml:143-148`), but not while it is
-        // opening (`revealScale === 1`): the first 250 ms it jumps.
+        // opening (`revealScale === 1`): the first 250 ms it jumps. Nor does it grow from nothing to its first height: that is the
+        // size it appears at, whenever its first layout comes. A machine that is slow to lay the card out (the first root of a
+        // process, a busy compositor) would otherwise find the 250 ms over before the card had a height, and open it by animating
+        // it from 0 over 180 ms.
         let mut natural = use_state(|| 0.0_f32);
         let mounted = use_state(Instant::now);
-        let settled = mounted.peek().elapsed() >= SETTLE;
+        let measured = use_hook(|| Rc::new(Cell::new(false)));
+        let settled = mounted.peek().elapsed() >= SETTLE && measured.get();
         let animated = use_tween_curve(
             natural(),
             if tokens.reduced_motion || !settled {
@@ -161,6 +165,9 @@ impl Component for Root {
             },
             Curve::OutCubic,
         );
+        if natural() > 0.0 {
+            measured.set(true);
+        }
         let shown = if natural() > 0.0 { animated } else { 0.0 };
         self.ctx.height.set(shown);
         rect()

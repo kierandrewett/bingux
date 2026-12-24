@@ -74,13 +74,13 @@ patterns = ["tests/search-*"]
 area = "notifications and OSD"
 fate = "port"
 note = "notification centre, toasts, gestures, OSD, tablet pad help"
-patterns = ["tests/notification-*", "tests/osd*", "tests/pad-help*", "tests/audio-*", "tests/emoji-*"]
+patterns = ["tests/notification-*", "tests/pad-help*", "tests/audio-*"]
 
 [[entry]]
 area = "capture"
 fate = "port"
 note = "screenshot and screen recording"
-patterns = ["tests/capture-*", "tests/customise-capture-helper.py", "tests/document-preview.*", "tests/preview-*"]
+patterns = ["tests/capture-*", "tests/document-preview.*", "tests/preview-*"]
 
 [[entry]]
 area = "window management"
