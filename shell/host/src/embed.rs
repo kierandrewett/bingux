@@ -709,7 +709,9 @@ impl EmbedPopups {
 
 impl Inner {
     /// Keeps the root of a popup that closed, unless the machine is short of memory.
-    fn keep(&self, root: EmbedRoot, pixels: Vec<u8>, now: Instant) {
+    fn keep(&self, mut root: EmbedRoot, pixels: Vec<u8>, now: Instant) {
+        // A kept root is not painting: the buffer a frame painted in parts needs goes back to the system.
+        root.release_scratch();
         if memory_pressure() {
             self.pool.borrow_mut().clear();
             return;

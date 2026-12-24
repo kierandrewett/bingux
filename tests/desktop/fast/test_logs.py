@@ -113,3 +113,26 @@ def test_a_named_callback_line_is_read_too(tmp_path: Path):
     log.write_text(named.format(asleep=250000) + "\n")
     with pytest.raises(AssertionError, match=r"1 error line\(s\)[\s\S]*asleep for 250 ms"):
         logs.scan_logs({"gnoblin.log": log}).assert_clean()
+
+
+MISMATCH = (
+    "[embed] a repaint of part of the picture differs from a repaint of all of it: 14 bytes, the first at (3, 4) of 360x440 "
+    "(...), painted in [[0, 0, 10, 10]]; the nodes that draw there:"
+)
+
+
+def test_a_line_of_the_paint_check_fails_a_run(tmp_path: Path):
+    assert logs.classify(MISMATCH, "gnoblin.log").kind == "error"
+    log = tmp_path / "gnoblin.log"
+    log.write_text(MISMATCH + "\n")
+    with pytest.raises(AssertionError, match=r"1 error line\(s\)"):
+        logs.scan_logs({"gnoblin.log": log}).assert_clean()
+
+
+def test_the_lines_of_the_paint_check_of_an_ended_session_are_recorded(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(logs, "PAINT_MISMATCHES", [])
+    (tmp_path / "gnoblin.log").write_text("quiet\n" + MISMATCH + "\nmore\n")
+    (tmp_path / "other.log").write_text("quiet\n")
+    found = logs.record_paint_mismatches("window-tools-x", tmp_path)
+    assert [line.split(": ", 1)[0] for line in found] == ["window-tools-x/gnoblin.log"]
+    assert logs.PAINT_MISMATCHES == found

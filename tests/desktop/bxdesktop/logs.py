@@ -19,6 +19,9 @@ ASLEEP_LIMIT_US. Every native plugin's callbacks run on the compositor's one plu
 join, a child, the bus or the disk) holds every plugin, whatever the load of the machine: the host times its CPU time and its time
 in the run queue apart from the rest (`bingux_shell_host::timing::Meter`), and only the rest counts.
 
+The paint check is another: every session runs with `BINGUX_UI_PAINT_CHECK=1`, so each frame that a bingux-ui root painted in parts is
+compared with a paint of all of its tree, and the line it logs when they differ (`PAINT_MISMATCH`) fails the run.
+
 A rule is a regular expression and a reason. There is no blanket "ignore
 warnings" and no rule without a reason; add the narrowest pattern that works.
 """
@@ -28,6 +31,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# The line of the content library's paint check (`BINGUX_UI_PAINT_CHECK`, `crates/ui/src/embed/core.rs`) when a frame painted in
+# parts differs from a paint of all of the tree: the damage missed a node.
+PAINT_MISMATCH = re.compile(r"\[embed\] a repaint of part of the picture differs from a repaint of all of it")
+
+# What the sessions of this process found, one line each (the log and the line), in the order they ended: `Session.stop` adds to
+# it from the logs of the session, and the run's fixtures fail the test that ran the session (`tests/desktop/conftest.py`).
+PAINT_MISMATCHES: list[str] = []
 
 # A line is a candidate when it matches one of these.
 FAILING = [
@@ -44,6 +55,7 @@ FAILING = [
         r"Traceback \(most recent call last\)",
         r"panicked at",
         r"\bWARN scene:.*(Error|failed)",
+        PAINT_MISMATCH.pattern,
     )
 ]
 
@@ -189,3 +201,18 @@ def scan_logs(sources: dict[str, Path], since: dict[str, int] | None = None) -> 
     if not since:  # a partial read cannot tell that an entry matched nothing
         report.stale = [reason for _, reason in KNOWN_DEFECTS if reason not in matched]
     return report
+
+
+def record_paint_mismatches(session: str, logs_dir: Path) -> list[str]:
+    """The lines of the paint check in the logs of a session that has ended, added to `PAINT_MISMATCHES` and returned."""
+    found: list[str] = []
+    for path in sorted(logs_dir.glob("*.log")):
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        found += [
+            f"{session}/{path.name}: {line.strip()[:600]}" for line in text.splitlines() if PAINT_MISMATCH.search(line)
+        ]
+    PAINT_MISMATCHES.extend(found)
+    return found

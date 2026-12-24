@@ -11,6 +11,7 @@ import pytest
 from bxdesktop import Session, Stack, StackUnavailable
 from bxdesktop.hostguard import HostSnapshot
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.logs import PAINT_MISMATCHES
 from bxdesktop.session import RENDERERS
 
 REPO = Path(__file__).resolve().parents[2]
@@ -68,6 +69,41 @@ def pytest_runtest_makereport(item, call):
     report = yield
     setattr(item, f"report_{report.when}", report)
     return report
+
+
+# How many lines of the paint check a failed fixture has reported already.
+_PAINT_MISMATCHES_REPORTED = [0]
+
+
+def _fail_on_paint_mismatches(since: int) -> None:
+    found = PAINT_MISMATCHES[since:]
+    _PAINT_MISMATCHES_REPORTED[0] = len(PAINT_MISMATCHES)
+    if found:
+        shown = "\n".join(f"  {line}" for line in found[:10])
+        more = f"\n  ... and {len(found) - 10} more" if len(found) > 10 else ""
+        pytest.fail(
+            f"{len(found)} frame(s) that a bingux-ui root painted in parts differ from a paint of all of its tree "
+            f"(the damage missed a node):\n{shown}{more}",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(autouse=True)
+def no_paint_mismatch():
+    """Fails the test when a session that ended during it logged a line of the paint check (`logs.PAINT_MISMATCH`).
+
+    The fixtures that stop a session do it before this one ends, so the lines of the session are in by then.
+    """
+    before = len(PAINT_MISMATCHES)
+    yield
+    _fail_on_paint_mismatches(before)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_paint_mismatch_in_a_shared_session():
+    """The same for a session that outlives its test (the shared desktops): it ends with the run."""
+    yield
+    _fail_on_paint_mismatches(_PAINT_MISMATCHES_REPORTED[0])
 
 
 @pytest.fixture(scope="session")

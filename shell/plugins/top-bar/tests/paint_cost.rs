@@ -28,6 +28,8 @@ const STOPS: [(f32, f32); 12] = [
 #[ignore = "a measurement"]
 fn the_frames_of_a_hover_and_of_the_month_slide_cost() {
     let mut calendar = Calendar::new();
+    // What is measured is a frame as a session paints it: without the second, whole paint that a test build makes to compare.
+    calendar.root.set_paint_check(false);
     let mut costs = Costs::default();
     for _round in 0..3 {
         for (x, y) in STOPS {

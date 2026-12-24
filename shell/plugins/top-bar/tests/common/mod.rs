@@ -132,17 +132,23 @@ impl Calendar {
 pub struct Costs {
     tick: Vec<u64>,
     paint: Vec<u64>,
+    /// The part of a painted frame that decides what to paint (recording the tree and comparing it with the last frame's record).
+    plan: Vec<u64>,
 }
 
 impl Costs {
     /// One turn and one frame of `root`, timed. Whether the frame had something to show.
     pub fn frame(&mut self, root: &mut EmbedRoot, pixels: &mut [u8]) -> bool {
+        bingux_ui::embed::time_frame_stages();
         let began = bingux_shell_host::timing::thread_cpu();
         root.tick(Instant::now());
         let ticked = bingux_shell_host::timing::thread_cpu();
         let shown = !root.render(pixels).is_empty();
         let painted = bingux_shell_host::timing::thread_cpu();
         self.tick.push((ticked - began).as_micros() as u64);
+        for ms in bingux_ui::embed::take_frame_stages().plan_ms {
+            self.plan.push((ms * 1000.0) as u64);
+        }
         if shown {
             self.paint.push((painted - ticked).as_micros() as u64);
         }
@@ -161,13 +167,15 @@ impl Costs {
             )
         }
         eprintln!(
-            "PAINTCOST {what}: painted_frames={} paint_us[{}] turns={} tick_us[{}]",
+            "PAINTCOST {what}: painted_frames={} paint_us[{}] plan_us[{}] turns={} tick_us[{}]",
             self.paint.len(),
             spread(&mut self.paint),
+            spread(&mut self.plan),
             self.tick.len(),
             spread(&mut self.tick),
         );
         self.tick.clear();
         self.paint.clear();
+        self.plan.clear();
     }
 }

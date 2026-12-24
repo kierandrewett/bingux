@@ -38,7 +38,7 @@ from pathlib import Path
 
 from . import imaging, wlinput
 from .kdl import Block, SessionConfig, shipped_switches
-from .logs import LogReport, scan_logs
+from .logs import LogReport, record_paint_mismatches, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
 from .stack import Stack
 
@@ -47,8 +47,15 @@ from .stack import Stack
 # different tests: BINGUX_TEST_TIMEOUT_SCALE=3 triples every `wait_until`.
 TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 
-# The variables of the run's own environment that reach every session in it.
-RUN_VARIABLES = ("RUST_BACKTRACE", "GNOBLIN_LOG", "BINGUX_SHELL_TIMING", "BINGUX_SHELL_STALL_MS")
+# The variables of the run's own environment that reach every session in it. `BINGUX_UI_PAINT_CHECK=0` in the run's environment
+# turns the check that every session has on (below) off, for a run that times frames.
+RUN_VARIABLES = (
+    "RUST_BACKTRACE",
+    "GNOBLIN_LOG",
+    "BINGUX_SHELL_TIMING",
+    "BINGUX_SHELL_STALL_MS",
+    "BINGUX_UI_PAINT_CHECK",
+)
 RENDERERS = ("software", "gles", "vulkan")
 
 
@@ -362,6 +369,9 @@ class Session:
             "CLUTTER_BACKEND": "wayland",
             "GNOBLIN_BACKEND": "headless",
             "QT_LOGGING_RULES": "qt.qpa.services=false",
+            # Every bingux-ui root paints each frame it painted in parts a second time, whole, and logs a line when the two
+            # differ (`logs.PAINT_MISMATCH`): the run fails on it, so a node the damage missed does not pass unseen.
+            "BINGUX_UI_PAINT_CHECK": "1",
         }
         env.update({k: v for k, v in stack.gnoblin_env.items() if k != "XDG_DATA_DIRS"})
         if not self.gpu:
@@ -800,6 +810,7 @@ class Session:
         self.leftover_report += [f"{line} (survived SIGKILL)" for line in survived.values()]
         self._killed = {}
         self._collect_logs()
+        record_paint_mismatches(self.artefacts.name, self.root / "logs")
         # What the session left behind, read after everything in it has ended and before its root goes.
         left = {
             name: (self.root / name).read_text(errors="replace") if (self.root / name).is_file() else None

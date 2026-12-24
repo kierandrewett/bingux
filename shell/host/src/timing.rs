@@ -158,6 +158,7 @@ impl Timing {
         let _ = take_stages();
         let _ = take_pump();
         let _ = take_components();
+        let _ = take_paint_check();
         let _ = crate::gnoblin_stage::take_calls();
         self.turn = Some((Instant::now(), thread_cpu()));
         self.tally = Tally::default();
@@ -200,7 +201,10 @@ impl Timing {
     pub fn end(&mut self) -> Option<(Over, String)> {
         let (started, cpu_started) = self.turn.take()?;
         let wall = started.elapsed();
-        let cpu = thread_cpu().saturating_sub(cpu_started);
+        // The paint check of a test run paints each frame a second time: that is not what the frame costs.
+        let cpu = thread_cpu()
+            .saturating_sub(cpu_started)
+            .saturating_sub(take_paint_check());
         let paint_cpu = cpu.saturating_sub(self.tally.write_cpu);
         let allowed = Duration::from_secs_f64(
             (self.write_ms_per_mpx * self.tally.pixels_written as f64 / 1e6 + 1.0) / 1000.0,
@@ -523,6 +527,15 @@ fn components_field(list: Vec<(String, f64, usize)>) -> String {
     } else {
         format!(" components={}", parts.join(","))
     }
+}
+
+/// The CPU time the content library's paint check took on this thread since the last call (`BINGUX_UI_PAINT_CHECK`, which paints
+/// every frame a second time to compare), zero when it is off or there is no such library.
+pub fn take_paint_check() -> Duration {
+    #[cfg(feature = "embed")]
+    return bingux_ui::embed::take_paint_check_time();
+    #[cfg(not(feature = "embed"))]
+    Duration::ZERO
 }
 
 /// Layout, paint and comparison times since the last call, in milliseconds.

@@ -146,6 +146,22 @@ order (and its absence of a `program` on the software renderer), timed writes wi
 grab a popup takes and gives back (and does not take back from a window the user chose meanwhile), a debounce of output
 changes, and that an idle shell sends no transaction at all.
 
+### The paint check
+
+A bingux-ui root paints each frame only where the tree changed (`docs/bingux-ui.md`, "What a frame paints"). Every test that draws one
+compares each frame it painted in parts with a paint of all of its tree, so a node the damage missed cannot pass unseen:
+
+- The contract tests of the plugins and the crates' own tests build bingux-ui with the `testing` feature, where the comparison is on
+  and a difference is a panic. A measurement that times frames (`paint_cost.rs`) turns it off with `EmbedRoot::set_paint_check(false)`.
+- Every session of `tests/desktop` runs with `BINGUX_UI_PAINT_CHECK=1`, set in `Session.sandbox_env`. A root that finds a difference
+  logs `[embed] a repaint of part of the picture differs from a repaint of all of it ...` and shows the whole painting instead. The
+  line fails the run in two places: `logs.PAINT_MISMATCH` is a failing log pattern (for the fixtures that call `assert_clean`), and
+  `Session.stop` records it in `logs.PAINT_MISMATCHES`, which the autouse fixtures of `conftest.py` turn into a failure of the test
+  that ran the session (or of the end of the run, for a shared desktop). `BINGUX_UI_PAINT_CHECK=0` in the run's environment turns the
+  check off for a run that looks at frame timing.
+- The comparison paints each frame a second time. The shell host takes its CPU time out of a turn's before it judges the budget
+  (`embed::take_paint_check_time`), so the check does not make a turn slow.
+
 ### The turn budget
 
 Every native plugin's callbacks run on one thread. The host times each turn and logs, always, `shell: slow turn` for a turn whose

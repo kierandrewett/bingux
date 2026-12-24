@@ -21,6 +21,9 @@ bingux-ui = { workspace = true, optional = true }
 gnoblin-testkit.workspace = true
 gnoblin-proto.workspace = true
 gnoblin-tree-client.workspace = true
+# A test build of bingux-ui compares every frame it paints in parts with a paint of all of its tree (`docs/desktop-testing.md`, "The
+# paint check"): the host's own tests that draw a root get it too.
+bingux-ui = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
