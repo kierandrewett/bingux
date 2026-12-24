@@ -1,8 +1,8 @@
 //! The Disk page and the Partitions page (`InstallerDiskPage.qml`, `InstallerPartitionsPage.qml`).
 
 use bingux_ui::desktop::{
-    KioskTone, desk_button, kiosk_notice, kiosk_option, kiosk_scroll, kiosk_switch_row, kiosk_text,
-    session_slider,
+    KioskTone, desk_button, kiosk_badge, kiosk_chip, kiosk_notice, kiosk_option, kiosk_scroll,
+    kiosk_switch_row, kiosk_text, session_slider,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::style::Paint;
@@ -35,33 +35,6 @@ fn white(alpha: f32) -> Color {
 
 fn short(path: &str) -> &str {
     path.strip_prefix("/dev/").unwrap_or(path)
-}
-
-/// A pill chip: height `26 ui`, a label of 14 px.
-fn chip(cx: &Cx, text: String, tone: KioskTone, outlined: bool) -> Rect {
-    let frame = rect()
-        .height(Size::px(cx.sc(26.0)))
-        .padding(Gaps::new(0.0, cx.sc(8.0), 0.0, cx.sc(8.0)))
-        .corner_radius(cx.sc(26.0) / 2.0)
-        .main_align(Alignment::Center)
-        .cross_align(Alignment::Center);
-    let frame = if outlined {
-        frame.border(
-            Border::new()
-                .width(1.0)
-                .alignment(BorderAlignment::Inner)
-                .fill(white(0.3)),
-        )
-    } else {
-        frame.background(white(0.1))
-    };
-    frame.child(
-        kiosk_text(text, cx.ui)
-            .size(14.0)
-            .fit()
-            .single_line()
-            .tone(tone),
-    )
 }
 
 /// The bar of a disk: its partitions in proportion, then the free space in grey.
@@ -114,7 +87,10 @@ fn disk_card(cx: &Cx, disk: &Disk, width: f32) -> Element {
     ));
     let mut inner_column = content
         .child(
+            // A flex size takes a share only in a flex parent: in any other the title takes the whole row and pushes the badge out
+            // of the card.
             row(GAP)
+                .content(Content::flex())
                 .cross_align(Alignment::Center)
                 .child(
                     rect().width(Size::flex(1.0)).child(
@@ -147,23 +123,7 @@ fn disk_card(cx: &Cx, disk: &Disk, width: f32) -> Element {
                             ),
                     ),
                 )
-                .maybe_child(chosen.then(|| {
-                    rect()
-                        .height(Size::px(cx.sc(28.0)))
-                        .padding(Gaps::new(0.0, cx.sc(10.0), 0.0, cx.sc(10.0)))
-                        .corner_radius(cx.sc(28.0) / 2.0)
-                        .background(accent)
-                        .main_align(Alignment::Center)
-                        .cross_align(Alignment::Center)
-                        .child(
-                            kiosk_text("Selected", cx.ui)
-                                .size(14.0)
-                                .semibold()
-                                .fit()
-                                .single_line()
-                                .tone(KioskTone::Text),
-                        )
-                })),
+                .maybe_child(chosen.then(|| kiosk_badge("Selected", cx.ui))),
         )
         .child(disk_bar(cx, disk, inner))
         .child(
@@ -235,17 +195,14 @@ fn chip_row(cx: &Cx, disk: &Disk) -> Vec<Element> {
             Some(os) => format!("{name}  {os}"),
             None => name,
         };
-        chips.push(chip(cx, text, KioskTone::Text, false).into_element());
+        chips.push(kiosk_chip(text, cx.ui).into_element());
     }
     if let Some(free) = disk.free_bytes.filter(|free| *free > 0) {
         chips.push(
-            chip(
-                cx,
-                format!("free {}", format_bytes(Some(free))),
-                KioskTone::Muted,
-                true,
-            )
-            .into_element(),
+            kiosk_chip(format!("free {}", format_bytes(Some(free))), cx.ui)
+                .tone(KioskTone::Muted)
+                .outlined()
+                .into_element(),
         );
     }
     if disk.partitions.is_empty() {
