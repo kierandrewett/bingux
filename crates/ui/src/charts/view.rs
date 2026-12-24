@@ -1868,7 +1868,7 @@ fn centre_texts(
         Fit {
             text,
             px: style.size.px(),
-            leading: style.leading,
+            leading: style.leading_at(style.size.px()),
         }
     }
     let centre = centre_fit(

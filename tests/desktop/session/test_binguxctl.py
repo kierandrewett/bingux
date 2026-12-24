@@ -726,6 +726,56 @@ def test_a_row_switched_off_with_the_pointer_or_the_keyboard_is_left_out_of_the_
     session.wait_until(lambda: stays_off(session, blank), 20, "the second dialog to go")
 
 
+def shift_tab(session: Session) -> None:
+    """Shift+Tab as a keyboard sends it: the Shift key goes down, Tab is pressed and let go, the Shift key goes up. (`wtype -M
+    shift` sets the modifier and sends no Shift key, and its one-key keymap names the key `Tab` whatever is held.)"""
+    session.key_down("Shift_L")
+    session.key_tap("Tab")
+    session.key_up("Shift_L")
+
+
+def test_shift_tab_walks_the_dialogs_controls_backwards_and_wraps_at_the_first(start):
+    session = start("window-tools")
+    blank = session.capture()
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "back", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the dialog")
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the dialog")
+    time.sleep(0.5)
+    # The controls in order are the switch of "Start recording", the switch of "Stop recording" (the row without keys has a
+    # switch that cannot take the keyboard), Deny and Allow, and Allow has the keyboard when the card opens. Shift+Tab three
+    # times goes back over Deny and "Stop recording" to "Start recording": Space turns it off, and a Shift+Tab off the first
+    # control wraps to Allow, so Return grants the one row left on. A Shift+Tab that went forward would have reached Deny with
+    # the third press, and Space would have refused the request.
+    for _ in range(3):
+        shift_tab(session)
+    session.key("space")
+    time.sleep(0.4)
+    assert request_result(session, "back")["state"] == "pending", "Space pressed Deny, so Shift+Tab went forward"
+    shift_tab(session)
+    session.key("Return")
+    session.wait_until(lambda: request_result(session, "back")["state"] == "approved", 20, "the grant")
+    assert request_result(session, "back")["approved"] == [{"id": "stop", "accelerator": "CTRL+F10"}]
+    session.wait_until(lambda: stays_off(session, blank), 20, "the dialog to go")
+
+
+def test_the_approval_dialog_is_in_the_middle_of_the_output(start):
+    session = start("window-tools")
+    blank = session.capture()
+    assert ok(session, "ipc", "shortcuts", "requestShortcuts", "middle", SWITCHED) == {"ok": True}
+    session.wait_until(lambda: drawn(session, blank, None, 0.002, 1), 20, "the dialog")
+    session.wait_until(lambda: len(switch_centres(session, blank)) == 3, 20, "three switches on the dialog")
+    time.sleep(0.5)
+    left, top, right, bottom = card_box(session, blank)
+    x, y, width, height = session.size
+    assert abs((left + right) / 2 - (x + width / 2)) <= 2, (
+        f"the card is centred across the output {session.size}: {(left, top, right, bottom)}"
+    )
+    assert abs((top + bottom) / 2 - (y + height / 2)) <= 2, (
+        f"the card is centred down the output {session.size}: {(left, top, right, bottom)}"
+    )
+    assert ok(session, "ipc", "shortcuts", "cancelRequest", "middle") == {"ok": True}
+
+
 # ---- what has no plugin form yet ----------------------------------------------------------------------------------------------
 
 

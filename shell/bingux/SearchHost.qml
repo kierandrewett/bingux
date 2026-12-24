@@ -114,12 +114,6 @@ Scope {
             session.command("switcher", {
                 action: "close"
             });
-            session.command("capture", {
-                action: "close"
-            });
-            session.command("emoji", {
-                action: "close"
-            });
         }
         dockView: dockProxy
         dockSafeInset: typeof session.states.desktop?.dockSafeInset === "number" ? session.states.desktop.dockSafeInset : Theme.dockExclusiveHeight

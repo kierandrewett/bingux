@@ -30,11 +30,13 @@
 mod accent;
 mod bar;
 mod capped_scroll;
+mod capture;
 mod cards;
 mod control;
 mod count;
 mod dialog;
 mod dock;
+mod emoji;
 mod folder;
 mod graph;
 mod greeter;
@@ -76,6 +78,14 @@ pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
 };
 pub use capped_scroll::{CappedScroll, capped_scroll};
+pub use capture::{
+    CAPTURE_COMPACT_HEIGHT, CAPTURE_COMPACT_WIDTH, CAPTURE_EXPANDED_WIDTH, CAPTURE_HANDLE_HIT,
+    CaptureCloseButton, CaptureDrag, CaptureGuide, CaptureGuideView, CaptureKind,
+    CaptureOptionsView, CaptureOverlay, CaptureOverlayView, CapturePages, CaptureRect,
+    CaptureTarget, CaptureTip, CaptureToolbar, CaptureToolbarActions, CaptureToolbarView,
+    CaptureWindowView, capture_close_button, capture_guide, capture_overlay,
+    capture_settings_height, capture_toolbar,
+};
 pub use cards::{
     MEDIA_HEIGHT, MENU_CARD_WIDTH, MediaAction, MediaCard, MediaView, media_card, time_label,
 };
@@ -91,6 +101,11 @@ pub use dialog::{
 pub use dock::{
     AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
     Plate, Tile, dock_strip, filled_dock_strip,
+};
+pub use emoji::{
+    EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EMOJI_CATEGORIES, EMOJI_CELL_HEIGHT, EMOJI_COLUMNS,
+    EMOJI_CONTENT_HEIGHT, EMOJI_CONTENT_WIDTH, EmojiActions, EmojiCategory, EmojiCell, EmojiFocus,
+    EmojiPicker, EmojiView, SKIN_TONE_IDS, SKIN_TONES, emoji_picker,
 };
 pub use folder::{
     COLUMNS as FOLDER_COLUMNS, CardCell, CardGeometry, CardIcon, CardPage, CardRect, CellPlate,

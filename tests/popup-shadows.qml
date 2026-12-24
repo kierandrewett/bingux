@@ -18,10 +18,6 @@ ShellRoot {
     SearchOverlay {
         id: search
     }
-    EmojiPicker {
-        id: emoji
-        shortcutEnabled: false
-    }
     WindowSwitcher {
         id: switcher
         enabled: false
@@ -41,14 +37,10 @@ ShellRoot {
         target: "shadows"
         function present(kind: string): void {
             search.closeSearch();
-            emoji.close();
             switcher.cancel();
             if (kind === "search") {
                 search.showSearch();
                 current = search.contentItem;
-            } else if (kind === "emoji") {
-                emoji.showPicker();
-                current = emoji.nativeWindow.contentItem;
             } else {
                 switcher.refresh([
                     {

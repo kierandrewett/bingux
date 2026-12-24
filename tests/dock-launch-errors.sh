@@ -22,8 +22,6 @@ exec python3 "$repo_dir/shell/bingux/launch-application.py" "\$@"
 EOF2
 chmod +x "$fixture/launcher"
 export BINGUX_APP_LAUNCHER_HELPER="$fixture/launcher" BINGUX_NOTES_TEST_RESULTS="$fixture/results.txt"
-export BINGUX_CAPTURE_HELPER="$repo_dir/tests/customise-capture-helper.py"
-export BINGUX_CAPTURE_SETTINGS_PATH="file://$fixture/capture.ini"
 export XDG_STATE_HOME="$fixture/state"
 timeout 35s dbus-run-session -- "${QUICKSHELL_BIN:-quickshell}" -p "$fixture" >"$fixture/runtime.log" 2>&1 || {
     cat "$fixture/runtime.log"

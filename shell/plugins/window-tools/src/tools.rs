@@ -244,7 +244,7 @@ impl Tools {
             .ok_or("The requested window no longer exists")?;
         let rows = rows::rows(&info.facts, &info.outputs);
         let tools = self.me();
-        let output = carrier.output().clone();
+        let output = carrier.output();
         (self.menu_opened)();
         carrier.open(MenuRequest {
             at: ((x - output.x) as f32, (y - output.y) as f32),
@@ -335,7 +335,7 @@ impl Tools {
         let popup = cards::open(
             &self.handle,
             &(self.caps)(),
-            carrier.output(),
+            &carrier.output(),
             Card {
                 kind: Kind::Hint,
                 place: Place::Corner(HINT_AT, HINT_AT),
@@ -411,7 +411,7 @@ impl Tools {
             let popup = cards::open(
                 &self.handle,
                 &(self.caps)(),
-                carrier.output(),
+                &carrier.output(),
                 Card {
                     kind: Kind::Dialog,
                     place: Place::Middle,
@@ -442,7 +442,7 @@ impl Tools {
         self.carriers
             .borrow()
             .values()
-            .map(|carrier| carrier.output().connector.clone())
+            .map(|carrier| carrier.output().connector)
             .collect()
     }
 
@@ -473,7 +473,7 @@ impl Tools {
         let mut popups = Vec::new();
         let caps = (self.caps)();
         for carrier in self.carriers.borrow().values() {
-            let output = carrier.output().clone();
+            let output = carrier.output();
             let Some(number) = self.labels.borrow().number_for(&output.connector, &outputs) else {
                 continue;
             };
@@ -678,7 +678,7 @@ impl Tools {
         let popup = cards::open(
             &self.handle,
             &(self.caps)(),
-            carrier.output(),
+            &carrier.output(),
             Card {
                 kind: Kind::Dialog,
                 place: Place::Middle,
@@ -827,7 +827,7 @@ impl Tools {
         let popup = cards::open(
             &self.handle,
             &(self.caps)(),
-            carrier.output(),
+            &carrier.output(),
             Card {
                 kind: Kind::Dialog,
                 place: Place::Middle,

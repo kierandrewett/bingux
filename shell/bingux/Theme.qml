@@ -113,10 +113,7 @@ QtObject {
     readonly property color searchRowSeparator: surfaceColor(Qt.rgba(text.r, text.g, text.b, 0.08), overlaySurface)
     readonly property color searchSelectionOutline: surfaceColor(Qt.rgba(126 / 255, 159 / 255, 200 / 255, 56 / 255), popupSurface)
     readonly property real searchResultOpacity: flatSurfaces ? 1 : 0.58
-    readonly property color captureWindowShade: surfaceColor(Qt.rgba(0, 0, 0, 153 / 255), Qt.rgba(0.20, 0.20, 0.20, 1))
-    readonly property color captureRegionShade: surfaceColor(Qt.rgba(0, 0, 0, 136 / 255), Qt.rgba(0.20, 0.20, 0.20, 1))
     readonly property color recordingShade: surfaceColor(Qt.rgba(0, 0, 0, 51 / 255), Qt.rgba(0.20, 0.20, 0.20, 1))
-    readonly property color captureHighlight: surfaceColor(Qt.rgba(accent.r, accent.g, accent.b, 0.30), popupSurface)
     readonly property color border: "#ffffff"
     readonly property color panelOuterOutline: flatSurfaces ? "#ff0b0b0b" : Qt.rgba(0, 0, 0, 0.5)
     // Shared inner edge used by bars, cards, dock/sidebar surfaces, and

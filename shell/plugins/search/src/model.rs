@@ -1144,8 +1144,8 @@ impl Model {
                 0.0
             };
         let title =
-            f64::from(DESK_TEXT_MEDIUM.size.px_in(SizeClass::Regular) * DESK_TEXT_MEDIUM.leading);
-        let path = f64::from(DESK_CAPTION.size.px_in(SizeClass::Regular) * DESK_CAPTION.leading);
+            f64::from(DESK_TEXT_MEDIUM.line_at(DESK_TEXT_MEDIUM.size.px_in(SizeClass::Regular)));
+        let path = f64::from(DESK_CAPTION.line_at(DESK_CAPTION.size.px_in(SizeClass::Regular)));
         let band_top =
             top + (f64::from(row.kind.height()) - (title + 2.0 + path)) / 2.0 + title + 2.0;
         (point.1 >= band_top && point.1 <= band_top + path).then_some(index)

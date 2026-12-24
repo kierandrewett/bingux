@@ -45,7 +45,7 @@ with (config / "shared-fades.log").open("w") as log:
     try:
         time.sleep(1)
         for kind in os.environ.get(
-            "FADE_TEST_ITEMS", "inline shadowed floating tooltip corner notification search preview capture"
+            "FADE_TEST_ITEMS", "inline shadowed floating tooltip corner notification search preview"
         ).split():
             ipc("present", kind)
             time.sleep(1)

@@ -20,17 +20,6 @@ use crate::stage::{
     StageError, Timed, Val,
 };
 
-/// The screen properties that change what a surface places or draws.
-const SCREEN_PROPERTIES: [&str; 7] = [
-    "x",
-    "y",
-    "width",
-    "height",
-    "output_scale",
-    "enabled",
-    "primary",
-];
-
 fn fail(context: &str, error: impl std::fmt::Display) -> StageError {
     StageError::new(format!("{context}: {error}"))
 }
@@ -96,17 +85,8 @@ impl GnoblinStage {
         };
         {
             let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
-            host.on_output_created(move |_, _| push(Event::Outputs, &events, &wake))?;
-        }
-        {
-            let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
-            host.on_output_destroyed(move |_, _| push(Event::Outputs, &events, &wake))?;
-        }
-        for property in SCREEN_PROPERTIES {
-            let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
-            host.on_class_property_changed("screen", property, move |_, _, _| {
-                push(Event::Outputs, &events, &wake)
-            })?;
+            let changed: Rc<dyn Fn()> = Rc::new(move || push(Event::Outputs, &events, &wake));
+            crate::outputs::on_change(&host, &changed)?;
         }
         {
             let (events, wake) = (Rc::clone(&events), Rc::clone(&wake));
@@ -360,23 +340,7 @@ pub(crate) fn take_calls() -> (std::time::Duration, u32) {
 
 impl Stage for GnoblinStage {
     fn outputs(&mut self) -> Result<Vec<OutputInfo>> {
-        timed(|| {
-            let screens = self.host.outputs().map_err(|e| fail("the outputs", e))?;
-            Ok(screens
-                .iter()
-                .map(|screen| OutputInfo {
-                    id: nid(screen.id()),
-                    connector: screen.get_text("connector").unwrap_or_default(),
-                    x: screen.get_f64("x").unwrap_or(0.0),
-                    y: screen.get_f64("y").unwrap_or(0.0),
-                    width: screen.get_f64("width").unwrap_or(0.0),
-                    height: screen.get_f64("height").unwrap_or(0.0),
-                    scale: screen.get_f64("output_scale").unwrap_or(1.0),
-                    enabled: screen.get_bool("enabled").unwrap_or(true),
-                    primary: screen.get_bool("primary").unwrap_or(false),
-                })
-                .collect())
-        })
+        timed(|| crate::outputs::read(&self.host).map_err(|e| fail("the outputs", e)))
     }
 
     fn create_buffer(&mut self, name: &str) -> Result<Nid> {

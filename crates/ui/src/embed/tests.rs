@@ -2783,3 +2783,131 @@ fn text_measured_outside_a_root_uses_the_roots_engine_and_is_remembered() {
         "the width is remembered, so the next turn that measures it costs a lookup"
     );
 }
+
+/// A dialog the way a plugin's card makes it: two switch rows, Deny and Allow, in the root of an embedded card.
+mod dialog_keys {
+    use super::*;
+    use crate::desktop::{desk_dialog, desk_dialog_switch_row, desktop_scope};
+
+    fn card() -> EmbedRoot {
+        EmbedRoot::new(
+            || {
+                desktop_scope(
+                    desk_dialog("Allow shortcuts for Recorder", "Body")
+                        .switch_rows([
+                            desk_dialog_switch_row(
+                                "Start recording",
+                                "CTRL+F9",
+                                true,
+                                |_: bool| {},
+                            ),
+                            desk_dialog_switch_row(
+                                "Stop recording",
+                                "CTRL+F10",
+                                true,
+                                |_: bool| {},
+                            ),
+                        ])
+                        .secondary("Deny", |()| {})
+                        .primary("Allow", |()| {}),
+                )
+                .into_element()
+            },
+            (520.0, 420.0),
+            1.0,
+            appearance(),
+        )
+    }
+
+    /// One press of `keysym` the way a compositor delivers it: with `shift` the Shift key's own event comes first and the key
+    /// carries the modifier. Without it the key carries none, which is how a host that heard no Shift event (the compositor
+    /// sends a node no modifier state, and a chord from a virtual keyboard has no Shift key event) hands over Shift+Tab.
+    fn press(root: &mut EmbedRoot, pixels: &mut Vec<u8>, keysym: &str, shift: bool) {
+        let held = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        if shift {
+            root.key(&KeyEvent::down("Shift_L", "").with_modifiers(held));
+        }
+        root.key(&KeyEvent::down(keysym, "").with_modifiers(held));
+        root.key(&KeyEvent::up(keysym).with_modifiers(held));
+        if shift {
+            root.key(&KeyEvent::up("Shift_L"));
+        }
+        settle(root, pixels);
+    }
+
+    fn focused(root: &EmbedRoot) -> String {
+        root.core.focused_label()
+    }
+
+    /// Shift+Tab from Allow over Deny and the two switches, then off the first control to Allow again.
+    fn walk_back(shift_event: bool) {
+        let mut root = card();
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        assert_eq!(
+            focused(&root),
+            "Allow",
+            "the primary button has the keyboard when the card opens"
+        );
+        let mut seen = vec![focused(&root)];
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "ISO_Left_Tab", shift_event);
+            seen.push(focused(&root));
+        }
+        assert_eq!(seen[0], "Allow", "the card opens on Allow: {seen:?}");
+        assert_eq!(
+            seen[1], "Deny",
+            "Shift+Tab goes one control back from Allow: {seen:?}"
+        );
+        assert!(
+            seen[2] != seen[3]
+                && ![&"Allow".to_owned(), &"Deny".to_owned()].contains(&&seen[2])
+                && ![&"Allow".to_owned(), &"Deny".to_owned()].contains(&&seen[3]),
+            "the next two presses land on the two switches, one each: {seen:?}"
+        );
+        assert_eq!(
+            seen[4], "Allow",
+            "Shift+Tab off the first control wraps to the last: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn shift_tab_walks_the_controls_of_a_card_backwards_and_wraps_at_the_first() {
+        walk_back(true);
+    }
+
+    #[test]
+    fn shift_tab_moves_back_when_the_host_heard_no_shift_key() {
+        walk_back(false);
+    }
+
+    #[test]
+    fn tab_and_shift_tab_are_each_others_undo_and_tab_wraps_at_the_last() {
+        let mut root = card();
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let mut forward = vec![focused(&root)];
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "Tab", false);
+            forward.push(focused(&root));
+        }
+        assert_eq!(
+            forward[0], forward[4],
+            "Tab wraps after a lap of the four controls: {forward:?}"
+        );
+        let mut back = vec![focused(&root)];
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "ISO_Left_Tab", true);
+            back.push(focused(&root));
+        }
+        let mut reversed = forward.clone();
+        reversed.reverse();
+        assert_eq!(
+            back, reversed,
+            "a lap back visits the controls in the order a lap forward did, reversed"
+        );
+    }
+}

@@ -126,9 +126,15 @@ impl StateMessage {
     }
 
     /// The height the compact message takes with one line of title and no detail or button: the text's own height and the
-    /// inset twice. A host sizes a card with it before the message is drawn.
+    /// inset twice. A host sizes a card with it before the message is drawn, so it is the regular density's, which the
+    /// desktop pins, and asks no component tree for the size class.
     pub fn bare_height() -> f32 {
-        TITLE.size.px() * TITLE.leading + STATE_MESSAGE_INSET * 2.0
+        TITLE.line_at(TITLE.size.px_in(SizeClass::Regular)) + STATE_MESSAGE_INSET * 2.0
+    }
+
+    /// What a line of detail adds to a compact message: the gap above it and its own line.
+    pub fn detail_height() -> f32 {
+        S1.px() + DESK_CAPTION.line()
     }
 }
 
@@ -247,5 +253,21 @@ impl Component for StateMessage {
             })
             .tw(&tokens, &[p(Space::new(inset, inset))])
             .child(layout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host sizes its card before it has a component tree (the plugin thread has no Freya context), so asking for the
+    /// heights must not need one: a title at 13 px is a 16 px line and a detail at 12 px a 15 px line under a 4 px gap.
+    #[test]
+    fn the_heights_a_host_asks_for_need_no_component_tree() {
+        assert_eq!(
+            StateMessage::bare_height(),
+            16.0 + 2.0 * STATE_MESSAGE_INSET
+        );
+        assert_eq!(StateMessage::detail_height(), 4.0 + 15.0);
     }
 }

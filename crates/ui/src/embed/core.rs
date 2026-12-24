@@ -1729,6 +1729,17 @@ impl Core {
     pub(crate) fn focused_role(&self) -> Role {
         self.platform.focused_accessibility_node.peek().role()
     }
+
+    /// The accessible name of the control that has the keyboard focus, for a test of which control a key move landed on.
+    #[cfg(all(test, feature = "testing"))]
+    pub(crate) fn focused_label(&self) -> String {
+        self.platform
+            .focused_accessibility_node
+            .peek()
+            .label()
+            .unwrap_or_default()
+            .to_owned()
+    }
 }
 
 /// The surface properties of a window's own software surface, so text is drawn with the same

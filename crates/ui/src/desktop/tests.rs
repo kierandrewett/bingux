@@ -17,7 +17,7 @@ use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
 use crate::snapshot::Snapshot;
 use crate::style::*;
-use crate::surface::over;
+use crate::surface::{over, use_tokens};
 use crate::theme::{Scheme, Tokens, provide_tokens, scheme_scope};
 use crate::typography::TextStyle;
 
@@ -750,6 +750,10 @@ fn the_durations_are_themes() {
         (SwitchTravel, 100),
         (SwitchWidth, 80),
         (Roll, 140),
+        (GridScroll, 140),
+        (CaptureMarker, 100),
+        (CapturePage, 160),
+        (CaptureResize, 180),
         (MarqueeDwell, 500),
         (MarqueeRest, 800),
     ] {
@@ -2860,8 +2864,8 @@ fn a_dock_menu_is_a_stack_with_a_ring_for_the_keyboard_and_buttons_on_a_window_r
             !close(shot.at(M + 110.0, top + 3.75), card, 1),
             "the stack's separator is drawn"
         );
-        // The section's text is 12 px at 1.21 and 4 px more; the window row follows it.
-        let row = top + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        // The section's text is a 12 px line (15 px, as Qt sets it) and 4 px more; the window row follows it.
+        let row = top + 8.0 + 2.0 + DESK_SMALL.line() + 4.0 + 2.0;
         // The close button ends the window row, 4 px from its edge: a 28 px box in its middle.
         let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
         shot.hover(bx, by);
@@ -3016,7 +3020,7 @@ fn the_keyboard_is_shown_as_each_kind_of_menu_shows_it_and_an_unfocused_row_show
             flat,
         );
         // The window row follows two rows, a separator of 8 and the section header.
-        let row = top(2.0) + 8.0 + 2.0 + 12.0 * 1.21 + 4.0 + 2.0;
+        let row = top(2.0) + 8.0 + 2.0 + DESK_SMALL.line() + 4.0 + 2.0;
         let (bx, by) = (M + 280.0 - 8.0 - 4.0 - 14.0, row + 19.0);
         shot.show("dock-button");
         // Read the ring off the pixels along a line through where it must be: the accent's share
@@ -6116,8 +6120,10 @@ fn the_lock_clocks_time_sits_where_the_full_line_puts_it() {
         2,
         "the date and the time are two bands of ink: {runs:?}"
     );
-    // The date's line is 20 * 1.21 high and the gap 2; the baselines are an ascent (0.96875 of the size) below each line's top.
-    let wanted = 20.0 * 1.21 + 2.0 + 120.0 * 0.96875 - 20.0 * 0.96875;
+    // The date's line is a 20 px line (25 px, as Qt sets it) and the gap 2; the baselines are the face's ascent below each
+    // line's top.
+    let wanted =
+        session::CLOCK_DATE.line() + 2.0 + CLOCK_TIME.ascent() - session::CLOCK_DATE.ascent();
     let found = runs[1].1 - runs[0].1;
     assert!(
         (found - wanted).abs() <= 2.0,
@@ -6817,4 +6823,587 @@ fn the_horizontal_wheel_moves_nothing_when_the_columns_fit() {
     let before = left_of(&mut shot, "Alpha");
     wheel(&mut shot, -50.0, 0.0, 5);
     assert_eq!(left_of(&mut shot, "Alpha"), before);
+}
+
+// ---- The capture tool -------------------------------------------------------
+
+/// The output a selector specimen stands for.
+const OUTPUT: (f32, f32) = (640.0, 400.0);
+
+fn capture_region() -> CaptureRect {
+    CaptureRect::new(160.0, 100.0, 320.0, 200.0)
+}
+
+fn capture_overlay_view(target: CaptureTarget) -> CaptureOverlayView {
+    CaptureOverlayView {
+        size: OUTPUT,
+        active: true,
+        target,
+        region: capture_region(),
+        window: None,
+        top: 0.0,
+        message: String::new(),
+        handle: None,
+        picture: None,
+    }
+}
+
+/// An overlay over the stage colour, as it is over the desktop.
+fn over_stage(view: CaptureOverlayView) -> Element {
+    rect()
+        .expanded()
+        .tw(&use_tokens(), &[bg(paint(DeskPaint::Stage))])
+        .child(capture_overlay(view))
+        .into_element()
+}
+
+fn capture_region_specimen() -> Element {
+    let mut view = capture_overlay_view(CaptureTarget::Region);
+    view.handle = Some(4);
+    over_stage(view)
+}
+
+fn capture_screen_specimen() -> Element {
+    over_stage(capture_overlay_view(CaptureTarget::Screen))
+}
+
+fn capture_window_specimen() -> Element {
+    let mut view = capture_overlay_view(CaptureTarget::Window);
+    view.window = Some(CaptureWindowView {
+        rect: CaptureRect::new(100.0, 80.0, 300.0, 200.0),
+        title: "A window with a title that runs on over two lines of the highlight".to_owned(),
+        icon: "org.gnome.Nautilus".to_owned(),
+    });
+    over_stage(view)
+}
+
+fn capture_inactive_specimen() -> Element {
+    let mut view = capture_overlay_view(CaptureTarget::Region);
+    view.active = false;
+    view.message = "Live preview".to_owned();
+    over_stage(view)
+}
+
+fn capture_near_top_specimen() -> Element {
+    let mut view = capture_overlay_view(CaptureTarget::Region);
+    view.region = CaptureRect::new(160.0, 20.0, 320.0, 200.0);
+    over_stage(view)
+}
+
+fn capture_guide_specimen() -> Element {
+    rect()
+        .expanded()
+        .tw(&use_tokens(), &[bg(paint(DeskPaint::Stage))])
+        .child(capture_guide(CaptureGuideView {
+            size: OUTPUT,
+            region: capture_region(),
+        }))
+        .into_element()
+}
+
+fn capture_compact_specimen() -> Element {
+    let view = CaptureToolbarView {
+        target: CaptureTarget::Region,
+        kind: CaptureKind::Screenshot,
+        window_enabled: true,
+        kind_enabled: true,
+        ready: true,
+        shutter_enabled: true,
+        cursor: true,
+        pages: CapturePages::compact(),
+        options: CaptureOptionsView::default(),
+    };
+    capture_toolbar(view, CaptureToolbarActions::inert()).into_element()
+}
+
+fn capture_settings_specimen() -> Element {
+    let options = CaptureOptionsView::default();
+    let height = capture_settings_height(&options);
+    let view = CaptureToolbarView {
+        target: CaptureTarget::Region,
+        kind: CaptureKind::Screenshot,
+        window_enabled: true,
+        kind_enabled: true,
+        ready: true,
+        shutter_enabled: true,
+        cursor: false,
+        pages: CapturePages::settings(height),
+        options,
+    };
+    capture_toolbar(view, CaptureToolbarActions::inert()).into_element()
+}
+
+fn capture_recording_settings_specimen() -> Element {
+    let options = CaptureOptionsView {
+        video: true,
+        advanced: true,
+        ..CaptureOptionsView::default()
+    };
+    let view = CaptureToolbarView {
+        target: CaptureTarget::Screen,
+        kind: CaptureKind::Recording,
+        window_enabled: false,
+        kind_enabled: true,
+        ready: true,
+        shutter_enabled: false,
+        cursor: false,
+        pages: CapturePages::settings(560.0),
+        options,
+    };
+    capture_toolbar(view, CaptureToolbarActions::inert()).into_element()
+}
+
+fn capture_close_specimen() -> Element {
+    capture_close_button(
+        EventHandler::new(|()| {}),
+        EventHandler::new(|_: Option<(AnchorRect, String)>| {}),
+    )
+    .into_element()
+}
+
+fn named_area(
+    tree: &crate::inspector::snapshot::Snapshot,
+    name: &str,
+) -> Option<freya::prelude::Area> {
+    tree.nodes
+        .iter()
+        .find(|node| node.a11y.component.as_deref() == Some(name))
+        .and_then(|node| node.area)
+}
+
+/// `CaptureTool.qml:731-762,837-906`: the four region shades leave the selection clear, the border is a 1 px white line on it, the
+/// markers (10 px at the corners, 28 by 4 on the edges) sit on it in the text colour, and the label is 28 px high, centred on the
+/// region and 36 px above it, or 12 px inside it when the region is within 40 px of the top.
+#[test]
+fn the_capture_selector_shades_round_the_region_and_draws_the_border_markers_and_label() {
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-region",
+            capture_region_specimen,
+            OUTPUT,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let shade = over(DeskPaint::CaptureRegionShade.color(&tokens), stage);
+        let bitmap = shot.bitmap();
+        assert_close("outside the region", bitmap.at(40.0, 40.0), shade);
+        assert_close("below the region", bitmap.at(300.0, 360.0), shade);
+        assert_close("left of the region", bitmap.at(100.0, 200.0), shade);
+        assert_close("right of the region", bitmap.at(560.0, 200.0), shade);
+        assert_close("inside the region", bitmap.at(250.0, 200.0), stage);
+        let white = DeskPaint::CaptureInk.color(&tokens);
+        assert_close("the border's left line", bitmap.at(160.0, 220.0), white);
+        assert_close("the border's bottom line", bitmap.at(250.0, 299.0), white);
+        let marker = DeskPaint::Text.color(&tokens);
+        assert_close("the top left marker", bitmap.at(160.0, 100.0), marker);
+        assert_close("the bottom right marker", bitmap.at(480.0, 300.0), marker);
+        // The top edge's marker is the accent while the pointer is on it (specimen: handle 4), and a corner's is not.
+        assert_close(
+            "the lit edge marker",
+            bitmap.at(320.0, 100.0),
+            DeskPaint::Accent.color(&tokens),
+        );
+        let tree = shot.tree();
+        let label = named_area(&tree, "CaptureSizeLabel").expect("the size label is drawn");
+        assert!((label.height() - 28.0).abs() < EPS, "{}", label.height());
+        assert!(
+            (label.min_y() - 64.0).abs() < EPS,
+            "{} (36 px above the border)",
+            label.min_y()
+        );
+        assert!(
+            ((label.min_x() + label.max_x()) / 2.0 - 320.0).abs() < EPS,
+            "centred on the region"
+        );
+        let frame = named_area(&tree, "CaptureSelection").expect("the border is drawn");
+        assert!(
+            (frame.min_x() - 160.0).abs() < EPS
+                && (frame.width() - 320.0).abs() < EPS
+                && (frame.height() - 200.0).abs() < EPS
+        );
+        shot.show("region");
+    }
+}
+
+#[test]
+fn the_size_label_goes_inside_the_border_when_the_region_is_near_the_top() {
+    const EPS: f32 = 0.51;
+    let mut shot = render_bare_scaled(
+        "capture-top",
+        capture_near_top_specimen,
+        OUTPUT,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tree = shot.tree();
+    let label = named_area(&tree, "CaptureSizeLabel").expect("the size label is drawn");
+    assert!(
+        (label.min_y() - (20.0 + 12.0)).abs() < EPS,
+        "{}",
+        label.min_y()
+    );
+}
+
+/// The screen target has no shade and a border 4 px in, rounded 12 px, and no markers.
+#[test]
+fn the_capture_screen_target_draws_a_rounded_border_4_px_in_and_no_shade() {
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-screen",
+            capture_screen_specimen,
+            OUTPUT,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let bitmap = shot.bitmap();
+        assert_close("the middle is not shaded", bitmap.at(320.0, 200.0), stage);
+        assert_close("the corner is not shaded", bitmap.at(1.0, 1.0), stage);
+        assert_close(
+            "the border's top line",
+            bitmap.at(320.0, 4.0),
+            DeskPaint::CaptureInk.color(&tokens),
+        );
+        let tree = shot.tree();
+        let frame = named_area(&tree, "CaptureSelection").expect("the border is drawn");
+        assert!(
+            (frame.min_x() - 4.0).abs() < EPS && (frame.width() - (OUTPUT.0 - 8.0)).abs() < EPS
+        );
+        assert!((frame.height() - (OUTPUT.1 - 8.0)).abs() < EPS);
+        assert!(
+            named_area(&tree, "CaptureSizeLabel").is_none(),
+            "a screen has no size label"
+        );
+    }
+}
+
+/// The window target: the window shade over everything, the highlight over the window, no border.
+#[test]
+fn the_capture_window_target_shades_everything_and_highlights_the_window() {
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-window",
+            capture_window_specimen,
+            OUTPUT,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let window_shade = over(DeskPaint::CaptureWindowShade.color(&tokens), stage);
+        let bitmap = shot.bitmap();
+        assert_close("outside the window", bitmap.at(20.0, 20.0), window_shade);
+        let lit = over(DeskPaint::CaptureHighlight.color(&tokens), window_shade);
+        assert_close("inside the highlight", bitmap.at(120.0, 100.0), lit);
+        let edge = shot.at(101.0, 180.0);
+        assert!(
+            close(edge, DeskPaint::Accent.color(&tokens), 3),
+            "the highlight's 3 px accent edge: {}",
+            colour_to_hex(edge)
+        );
+        let tree = shot.tree();
+        let highlight =
+            named_area(&tree, "CaptureWindowHighlight").expect("the highlight is drawn");
+        assert!(
+            (highlight.min_x() - 100.0).abs() < EPS
+                && (highlight.min_y() - 80.0).abs() < EPS
+                && (highlight.width() - 300.0).abs() < EPS
+                && (highlight.height() - 200.0).abs() < EPS
+        );
+        assert!(
+            named_area(&tree, "CaptureSelection").is_none(),
+            "no border for a window"
+        );
+    }
+}
+
+/// An output that is not the active one is under the window shade, and its message shows only on the active one.
+#[test]
+fn an_inactive_capture_output_has_the_window_shade_and_no_message() {
+    let mut shot = render_bare_scaled(
+        "capture-inactive",
+        capture_inactive_specimen,
+        OUTPUT,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tokens = shot.tokens();
+    let shade = over(
+        DeskPaint::CaptureWindowShade.color(&tokens),
+        DeskPaint::Stage.color(&tokens),
+    );
+    let bitmap = shot.bitmap();
+    assert_close("the middle", bitmap.at(320.0, 200.0), shade);
+    assert_close("the corner", bitmap.at(2.0, 2.0), shade);
+    let tree = shot.tree();
+    assert!(named_area(&tree, "CaptureSelection").is_none());
+}
+
+/// `RecordingRegion.qml`: a 20 % shade from under the 32 px bar, a white outline 1 px outside the region.
+#[test]
+fn the_recording_guide_shades_from_under_the_bar_and_outlines_the_region() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-guide",
+            capture_guide_specimen,
+            OUTPUT,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let stage = DeskPaint::Stage.color(&tokens);
+        let shade = over(DeskPaint::RecordingShade.color(&tokens), stage);
+        let bitmap = shot.bitmap();
+        assert_close("the bar's strip is clear", bitmap.at(300.0, 10.0), stage);
+        assert_close("under the bar", bitmap.at(300.0, 50.0), shade);
+        assert_close("beside the region", bitmap.at(60.0, 200.0), shade);
+        assert_close("inside the region", bitmap.at(250.0, 200.0), stage);
+        assert_close(
+            "the outline, 1 px outside the region",
+            bitmap.at(159.0, 200.0),
+            DeskPaint::CaptureInk.color(&tokens),
+        );
+    }
+}
+
+/// `CaptureTool.qml:1159-1319`: three 80 px target buttons that share 288 px with 8 px between them, a mode pill of 76 by 32 with
+/// two 35 by 26 buttons, the 48 px shutter in the middle of the row, and two 36 px buttons at its right.
+#[test]
+fn the_capture_toolbar_has_three_80_px_targets_a_76_by_32_pill_a_48_px_shutter_and_two_36_px_buttons()
+ {
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-toolbar",
+            capture_compact_specimen,
+            (CAPTURE_COMPACT_WIDTH, CAPTURE_COMPACT_HEIGHT),
+            scale,
+            scheme,
+            flat,
+        );
+        let tree = shot.tree();
+        let area =
+            |name: &str| named_area(&tree, name).unwrap_or_else(|| panic!("{name} is drawn"));
+        let share = (288.0 - 16.0) / 3.0;
+        let region = area("CaptureTargetRegion");
+        let screen = area("CaptureTargetScreen");
+        let window = area("CaptureTargetWindow");
+        for button in [region, screen, window] {
+            assert!(
+                (button.height() - 80.0).abs() < EPS && (button.width() - share).abs() < EPS,
+                "a target button is {} by {}, not {share} by 80",
+                button.width(),
+                button.height()
+            );
+        }
+        assert!((screen.min_x() - region.min_x() - share - 8.0).abs() < EPS);
+        assert!((region.min_x() - 16.0).abs() < EPS, "the page is 16 px in");
+        let pill = area("CaptureMode");
+        assert!((pill.width() - 76.0).abs() < EPS && (pill.height() - 32.0).abs() < EPS);
+        assert!((pill.min_x() - 16.0).abs() < EPS);
+        let camera = area("CaptureModeScreenshot");
+        assert!((camera.width() - 35.0).abs() < EPS && (camera.height() - 26.0).abs() < EPS);
+        let shutter = area("CaptureShutter");
+        assert!((shutter.width() - 48.0).abs() < EPS && (shutter.height() - 48.0).abs() < EPS);
+        assert!(
+            ((shutter.min_x() + shutter.max_x()) / 2.0 - CAPTURE_COMPACT_WIDTH / 2.0).abs() < EPS,
+            "the shutter is in the middle of the card"
+        );
+        let cursor = area("CaptureCursorToggle");
+        let settings = area("CaptureSettingsToggle");
+        assert!((cursor.width() - 36.0).abs() < EPS && (settings.height() - 36.0).abs() < EPS);
+        assert!(
+            (settings.max_x() - (16.0 + 288.0)).abs() < EPS,
+            "the group ends at the page's right edge"
+        );
+        assert!((settings.min_x() - cursor.max_x() - 4.0).abs() < EPS);
+        assert!(
+            shutter.max_x() <= cursor.min_x() - 8.0,
+            "the shutter and the buttons do not overlap"
+        );
+        shot.show("compact");
+    }
+}
+
+/// The settings page: a 36 px back button, 48 px switch rows, a 64 px Save to row and a 48 px Advanced row, and the height the card
+/// takes for them (`CaptureOptions.implicitHeight`).
+#[test]
+fn the_capture_settings_page_has_its_rows_at_the_qml_heights() {
+    const EPS: f32 = 0.51;
+    let screenshot = capture_settings_height(&CaptureOptionsView::default());
+    // 36 + 96 + 2 choices + 64, 4 gaps of 12 and 32 of padding: the spec reads 395 with its 59 px choices.
+    assert!((screenshot - 395.0).abs() < 3.0, "{screenshot}");
+    let recording = capture_settings_height(&CaptureOptionsView {
+        video: true,
+        audio_available: true,
+        ..CaptureOptionsView::default()
+    });
+    assert!((recording - 518.0).abs() < 5.0, "{recording}");
+    assert_eq!(
+        capture_settings_height(&CaptureOptionsView {
+            advanced: true,
+            ..CaptureOptionsView::default()
+        }),
+        screenshot,
+        "a screenshot has nothing to open under Advanced"
+    );
+    assert!(
+        capture_settings_height(&CaptureOptionsView {
+            video: true,
+            audio_available: true,
+            advanced: true,
+            ..CaptureOptionsView::default()
+        }) > recording + 150.0,
+        "Advanced adds a recording's three choices"
+    );
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-settings",
+            capture_settings_specimen,
+            (CAPTURE_EXPANDED_WIDTH, screenshot),
+            scale,
+            scheme,
+            flat,
+        );
+        let tree = shot.tree();
+        let area =
+            |name: &str| named_area(&tree, name).unwrap_or_else(|| panic!("{name} is drawn"));
+        let back = area("CaptureSettingsBack");
+        assert!((back.width() - 36.0).abs() < EPS && (back.height() - 36.0).abs() < EPS);
+        assert!((back.min_x() - 16.0).abs() < EPS && (back.min_y() - 16.0).abs() < EPS);
+        assert!((area("CapturePointer").height() - 48.0).abs() < EPS);
+        assert!((area("CaptureCopy").height() - 48.0).abs() < EPS);
+        assert!((area("CaptureSaveFolder").height() - 64.0).abs() < EPS);
+        assert!(
+            named_area(&tree, "CaptureAdvanced").is_none(),
+            "Advanced holds a recording's choices, so a screenshot has no such row"
+        );
+        assert!(
+            named_area(&tree, "CaptureSystemAudio").is_none(),
+            "the sound switches are a recording's"
+        );
+        shot.show("settings");
+    }
+    let mut shot = render_bare_scaled(
+        "capture-recording",
+        capture_recording_settings_specimen,
+        (CAPTURE_EXPANDED_WIDTH, 560.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let tree = shot.tree();
+    assert!(
+        (named_area(&tree, "CaptureSystemAudio")
+            .expect("a recording has sound")
+            .height()
+            - 56.0)
+            .abs()
+            < EPS
+    );
+    assert!(
+        named_area(&tree, "CaptureCopy").is_none(),
+        "the clipboard is a screenshot's"
+    );
+    assert!(
+        (named_area(&tree, "CaptureAdvanced")
+            .expect("a recording has an Advanced row")
+            .height()
+            - 48.0)
+            .abs()
+            < EPS
+    );
+    shot.show("recording");
+}
+
+#[test]
+fn the_capture_close_button_is_a_32_px_square_that_the_host_rounds() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_bare_scaled(
+            "capture-close",
+            capture_close_specimen,
+            (32.0, 32.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let bitmap = shot.bitmap();
+        assert_close(
+            "the fill",
+            bitmap.at(3.0, 16.0),
+            DeskPaint::CaptureClose.color(&tokens),
+        );
+        shot.show("close");
+    }
+}
+
+fn render_bare_scaled(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+    flat: bool,
+) -> Shot {
+    let mut shot = Snapshot::with_scale(
+        move || {
+            ScopedRoot2 {
+                build,
+                scheme,
+                flat,
+            }
+            .into_element()
+        },
+        size,
+        f64::from(scale),
+    );
+    shot.settle(Duration::from_millis(400));
+    Shot {
+        shot,
+        scale,
+        name: name.to_string(),
+        scheme,
+        flat,
+    }
+}
+
+/// A specimen with no stage round it, in the desktop scope or the flat one.
+struct ScopedRoot2 {
+    build: fn() -> Element,
+    scheme: Scheme,
+    flat: bool,
+}
+
+impl PartialEq for ScopedRoot2 {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.build, other.build)
+            && self.scheme == other.scheme
+            && self.flat == other.flat
+    }
+}
+
+impl Component for ScopedRoot2 {
+    fn render(&self) -> impl IntoElement {
+        let _ = provide_tokens();
+        let inner = (self.build)();
+        let inner = if self.flat {
+            flat_desktop_scope(inner).into_element()
+        } else {
+            desktop_scope(inner).into_element()
+        };
+        scheme_scope(self.scheme, inner)
+    }
 }

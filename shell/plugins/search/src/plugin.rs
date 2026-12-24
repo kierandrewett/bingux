@@ -5,10 +5,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bingux_shell_host::panels;
-use bingux_shell_host::{Content, Handle, LateWaker, Nid, OutputInfo, Shell, Stage};
+use bingux_shell_host::{Content, Handle, LateWaker, OutputInfo, Shell, Stage};
 use gnoblin::config::Block;
 use gnoblin::hooks::InputKind;
-use gnoblin::{Gnoblin, Host, LogLevel, Val};
+use gnoblin::{Gnoblin, LogLevel, Val};
 
 use crate::browser::{self, Focus};
 use crate::content::CardContent;
@@ -41,28 +41,6 @@ fn whole(block: &Block, name: &str, default: u32) -> u32 {
         .and_then(|node| node.int().ok())
         .and_then(|number| u32::try_from(number).ok())
         .unwrap_or(default)
-}
-
-/// The outputs as the compositor has them now.
-pub fn read_outputs(host: &Host) -> Vec<OutputInfo> {
-    host.outputs()
-        .map(|screens| {
-            screens
-                .iter()
-                .map(|screen| OutputInfo {
-                    id: Nid(screen.id().0),
-                    connector: screen.get_text("connector").unwrap_or_default(),
-                    x: screen.get_f64("x").unwrap_or(0.0),
-                    y: screen.get_f64("y").unwrap_or(0.0),
-                    width: screen.get_f64("width").unwrap_or(0.0),
-                    height: screen.get_f64("height").unwrap_or(0.0),
-                    scale: screen.get_f64("output_scale").unwrap_or(1.0),
-                    enabled: screen.get_bool("enabled").unwrap_or(true),
-                    primary: screen.get_bool("primary").unwrap_or(false),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Opens the card on the output `hint` names, or the primary one.
@@ -209,7 +187,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 thumbs,
             },
             handle.clone(),
-            Box::new(move || read_outputs(&outputs_host)),
+            Box::new(move || bingux_shell_host::outputs(&outputs_host)),
             emit,
             focus,
             held,

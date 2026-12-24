@@ -24,6 +24,14 @@ pub(crate) fn map_key(keysym: &str, text: &str) -> Key {
     }
 }
 
+/// Whether the key is only ever typed with Shift held, whatever modifiers the host says are held. A keymap names Shift+Tab
+/// `ISO_Left_Tab` (a layout has no other key for it), and a host that tracks modifiers from the keys it hears never hears
+/// Shift when the compositor applies it without a key event of its own (a chord from a virtual keyboard, a modifier the
+/// compositor latched), so the keysym is all that says Shift is down. GTK and Qt read it the same way.
+pub(crate) fn implies_shift(keysym: &str) -> bool {
+    keysym == "ISO_Left_Tab"
+}
+
 /// The key a physical key name of the W3C list (`"KeyC"`, `"Digit1"`) stands for, or none.
 pub(crate) fn map_code(code: Option<&str>) -> Code {
     code.and_then(|name| name.parse::<Code>().ok())
@@ -137,6 +145,12 @@ fn named_key(keysym: &str) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_keymaps_name_for_shift_tab_implies_shift() {
+        assert!(implies_shift("ISO_Left_Tab"));
+        assert!(!implies_shift("Tab") && !implies_shift("KP_Tab") && !implies_shift("a"));
+    }
 
     #[test]
     fn named_keys_follow_their_keysym() {

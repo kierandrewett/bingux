@@ -721,12 +721,14 @@ impl EmbedRoot {
     pub fn key(&mut self, event: &KeyEvent<'_>) {
         let key = keys::map_key(event.keysym, event.text);
         let code = keys::map_code(event.code);
-        self.core.key(
-            event.state == KeyState::Down,
-            key,
-            code,
-            event.modifiers.freya(),
-        );
+        let down = event.state == KeyState::Down;
+        let mut modifiers = event.modifiers.freya();
+        // Shift+Tab's keysym says Shift is held when the host did not hear it (see `implies_shift`). Only the press: the
+        // release says what is held after it, and the live modifiers the pointer reads must not keep a Shift nothing holds.
+        if down && keys::implies_shift(event.keysym) {
+            modifiers |= freya::prelude::Modifiers::SHIFT;
+        }
+        self.core.key(down, key, code, modifiers);
     }
 
     /// Says whether the window the root is in fills its output (maximised or fullscreen): the window buttons of a header bar

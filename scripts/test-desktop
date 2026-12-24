@@ -91,7 +91,7 @@ def main():
         status = shutil.which("bingux-statusd")
         if status:
             services.append("exec " + shlex.quote(status))
-        for ui in ("SearchShell.qml", "SwitcherShell.qml", "CaptureShell.qml", "EmojiShell.qml"):
+        for ui in ("SearchShell.qml", "SwitcherShell.qml"):
             ui_path = source / ui
             if ui_path.is_file():
                 services.append("exec " + shlex.join([shutil.which(args.quickshell), "-p", str(ui_path)]))

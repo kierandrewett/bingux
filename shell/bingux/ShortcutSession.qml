@@ -55,9 +55,6 @@ QtObject {
     signal windowSnapshot(var windows)
     signal pointerPressed(real x, real y, int button)
     signal previewReceived(string windowId, string source, string error)
-    signal textInserted(string windowId)
-    signal textTargetReceived(var target, string error, string requestTag)
-    signal textInsertionFinished(string windowId, bool succeeded, string error, string requestTag)
     signal inputAnchor(var anchor)
 
     function nextRequestId() {
@@ -376,57 +373,6 @@ QtObject {
     function requestInputAnchor() {
         send({
             op: "bingux.input-anchor"
-        });
-    }
-
-    function requestTextTarget(focusContext, requestTag) {
-        if (!nativeProtocol) {
-            requestInputAnchor();
-            return;
-        }
-        if (apiMinor < 28 || !focusContext) {
-            textTargetReceived(null, "Text insertion needs a fresh shortcut context and Gnoblin API 1.28", requestTag || "");
-            return;
-        }
-        const requestId = requestApi("input.text_target", {
-            focus_context: focusContext
-        }, (result, error) => {
-            if (error) {
-                textTargetReceived(null, error, requestTag || "");
-                return;
-            }
-            textTargetReceived(result, "", requestTag || "");
-        });
-        if (!requestId)
-            textTargetReceived(null, "Gnoblin is not ready for input.text_target", requestTag || "");
-    }
-
-    function insertText(windowId, text, target, requestTag) {
-        if (nativeProtocol) {
-            if (apiMinor < 28 || !target) {
-                textInsertionFinished(windowId || "", false, "No valid Gnoblin text target is available", requestTag || "");
-                return;
-            }
-            const requestId = requestApi("input.insert_text", {
-                target,
-                text
-            }, (result, error) => {
-                if (error) {
-                    textInsertionFinished(windowId || "", false, error, requestTag || "");
-                    return;
-                }
-                const succeeded = result.inserted === true;
-                const message = succeeded ? "" : "Gnoblin did not confirm text insertion";
-                textInsertionFinished(windowId || "", succeeded, message, requestTag || "");
-            });
-            if (!requestId)
-                textInsertionFinished(windowId || "", false, "Gnoblin is not ready for input.insert_text", requestTag || "");
-            return;
-        }
-        send({
-            op: "bingux.type-text",
-            window: windowId,
-            text: text
         });
     }
 
@@ -773,8 +719,6 @@ QtObject {
                         root.keyPressed(record.key, record.modifiers, "");
                     else if (record.event === "released")
                         root.released();
-                    else if (record.event === "typed")
-                        root.textInserted(record.window);
                     else if (record.event === "input-anchor")
                         root.inputAnchor(record);
                     else if (record.event === "cancelled")
