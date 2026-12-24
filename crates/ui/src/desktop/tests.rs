@@ -3821,15 +3821,23 @@ fn a_docked_icon_has_its_shadow_only_with_effects() {
             scheme,
             flat,
         );
-        // The icon's bottom edge is at 8 + 8 + 56 = 72 of the tile, which is 8 px in from the square's corner.
+        // The icon's box ends at 8 + 8 + 56 = 72 of the tile, which is 8 px in from the square's corner. An icon from the theme is
+        // not a square that fills it (its art has a clear margin), so the shadow is looked for from 8 rows inside the box to 6 under
+        // it: the darkest of them is the one nearest the art's own edge.
         let (x, bottom) = (M + 8.0 + 36.0, M + 8.0 + 64.0);
-        let (without, with) = (
-            luminance(plain.at(x, bottom + 1.0)),
-            luminance(shadowed.at(x, bottom + 1.0)),
-        );
+        let darkening = |plain: &mut Shot, shadowed: &mut Shot| {
+            (-8..6)
+                .map(|row| {
+                    let y = bottom + row as f32;
+                    luminance(plain.at(x, y)) - luminance(shadowed.at(x, y))
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let most = darkening(&mut plain, &mut shadowed);
         assert!(
-            without - with >= 2,
-            "{scheme:?} x{scale}: 1 px under the docked icon the shadow darkens {without} to {with}"
+            most >= 2,
+            "{scheme:?} x{scale}: under the docked icon the shadow darkens by {most} at most"
         );
     }
 }
