@@ -6,7 +6,22 @@ is bingux-ui's own header bar: the one a bingux-ui window with only a title and 
 its height, title type, window buttons, spacing, hover and pressed states are that header bar's, in the same colour scheme.
 
 A window that draws its own frame is left alone, GTK programs and bingux-ui programs among them: they ask for no server-side
-decoration. A window whose rule says `decoration "none"` keeps no frame either (the window has the tag `frameless`).
+decoration. An X11 program says the same with its Motif hints (GTK and Qt set them when a window has its own header bar), and the
+compositor reads them, also when the program changes them after the window opened. A window whose rule says `decoration "none"`
+keeps no frame either (the window has the tag `frameless`).
+
+## Dialogs
+
+A modal dialog (a file manager's Properties window, a save-changes question) is part of the window it belongs to, not a second
+window:
+
+- It opens centred on its parent's frame, and stays on the parent's screen.
+- It moves and resizes with the parent, and stays centred.
+- It has no frame of its own: the parent's is the only one.
+- The parent is dimmed while the dialog is up, and comes back to full brightness when the dialog closes. A click on the dimmed parent
+  brings the dialog forward.
+
+A dialog that is not modal is an ordinary window with its own frame.
 
 ## What a frame is
 
@@ -61,15 +76,17 @@ draws the frame again within a moment, with no restart.
 
 ## Troubleshooting
 
-`gnoblinctl plugin call window-frames::status` answers one JSON text: for every framed window, where its bar and eight handles are
-(as the compositor holds them), the height of the bar's chrome, and the three buttons as the bar's layout has them with the label
-each has for a screen reader (`Minimize`, `Maximize` or `Restore`, `Close`).
+`gnoblinctl plugin call window-frames::status` answers one JSON text. Under `frames` it has, for every framed window, where its bar
+and eight handles are (as the compositor holds them), the height of the bar's chrome, and the three buttons as the bar's layout has
+them with the label each has for a screen reader (`Minimize`, `Maximize` or `Restore`, `Close`). Under `windows` it has a row for every
+window: its `decoration` and `kind`, its parent, and whether the plugin framed it, attached it to a parent, or dimmed it.
 
-| Symptom                       | Look at                                                                                                           |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| A window has no titlebar      | `gnoblinctl window list`: `decoration` is `server` for a window the plugin frames, `client` or `none` for others. |
-| Two titlebars                 | Gnoblin's own `window-frames` is on: `window-frames false` in `config.kdl`.                                       |
-| `shell: slow turn` in the log | The plugin spent more than 5 ms of CPU in one callback. `BINGUX_SHELL_TIMING=1` logs every turn.                  |
+| Symptom                       | Look at                                                                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A window has no titlebar      | `gnoblinctl window list`: `decoration` is `server` for a window the plugin frames, `client` or `none` for others.                                                                |
+| Two titlebars                 | Gnoblin's own `window-frames` is on: `window-frames false` in `config.kdl`.                                                                                                      |
+| A dialog is a separate window | `status`, `windows`: the dialog's `kind` is `modal` and its `parent` is set when it is attached. A dialog that is not modal, or has no parent, is placed by the compositor once. |
+| `shell: slow turn` in the log | The plugin spent more than 5 ms of CPU in one callback. `BINGUX_SHELL_TIMING=1` logs every turn.                                                                                 |
 
 ## How it is drawn
 
