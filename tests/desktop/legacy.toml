@@ -99,8 +99,8 @@ patterns = [
 [[entry]]
 area = "installer and distribution images"
 fate = "hardware"
-note = "installer UI and image boot checks: a VM"
-patterns = ["tests/distro*", "tests/installer-*"]
+note = "installer image boot checks: a VM"
+patterns = ["tests/distro*"]
 
 [[entry]]
 area = "scripts/ (tools and headless probes)"

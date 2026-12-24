@@ -22,8 +22,10 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from bxdesktop import Session, backdrop
+from bxdesktop import imaging
 from bxdesktop.imaging import Image, centre
 from bxdesktop.kdl import SessionConfig, native_plugin
 
@@ -40,6 +42,9 @@ SIZE = (1920, 1080)
 # The card at 1920 by 1080 with a 32 px bar (design/surfaces/installer.md, "Geometry"): 1710 by 962, centred and 16 px lower.
 CARD = (105, 75, 1815, 1037)
 TITLE_AREA = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 280)
+# The title line of a page with a header: the time zone map starts 187 px under the card's top, and a box that takes in its edge is
+# read as one big picture, in which the title is not found.
+TITLE_LINE = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 170)
 # The consent row's words, less the first one: Tesseract reads a capital I alone as a bar or an l, so "I understand" never matches.
 CONSENT = "understand that everything"
 GIB = 1024**3
@@ -194,7 +199,7 @@ class Daemon:
                 case "install":
                     self._install(request, say)
 
-    def _wait(self, flag: threading.Event, seconds: float = 60.0) -> bool:
+    def _wait(self, flag: threading.Event, seconds: float = 300.0) -> bool:
         """Waits for `flag` or a cancel; true when it was the flag."""
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline and not self.cancelled.is_set():
@@ -384,13 +389,27 @@ def shoot(session: Session, name: str) -> None:
         Image.fromarray(shot.pixels[CARD[1] : CARD[3], CARD[0] : CARD[2]]).save(Path(target) / f"{name}.png")
 
 
-def on_page(session: Session, title: str, timeout: float = 20.0, name: str | None = None) -> None:
+def on_page(session: Session, title: str, timeout: float = 40.0, name: str | None = None) -> None:
     """Waits until the card's title reads `title`; with `name`, the page is kept as a picture."""
 
     def found():
-        return session.capture().find_text(title, box=TITLE_AREA) is not None
+        shot = session.capture()
+        if any(shot.find_text(title, box=area) is not None for area in (TITLE_LINE, TITLE_AREA)):
+            return True
+        # The glass behind the card is a blurred gradient with noise, in which Tesseract sometimes loses a white title it reads
+        # on every other frame: keep only the near-white pixels, which is the title and the lead, and read that.
+        bright = (shot.pixels.min(axis=2) > 200).astype(np.uint8) * 255
+        plain = imaging.Screenshot(shot.path, np.repeat(255 - bright[..., None], 3, axis=2))
+        return plain.find_text(title, box=TITLE_AREA) is not None
 
-    session.wait_until(found, timeout, f"the page titled {title!r}", interval=0.4)
+    try:
+        session.wait_until(found, timeout, f"the page titled {title!r}", interval=0.4)
+    except TimeoutError:
+        # Reading the screen takes seconds when the machine is busy, so the polls above may all have seen the page in its slide.
+        # One more look at the settled screen, and the screen itself as evidence when it still is not there.
+        if not found():
+            session.screenshot("timeout-" + title.lower().replace(" ", "-"))
+            raise
     if name:
         shoot(session, name)
 

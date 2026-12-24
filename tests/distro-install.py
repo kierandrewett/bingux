@@ -56,12 +56,16 @@ PASSWORD = "bingux-test-2026"
 PASSPHRASE = "bingux-luks-2026"
 # Diagnostic runs set this to send the installed boot's kernel and systemd log to the serial console.
 DEBUG_CONSOLE_ENV = "BINGUX_INSTALL_DEBUG_CONSOLE"
-DEBUG_CONSOLE_ARGS = "console=ttyS0,115200 systemd.journald.forward_to_console=1 systemd.log_target=console systemd.log_level=info"
+DEBUG_CONSOLE_ARGS = (
+    "console=ttyS0,115200 systemd.journald.forward_to_console=1 systemd.log_target=console systemd.log_level=info"
+)
 CITY_ZONE = "Europe/Berlin"
 CITY_LON_LAT = (13.4, 52.5)
 # Offsets (px) tried in turn when a click on the map picks another zone.
 MAP_NUDGES = [(0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)]
-ZONE_NAMES = [entry["zone"] for entry in json.loads((ROOT / "shell/plugins/installer/assets/timezones.json").read_text())]
+ZONE_NAMES = [
+    entry["zone"] for entry in json.loads((ROOT / "shell/plugins/installer/assets/timezones.json").read_text())
+]
 VARIANTS = {
     "uefi": {"uefi": True, "luks": False},
     "uefi-luks": {"uefi": True, "luks": True},
@@ -133,7 +137,6 @@ def collect_diagnostics(vm, out):
             value = f"probe failed: {error}"
         sections.append(f"== {name}\n{value}")
     (out / "diagnostics.txt").write_text("\n".join(sections) + "\n")
-
 
 
 def pick_city(inst, timeline, checks):
@@ -276,17 +279,29 @@ def inspect_disk(vm, variant, out, checks, report):
     else:
         root = ROOT_PART
     boot = " && mount -o ro /dev/vda1 /mnt/boot" if variant["uefi"] else ""
-    checks["installed disk mounts read-only"] = probe(
-        vm, f"mount -o ro {root} /mnt{boot} >/dev/null 2>&1 && echo yes || echo no"
-    ) == "yes"
+    checks["installed disk mounts read-only"] = (
+        probe(vm, f"mount -o ro {root} /mnt{boot} >/dev/null 2>&1 && echo yes || echo no") == "yes"
+    )
 
     queries = [
         ("bingux-os package installed", "pacman -r /mnt -Qq 2>/dev/null | grep -c '^bingux-os$'", "1"),
         ("bingux-installer package absent", "pacman -r /mnt -Qq 2>/dev/null | grep -c installer", "0"),
-        ("no Bingux installer files anywhere", "find /mnt -xdev -iname '*bingux*install*' 2>/dev/null | sed 's#^/mnt##' | tr '\\n' ' '", ""),
-        ("no Bingux installer desktop entry or autostart", "grep -rl 'bingux-live-switch installer\\|bingux-install-live\\|bingux-installer' /mnt/etc/xdg /mnt/usr/share/wayland-sessions /mnt/usr/share/applications /mnt/etc/systemd 2>/dev/null | sed 's#^/mnt##' | tr '\\n' ' '", ""),
+        (
+            "no Bingux installer files anywhere",
+            "find /mnt -xdev -iname '*bingux*install*' 2>/dev/null | sed 's#^/mnt##' | tr '\\n' ' '",
+            "",
+        ),
+        (
+            "no Bingux installer desktop entry or autostart",
+            "grep -rl 'bingux-live-switch installer\\|bingux-install-live\\|bingux-installer' /mnt/etc/xdg /mnt/usr/share/wayland-sessions /mnt/usr/share/applications /mnt/etc/systemd 2>/dev/null | sed 's#^/mnt##' | tr '\\n' ' '",
+            "",
+        ),
         ("greetd has no initial_session", "grep -c initial_session /mnt/etc/greetd/config.toml 2>/dev/null", "0"),
-        ("greetd runs the Bingux greeter", "grep -c bingux-greeter-session /mnt/etc/greetd/config.toml 2>/dev/null", "1"),
+        (
+            "greetd runs the Bingux greeter",
+            "grep -c bingux-greeter-session /mnt/etc/greetd/config.toml 2>/dev/null",
+            "1",
+        ),
         ("no live account in passwd", "grep -c '^live:' /mnt/etc/passwd 2>/dev/null", "0"),
         ("no live home directory", "ls /mnt/home | grep -c '^live$'", "0"),
         ("no live account in sudoers", "grep -rl '^live' /mnt/etc/sudoers.d 2>/dev/null | wc -l", "0"),
@@ -421,7 +436,9 @@ def run_variant(name, variant, iso, out, work):
         checks["live image booted to a shell"] = vm.start_shell()
         if checks["live image booted to a shell"]:
             firmware = probe(vm, "test -d /sys/firmware/efi && echo yes || echo no")
-            checks["live image started in the expected firmware mode"] = firmware == ("yes" if variant["uefi"] else "no")
+            checks["live image started in the expected firmware mode"] = firmware == (
+                "yes" if variant["uefi"] else "no"
+            )
 
         pointer = Pointer(work / "live" / "vnc.sock", vm.frame)
         inst = Installer(vm, pointer, log=lambda message: print(message, flush=True))
