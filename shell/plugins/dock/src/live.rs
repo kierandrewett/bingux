@@ -11,7 +11,7 @@ use gnoblin::process::Stream;
 use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
 use gnoblin::stdlib::prelude::*;
-use gnoblin::stdlib::{ShowOptions, Workspace};
+use gnoblin::stdlib::{ShowOptions, WindowState, Workspace};
 use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster, Val};
 
 use crate::launch::Notice;
@@ -221,6 +221,23 @@ impl Live {
         }
     }
 
+    /// Changes a window's minimised, maximised or fullscreen state through the compositor's window state, as a title bar's button and a
+    /// key do, not by writing the window's flag: the state's own answer hands the keyboard on when the window that had it is minimised,
+    /// keeps the rectangle a maximised window goes back to, and plays the maximise motion. A flag written alone hides the window and
+    /// leaves the keyboard with it, so the dock's dot would go on showing it as the window in front.
+    fn state(&self, client: &Client, change: Change) -> gnoblin::Result<()> {
+        let state = WindowState::get(&self.g.objects()?.std()?)?;
+        match change {
+            Change::Minimise(true) => state.minimise(client),
+            Change::Minimise(false) => state.unminimise(client),
+            Change::Maximise(true) => state.maximise(client),
+            Change::Maximise(false) => state.unmaximise(client),
+            Change::Fullscreen(true) => state.enter_fullscreen(client),
+            Change::Fullscreen(false) => state.leave_fullscreen(client),
+        }
+        .map(|_| ())
+    }
+
     /// Shows the window's workspace, brings the window back, raises it and gives it the keyboard.
     fn activate(client: &Client) -> gnoblin::Result<()> {
         if let Some(workspace) = client.workspace()?
@@ -238,6 +255,14 @@ impl Live {
     }
 }
 
+/// A change of a window's state (`Live::state`): the new value of the flag.
+#[derive(Clone, Copy)]
+enum Change {
+    Minimise(bool),
+    Maximise(bool),
+    Fullscreen(bool),
+}
+
 impl Backend for Live {
     fn act(&self, act: Act) {
         let (id, result) = match act {
@@ -245,13 +270,19 @@ impl Backend for Live {
             Act::Minimise(id, minimised) => (
                 id,
                 self.client(id)
-                    .map(|client| client.set_minimised(minimised)),
+                    .map(|client| self.state(&client, Change::Minimise(minimised))),
             ),
             Act::Close(id) => (id, self.client(id).map(|client| client.close())),
-            Act::Maximise(id, on) => (id, self.client(id).map(|client| client.set_maximised(on))),
-            Act::Fullscreen(id, on) => {
-                (id, self.client(id).map(|client| client.set_fullscreen(on)))
-            }
+            Act::Maximise(id, on) => (
+                id,
+                self.client(id)
+                    .map(|client| self.state(&client, Change::Maximise(on))),
+            ),
+            Act::Fullscreen(id, on) => (
+                id,
+                self.client(id)
+                    .map(|client| self.state(&client, Change::Fullscreen(on))),
+            ),
             Act::MoveToWorkspace(id, place) => (
                 id,
                 self.client(id).map(|client| self.move_to(&client, place)),

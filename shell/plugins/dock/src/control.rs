@@ -14,7 +14,7 @@ use crate::dock::Dock;
 use crate::effects::Intent;
 use crate::folders;
 use crate::groups::Group;
-use crate::windows::Act;
+use crate::windows::{Act, WindowId};
 
 /// The answer of an operation that is done: `{"ok":true}`.
 pub fn done() -> Value {
@@ -107,6 +107,36 @@ impl Dock {
             })
             .collect();
         json!({ "windows": windows })
+    }
+
+    /// `dock::tile`: where the icon of the tile that holds a window is, in global logical pixels, as `{"ok": true, "x", "y", "width",
+    /// "height"}`: the place a window that is minimised goes to and one that is brought back comes from. The icon is the tile less
+    /// its padding. `{"ok": false, "error"}` when the dock is empty, has no tile for the window, or its tile is not in the row (the
+    /// window's app is in a folder).
+    pub fn control_tile(&self, window: WindowId, now: Instant) -> Value {
+        let refuse = |error: &str| json!({ "ok": false, "error": error });
+        if !self.visible() {
+            return refuse("The dock is not showing");
+        }
+        let Some(group) = self
+            .grouper
+            .groups
+            .iter()
+            .find(|group| group.windows.contains(&window))
+        else {
+            return refuse("No tile holds the window");
+        };
+        let Some(place) = self.tile_place(&group.id, now) else {
+            return refuse("The tile is not in the dock");
+        };
+        let inset = (place.width - self.icon_size()) / 2.0;
+        json!({
+            "ok": true,
+            "x": place.x + inset,
+            "y": place.y + inset,
+            "width": self.icon_size(),
+            "height": self.icon_size(),
+        })
     }
 
     /// `dock::pin` and `dock::unpin`.

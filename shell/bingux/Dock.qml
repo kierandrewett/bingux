@@ -2140,7 +2140,7 @@ PanelWindow {
                         readonly property string tooltipText: currentGroup.folder ? (root.folderById(currentGroup.id)?.name || "Folder") : dockIcon.tooltipText + (root.launchFailures[currentGroup.id] ? " - Could not open; click to retry" : "")
                         property bool active: {
                             for (let index = 0; index < currentGroup.windows.length; index++) {
-                                if (currentGroup.windows[index] && currentGroup.windows[index].activated)
+                                if (currentGroup.windows[index] && currentGroup.windows[index].activated && !currentGroup.windows[index].minimized)
                                     return true;
                             }
                             return false;

@@ -16,9 +16,15 @@ Item {
     readonly property int windowCount: windows.length
     readonly property int visibleCount: Math.min(4, windowCount)
     readonly property int effectiveFirstVisibleIndex: Math.min(firstVisibleIndex, Math.max(0, windowCount - visibleCount))
+    // The window in front: it has the keyboard and it is on screen. A minimised window can still hold the keyboard for a moment (the
+    // compositor hands it on a turn later, or not at all when the flag was written alone), and a dot that stays the accent pill
+    // for a window that is not on screen says the opposite of what the window is doing.
+    function inFront(window) {
+        return !!window && window.activated === true && window.minimized !== true;
+    }
     readonly property int activeIndex: {
         for (let i = 0; i < windows.length; i++) {
-            if (windows[i]?.activated)
+            if (root.inFront(windows[i]))
                 return i;
         }
         return -1;
@@ -178,7 +184,7 @@ Item {
                 }
             }
             required property var modelData
-            width: modelData?.activated ? 18 : 8
+            width: root.inFront(modelData) ? 18 : 8
             Behavior on width {
                 NumberAnimation {
                     duration: Theme.reducedMotion ? 0 : 220
@@ -188,10 +194,10 @@ Item {
             height: 8
             Rectangle {
                 anchors.centerIn: parent
-                width: modelData?.activated ? 16 : 6
+                width: root.inFront(modelData) ? 16 : 6
                 height: 6
                 radius: 3
-                color: modelData?.activated ? Theme.accent : Theme.muted
+                color: root.inFront(modelData) ? Theme.accent : Theme.muted
                 Behavior on width {
                     NumberAnimation {
                         duration: Theme.reducedMotion ? 0 : 220

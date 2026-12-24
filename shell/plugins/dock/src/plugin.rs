@@ -38,6 +38,7 @@ use crate::foldercard::Event as CardEvent;
 use crate::folderhost::{FolderHost, Heard};
 use crate::live::{Backend, Live};
 use crate::pointer::Button as DockButton;
+use crate::windows::WindowId;
 
 /// The role the session manager waits for.
 pub const ROLE: &str = "dock";
@@ -1670,7 +1671,8 @@ fn control(
 }
 
 /// The exports `binguxctl dock` and `binguxctl apps launch` call: `dock::list`, `dock::pin ID`, `dock::unpin ID`,
-/// `dock::move ID POSITION`, `dock::launch ID`, `dock::activate ID` and `dock::launch_app DESKTOP_ID NEW_WINDOW`.
+/// `dock::move ID POSITION`, `dock::launch ID`, `dock::activate ID`, `dock::launch_app DESKTOP_ID NEW_WINDOW` and `dock::tile WINDOW`
+/// (where the icon of the window's tile is, for the window motion).
 fn export_control(host: &Host) -> gnoblin::Result<()> {
     use gnoblin::services::Val;
     host.export("dock::list", |_| match active() {
@@ -1708,6 +1710,21 @@ fn export_control(host: &Host) -> gnoblin::Result<()> {
     })?;
     host.export("dock::windows", |_| match active() {
         Some(plugin) => Ok(Val::Text(plugin.dock().control_windows().to_string())),
+        None => control(|_, _| Err("The dock is not running".to_owned())),
+    })?;
+    host.export("dock::tile", |args| match active() {
+        Some(plugin) => {
+            let window = arg_text(args, 0).parse::<u64>().map(WindowId);
+            Ok(Val::Text(match window {
+                Ok(window) => plugin
+                    .dock()
+                    .control_tile(window, Instant::now())
+                    .to_string(),
+                Err(_) => {
+                    serde_json::json!({ "ok": false, "error": "Invalid window id" }).to_string()
+                }
+            }))
+        }
         None => control(|_, _| Err("The dock is not running".to_owned())),
     })?;
     host.export("dock::layout", |_| match active() {
