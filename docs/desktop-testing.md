@@ -84,6 +84,15 @@ holds its PID, `session.leftover_report` describes it, and the session fixtures 
 fails the test with that report. `session/test_teardown.py` stops clients in each of these ways and checks both
 outcomes.
 
+Every process the harness starts dies with its test (`bxdesktop/procguard.py`). A process is started with `procguard.popen`, which
+puts it in its own process group, asks the kernel to kill it when the test process dies (`prctl(PR_SET_PDEATHSIG)` in the child, so
+a pytest killed by `SIGKILL` or a timeout takes its loaders and helpers with it) and lists it for an exit hook; the code that started
+it ends it in a `finally` with `procguard.terminate` or `terminate_all`, which signal the whole group (a stopped program is woken
+first, one that ignores `SIGTERM` is killed after a grace). The kernel's signal follows the thread that started the child and is not
+inherited by a child's own children, so a shell loop that runs `dd` writes `procguard.DIE_WITH_PARENT_PREFIX` before it. The load
+generators (`load.ColdBusyMachine`, `load.CpuLoad`) end with their `with` block, with a block that raised, and with a start that
+failed half way. `fast/test_procguard.py` kills a stand-in for the test process and checks that nothing it started is left.
+
 ## How Gnoblin runs
 
 `gnoblin --config FILE` starts the session, and `GNOBLIN_BACKEND=headless` gives it virtual outputs with no window and no
@@ -111,9 +120,19 @@ wrote into a scratch config directory, with the plugin libraries from the scratc
 (the header of the file says how to run it: `BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`, `BINGUX_TEST_PREFIX`, and `-m needs_installed_prefix`, since the default run leaves it out). It is the
 test of the file a machine runs, as the other session tests are of one plugin each.
 
-Input is `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`,
+Input is a virtual keyboard (`zwp_virtual_keyboard_v1`: `wtype` for chords, and `tests/lib/virtual-keyboard.c`, one process kept
+running, for held keys and for typed text) and a virtual pointer (`zwlr_virtual_pointer_v1`,
 `tests/lib/virtual-pointer.c`, which has only the left button and the wheel). Both are clients of the session's socket,
 so no host device is involved. The compositor's own socket is the `wayland-N` the harness finds in the runtime directory.
+
+Two kinds of program repeat a held key. A client that follows `wl_keyboard.repeat_info` (Gnoblin says 200 ms of delay and then 40 a
+second) repeats it itself: the compositor sends one press and one release. The shell host repeats on a clock of its own, after
+500 ms, whatever the compositor says. `wtype` sends a key's press, waits for the compositor, and then sends the release, so on a
+machine with more runnable processes than CPUs the key is down for as long as that wait and either kind of program repeats it: the
+text a test typed arrives with letters doubled. `Session.type` therefore sends each key as one tap (the press and the release
+written together, `wlinput.strokes`), and every session writes `input { keyboard { repeat false } }` (`SessionConfig.key_repeat`,
+off by default), which makes the compositor say `repeat_info(0, 200)`. A test of the repeat itself passes
+`SessionConfig(key_repeat=True)` (`session/test_typing.py`). `Session.key` still sends a chord through `wtype`.
 
 ## The shell session test
 

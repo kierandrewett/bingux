@@ -106,3 +106,40 @@ def test_a_shipped_plugin_block_keeps_its_settings_and_takes_the_library_given(t
 def test_the_repository_file_gives_the_frames_plugin_its_reach():
     block = shipped_plugin("bingux-window-frames", Path("/built/frames.so"))
     assert ("resize-reach", 20) in block.settings
+
+
+def keyboard_repeat(text: str) -> list[str]:
+    """The `repeat` lines inside the `keyboard` block of the `input` block of a rendered file."""
+    lines = text.splitlines()
+    start = lines.index("input {")
+    end = lines.index("}", start)
+    inside = lines[start:end]
+    assert "    keyboard {" in inside
+    return [line.strip() for line in inside if line.strip().startswith("repeat ")]
+
+
+def test_a_session_turns_the_key_repeat_off_unless_a_test_asks_for_it():
+    assert keyboard_repeat(SessionConfig().render()) == ["repeat false"]
+    assert "input" not in SessionConfig(key_repeat=True).render()
+
+
+def test_the_key_repeat_setting_joins_the_input_block_a_test_has():
+    config = SessionConfig(blocks=(Block("input", children=(Block("mouse", (("speed", -0.2),)),)),))
+    text = config.render()
+    assert text.count("input {") == 1 and "speed -0.2" in text
+    assert keyboard_repeat(text) == ["repeat false"]
+
+
+def test_a_keyboard_block_a_test_has_keeps_its_own_repeat_and_gains_one_otherwise():
+    own = Block("input", children=(Block("keyboard", (("repeat", True), ("delay", 100))),))
+    assert keyboard_repeat(SessionConfig(blocks=(own,)).render()) == ["repeat true"]
+    other = Block("input", children=(Block("keyboard", (("delay", 100),)),))
+    text = SessionConfig(blocks=(other,)).render()
+    assert text.count("keyboard {") == 1 and "delay 100" in text
+    assert keyboard_repeat(text) == ["repeat false"]
+
+
+@pytest.mark.parametrize("desktop", ["plugins", "quickshell"])
+def test_a_config_a_test_rewrites_keeps_the_key_repeat_off(tmp_path, desktop):
+    session = Session(None, tmp_path, desktop=desktop)  # type: ignore[arg-type]
+    assert keyboard_repeat(session.config_text(SessionConfig())) == ["repeat false"]
