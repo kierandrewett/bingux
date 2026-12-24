@@ -139,7 +139,7 @@ card of its own. A window with no app id that appears while a launch waits joins
 
 An application that is D-Bus activatable (`DBusActivatable=true` and a file name that is a bus name, as a file manager's is) is
 started by the session bus, and GIO sends it `Activate` or `ActivateAction` without waiting for the reply. The helper first asks the bus
-to start the name (`StartServiceByName`, 5 s) and goes on once the application owns it; GIO's call then goes straight to the
+to start the name (`StartServiceByName`, 15 s) and goes on once the application owns it; GIO's call then goes straight to the
 application, and the helper returns once that call is written to the bus. A call sent while the name has no owner waits in the bus, and
 the bus drops it when its sender has gone: the application started, was told nothing and ended. An application the bus cannot start is
 a launch failure, not silence. The wait is in the helper's `launch_local`, which the launch through the user manager

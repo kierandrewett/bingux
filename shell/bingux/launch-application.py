@@ -28,7 +28,7 @@ FEEDBACK_PATH = None
 LAST_ERROR = None
 LAUNCH_ACCEPT_TIMEOUT = 5.0
 # How long a D-Bus activatable application has to take its bus name once the session bus is asked to start it.
-BUS_ACTIVATION_TIMEOUT = 5.0
+BUS_ACTIVATION_TIMEOUT = 15.0
 HOST_MANAGER_TIMEOUT = 5.0
 GRAPHICAL_ENVIRONMENT = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
 
