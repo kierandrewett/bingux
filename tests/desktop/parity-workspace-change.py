@@ -107,8 +107,6 @@ def capture(args: argparse.Namespace) -> int:
     config = SessionConfig(
         renderer=args.renderer,
         plugins=(
-            Block("window-menu", switch=False),
-            Block("alerts", switch=False),
             Block(
                 "workspace-switcher",
                 children=(

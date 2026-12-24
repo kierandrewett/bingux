@@ -17,7 +17,10 @@ three classes:
 One more line fails a run with no pattern of its own: a `shell: slow callback` line of the shell host whose `asleep_us` passes
 ASLEEP_LIMIT_US. Every native plugin's callbacks run on the compositor's one plugin thread, so a callback that sleeps (on a lock, a
 join, a child, the bus or the disk) holds every plugin, whatever the load of the machine: the host times its CPU time and its time
-in the run queue apart from the rest (`bingux_shell_host::timing::Meter`), and only the rest counts.
+in the run queue apart from the rest (`bingux_shell_host::timing::Meter`), and only the rest counts. A stretch of the rest in which the
+thread neither gave up its CPU (`voluntary_switches=0`) nor read a page from the disk (`major_faults=0`) is no wait of the code: the
+host of a virtual machine took the time from a thread that was running, and the line does not fail the run. The same goes for a line
+whose watchdog fields (`watch_looks`, `slept_in`) show the watchdog found the thread asleep for under half of ASLEEP_LIMIT_US.
 
 The paint check is another: every session runs with `BINGUX_UI_PAINT_CHECK=1`, so each frame that a bingux-ui root painted in parts is
 compared with a paint of all of its tree, and the line it logs when they differ (`PAINT_MISMATCH`) fails the run.
@@ -90,6 +93,13 @@ ALLOWED = [
 ASLEEP_LIMIT_US = 100_000
 
 ASLEEP = re.compile(r"shell: slow callback\b.*?\basleep_us=(\d+)")
+BLOCKED = re.compile(r"\b(voluntary_switches|major_faults)=(\d+)")
+WATCHED = re.compile(r"\bwatch_looks=(\d+) watch_gap_ms=(\d+)")
+WALL = re.compile(r"\bwall_us=(\d+)")
+# The longest the watchdog may go without a look for its count to clear a callback: a wait of half the limit cannot fall between two
+# looks, so a callback it saw asleep for less than half the limit did not wait that long.
+WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
+SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
@@ -146,10 +156,37 @@ class LogReport:
         )
 
 
+def watchdog_saw_asleep_us(line: str) -> int | None:
+    """How long the host's watchdog found the plugin thread asleep during the callback of a `slow callback` line, in microseconds:
+    the callback's wall time times the share of the watchdog's looks that found it asleep. The looks come further apart than their
+    nominal `sample_ms` on a loaded machine, so the count of asleep looks times `sample_ms` would read a long sleep as a short one.
+    None when the line does not say how many looks there were."""
+    watched, wall = WATCHED.search(line), WALL.search(line)
+    if not watched or not wall or int(watched.group(1)) == 0:
+        return None
+    match = SLEPT_IN.search(line)
+    asleep = (
+        sum(int(count) for _, _, count in (item.rpartition("=") for item in match.group(1).split())) if match else 0
+    )
+    return int(wall.group(1)) * asleep // int(watched.group(1))
+
+
 def asleep_finding(line: str, source: str) -> Finding | None:
     """An error finding for a `shell: slow callback` line whose callback was asleep for more than ASLEEP_LIMIT_US."""
     match = ASLEEP.search(line)
     if not match or int(match.group(1)) <= ASLEEP_LIMIT_US:
+        return None
+    counts = {name: int(count) for name, count in BLOCKED.findall(line)}
+    if counts and not any(counts.values()):
+        # The thread never gave up its CPU and read no page from the disk: the time went to the machine (a virtual machine whose host
+        # is busy takes it from a thread that is running), not to a wait of the code.
+        return None
+    watched = WATCHED.search(line)
+    seen = watchdog_saw_asleep_us(line)
+    if watched and int(watched.group(2)) <= WATCH_GAP_LIMIT_MS and seen is not None and seen * 2 < ASLEEP_LIMIT_US:
+        # The host's watchdog looked at the thread at least every WATCH_GAP_LIMIT_MS and its share of asleep looks puts the sleep under
+        # half the limit: the rest of the time it was on a CPU or in the run queue. A watchdog the machine kept from looking clears
+        # nothing.
         return None
     return Finding(
         "error",

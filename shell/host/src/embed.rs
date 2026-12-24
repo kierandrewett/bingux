@@ -13,6 +13,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
@@ -30,6 +33,7 @@ use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
 use crate::stage::{Nid, OutputInfo, Rgba};
+use crate::worker::Worker;
 
 /// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
 const SCROLL_PER_NOTCH: f64 = 15.0;
@@ -585,8 +589,14 @@ struct Kept {
     since: Instant,
 }
 
-/// Whether the machine is short of memory: the kernel's pressure stall information says tasks wait for it. A kept root
-/// is a luxury then.
+/// How old the last look at the memory pressure may be before the plugin asks for another: the figure it reads is a ten second
+/// average, so a look a few seconds old says as much as one made now.
+const PRESSURE_LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// The kernel's pressure stall information for memory says tasks wait for it (the average of ten seconds is 5 or more). A kept root
+/// is a luxury then. Reading the file is a wait on a lock of the kernel that the plugin thread must not make: on a machine with
+/// work in every CPU a read of a file of `/proc` was asleep for tens of milliseconds, and for hundreds when the disk was busy
+/// too, and a callback that sleeps holds every plugin. This is read by [`MemoryWatch`]'s thread only.
 fn memory_pressure() -> bool {
     std::fs::read_to_string("/proc/pressure/memory")
         .ok()
@@ -600,6 +610,64 @@ fn memory_pressure() -> bool {
         .is_some_and(|avg10| avg10 >= 5.0)
 }
 
+/// Whether the machine was short of memory when a thread of the plugin last looked. The plugin thread never looks itself: it asks
+/// ([`MemoryWatch::short`]) and reads the answer of the last look, which is `false` until the first look has ended. A look is made
+/// at most once in [`PRESSURE_LOOK_EVERY`], and only when something asks, so an idle plugin looks at nothing.
+struct MemoryWatch {
+    short: Arc<AtomicBool>,
+    /// When the thread was last asked to look.
+    asked: Cell<Option<Instant>>,
+    /// Asks the thread for a look. Dropping it ends the thread, so it comes before the worker, which is dropped after it.
+    asks: Option<Sender<()>>,
+    _worker: Option<Worker>,
+}
+
+impl MemoryWatch {
+    fn new() -> Self {
+        Self::reading(memory_pressure)
+    }
+
+    /// A watch whose looks are `read`. When the thread cannot be started the machine is taken to have memory enough.
+    fn reading(read: impl Fn() -> bool + Send + 'static) -> Self {
+        let (asks, asked) = channel::<()>();
+        let short = Arc::new(AtomicBool::new(false));
+        let answer = Arc::clone(&short);
+        let worker = Worker::spawn(
+            "bingux-pressure",
+            || {},
+            move |stop| {
+                while asked.recv().is_ok() && !stop.is_set() {
+                    // Asks that came in during a look are answered by the next one.
+                    while asked.try_recv().is_ok() {}
+                    answer.store(read(), Ordering::Release);
+                }
+            },
+        )
+        .ok();
+        Self {
+            short,
+            asked: Cell::new(None),
+            asks: worker.is_some().then_some(asks),
+            _worker: worker,
+        }
+    }
+
+    /// The answer of the last look, after asking for a newer one when that is [`PRESSURE_LOOK_EVERY`] old. Does not wait.
+    fn short(&self, now: Instant) -> bool {
+        let due = self
+            .asked
+            .get()
+            .is_none_or(|at| now.saturating_duration_since(at) >= PRESSURE_LOOK_EVERY);
+        if due {
+            self.asked.set(Some(now));
+            if let Some(asks) = &self.asks {
+                let _ = asks.send(());
+            }
+        }
+        self.short.load(Ordering::Acquire)
+    }
+}
+
 struct Inner {
     handle: Handle,
     look: LookOf,
@@ -611,6 +679,8 @@ struct Inner {
     wrap: RefCell<Option<Wrap>>,
     /// The roots of popups that closed, in the order they closed: a menu that opens again takes its own back.
     pool: RefCell<Vec<Kept>>,
+    /// What the kernel says of the machine's memory, looked at off the plugin thread ([`MemoryWatch`]).
+    memory: MemoryWatch,
     /// Asks the host for a turn when a popup has gone, for an opener that counts its popups ([`EmbedPopups::open_count_of`]).
     waker: RefCell<Option<Waker>>,
 }
@@ -641,6 +711,7 @@ impl EmbedPopups {
                 next: Cell::new(1),
                 wrap: RefCell::new(None),
                 pool: RefCell::default(),
+                memory: MemoryWatch::new(),
                 waker: RefCell::new(None),
             }),
         }
@@ -716,7 +787,7 @@ impl Inner {
     fn keep(&self, mut root: EmbedRoot, pixels: Vec<u8>, now: Instant) {
         // A kept root is not painting: the buffer a frame painted in parts needs goes back to the system.
         root.release_scratch();
-        if memory_pressure() {
+        if self.memory.short(now) {
             self.pool.borrow_mut().clear();
             return;
         }
@@ -747,7 +818,7 @@ impl Inner {
         if pool.is_empty() {
             return;
         }
-        if memory_pressure() {
+        if self.memory.short(now) {
             pool.clear();
             return;
         }
@@ -1294,5 +1365,86 @@ mod tests {
             "a root was made in {took:?}: it must not wait for a first frame to settle"
         );
         drop(content);
+    }
+
+    /// The plugin thread never reads the pressure file itself: a read of a file of `/proc` can sleep for as long as the kernel's lock
+    /// for it is held, and a callback that sleeps holds every plugin. The look runs on the watch's own thread, and the question about
+    /// the machine's memory does not wait for it.
+    #[test]
+    fn the_memory_pressure_is_looked_at_off_the_asking_thread_and_never_waited_for() {
+        let (looked, seen) = std::sync::mpsc::channel();
+        let watch = MemoryWatch::reading(move || {
+            let _ = looked.send(std::thread::current().id());
+            std::thread::sleep(Duration::from_millis(400));
+            true
+        });
+        let began = Instant::now();
+        let start = Instant::now();
+        assert!(
+            !watch.short(start),
+            "no look has ended, so the machine is taken to have memory enough"
+        );
+        let took = began.elapsed();
+        assert!(
+            took < Duration::from_millis(100),
+            "the question waited {took:?} for a look that takes 400 ms"
+        );
+        let on = seen
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the look starts");
+        assert_ne!(
+            on,
+            std::thread::current().id(),
+            "the look ran on the asking thread"
+        );
+        // The look ends, and a later question hears its answer.
+        let mut at = start;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            at += PRESSURE_LOOK_EVERY;
+            if watch.short(at) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the answer of the look never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Questions that come close together make one look, so a surface that ticks every frame asks for one every
+    /// [`PRESSURE_LOOK_EVERY`] and no more.
+    #[test]
+    fn questions_close_together_make_one_look() {
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&looks);
+        let watch = MemoryWatch::reading(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            false
+        });
+        let start = Instant::now();
+        for frame in 0..100 {
+            watch.short(start + Duration::from_millis(16 * frame));
+        }
+        let settled = |wanted: usize| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while looks.load(Ordering::SeqCst) < wanted && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            looks.load(Ordering::SeqCst)
+        };
+        assert_eq!(
+            settled(1),
+            1,
+            "a hundred frames within two seconds looked more than once"
+        );
+        watch.short(start + PRESSURE_LOOK_EVERY);
+        assert_eq!(
+            settled(2),
+            2,
+            "a question two seconds later makes the next look"
+        );
     }
 }

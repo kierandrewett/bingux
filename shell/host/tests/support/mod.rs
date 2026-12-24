@@ -694,6 +694,9 @@ fn effect_properties(fx: &Fx) -> gnoblin_tree_client::tree_mirror::effect::Prope
     }
 }
 
+/// The clock's step in [`Rig::until`]: one frame at 60 Hz.
+const TURN: Duration = Duration::from_millis(16);
+
 /// A shell on a fake compositor, with a clock the test moves by hand.
 pub struct Rig {
     pub shell: Shell<Fake>,
@@ -744,6 +747,26 @@ impl Rig {
             self.shell.pump(self.now);
             self.shell.stage().sync();
         }
+    }
+
+    /// Takes turns until `done` holds, and answers whether it did within `within` of the clock: for what a user waits for (a card to
+    /// come up), not for what the test counts.
+    ///
+    /// A root paces its frames on the machine's own clock (`EmbedRoot::next_frame_due`), which the clock this rig moves by hand is
+    /// not: when the machine runs ahead of it (a busy one, a debug build making its first root) the root is not due again for as
+    /// many of the rig's turns as the machine ran ahead, so a fixed count of turns finds the card up on a quiet machine and not on
+    /// a busy one. Each turn here moves the clock a frame, or to the machine's own time when that is later: the clock never stays
+    /// behind the machine's, and a frame that is due on the machine is due here.
+    pub fn until(&mut self, within: Duration, mut done: impl FnMut(&Self) -> bool) -> bool {
+        let end = self.now + within;
+        while !done(self) {
+            if self.now >= end {
+                return false;
+            }
+            self.now = (self.now + TURN).max(Instant::now());
+            self.turn();
+        }
+        true
     }
 
     pub fn stage(&mut self) -> &mut Fake {
