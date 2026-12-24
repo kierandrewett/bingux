@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use freya::prelude::Rect;
 use freya::prelude::*;
 
 use super::*;
