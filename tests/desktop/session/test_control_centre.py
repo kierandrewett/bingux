@@ -522,14 +522,23 @@ def confirm_restart(session: Session):
     return box, confirm
 
 
-def test_a_session_action_asks_to_confirm_fades_the_screen_to_black_and_says_when_it_is_refused(start):
-    """The overlay comes over the card too, so the whole screen goes black; the request follows; the sandbox's compositor refuses it,
-    so the screen comes back and the confirmation says the request could not be completed."""
+def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_is_refused(start):
+    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`; the sandbox has no login manager (no system
+    bus), so the compositor refuses the verb and the confirmation says the request could not be completed.
+
+    The screen is black only from the end of the fade until the refusal arrives, which in the sandbox is at once: the black frame is
+    over before a screenshot can see it. That the screen goes black, and only then asks, is the contract tests' (`tests/contract.rs`,
+    `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`); this test proves the call reaches the
+    compositor and its refusal comes back to the card."""
     session = start()
     box, confirm = confirm_restart(session)
-    session.wait_until(lambda: black(session.capture()), 5, "the screen to go black")
-    session.screenshot("black")
-    session.wait_until(lambda: not black(session.capture()), 20, "the screen to come back")
+    log = session.log_path("gnoblin.log")
+    session.wait_until(
+        lambda: 'verb="reboot"' in log.read_text(errors="replace") and "power verb refused" in log.read_text(errors="replace"),
+        20,
+        "the compositor to refuse the reboot verb",
+    )
+    session.wait_until(lambda: not black(session.capture()), 20, "the screen to be back")
     refused = session.settled(box)
     session.screenshot("refused")
     assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
