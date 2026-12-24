@@ -54,8 +54,8 @@ const STACK_BYTES: usize = 96 * 1024;
 /// How many frames a line carries at most.
 const FRAMES: usize = 48;
 
-/// Reads `BINGUX_SHELL_TIMING` and `BINGUX_SHELL_STALL_MS`: how long a callback runs before it is looked at, or `None` when the
-/// watchdog is off.
+/// Reads `BINGUX_SHELL_TIMING` (`1`, `true`, `all` or `watch`, which starts the watchdog without logging every turn) and
+/// `BINGUX_SHELL_STALL_MS`: how long a callback runs before it is looked at, or `None` when the watchdog is off.
 pub fn limit_from_env() -> Option<Duration> {
     limit_of(
         std::env::var("BINGUX_SHELL_TIMING").ok().as_deref(),
@@ -64,7 +64,7 @@ pub fn limit_from_env() -> Option<Duration> {
 }
 
 fn limit_of(timing: Option<&str>, stall_ms: Option<&str>) -> Option<Duration> {
-    if !matches!(timing, Some("1" | "true" | "all")) {
+    if !matches!(timing, Some("1" | "true" | "all" | "watch")) {
         return None;
     }
     let asked = stall_ms
@@ -86,13 +86,32 @@ pub struct Gauge {
     slept: Mutex<Slept>,
 }
 
-/// The samples that found the plugin thread asleep during one callback.
+/// What the watchdog saw of one callback: the samples that found the plugin thread asleep, and how often it looked at all.
 #[derive(Debug, Default)]
 struct Slept {
     /// The callback's mark ([`Gauge::running`]).
     mark: u64,
     /// `state:kernel function` and how many samples found the thread there.
     counts: BTreeMap<String, u32>,
+    /// How many times the watchdog looked at the thread.
+    ticks: u32,
+    /// How long the callback had run at the last look.
+    last_look: Duration,
+    /// The longest the watchdog went without looking (the callback's start counts as a look): a machine that starves the watchdog
+    /// starves the plugin thread too, and a sleep inside such a gap leaves no sample.
+    widest_gap: Duration,
+}
+
+impl Slept {
+    /// Forgets the last callback's samples when `mark` is another one.
+    fn of(&mut self, mark: u64) {
+        if self.mark != mark {
+            *self = Self {
+                mark,
+                ..Self::default()
+            };
+        }
+    }
 }
 
 impl Gauge {
@@ -105,37 +124,57 @@ impl Gauge {
         }
     }
 
+    /// The watchdog looked at the thread of callback `mark`, which has run for `held`.
+    fn note_look(&self, mark: u64, held: Duration) {
+        let mut slept = self.slept.lock().unwrap_or_else(PoisonError::into_inner);
+        slept.of(mark);
+        slept.ticks += 1;
+        let gap = held.saturating_sub(slept.last_look);
+        slept.widest_gap = slept.widest_gap.max(gap);
+        slept.last_look = held;
+    }
+
     /// The watchdog found the thread of callback `mark` asleep in `what`.
     fn note_sleep(&self, mark: u64, what: &str) {
         let mut slept = self.slept.lock().unwrap_or_else(PoisonError::into_inner);
-        if slept.mark != mark {
-            slept.mark = mark;
-            slept.counts.clear();
-        }
+        slept.of(mark);
         *slept.counts.entry(what.to_owned()).or_default() += 1;
     }
 
-    /// The samples of the running callback that found the thread asleep: ` slept_in=[what=N ...] sample_ms=N`, most first;
-    /// empty when there were none.
+    /// What the watchdog saw of the running callback, for its `slow callback` line: ` slept_in=[what=N ...] sample_ms=N` (the samples
+    /// that found the thread asleep, most first; left out when there were none) and ` watch_looks=N watch_gap_ms=N` (how many
+    /// looks it made and the longest wait between two: a callback of 300 ms with 150 looks and none asleep was not asleep, one with
+    /// 3 looks has gaps nothing can be said about). Empty when no callback runs or the watchdog has not looked yet.
     fn slept_in(&self) -> String {
-        let Some((mark, _)) = self.running() else {
+        let Some((mark, held)) = self.running() else {
             return String::new();
         };
         let slept = self.slept.lock().unwrap_or_else(PoisonError::into_inner);
-        if slept.mark != mark || slept.counts.is_empty() {
+        if slept.mark != mark || slept.ticks == 0 {
             return String::new();
         }
-        let mut counted: Vec<(&String, &u32)> = slept.counts.iter().collect();
-        counted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-        let list: Vec<String> = counted
-            .into_iter()
-            .map(|(what, count)| format!("{what}={count}"))
-            .collect();
-        format!(
-            " slept_in=[{}] sample_ms={}",
-            list.join(" "),
-            SAMPLE.as_millis()
-        )
+        let mut text = String::new();
+        if !slept.counts.is_empty() {
+            let mut counted: Vec<(&String, &u32)> = slept.counts.iter().collect();
+            counted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            let list: Vec<String> = counted
+                .into_iter()
+                .map(|(what, count)| format!("{what}={count}"))
+                .collect();
+            text = format!(
+                " slept_in=[{}] sample_ms={}",
+                list.join(" "),
+                SAMPLE.as_millis()
+            );
+        }
+        // The stretch since the last look is a gap too: the callback ends inside it.
+        let widest = slept.widest_gap.max(held.saturating_sub(slept.last_look));
+        text.push_str(&format!(
+            " watch_looks={} watch_gap_ms={}",
+            slept.ticks,
+            widest.as_millis()
+        ));
+        text
     }
 
     /// A callback begins on the plugin thread: the watchdog times it until the returned guard is dropped. Callbacks inside one
@@ -185,10 +224,12 @@ thread_local! {
     static CURRENT: RefCell<Option<Arc<Gauge>>> = const { RefCell::new(None) };
 }
 
-/// What the watchdog saw the plugin thread sleep in during the callback that is running, for the `slow callback` line: a
-/// ` slept_in=[state:function=N ...]` field (most samples first, one sample every [`SAMPLE`]), or nothing when the watchdog is off
-/// or never saw the thread asleep. A sleep of a few samples is a wait the thread took on something (a lock, a file, a page); none
-/// with a long `asleep` time is time the machine took.
+/// What the watchdog saw of the plugin thread during the callback that is running, for the `slow callback` line: a
+/// ` slept_in=[state:function=N ...]` field (most samples first, one sample every [`SAMPLE`]; left out when no sample found the
+/// thread asleep) and ` watch_looks=N watch_gap_ms=N` (how many looks the watchdog made and the longest it went without one), or
+/// nothing when the watchdog is off. A sleep of a few samples is a wait the thread took on something (a lock, a file, a page); none
+/// with a long `asleep` time and many looks is time the machine took, and with few looks or a wide gap the watchdog itself was
+/// kept off a CPU and the samples say nothing.
 pub fn slept_in() -> String {
     CURRENT.with(|current| {
         current
@@ -265,6 +306,7 @@ impl Watch {
             self.streak_dumped = false;
             return lines;
         };
+        gauge.note_look(mark, held);
         if let Some(asleep) = asleep_in(task) {
             gauge.note_sleep(mark, &asleep);
             self.streak += 1;
@@ -721,6 +763,8 @@ mod tests {
         );
         assert_eq!(limit_of(Some("all"), Some("0")), Some(STALL_AFTER));
         assert_eq!(limit_of(Some("true"), Some("many")), Some(STALL_AFTER));
+        // `watch` is the watchdog alone: the turn log stays as it is without the mode.
+        assert_eq!(limit_of(Some("watch"), None), Some(STALL_AFTER));
     }
 
     #[test]
@@ -878,9 +922,10 @@ mod tests {
         let slept = gauge.slept_in();
         assert!(slept.starts_with(" slept_in=[S:"), "{slept:?}");
         assert!(
-            slept.ends_with(&format!(" sample_ms={}", SAMPLE.as_millis())),
+            slept.contains(&format!(" sample_ms={} watch_looks=", SAMPLE.as_millis())),
             "{slept:?}"
         );
+        assert!(slept.contains(" watch_gap_ms="), "{slept:?}");
         // One sleep is one stack, however long it goes on.
         let again = (0..10).flat_map(|_| {
             std::thread::sleep(SAMPLE);
@@ -931,7 +976,15 @@ mod tests {
             );
             std::thread::sleep(SAMPLE);
         }
-        assert_eq!(gauge.slept_in(), "", "a thread on a CPU is not asleep");
+        let seen = gauge.slept_in();
+        assert!(
+            !seen.contains("slept_in"),
+            "a thread on a CPU is not asleep: {seen:?}"
+        );
+        assert!(
+            seen.contains(" watch_looks="),
+            "the looks the watchdog made are counted: {seen:?}"
+        );
         go.store(false, Ordering::Release);
         spinner.join().unwrap();
     }

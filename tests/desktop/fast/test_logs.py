@@ -107,6 +107,27 @@ def test_a_callback_that_only_waited_for_a_cpu_or_slept_briefly_does_not():
     assert logs.classify(busy.format(asleep=9), "gnoblin.log") is None
 
 
+def test_time_the_machine_took_from_a_thread_that_never_blocked_is_not_a_sleep():
+    taken = SLEEPING.replace("prepare_us=0", "prepare_us=0 voluntary_switches=0 forced_switches=1 major_faults=0")
+    assert logs.classify(taken.format(asleep=250000), "gnoblin.log") is None
+    waited = taken.replace("voluntary_switches=0", "voluntary_switches=1")
+    assert logs.classify(waited.format(asleep=250000), "gnoblin.log").kind == "error"
+    paged = taken.replace("major_faults=0", "major_faults=3")
+    assert logs.classify(paged.format(asleep=250000), "gnoblin.log").kind == "error"
+
+
+def test_a_callback_the_watchdog_did_not_find_asleep_is_not_a_sleep_and_one_it_did_is():
+    base = SLEEPING.replace("prepare_us=0", "prepare_us=0 voluntary_switches=5 forced_switches=1 major_faults=0")
+    brief = base.replace("generation=28", "slept_in=[D:-=1] sample_ms=2 watch_looks=12 watch_gap_ms=92  generation=28")
+    assert logs.classify(brief.format(asleep=155000), "gnoblin.log") is None
+    long = base.replace(
+        "generation=28", "slept_in=[S:futex_do_wait=70 D:-=5] sample_ms=2 watch_looks=90 watch_gap_ms=4  generation=28"
+    )
+    assert logs.classify(long.format(asleep=155000), "gnoblin.log").kind == "error"
+    # Without the watchdog's fields the counts decide, as before.
+    assert logs.classify(base.format(asleep=155000), "gnoblin.log").kind == "error"
+
+
 def test_a_named_callback_line_is_read_too(tmp_path: Path):
     named = SLEEPING.replace("shell: slow callback (", "shell: slow callback emit (")
     log = tmp_path / "gnoblin.log"
