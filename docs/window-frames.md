@@ -79,7 +79,7 @@ draws the frame again within a moment, with no restart.
 `gnoblinctl plugin call window-frames::status` answers one JSON text. Under `frames` it has, for every framed window, where its bar
 and eight handles are (as the compositor holds them), the height of the bar's chrome, and the three buttons as the bar's layout has
 them with the label each has for a screen reader (`Minimize`, `Maximize` or `Restore`, `Close`). Under `windows` it has a row for every
-window: its `decoration` and `kind`, its parent, and whether the plugin framed it, attached it to a parent, or dimmed it.
+window: its `decoration` and `kind`, whether it is an X11 window (`xwayland`), its parent, and whether the plugin framed it, attached it to a parent, or dimmed it.
 
 | Symptom                       | Look at                                                                                                                                                                          |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

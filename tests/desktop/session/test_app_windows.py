@@ -112,9 +112,14 @@ def status(session: Session) -> dict:
     return json.loads(value) if isinstance(value, str) else value
 
 
-def row(session: Session, app_id: str) -> dict | None:
-    """The plugin's row for the window of `app_id`: what Gnoblin reports of it and what the plugin did."""
-    return next((window for window in status(session)["windows"] if window["app_id"] == app_id), None)
+def row(session: Session, key: str) -> dict | None:
+    """The plugin's row for a window: what Gnoblin reports of it and what the plugin did. `key` is the title of an ordinary window
+    (the clients title themselves by their mode), else an application id. A client's id is its application id on Wayland but its
+    window class on X11, where two clients of one program share it, so a test finds its windows by title."""
+    windows = status(session)["windows"]
+    return next((w for w in windows if w["title"] == key and w["kind"] == "normal"), None) or next(
+        (w for w in windows if w["app_id"] == key), None
+    )
 
 
 def launch(session: Session, mode: str, backend: str, **env: str):
@@ -128,17 +133,23 @@ def launch(session: Session, mode: str, backend: str, **env: str):
         **env,
     }
     if backend == "x11":
+        # GTK 4 draws an X11 window with GL by default, which the session's software Xwayland shows as black: draw with cairo, so
+        # that a test that reads the picture (the dim) sees the window.
         environment["DISPLAY"] = session.x11_display()
+        environment["GSK_RENDERER"] = "cairo"
     client = session.launch(["python3", str(CLIENT), mode], env=environment, name=f"{mode}-{backend}", timeout=60)
-    session.wait_until(
-        lambda: row(session, f"bx.{mode}") or (backend == "x11" and row(session, f"Bx.{mode}")), 30, f"{mode}'s row"
-    )
+    found = session.wait_until(lambda: titled(session, mode), 30, f"{mode}'s row")
+    assert bool(found["xwayland"]) == (backend == "x11"), f"the client is an {backend} window: {found}"
     return client
 
 
+def titled(session: Session, title: str) -> dict | None:
+    return next((w for w in status(session)["windows"] if w["title"] == title and w["kind"] == "normal"), None)
+
+
 def app_of(session: Session, mode: str) -> str:
-    """The application id the compositor shows for the client `mode`: its id on Wayland, its class on X11 (`Bx.<mode>`)."""
-    return next(name for name in (f"bx.{mode}", f"Bx.{mode}", mode) if row(session, name))
+    """What a test calls the window of the client `mode`: its title, which `row` finds on either backend."""
+    return mode
 
 
 def settle(session: Session, app: str, check, what: str, timeout: float = 20.0) -> dict:
@@ -174,8 +185,8 @@ def test_a_window_with_its_own_header_bar_stays_bare_and_one_with_none_gets_the_
     )
     assert own["y"] == 0, "a bare window has no room taken above it"
     assert framed["y"] > 0, "a framed window has its frame above it"
-    frames = [frame["app_id"] for frame in status(session)["frames"]]
-    assert frames == [plain_app], frames
+    frames = [frame["window"] for frame in status(session)["frames"]]
+    assert frames == [framed["window"]], frames
     if backend == "wayland":
         # What GTK 4 says on the wire: a window with its own header bar binds the decoration manager and makes no decoration
         # object; one with none makes it and asks for a server-side frame (mode 2 of `org_kde_kwin_server_decoration`).
@@ -276,5 +287,104 @@ def test_a_transient_window_that_is_not_modal_keeps_its_own_frame(start):
         "the transient window to be framed",
     )
     assert dialog["kind"] == "dialog" and not dialog["attached"], dialog
-    assert not row(session, "bx.parent")["dimmed"], "a window that does not block its parent does not dim it"
+    assert not row(session, "parent")["dimmed"], "a window that does not block its parent does not dim it"
     assert session.log_report().errors == []
+
+
+# ---- the real Nautilus ------------------------------------------------------------------------------------------------------------
+
+
+def nautilus_rows(session: Session) -> list[dict]:
+    return [w for w in status(session)["windows"] if "autilus" in (w["app_id"] or "")]
+
+
+@pytest.mark.parametrize(
+    ("backend", "scale"),
+    [("wayland", 1.0), ("x11", 1.0), ("wayland", 2.0)],
+    ids=["wayland", "x11", "wayland-scale-2"],
+)
+def test_nautilus_has_no_frame_and_its_properties_window_is_attached_to_it(start, backend, scale):
+    """The owner's case: a file manager with its own header bar, and the Properties window that a right click on a folder opens."""
+    if subprocess.run(["which", "nautilus"], capture_output=True).returncode != 0:
+        pytest.skip("Nautilus is not installed")
+    session = start(scale=scale)
+    folder = f"{session.home}/Documents-for-properties"
+    session.run(["mkdir", "-p", folder])
+    environment = {"GTK_A11Y": "none", "NO_AT_BRIDGE": "1", "GDK_BACKEND": backend}
+    if backend == "x11":
+        environment["DISPLAY"] = session.x11_display()
+        environment["GSK_RENDERER"] = "cairo"
+    client = session.launch(
+        ["nautilus", "--new-window", session.home], env=environment, name=f"nautilus-{backend}", timeout=90
+    )
+    main = session.wait_until(
+        lambda: next((w for w in nautilus_rows(session) if w["kind"] == "normal" and w["width"] > 300), None),
+        60,
+        "the Nautilus window to have a size",
+    )
+    time.sleep(2.0)
+    main = next(w for w in nautilus_rows(session) if w["kind"] == "normal")
+    assert main["decoration"] == "client" and not main["framed"], (
+        f"Nautilus draws its own header bar and gets no frame: {main}"
+    )
+    assert bool(main["xwayland"]) == (backend == "x11"), f"Nautilus is an {backend} window: {main}"
+    assert [f for f in status(session)["frames"] if "autilus" in f["app_id"]] == []
+    session.screenshot("nautilus-open")
+
+    # A right click on a folder, then Properties, the last entry of its menu. The folder is in the grid somewhere right of the
+    # sidebar, so each candidate place is tried until the dialog appears.
+    dialog = None
+    for dx, dy in [(330, 150), (400, 150), (330, 210), (470, 150), (260, 150), (330, 120), (400, 210), (540, 150)]:
+        main = next(w for w in nautilus_rows(session) if w["kind"] == "normal")
+        session.click(
+            int(main["x"]) + min(dx, int(main["width"]) - 20), int(main["y"]) + dy, button="right", settle=0.8
+        )
+        session.key("Up", settle=0.4)
+        session.key("Return", settle=1.5)
+        dialog = next((w for w in nautilus_rows(session) if w["kind"] == "modal"), None)
+        if dialog:
+            break
+        session.key("Escape", settle=0.4)
+    assert dialog, f"no Properties window after a right click and Properties: {nautilus_rows(session)}"
+    session.screenshot("nautilus-properties")
+    assert dialog["parent"] == main["app_id"], dialog
+    session.wait_until(
+        lambda: next((w for w in nautilus_rows(session) if w["kind"] == "modal" and w["attached"]), None),
+        20,
+        "attached",
+    )
+    dialog = next(w for w in nautilus_rows(session) if w["kind"] == "modal")
+    main = next(w for w in nautilus_rows(session) if w["kind"] == "normal")
+    assert not dialog["framed"], f"an attached dialog has no frame of its own: {dialog}"
+    assert main["dimmed"], f"the parent is dimmed while the dialog is up: {main}"
+    # Centred on the parent, unless that would put it off the output: then it is kept on screen.
+    want_x = max(main["x"] + (main["width"] - dialog["width"]) / 2, 0)
+    want_y = max(main["y"] + (main["height"] - dialog["height"]) / 2, 0)
+    assert abs(dialog["x"] - want_x) <= 1.5 and abs(dialog["y"] - want_y) <= 1.5, (dialog, main)
+
+    # It follows its parent: a Super-drag moves Nautilus 60 px right and 20 px down. On a small output Nautilus is as wide as the
+    # screen and its dialog covers all of it, so there is no place to start the drag: the move is tested with the other clients.
+    start_at = (int(main["x"]) + 40, min(int(main["y"]) + int(main["height"]) - 20, session.size[3] - 80))
+    covered = (
+        dialog["x"] <= start_at[0] <= dialog["x"] + dialog["width"]
+        and dialog["y"] <= start_at[1] <= dialog["y"] + dialog["height"]
+    )
+    if not covered:
+        session.key_down("Super_L")
+        session.drag(start_at, (start_at[0] + 60, start_at[1] + 20))
+        session.key_up("Super_L")
+
+        def moved():
+            parent = next(w for w in nautilus_rows(session) if w["kind"] == "normal")
+            child = next(w for w in nautilus_rows(session) if w["kind"] == "modal")
+            return (
+                parent["x"] > main["x"] + 30
+                and abs(child["x"] - (parent["x"] + (parent["width"] - child["width"]) / 2)) <= 1.5
+                and abs(child["y"] - (parent["y"] + (parent["height"] - child["height"]) / 2)) <= 1.5
+            )
+
+        session.wait_until(lambda: moved() or None, 20, "the Properties window to follow Nautilus")
+    del client
+    # Nautilus' own pop-up menus close with a Smithay "surface missing from known popups" line, which is not about frames.
+    errors = [e for e in session.log_report().errors if "known popups" not in e.line]
+    assert errors == [], errors

@@ -391,6 +391,7 @@ pub fn status(shared: &Shared, host: &Host) -> String {
                     .ok()
                     .flatten()
                     .and_then(|parent| parent.get_text("app_id").ok()),
+                "xwayland": window.get_bool("xwayland").ok(),
                 "framed": frames.frames.contains_key(&window.id()),
                 "attached": frames.attach.parent_of(window.id()).is_some(),
                 "dimmed": frames.attach.dimmed(window.id()),
