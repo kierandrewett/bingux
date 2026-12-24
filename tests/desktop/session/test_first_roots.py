@@ -5,8 +5,9 @@ menu, an OSD card, a toast) is the most expensive turn a plugin takes: it builds
 rasterises icons. This test starts the window tools, the notifications plugin and the OSD together, shows a toast that repaints about
 every 50 ms (its timeout ring), and then opens the window menu for the first time (the dearest first root of the five). It reads the
 times of the toast's turns from the compositor's log (`time_ms` of each `shell-turn` record) and checks that no gap between two of
-them is longer than the usual gap plus the wall time of the window tools' own turns: a stall that no turn of the plugin that caused
-it accounts for (a font decode, a wait in a turn's tail, a sleep) widens the gap beyond that.
+them, less the wall time of every turn of another plugin inside it, is longer than the longest such gap before the menu opened by
+more than the compositor's own work between turns: a stall that no turn accounts for (a font decode, a wait in a turn's tail, a
+sleep) widens the gap beyond that.
 
 A second test makes the warm-up thread slow (`BINGUX_WARM_UP_DELAY_MS` holds it in the reading of the font files for seconds, as a loaded
 machine does) and checks that the plugins' first turns do not wait for it: the plugin thread is never to wait for the warm-up.
@@ -144,9 +145,15 @@ def turns(session: Session) -> list[Turn]:
     return found
 
 
-def longest_gap_ms(times: list[int], start: int, end: int) -> float:
-    inside = [t for t in times if start <= t <= end]
-    return max((later - earlier for earlier, later in zip(inside, inside[1:], strict=False)), default=0)
+def longest_unaccounted_gap_ms(toasts: list[int], others: list[Turn], start: int, end: int) -> tuple[float, float]:
+    """The longest gap between two turns of the toast in [start, end] once the wall time of every turn of another plugin that ended
+    inside it is taken off: what is left is time in which no turn of any plugin ran. Returns that and the gap it is of."""
+    inside = [t for t in toasts if start <= t <= end]
+    worst = (0.0, 0.0)
+    for earlier, later in zip(inside, inside[1:], strict=False):
+        taken = sum(turn.wall_ms for turn in others if earlier < turn.at_ms <= later)
+        worst = max(worst, (later - earlier - taken, later - earlier))
+    return worst
 
 
 def test_the_first_window_menu_does_not_stall_the_turns_of_a_toast_beyond_its_own_turns(start):
@@ -155,7 +162,10 @@ def test_the_first_window_menu_does_not_stall_the_turns_of_a_toast_beyond_its_ow
     session.launch(["foot", "-T", "menu-target", "-a", "menu-target"], title="menu-target")
     time.sleep(1.0)
     toast(session, "Repaints", 6000)
-    time.sleep(1.5)  # the toast's own first root is built and its ring is turning
+    # The toast's own first root is built and its ring is turning. The gaps of this stretch are what a gap with the menu in it is
+    # held to: the longest of a few dozen is a steadier figure than the longest of twenty, which moved by a factor of two from
+    # one run to the next on the same code.
+    time.sleep(3.0)
     asked = int(time.time() * 1000)
     session.key("Alt_L", "space", settle=0.1)
     time.sleep(1.5)
@@ -164,20 +174,20 @@ def test_the_first_window_menu_does_not_stall_the_turns_of_a_toast_beyond_its_ow
 
     every = turns(session)
     toasts = [t.at_ms for t in every if t.plugin == TOASTS]
-    tools = [t for t in every if t.plugin == TOOLS and t.at_ms >= asked - 50]
-    assert len([t for t in toasts if t < asked]) >= 5, "the toast's ring repaints before the menu opens"
+    others = [t for t in every if t.plugin != TOASTS]
+    tools = [t for t in others if t.plugin == TOOLS and t.at_ms >= asked - 50]
+    assert len([t for t in toasts if t < asked]) >= 20, "the toast's ring repaints before the menu opens"
     assert tools, "the window tools took a turn for the menu"
-    usual = longest_gap_ms(toasts, asked - 1200, asked - 50)
-    during = longest_gap_ms(toasts, asked - 50, asked + 1200)
-    own = sum(t.wall_ms for t in tools[:3])
+    usual, usual_gap = longest_unaccounted_gap_ms(toasts, others, asked - 2800, asked - 50)
+    during, during_gap = longest_unaccounted_gap_ms(toasts, others, asked - 50, asked + 1200)
     print(
-        f"toast turns: usual longest gap {usual:.0f} ms, longest gap round the menu {during:.0f} ms; "
-        f"window tools' first turns {[round(t.wall_ms, 1) for t in tools[:3]]} ms wall, "
+        f"toast turns: usual longest gap {usual_gap:.0f} ms, longest gap round the menu {during_gap:.0f} ms of which no turn ran for "
+        f"{during:.0f} ms (usual {usual:.0f}); window tools' first turns {[round(t.wall_ms, 1) for t in tools[:3]]} ms wall, "
         f"{[round((t.numbers.get('cpu_us', 0) - t.numbers.get('write_cpu_us', 0)) / 1000, 1) for t in tools[:3]]} ms cpu"
     )
-    assert during <= usual + own + SLACK_MS, (
-        f"the toast went {during:.0f} ms between two turns while the menu opened (usual {usual:.0f} ms, the window tools' "
-        f"own turns {own:.0f} ms): something outside the window tools' turns held the plugin thread"
+    assert during <= usual + SLACK_MS, (
+        f"the toast went {during_gap:.0f} ms between two turns while the menu opened, {during:.0f} ms of it with no turn of any plugin "
+        f"running (usual {usual:.0f} ms): something outside the turns held the plugin thread"
     )
 
 

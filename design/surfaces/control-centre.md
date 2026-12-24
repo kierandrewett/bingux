@@ -114,7 +114,7 @@ The input mask is the card rectangle plus the rest of the window (the outside-cl
 
 **At 1920×1080:** `maximumPopupHeight = min(864, 968 − 40) = 864`, so `controlsHeight ≤ 832`. Content scrolls beyond that (Flickable, CC:179-193).
 
-**Height animation.** `controlsHeight` animates 180 ms OutCubic, only when `visible && revealScale === 1` (CC:143-149). This is the size change when switching between overview and a detail page. The card does not move.
+**Height animation.** `controlsHeight` animates 180 ms OutCubic, only when `visible && revealScale === 1` (CC:143-149). This is the size change when switching between overview and a detail page. The card does not move. The plugin stands in for `revealScale === 1` with 250 ms since the card was made, and never animates the card's first height: that is the size it appears at, whenever its first layout comes, so a machine slow to lay the card out does not open it by growing it from nothing.
 
 **Anchor override.** When a control is placed elsewhere (`movedAnchor`, set by `openDetail` if the trigger lives in another window, CC:80-86), the popup anchors under that widget. The anchor window is `movedAnchor.barWindow`, or `topBar` if the pill lives in the "control-centre" zone (`shell.qml:587-588`).
 
