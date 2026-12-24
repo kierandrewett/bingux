@@ -234,3 +234,27 @@ fn the_lock_screen_keeps_the_bell_and_the_marks_and_the_greeter_keeps_neither() 
     assert_eq!(greeter.indicators(), 0);
     assert!(!greeter.has("An application"));
 }
+
+/// The More popup is planned when the bar asks for it, in the plugin's own code and not while a component renders. The widths of
+/// the privacy and recording marks read the icon size, which reads the size class: with no window around it, that is the default
+/// class and not a panic.
+#[test]
+fn the_overflow_plan_with_the_privacy_and_recording_marks_needs_no_component() {
+    let config = Config::default();
+    let model = Model::new(&config);
+    let (mut privacy, mut capture) = (model.privacy, model.capture);
+    privacy.set(Privacy {
+        available: true,
+        microphone: true,
+        camera: true,
+        ..Privacy::default()
+    });
+    capture.set(Capture {
+        state: "recording".to_owned(),
+        elapsed: "0:07".to_owned(),
+        ..Capture::default()
+    });
+    let narrow = bingux_shell_top_bar::ui::bar::overflowed(&model, &config, 200.0);
+    let wide = bingux_shell_top_bar::ui::bar::overflowed(&model, &config, WIDTH);
+    assert!(wide.len() <= narrow.len());
+}
