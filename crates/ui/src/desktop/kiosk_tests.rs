@@ -736,6 +736,45 @@ fn a_switch_row_has_the_label_at_the_start_and_the_switch_at_the_end() {
     }
 }
 
+/// `ControlSwitch.qml` is a Qt Quick Switch: with the keyboard on it, Space flips it and Return does not, so Return reaches the
+/// page's primary action (after a click on the consent switch of the Summary, Return starts the install).
+#[test]
+fn a_focused_switch_flips_on_space_and_leaves_return_to_the_page() {
+    for (scheme, flat, scale) in LOOKS {
+        TOGGLES.with(|toggles| toggles.borrow_mut().clear());
+        let mut shot = render(
+            "kiosk-switch-keys",
+            switch_row,
+            (440.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tree = shot.tree();
+        let toggle = area_of(&tree, Some("Switch"), None);
+        let (x, y) = (
+            toggle.min_x() + toggle.width() / 2.0,
+            toggle.min_y() + toggle.height() / 2.0,
+        );
+        // A click puts the keyboard on the switch and flips it once.
+        shot.press(x, y);
+        shot.release(x, y);
+        assert_eq!(TOGGLES.with(|toggles| toggles.borrow().clone()), [false]);
+        shot.shot.key(Key::Named(NamedKey::Enter));
+        assert_eq!(
+            TOGGLES.with(|toggles| toggles.borrow().clone()),
+            [false],
+            "Return does not flip it"
+        );
+        shot.shot.key(Key::Character(" ".to_owned()));
+        assert_eq!(
+            TOGGLES.with(|toggles| toggles.borrow().clone()),
+            [false, false],
+            "Space does"
+        );
+    }
+}
+
 fn field() -> Element {
     rect()
         .width(Size::px(400.0))
