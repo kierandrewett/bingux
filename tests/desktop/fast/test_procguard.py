@@ -1,0 +1,208 @@
+"""A process the harness starts does not outlive the test that started it: not when the test ends, not when it fails half way, not when
+the test process is killed.
+
+Each case marks its processes with an environment variable no other process has (they inherit it), and counts what is left by
+looking for the mark in `/proc`, so a grandchild of a loader is found as well as the loader.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import types
+import uuid
+from pathlib import Path
+
+import pytest
+from bxdesktop import load, procguard
+
+pytestmark = pytest.mark.fast
+
+DESKTOP = Path(__file__).resolve().parents[1]
+MARK = "BXD_PROCGUARD_MARK"
+
+
+def marked(token: str) -> list[int]:
+    """The running processes that carry the mark: the stand-in's children, and theirs."""
+    found = []
+    needle = f"{MARK}={token}".encode()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if needle in (entry / "environ").read_bytes().split(b"\0"):
+                found.append(int(entry.name))
+        except OSError:  # gone, a zombie (no environment to read) or not ours
+            continue
+    return found
+
+
+def wait_gone(token: str, timeout: float = 10.0) -> list[int]:
+    deadline = time.monotonic() + timeout
+    left = marked(token)
+    while left and time.monotonic() < deadline:
+        time.sleep(0.05)
+        left = marked(token)
+    return left
+
+
+def kill_marked(token: str) -> None:
+    """Never leave a failed case's processes behind: only what carries this case's own mark."""
+    for pid in marked(token):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.fixture
+def token():
+    value = uuid.uuid4().hex
+    yield value
+    kill_marked(value)
+
+
+def stand_in(code: str, token: str) -> subprocess.Popen:
+    """A Python process standing for the test process: it runs `code` (with `procguard` and `load` imported), prints `ready`, and
+    waits to be told what to do. It is not itself guarded, as pytest is not."""
+    program = (
+        "import sys, time\n"
+        f"sys.path.insert(0, {str(DESKTOP)!r})\n"
+        "from bxdesktop import load, procguard\n"
+        + textwrap.dedent(code)
+        + "\nprint('ready', flush=True)\ntime.sleep(600)\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", program],
+        env={**os.environ, MARK: token},
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    assert process.stdout.readline().strip() == "ready", "the stand-in did not start its processes"
+    return process
+
+
+def spin_and_sleep(grandchild: bool = True) -> str:
+    """Three processes of the kinds a test starts: a busy loop, a program, and a shell with a child of its own."""
+    child = procguard.DIE_WITH_PARENT_PREFIX + "sleep 600" if grandchild else "sleep 600"
+    return (
+        "procguard.popen(['sh', '-c', 'while :; do :; done'])\n"
+        "procguard.popen(['sleep', '600'])\n"
+        f"procguard.popen(['sh', '-c', {child + '; true'!r}])\n"
+    )
+
+
+def test_the_processes_of_a_killed_test_process_die_with_it(token):
+    parent = stand_in(spin_and_sleep(), token)
+    try:
+        assert len(marked(token)) >= 4, "the stand-in, its three children and the child of the shell"
+        parent.send_signal(signal.SIGKILL)
+        parent.wait(10)
+        assert wait_gone(token) == []
+    finally:
+        parent.kill()
+        parent.wait()
+        parent.stdout.close()
+
+
+def test_the_processes_of_a_test_process_that_exits_are_ended_at_exit(token):
+    parent = stand_in(spin_and_sleep(), token)
+    try:
+        parent.send_signal(signal.SIGINT)  # a KeyboardInterrupt: the interpreter exits and runs its exit hooks
+        parent.wait(30)
+        assert wait_gone(token, timeout=2.0) == []
+    finally:
+        parent.kill()
+        parent.wait()
+        parent.stdout.close()
+
+
+def test_a_cold_and_busy_machine_leaves_nothing_when_its_test_process_is_killed(token):
+    with tempfile.TemporaryDirectory(dir=os.environ.get("BINGUX_TEST_TMP", "/var/tmp")) as scratch:
+        probe = subprocess.run(
+            ["dd", "if=/dev/zero", f"of={scratch}/probe", "bs=4k", "count=1", "oflag=direct"], capture_output=True
+        )
+        if probe.returncode != 0:
+            pytest.skip("the scratch directory's file system does not take direct writes")
+        parent = stand_in(
+            f"""
+            machine = load.ColdBusyMachine({scratch!r} + '/load', burners=2, readers=2, writers=2, read_mb=1, write_mb=1, settle=0.3)
+            machine.__enter__()
+            """,
+            token,
+        )
+        try:
+            assert len(marked(token)) >= 7, "the stand-in and its six loaders"
+            parent.send_signal(signal.SIGKILL)
+            parent.wait(10)
+            assert wait_gone(token) == []
+        finally:
+            parent.kill()
+            parent.wait()
+            parent.stdout.close()
+
+
+def test_a_machine_that_fails_while_it_starts_ends_the_load_it_had_started(token, tmp_path, monkeypatch):
+    monkeypatch.setenv(MARK, token)
+
+    def refuse(_seconds):
+        raise RuntimeError("the test was interrupted")
+
+    monkeypatch.setattr(load, "time", types.SimpleNamespace(sleep=refuse))
+    machine = load.ColdBusyMachine(tmp_path / "load", burners=2, readers=1, writers=1, read_mb=1, write_mb=1)
+    scratch = subprocess.run(
+        ["dd", "if=/dev/zero", f"of={tmp_path}/probe", "bs=4k", "count=1", "oflag=direct"], capture_output=True
+    )
+    if scratch.returncode != 0:
+        pytest.skip("the scratch directory's file system does not take direct writes")
+    with pytest.raises(RuntimeError, match="interrupted"):
+        machine.__enter__()
+    assert wait_gone(token) == []
+    assert procguard.live() == []
+
+
+def test_a_load_ends_with_its_block_and_with_the_block_that_raised(token, monkeypatch):
+    monkeypatch.setenv(MARK, token)
+    with load.CpuLoad(burners=3, settle=0.1):
+        assert len(marked(token)) == 3
+    assert wait_gone(token) == []
+    with pytest.raises(ZeroDivisionError):
+        with load.CpuLoad(burners=3, settle=0.1):
+            1 / 0
+    assert wait_gone(token) == []
+
+
+def test_terminate_ends_the_program_and_what_it_started(token, monkeypatch):
+    monkeypatch.setenv(MARK, token)
+    process = procguard.popen(["sh", "-c", "sleep 600 & sleep 600 & wait"])
+    deadline = time.monotonic() + 5
+    while len(marked(token)) < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(marked(token)) == 3
+    procguard.terminate(process)
+    assert marked(token) == []
+    assert process.returncode is not None
+
+
+def test_terminate_ends_a_program_that_ignores_sigterm_and_one_that_is_stopped(token, monkeypatch):
+    monkeypatch.setenv(MARK, token)
+    deaf = procguard.popen(["sh", "-c", "trap '' TERM; while :; do sleep 1; done"])
+    stopped = procguard.popen(["sleep", "600"])
+    time.sleep(0.3)
+    stopped.send_signal(signal.SIGSTOP)
+    procguard.terminate_all([deaf, stopped], grace=1.0)
+    assert marked(token) == []
+
+
+def test_a_process_that_asks_for_its_own_group_or_hook_is_refused():
+    with pytest.raises(TypeError):
+        procguard.popen(["true"], start_new_session=False)
+    with pytest.raises(TypeError):
+        procguard.popen(["true"], preexec_fn=lambda: None)
