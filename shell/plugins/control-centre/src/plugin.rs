@@ -1574,7 +1574,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     match context.as_deref() {
         None | Some("desktop") => {}
         Some("locked" | "greeter" | "kiosk") => hub.data(|data| data.restricted = true),
-        Some(other) => host.log_at(
+        Some(other) => host.say(
             LogLevel::Warn,
             &format!("control-centre: `context` is one of desktop, locked, greeter, kiosk, not `{other}`"),
         ),

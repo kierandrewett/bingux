@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use bingux_shell_host::{
-    Anchor, Attach, Band, Content, LateWaker, Nid, OutputInfo, Outputs, Shell, Size, Stage,
+    Anchor, Attach, Band, Content, LateWaker, Nid, OutputInfo, Outputs, Say, Shell, Size, Stage,
     SurfaceSpec,
 };
 use gnoblin::config::Block;
@@ -165,7 +165,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let output = primary_of(&read_outputs(g.host()));
     let (metrics, _, _) = place(&output);
     let host = g.host().clone();
-    host.log_at(
+    host.say(
         LogLevel::Info,
         &match &config.socket {
             Some(socket) => format!("greetd-greeter: greetd is at {}", socket.display()),
@@ -173,12 +173,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         },
     );
     let link = Link::open(config.socket.clone(), late.clone());
-    let commands = Commands::new(config.session_program.clone(), late.clone());
+    let report_host = host.clone();
+    let commands = Commands::new(config.session_program.clone(), late.clone()).reporting(move |text| {
+        report_host.say(LogLevel::Warn, &format!("greetd-greeter: {text}"));
+    });
     // greetd starts the person's session once the greeter ends: the greeter's session is the compositor, so it logs out.
     let end_host = host.clone();
     let end = move || {
         if let Err(error) = end_host.call_verb(session::CLASS, session::function::LOGOUT, &[]) {
-            end_host.log_at(
+            end_host.say(
                 LogLevel::Warn,
                 &format!("greetd-greeter: the greeter's session did not end: {error}"),
             );

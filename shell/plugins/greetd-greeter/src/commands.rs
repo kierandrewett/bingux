@@ -42,6 +42,7 @@ pub struct Commands {
     waker: LateWaker,
     queue: Arc<Mutex<Vec<Done>>>,
     runs: Vec<Run>,
+    report: Box<dyn Fn(&str)>,
 }
 
 /// What the program printed on its standard output, when it ran and exited well.
@@ -65,7 +66,14 @@ impl Commands {
             waker,
             queue: Arc::new(Mutex::new(Vec::new())),
             runs: Vec::new(),
+            report: Box::new(|_| {}),
         }
+    }
+
+    /// Says what could not be done to `report` (a worker that could not start), on the plugin thread.
+    pub fn reporting(mut self, report: impl Fn(&str) + 'static) -> Self {
+        self.report = Box::new(report);
+        self
     }
 
     /// What finished since the last call, in the order it did.
@@ -98,7 +106,7 @@ impl Commands {
                 done,
                 _worker: worker,
             }),
-            Err(error) => eprintln!("greetd-greeter: a worker for {name} could not start: {error}"),
+            Err(error) => (self.report)(&format!("a worker for {name} could not start: {error}")),
         }
     }
 
