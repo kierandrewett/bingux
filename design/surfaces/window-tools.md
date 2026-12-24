@@ -101,6 +101,89 @@ Each card tells the tools when it is gone (`Hooks::on_close`), however it ended:
 node the compositor removed leaves no hint, label or introduction that the tools think is still up. The introduction is not recorded
 as seen when it goes that way, since nobody answered it, and the not-responding dialog comes again while its window is still hung.
 
+## Window motion
+
+The window motion of a minimise, a restore, a maximise and an unmaximise, as the QML shell's session had it and as this session does it.
+
+### What the QML shell's session did
+
+The QML has no window motion of its own. The compositor played it, from the rules of its Lua configuration
+(`gnoblin/bingux.lua`, removed from this tree; `git show 0377a69e^:gnoblin/bingux.lua`):
+
+- Open (`:10-21`): 280 ms, ease-out-expo, from the window's centre, scale 0.9 to 1, opacity 0 to 1 by 45 % of the time. Close
+  (`:23-31`): 180 ms, ease-out-quad, from the centre, scale 1 to 0.94 and opacity 1 to 0. Neither is in this change.
+- The window rule named the animations for the rest (`:114-122`): `minimize = "gnome-minimize"`, `restore = "gnome-restore"`,
+  `resize = "gnome-resize"`. They are the compositor's own dock-aware presets (the Lua file's comment, `:7-9`: "Minimize and restore
+  keep Gnoblin's dock-aware presets, which travel to and from the dock icon"). Their definitions are in that compositor's
+  `src/compositor/animation/gnoblin-animation.c` (`git show 05c99b611^:src/compositor/animation/gnoblin-animation.c` of the Gnoblin
+  repository), which is where these numbers come from:
+    - **Minimise and restore** (`:392-393` defaults, `:728-785`): 400 ms, ease-out-expo (`ease_progress`, `:841-861`:
+      `1 - 2^(-10 t)`, and 1 at the end), pivot at the top left of the window's frame. A minimise moves the frame's top left from its place
+      to the dock icon's top left, scales it from 1 to `icon size / frame size` on each axis, and fades it from 1 to 0, all on the one
+      curve. A restore is the same run backwards, except that its opacity stays 1: the window comes out of the icon at full opacity.
+      The icon is the rectangle the dock published for the window (`setRectangle`, `Dock.qml:2123-2132`, republished 16 ms after any
+      layout change, `:359-371`). With none, the window goes to the top left corner of its output (the top right in a right-to-left
+      language) at scale 0. A window that fills its output (`meta_window_is_monitor_sized`) does not travel: it fades 1 to 0 (0 to 1 on a
+      restore) in place.
+    - **Maximise, unmaximise** (and fullscreen and leaving it; `gnome-resize`, `:405-407` defaults, `:2195-2370`): 250 ms,
+      ease-out-quad (`1 - (1 - t)^2`), pivot at the top left. The finished window's buffer is drawn scaled and shifted from where the
+      old buffer was to where the new one is: translation `(old - new) * (1 - p)` and scale `old / new + (1 - old / new) * p` on each axis,
+      `p` the eased progress. The opacity does not change.
+
+### What Gnoblin offers at the pinned revision
+
+- `config.kdl` has `reduced-motion` (`appearance`), `window-fades` and `workspace-slide` switches, and `window-state { maximize-motion }`. The
+  window fades are the compositor's own at 200 ms on a curve it fixes (`window-fades` sets `motion.map_fade_ms`,
+  `motion.unmap_fade_ms`, `motion.retarget_ms`); they play for a window that maps, closes or is placed elsewhere, **not** for one that
+  is minimised or restored (that is a `visible` flag the window state writes, which hides it at once).
+- `maximize-motion` (`window_state.maximise_motion`, `policy/glide.rs`): 250 ms on ease-out cubic (`1 - (1 - t)^3`); the window's
+  rectangle is written once a frame, so the client draws each size and a frame round the window follows it. A maximise during a
+  motion turns it round from where it is. Reduced motion lands it at once. Fullscreen and snapping do not play it. No setting for the
+  duration or the curve.
+- A plugin can animate any property of any node with a timed write (`Node::set_timed`): the compositor plays `x`, `y`, `scale`, `rotation`,
+  `opacity`, `width`, `height` along the progress samples the write carries, so any curve is possible, and `g.motion(ms)` is 0
+  under reduced motion. A `view` node draws another node's subtree, **also while it is hidden** (a minimised window's last picture), with
+  the window's shadow and rounded corners when `transparent` is true; that is what the window switcher's thumbnails are.
+- A window has no minimise target: the foreign-toplevel `set_rectangle` is dropped and the tree has no such property. The dock's
+  `dock::tile` export is the target here.
+
+### The route for each
+
+| Motion               | Route                                                                                   | Why                                                                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Minimise, restore    | `window-tools` plugin (`motion.rs`): a ghost of the window, a timed write on its holder | `config.kdl` has nothing for it. A plugin can: the `view` ghost, timed writes with the reference's own curve, the dock's icon from `dock::tile`. |
+| Maximise, unmaximise | `config.kdl`: `window-state { maximize-motion true }` in `gnoblin/bingux.kdl`           | The 250 ms is the reference's. The curve (cubic against quad) and fullscreen differ: `config.kdl` has no setting for them. See "Gnoblin gaps".   |
+
+`window-tools` and not `window-frames` owns the minimise and restore motion because the motion belongs to the window and not to its frame: a
+window with no server-side frame (a client that draws its own) minimises through the same compositor state, and a minimise comes from the
+dock, the window menu, a key, a client and the title bar's button as often as from the frame. `window-tools` already follows what
+happens to every window (`minimised`, requests, `unresponsive`) and is always on; the frames plugin draws chrome for the windows that
+ask for it.
+
+### How the minimise and restore motion works
+
+`Motion` listens to the windows' `minimised` flag, whoever changed it, and on a change: drops any ghost the window still had; does
+nothing under reduced motion (`g.motion` is 0), for a dialog (a window with a parent), or for a window of a workspace that is not showing;
+reads the frame (the window's rectangle and the title bar's room, `ClientState::inset`), asks the dock for the icon (`dock::tile`)
+and plans (`motion.rs`, `plan`: the table above); builds the ghost, a holder node at the start pose holding a `view` of the window and a
+`view` of each of its frame's nodes that hangs above it (the title bar), and writes the holder's `x`, `y`, `scale` and `opacity` as timed
+writes over 400 ms on 97 samples of the curve. A restored window is shown at its place by the compositor at once, so it is held clear
+(`opacity` 0) until the ghost has landed, and given its opacity back when the ghost is destroyed, which is also when the plugin stops,
+so a reload never leaves a window clear. What it gives back is the value the node had before the hold, read first
+(`opacity` of the window node), not 1.
+
+**Opacity and window rules** (read at the pinned Gnoblin, `gnoblin-backend` `render/compose.rs`): a window's drawn opacity is the product
+`transform.opacity * plugin_opacity * surface_alpha * rule_opacity` (`target`, folding "the plugin's visuals and the client's and rule's
+factors", which "live in their own fields"). A rule's `opacity` is `rule_opacity` (`set_window_rule_opacity`), set and reapplied by the
+rule while the window matches. The tree's `opacity` property of the window node is the base `transform.opacity`. So a plugin that writes
+`opacity` on the window node (this motion, and the title bar's close fade) neither replaces nor erases a rule's opacity: a window with a
+rule opacity of 0.9 that is held clear and given its base back is drawn at 0.9 again. `test_a_window_with_a_rule_opacity_comes_back_at_that_opacity`
+pins that.
+
+### Gnoblin gaps
+
+See "Gnoblin gaps" in `design/shell.md`: the maximise curve and fullscreen.
+
 ## Tests
 
 `tests/desktop/session/test_window_tools.py`: the menu from a title bar right click and its rows, Escape and an outside press,
@@ -108,6 +191,12 @@ Maximize and Restore, Hide, Close, Always on Top, `Alt+space`, the move and resi
 the labels (valid, invalid, unknown connector, the hold), the workspace change label (none at start, place and size against the dock's
 top, the hold and the fade, a change replacing the card and restarting the hold, a click under the card reaching the window under it and
 the keyboard staying with its window), the first-login card (new person, existing person).
+
+`tests/desktop/session/test_window_motion.py` (both renderers): the title bar's minimise button, the dock's tile and the restore key
+(`Super+Shift+H`) each with real input while several threads take screenshots, each of which is held to the 400 ms ease-out-expo curve
+over the time it took (start at the window's place, part way along the curve, gone at the end; and the restore the other way); the
+title bar's maximise and restore buttons held to the 250 ms ease-out curve of `maximize-motion`; and reduced motion, where no screenshot
+shows a window part of the way. `motion.rs` holds the curve, its samples and the plan of each motion as unit tests.
 
 `shell/plugins/window-tools/tests/contract.rs` runs the label against Gnoblin's test compositor: the output it opens on (the focused window's,
 the last one, the first), its width on a narrow output, that its node takes no input, that a change replaces the card and a hold that a later

@@ -166,6 +166,11 @@ window-state {
     focus-new-windows "allow"
     // Drag a window to a screen edge to tile it, as in GNOME.
     edge-tiling true
+    // A window that maximises grows to the work area over 250 ms and one that is restored shrinks back, with the client drawing each
+    // size. The QML shell did the same over the same 250 ms, on ease-out-quad (`1 - (1 - t)^2`); Gnoblin's curve is ease-out
+    // cubic (`1 - (1 - t)^3`) and `config.kdl` has no setting for the curve. Fullscreen does not play it (see "Gnoblin gaps" in
+    // `design/shell.md`).
+    maximize-motion true
 }
 
 // The window look of the reference session (the shell's Quickshell session on Gnoblin): rounded corners, soft shadows and a thin
@@ -199,10 +204,12 @@ window-rules {
     }
 }
 
-// Window open, close, minimise, restore, workspace switch and resize motion. The reference's own curves (open: scale 0.9 to 1 and
-// a fade over 280 ms, ease-out-expo; close: scale 1 to 0.94 and a fade over 180 ms) cannot be written in `config.kdl`: animations
-// are defined by a plugin, and the bundled `window-fades` and `workspace-slide` have fixed times. They stay on, so a window fades
-// in and out over 200 ms and a workspace switch slides over 250 ms.
+// Window motion. Open and close: the QML shell scaled a window from 0.9 to 1 with a fade over 280 ms on ease-out-expo, and
+// scaled it from 1 to 0.94 with a fade over 180 ms on ease-out-quad. `config.kdl` cannot write those curves: the bundled
+// `window-fades` and `workspace-slide` have fixed times, and stay on, so a window fades in and out over 200 ms and a workspace
+// switch slides over 250 ms. Minimise and restore are the `window-tools` plugin's: a window goes into its dock icon over 400 ms
+// on ease-out-expo, fading out, and comes back out of it (`design/surfaces/window-tools.md`, "Window motion"). Maximise and
+// restore are `window-state`'s `maximize-motion`, above.
 //
 // The portal preference (Screenshot served by `bingux` first, then `gnoblin`) is not a `config.kdl` setting either:
 // xdg-desktop-portal reads it from `portals.conf`. Until the installer writes one, a user who wants the Bingux screenshot backend

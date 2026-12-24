@@ -108,6 +108,11 @@ def test_the_repository_file_gives_the_frames_plugin_its_reach():
     assert ("resize-reach", 20) in block.settings
 
 
+def test_the_repository_file_turns_the_maximise_motion_on():
+    block = shipped_plugin("window-state", Path("/unused/window-state.so"))
+    assert ("maximize-motion", True) in block.settings
+
+
 def keyboard_repeat(text: str) -> list[str]:
     """The `repeat` lines inside the `keyboard` block of the `input` block of a rendered file."""
     lines = text.splitlines()

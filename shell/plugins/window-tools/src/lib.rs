@@ -15,6 +15,9 @@
 //! - **The workspace change label** ([`workspace`]) names the workspace a person has just changed to, on the output of the focused
 //!   window, for 1.2 s. Like the OSD it sits `dock-clearance` (the dock's top from the bottom of the output) and 16 pixels up.
 //! - **The first-login card** ([`intro`]) shows once; `window-tools::intro` (`show`, `dismiss` or `status`) opens or closes it.
+//! - **The window motion** ([`motion`]): a window that is minimised goes into its dock icon over 400 ms and one that comes back
+//!   grows out of it, whoever asked for the change. Maximise and restore move by Gnoblin's own `maximize-motion`, which
+//!   `gnoblin/bingux.kdl` turns on.
 //!
 //! Gnoblin's bundled `window-menu` and `alerts` do the same jobs and bind the same keys, so turn them off when this runs:
 //!
@@ -34,6 +37,7 @@ pub mod carrier;
 pub mod identify;
 pub mod intro;
 pub mod live;
+pub mod motion;
 pub mod rows;
 pub mod shortcuts;
 pub mod style;
@@ -162,6 +166,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             },
         );
         *tools_slot.borrow_mut() = Some(Rc::clone(&tools));
+        if let Err(error) = motion::Motion::install(&g) {
+            host.log_at(
+                LogLevel::Warn,
+                &format!("window-tools: the window motion could not be installed: {error}"),
+            );
+        }
         if let Err(error) = listen(&g, &tools, desktop.as_ref()) {
             host.log_at(
                 LogLevel::Warn,

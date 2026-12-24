@@ -447,6 +447,16 @@ Ported since: the layout snapshot and one-time import (`control-centre` `import.
   runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
   uses Freya's terminal through bingux-ui. QML shell extensions are not ported; Gnoblin plugins take their place.
 
+## Gnoblin gaps
+
+What the shell needs of Gnoblin and Gnoblin does not do, with where the surface's page says more. Each is filed as an issue in the Gnoblin
+repository; a gap is removed from this list in the change that uses what closes it.
+
+- **The maximise motion's curve, and fullscreen** (`design/surfaces/window-tools.md`, "Window motion"). `window-state { maximize-motion }`
+  is a switch: the motion is 250 ms on ease-out cubic and takes no setting, and a window that goes fullscreen or comes back from it
+  jumps. The QML shell's session played the same 250 ms on ease-out-quad for a maximise, an unmaximise, a fullscreen and its end.
+  Gnoblin issue: ISSUE_LINK.
+
 ## Native plugins
 
 Every surface plugin is a library loaded into the compositor's process (a `cdylib`), not a program. The same `gnoblin` crate
