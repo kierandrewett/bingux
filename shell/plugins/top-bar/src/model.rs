@@ -255,6 +255,15 @@ pub struct TrayItem {
     pub fallback_glyph: bool,
 }
 
+/// Where the pointer came onto the indicator while a recording could be trimmed (`RecordingIndicator.hoveredAt`, `hoveredTime`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StopHover {
+    /// When, in milliseconds since the epoch: what a stop cuts the recording at.
+    pub at_ms: i64,
+    /// The recording's elapsed time then, as the indicator writes it (`m:ss`).
+    pub time: String,
+}
+
 /// The recording indicator's state, from the capture surface (`RecordingIndicator`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capture {
@@ -263,8 +272,10 @@ pub struct Capture {
     pub countdown: u32,
     /// `m:ss`.
     pub elapsed: String,
-    /// A recording a stop at the hovered time can trim.
+    /// A recording a stop at the hovered time can trim (`capture.cleanStop`).
     pub clean_stop: bool,
+    /// Set while the pointer is on the indicator of a recording that can be trimmed.
+    pub hover: Option<StopHover>,
 }
 
 impl Capture {

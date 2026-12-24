@@ -444,7 +444,7 @@ impl SearchRow {
                 rect()
                     .position(
                         Position::new_absolute()
-                            .top((height - LABEL.size.px() * LABEL.leading) / 2.0)
+                            .top((height - LABEL.line()) / 2.0)
                             .right(right),
                     )
                     .child(
@@ -460,7 +460,7 @@ impl SearchRow {
                 rect()
                     .position(
                         Position::new_absolute()
-                            .top((height - LABEL.size.px() * LABEL.leading) / 2.0)
+                            .top((height - LABEL.line()) / 2.0)
                             .right(14.0),
                     )
                     .width(Size::px(engine_width))

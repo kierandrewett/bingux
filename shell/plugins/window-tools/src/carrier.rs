@@ -45,6 +45,9 @@ pub struct MenuRequest {
 /// What an output's carrier shares with the plugin.
 pub struct Shared {
     pub attach: Attach,
+    /// The output as the compositor has it now: `attach.output` is how it was when the carrier was made, and a mode or scale
+    /// change after that arrives through [`Content::output_changed`].
+    output: RefCell<OutputInfo>,
     pending: RefCell<Option<MenuRequest>>,
     waker: RefCell<Option<Waker>>,
     /// Asked when another plugin's panel opens: the menu goes.
@@ -52,9 +55,9 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// The output.
-    pub fn output(&self) -> &OutputInfo {
-        &self.attach.output
+    /// The output, as it is now.
+    pub fn output(&self) -> OutputInfo {
+        self.output.borrow().clone()
     }
 
     /// Asks for a menu: it opens in the host's next turn.
@@ -159,6 +162,12 @@ impl Carrier {
         self.root = Some(root);
     }
 
+    /// Takes the output's size from what the plugin holds of it, which is what the menu is kept inside.
+    fn remember_output(&self) {
+        let output = self.shared.output.borrow();
+        self.output.set((output.width as f32, output.height as f32));
+    }
+
     /// Puts the menu away when another panel's opening asked for it.
     fn take_dismissal(&mut self) {
         if self.shared.dismissal.take()
@@ -199,16 +208,18 @@ impl Drop for Carrier {
 
 impl Content for Carrier {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
-        self.output.set((
-            self.shared.attach.output.width as f32,
-            self.shared.attach.output.height as f32,
-        ));
+        self.remember_output();
         if self.root.is_none() {
             self.start(caps);
         }
         if let Some(root) = self.root.as_mut() {
             root.resize(width, height, scale, caps);
         }
+    }
+
+    fn output_changed(&mut self, output: &OutputInfo) {
+        self.shared.output.borrow_mut().clone_from(output);
+        self.remember_output();
     }
 
     fn input(&mut self, input: &Input) {
@@ -257,6 +268,7 @@ pub fn content(
 ) -> Box<dyn Content> {
     let shared = Rc::new(Shared {
         attach: attach.clone(),
+        output: RefCell::new(attach.output.clone()),
         pending: RefCell::new(None),
         waker: RefCell::new(None),
         dismissal: dismissals.register(),

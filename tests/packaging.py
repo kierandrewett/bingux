@@ -28,8 +28,6 @@ UNITS = (
     "bingux-statusd.service",
     "bingux-search-ui.service",
     "bingux-switcher-ui.service",
-    "bingux-capture-ui.service",
-    "bingux-emoji-ui.service",
     "xdg-desktop-portal-bingux.service",
 )
 # The packages: `bingux` is the desktop with every core service; each application is its own package.

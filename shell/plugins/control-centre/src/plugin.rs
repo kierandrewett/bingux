@@ -964,10 +964,7 @@ impl Actions for Plugin {
     }
 
     fn settings(&self, panel: &str) {
-        let program = std::env::var("BINGUX_SETTINGS_BIN")
-            .ok()
-            .filter(|program| !program.is_empty())
-            .unwrap_or_else(|| "bingux-settings".to_owned());
+        let program = bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings");
         if panel.is_empty() {
             self.start_program(&program, &[]);
         } else {
@@ -981,7 +978,8 @@ impl Actions for Plugin {
         if self.hosting.borrow().hosted {
             self.request_hosted(crate::bsm::Request::Lock, true);
         } else {
-            self.start_program("bingux-lock", &[]);
+            let program = bingux_shell_host::install::program("BINGUX_LOCK_BIN", "bingux-lock");
+            self.start_program(&program, &[]);
         }
         self.close();
     }

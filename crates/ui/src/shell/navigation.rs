@@ -1963,7 +1963,7 @@ impl Component for ScrolledTitle {
         let progress = ((scrolled_px(self.scroll) - TITLE_FADE_FROM)
             / (TITLE_FADE_TO - TITLE_FADE_FROM))
             .clamp(0.0, 1.0);
-        let line = EMPHASIS.size.px() * EMPHASIS.leading;
+        let line = EMPHASIS.line();
         let title = EMPHASIS
             .label(&tokens, self.title.clone())
             .width(Size::fill())

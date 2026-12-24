@@ -28,6 +28,7 @@ The test skips without `BINGUX_INSTALLED_PREFIX` and `BINGUX_INSTALLED_CONFIG`.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -43,7 +44,19 @@ NOTIFICATIONS = "org.freedesktop.Notifications"
 OBJECT = "/org/freedesktop/Notifications"
 
 # The plugins the installed file enables, by the name Gnoblin knows them by.
-PLUGINS = ("wallpaper", "bingux-notifications", "top-bar", "dock", "osd", "switcher", "window-tools", "search")
+PLUGINS = (
+    "wallpaper",
+    "bingux-notifications",
+    "top-bar",
+    "control-centre",
+    "dock",
+    "osd",
+    "switcher",
+    "bingux-capture",
+    "emoji",
+    "window-tools",
+    "search",
+)
 # The bundled plugins the file switches off, each replaced by a Bingux surface: the list every other session test starts with too.
 SWITCHED_OFF = tuple(block.name for block in shipped_switches())
 # The programs the file starts when the session has no systemd to start them.
@@ -96,6 +109,9 @@ def start(request, plugin_stack, artifact_root, installed):
                 "BINGUX_HELPER_DIR": "",
                 "BINGUX_HELPER_BIN": "",
                 "BINGUX_AUDIO_METER": "",
+                "BINGUX_LOCK_BIN": "",
+                "BINGUX_SHELL_CLIENT": "",
+                "BINGUX_IMAGE_CLIPBOARD": "",
                 "PATH": f"{plugin_stack.gnoblin_prefix}/bin:/tmp/bin:/usr/local/bin:/usr/bin",
                 **(env or {}),
             },
@@ -364,3 +380,115 @@ def test_a_volume_key_shows_the_osd_card_in_the_installed_session(start, install
     level = session.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], check=False).stdout.strip()
     assert max(shown) > 0.005, f"no volume card after the key (the sink reads {level!r}): {shown}"
     session.wait_until(lambda: session.settled().changed_fraction(quiet, bottom) < 0.002, 10, "the volume card to go")
+
+
+def wait_running(session: Session, names=PLUGINS) -> None:
+    session.wait_until(
+        lambda: all(rows(session).get(name, {}).get("state") == "running" for name in names),
+        60,
+        "every plugin to run",
+    )
+
+
+def test_the_control_centre_starts_settings_and_the_lock_screen_from_the_install_with_no_environment(start, installed):
+    """The gear and the lock button start `bingux-settings` and `bingux-lock` from `<prefix>/bin`: the session names neither."""
+    prefix, _ = installed
+    write_program(prefix / "bin/bingux-settings", 'echo "settings $*" > /tmp/settings-called')
+    write_program(prefix / "bin/bingux-lock", 'echo "lock $*" > /tmp/lock-called')
+    session = start()
+    wait_running(session)
+    time.sleep(2.0)
+    tmp = session.root / "tmp"
+    _, _, width, _ = session.size
+    # The card sits at the right under the bar: 416 px wide, 12 px in from the edge, 40 px down. The gear and the lock button
+    # are on its header (`test_control_centre.py`: SETTINGS, LOCK).
+    left, top = width - 12 - 416, 40
+    for button, word, marker in ((304, "settings", "settings-called"), (383, "lock", "lock-called")):
+        session.gnoblinctl("plugin", "call", "controls::panel", "open")
+        time.sleep(1.5)
+        session.click(left + button, top + 32)
+        session.wait_until((tmp / marker).exists, 10, f"{word} to start from the installed prefix")
+        assert (tmp / marker).read_text().split()[0] == word
+        time.sleep(1.0)
+    session.log_report().assert_clean()
+
+
+def test_a_region_screenshot_is_taken_by_the_installed_worker_with_no_environment(start, installed):
+    """Alt+S, a region and Return save a picture: the worker is `<prefix>/libexec/bingux/bingux-shell-client`, which the session
+    does not name (`BINGUX_SHELL_CLIENT` is empty) and PATH does not hold."""
+    prefix, _ = installed
+    worker = prefix / "libexec/bingux/bingux-shell-client"
+    if not worker.is_file() or worker.stat().st_size < 100_000:
+        pytest.skip("the scratch install holds a placeholder for bingux-shell-client: install the real one")
+    session = start()
+    wait_running(session)
+    time.sleep(2.0)
+    session.launch(["foot", "-T", "shot", "-a", "shot", "-W", "50x14"], title="shot")
+    session.wait_until(lambda: any(w["title"] == "shot" and w.get("focused") for w in session.windows()), 10, "foot")
+    time.sleep(1.0)
+    session.key("Alt_L", "s", settle=0.3)
+    session.wait_until(lambda: capture_status(session)["opened"], 20, "the selector to open")
+    session.wait_until(lambda: capture_status(session)["toolbar"] is not None, 10, "the toolbar")
+    assert capture_status(session)["picture"], capture_status(session)["message"]
+    time.sleep(1.0)
+    region = {"x": 100, "y": 100, "width": 240, "height": 160}
+    session.gnoblinctl(
+        "--json", "plugin", "call", "capture::configure", json.dumps({"directory": "/tmp/shots", "region": region})
+    )
+    time.sleep(0.5)
+    session.key("Return", settle=0.5)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and capture_status(session)["state"] not in ("saved", "error"):
+        time.sleep(0.25)
+    state = capture_status(session)
+    assert state["state"] == "saved", state
+    saved = session.root / "tmp" / "shots" / Path(state["saved"]).name
+    from PIL import Image
+
+    assert Image.open(saved).size == (240, 160), saved
+
+
+def capture_status(session: Session) -> dict:
+    answer = session.gnoblinctl("--json", "plugin", "call", "capture::status").strip()
+
+    def find(value):
+        if isinstance(value, str):
+            try:
+                return find(json.loads(value))
+            except ValueError:
+                return None
+        if isinstance(value, dict):
+            if "opened" in value:
+                return value
+            for inner in value.values():
+                found = find(inner)
+                if found is not None:
+                    return found
+        return None
+
+    found = find(answer)
+    assert found is not None, f"capture::status answered {answer!r}"
+    return found
+
+
+def test_an_emoji_is_typed_by_the_installed_program_with_no_environment(start, installed):
+    """A choice in the picker is typed into the focused text field by `<prefix>/libexec/bingux/bingux-shell-client`. The text field is
+    the test client of the Cargo target, named by `BINGUX_TEST_CLIENT`."""
+    prefix, _ = installed
+    worker = prefix / "libexec/bingux/bingux-shell-client"
+    test_client = os.environ.get("BINGUX_TEST_CLIENT")
+    if not worker.is_file() or worker.stat().st_size < 100_000 or not test_client:
+        pytest.skip(
+            "needs the real worker in the install and BINGUX_TEST_CLIENT (the Cargo target's bingux-test-client)"
+        )
+    session = start()
+    wait_running(session)
+    time.sleep(2.0)
+    client = session.launch([test_client, "textfield", "/tmp/typed.txt"], title="test-client")
+    session.wait_focused(client)
+    time.sleep(1.0)
+    typed = session.root / "tmp" / "typed.txt"
+    session.gnoblinctl("plugin", "call", "emoji::open")
+    time.sleep(1.0)
+    session.key("Return", settle=0.3)
+    session.wait_until(lambda: typed.read_text() != "", 20, "the text field to receive the emoji")

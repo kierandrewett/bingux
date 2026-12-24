@@ -15,11 +15,53 @@ use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::Tokens;
 
-/// Line heights, as a multiple of the font size. Large text sits tighter;
+/// Line heights of the apps' ramp, as a multiple of the font size. Large text sits tighter;
 /// small text opens up so it reads easily.
-const LEADING_TIGHT: f32 = 1.1;
-const LEADING: f32 = 1.3;
-const LEADING_LOOSE: f32 = 1.45;
+const LEADING_TIGHT: Leading = Leading::Size(1.1);
+const LEADING: Leading = Leading::Size(1.3);
+const LEADING_LOOSE: Leading = Leading::Size(1.45);
+
+/// How far apart the lines of a style are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leading {
+    /// A multiple of the font size: the apps' ramp, where a line is `size * multiple` whatever the face.
+    Size(f32),
+    /// A multiple of the face's natural line, as a QML `Text` sets it: `Natural(1.0)` is the height Qt gives a line of the
+    /// face at that size and `Natural(1.2)` is QML's `lineHeight: 1.2`. The natural line comes from the face's metrics by
+    /// Qt's rule ([`crate::line_height`]); the desktop's styles use it, so their text stands where the QML shell's does.
+    Natural(f32),
+}
+
+impl Leading {
+    /// The face's own line, with no spacing added: a QML `Text` with the default `lineHeight`.
+    pub const NATURAL: Self = Self::Natural(1.0);
+
+    /// `factor` times as far apart.
+    pub const fn scaled(self, factor: f32) -> Self {
+        match self {
+            Self::Size(multiple) => Self::Size(multiple * factor),
+            Self::Natural(multiple) => Self::Natural(multiple * factor),
+        }
+    }
+
+    /// The height of one line at `px` of the sans face, or of the monospace one.
+    pub fn height(self, px: f32, mono: bool) -> f32 {
+        match self {
+            Self::Size(multiple) => px * multiple,
+            Self::Natural(multiple) => crate::line_height::natural_line(px, mono) * multiple,
+        }
+    }
+
+    /// [`Self::height`] as a multiple of `px`: what the text engine takes as a line height. A multiple of the size is
+    /// returned as it was written, not through a division.
+    pub fn multiple(self, px: f32, mono: bool) -> f32 {
+        match self {
+            Self::Size(multiple) => multiple,
+            Self::Natural(_) if px > 0.0 => self.height(px, mono) / px,
+            Self::Natural(multiple) => multiple,
+        }
+    }
+}
 
 /// Letter spacing for small capitals, in px.
 const TRACKING_OVERLINE: f32 = 0.6;
@@ -81,8 +123,8 @@ pub struct TextStyle {
     pub size: TextSize,
     pub weight: FontWeight,
     pub ink: Ink,
-    /// Line height as a multiple of `size`.
-    pub leading: f32,
+    /// The distance between lines: a multiple of `size`, or of the face's natural line ([`Leading`]).
+    pub leading: Leading,
     /// Extra space between letters, in px.
     pub tracking: f32,
     /// Digits share one width, so a changing number does not shift the text.
@@ -92,9 +134,25 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    /// The height of one line of this style: its size times its leading.
+    /// The height of one line of this style at its own size (see [`Leading`]).
     pub fn line(self) -> f32 {
-        self.size.px() * self.leading
+        self.line_at(self.size.px())
+    }
+
+    /// The height of one line of this style at the font size `px`: a view that scales its text, or reads another size class.
+    pub fn line_at(self, px: f32) -> f32 {
+        self.leading.height(px, self.mono)
+    }
+
+    /// How far the baseline is below the top of a natural line of this style at its own size: the face's ascent (see
+    /// [`crate::line_height`]). Text of two sizes shares a baseline when their tops are this far apart.
+    pub fn ascent(self) -> f32 {
+        crate::line_height::natural_ascent(self.size.px(), self.mono)
+    }
+
+    /// The line height at `px` as a multiple of `px`, which is what the text engine takes for a label's `line_height`.
+    pub fn leading_at(self, px: f32) -> f32 {
+        self.leading.multiple(px, self.mono)
     }
 
     /// The same style in another colour.
@@ -102,11 +160,12 @@ impl TextStyle {
         Self { ink, ..self }
     }
 
-    /// The same style with its lines `factor` times as far apart as the face's natural line height: what a proportional
-    /// `lineHeight` does in QML (`lineHeight: 1.2` is `line_spacing(1.2)`), as opposed to a multiple of the font size.
+    /// The same style with its lines `factor` times as far apart: what a proportional `lineHeight` does in QML
+    /// (`lineHeight: 1.2` is `line_spacing(1.2)`). A desktop style multiplies the face's natural line, as QML does; a style
+    /// of the apps' ramp multiplies its multiple of the size.
     pub const fn line_spacing(self, factor: f32) -> Self {
         Self {
-            leading: self.leading * factor,
+            leading: self.leading.scaled(factor),
             ..self
         }
     }
@@ -150,11 +209,13 @@ impl TextStyle {
     }
 
     /// [`Self::label`] with the font size scaled by `scale`, rounded to the
-    /// nearest quarter pixel. Leading and tracking stay as they are. A view
+    /// nearest quarter pixel. The line follows the scaled size (see [`Leading`]); tracking stays as it is. A view
     /// that zooms its text uses this.
     pub fn label_scaled(self, tokens: &Tokens, text: impl Into<String>, scale: f32) -> Label {
         let size = (self.size.px() * scale * 4.0).round() / 4.0;
-        self.label(tokens, text).font_size(size)
+        self.label(tokens, text)
+            .font_size(size)
+            .line_height(self.leading_at(size))
     }
 
     /// A span in this style with the font size scaled by `scale`, rounded to the nearest quarter pixel as
@@ -178,7 +239,8 @@ impl TextStyle {
     /// A paragraph of this style with the font size scaled by `scale`,
     /// rounded to the nearest quarter pixel, as [`Self::label_scaled`] does.
     pub fn scale_paragraph(self, paragraph: Paragraph, scale: f32) -> Paragraph {
-        paragraph.font_size((self.size.px() * scale * 4.0).round() / 4.0)
+        let size = (self.size.px() * scale * 4.0).round() / 4.0;
+        paragraph.font_size(size).line_height(self.leading_at(size))
     }
 
     /// A single line in this style, coloured by a surface paint rather than
@@ -204,7 +266,7 @@ impl TextStyle {
             .color(color)
             .font_size(self.size.px())
             .font_weight(self.weight)
-            .line_height(self.leading)
+            .line_height(self.leading_at(self.size.px()))
             .letter_spacing(self.tracking);
         let label = if self.mono {
             label.font_family(mono_family())
@@ -266,7 +328,7 @@ impl TextStyle {
             .color(self.ink.color(tokens))
             .font_size(self.size.px())
             .font_weight(self.weight)
-            .line_height(self.leading)
+            .line_height(self.leading_at(self.size.px()))
             .letter_spacing(self.tracking);
         let paragraph = if self.mono {
             paragraph.font_family(mono_family())
@@ -324,7 +386,7 @@ impl TextStyle {
         // a stop with no ring is a place focus disappears into.
         SelectableText::new()
             .span(self.span(tokens, text))
-            .line_height(self.leading)
+            .line_height(self.leading_at(self.size.px()))
             .a11y_focusable(false)
     }
 }

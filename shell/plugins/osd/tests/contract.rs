@@ -304,9 +304,16 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
     // The card is on show for 1.5 s from the moment it can be seen, which is some real time after it was asked for (its icon is
     // rasterised on a worker), and how long that takes depends on the machine. So the test does not count on a quiet one: it
     // notes when the card was asked for, lets the clock run in small steps until the fade-out is written, and checks the time that
-    // passed. The fade cannot start before 1.5 s after the request, and it is the one fade-out of the card.
+    // passed. The fade cannot start before 1.5 s after the request, and it is the one fade-out of the card. The cards of both
+    // outputs are waited for first: an icon rasterised late on the second output restarts the shared record's clock.
     let asked = rig.now;
-    show_and_wait(&mut rig, &osd, Targets::All, volume(0.63), &["DP-1"]);
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.63),
+        &["DP-1", "HDMI-A-1"],
+    );
     let node = rig.node("bingux-osd DP-1");
     let step = Duration::from_millis(20);
     let entrance_scales = timed(&rig, node, "scale").len();
@@ -350,7 +357,13 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
 fn a_newer_record_restarts_the_clock_and_plays_no_entrance() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    show_and_wait(&mut rig, &osd, Targets::All, volume(0.2), &["DP-1"]);
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.2),
+        &["DP-1", "HDMI-A-1"],
+    );
     rig.advance(Duration::from_millis(1000));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();
@@ -369,7 +382,13 @@ fn a_newer_record_restarts_the_clock_and_plays_no_entrance() {
 fn a_record_during_the_fade_brings_the_card_back_without_an_entrance() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
-    show_and_wait(&mut rig, &osd, Targets::All, volume(0.2), &["DP-1"]);
+    show_and_wait(
+        &mut rig,
+        &osd,
+        Targets::All,
+        volume(0.2),
+        &["DP-1", "HDMI-A-1"],
+    );
     rig.advance(Duration::from_millis(1500));
     let node = rig.node("bingux-osd DP-1");
     rig.comp.clear_sent();

@@ -96,7 +96,10 @@ pub fn launch_command(
                 let python = env("BINGUX_PYTHON")
                     .filter(|python| !python.is_empty())
                     .unwrap_or_else(|| "python3".to_owned());
-                let directory = env("BINGUX_HELPER_DIR").unwrap_or_default();
+                let directory = env("BINGUX_HELPER_DIR")
+                    .filter(|directory| !directory.is_empty())
+                    .or_else(bingux_shell_host::install::helper_dir)
+                    .unwrap_or_default();
                 vec![python, format!("{directory}/launch-application.py")]
             }
         };

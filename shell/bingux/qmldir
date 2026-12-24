@@ -42,9 +42,6 @@ WindowSwitcher 1.0 WindowSwitcher.qml
 PrivacyIndicators 1.0 PrivacyIndicators.qml
 ShellPreferences 1.0 ShellPreferences.qml
 SearchOverlay 1.0 SearchOverlay.qml
-CaptureTool 1.0 CaptureTool.qml
-CaptureOptions 1.0 CaptureOptions.qml
-CaptureOptionRow 1.0 CaptureOptionRow.qml
 BrowserFocus 1.0 BrowserFocus.qml
 SearchResult 1.0 SearchResult.qml
 OsIconImage 1.0 OsIconImage.qml
@@ -109,7 +106,6 @@ WorkspaceWidget 1.0 WorkspaceWidget.qml
 
 ControlCentreExtras 1.0 ControlCentreExtras.qml
 TailscalePage 1.0 TailscalePage.qml
-EmojiPicker 1.0 EmojiPicker.qml
 singleton ControlCentreServices 1.0 ControlCentreServices.qml
 
 SidebarNotes 1.0 SidebarNotes.qml
@@ -134,8 +130,6 @@ NotesContextMenu 1.0 NotesContextMenu.qml
 
 ActivityIndicator 1.0 ActivityIndicator.qml
 RecordingIndicator 1.0 RecordingIndicator.qml
-RecordingRegion 1.0 RecordingRegion.qml
-CaptureRegionMarker 1.0 CaptureRegionMarker.qml
 PrivacyState 1.0 PrivacyState.qml
 
 ProcessorDetails 1.0 ProcessorDetails.qml

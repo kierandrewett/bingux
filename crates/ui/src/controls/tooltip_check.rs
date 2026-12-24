@@ -112,7 +112,7 @@ impl Snapshot {
         } else {
             SizeClass::Regular
         };
-        let line = CAPTION.size.px_in(class) * CAPTION.leading;
+        let line = CAPTION.line_at(CAPTION.size.px_in(class));
         let cap = Dim::TooltipMax.px_in(class);
         let mut report = TooltipReport::default();
         let mut seen: Vec<(String, Area)> = Vec::new();

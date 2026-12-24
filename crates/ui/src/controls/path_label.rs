@@ -173,7 +173,7 @@ pub fn text_height(text: &str, style: TextStyle, width: f32, most: usize) -> f32
             .or_insert_with(|| measured_style(style, size));
         let mut spaced = measured.text.clone();
         spaced.set_height_override(true);
-        spaced.set_height(style.leading);
+        spaced.set_height(style.leading_at(size));
         let mut paragraph_style = measured.paragraph.clone();
         paragraph_style.set_text_style(&spaced);
         paragraph_style.set_max_lines(most.max(1));
@@ -510,7 +510,7 @@ impl Component for PathLabel {
             SelectableText::new()
                 .span(self.style.span(&tokens, drawn))
                 .max_lines(1)
-                .line_height(self.style.leading)
+                .line_height(self.style.leading_at(scaled_size(self.style, self.scale)))
                 .a11y_focusable(false)
                 .into()
         } else {
@@ -533,7 +533,10 @@ impl Component for PathLabel {
 
         // One line of the style, so the row does not change height with the
         // text. The label's own height can differ by a fraction of a pixel.
-        let line = (scaled_size(self.style, self.scale) * self.style.leading).ceil();
+        let line = self
+            .style
+            .line_at(scaled_size(self.style, self.scale))
+            .ceil();
         let body = rect()
             .component("PathLabel")
             .a11y_role(AccessibilityRole::Label)
@@ -650,6 +653,41 @@ mod tests {
         assert_eq!(FAMILIES[0], fallback);
         assert_eq!(FAMILIES[1][0], mono_family());
         assert_eq!(FAMILIES[1][1..], fallback[..]);
+    }
+
+    /// The text engine advances desktop text by the face's natural line, as a QML `Text` of the same pixel size does (a
+    /// measured `implicitHeight` in Qt 6.9.3 per line: 13 px 16, 14 px 17, 18 px 22, 20 px 25, 24 px 30), and a proportional
+    /// `lineHeight` multiplies it, to the whole pixel the engine works in.
+    #[test]
+    fn wrapped_desktop_lines_are_a_qt_line_apart() {
+        use crate::style::TextSize;
+        use crate::style::desktop::DESK_TEXT;
+        for (size, line) in [
+            (TextSize::Sm, 16.0),
+            (TextSize::Md, 17.0),
+            (TextSize::Heading, 22.0),
+            (TextSize::Lead, 25.0),
+            (TextSize::Stat, 30.0),
+        ] {
+            let style = TextStyle { size, ..DESK_TEXT };
+            let plain = text_height("a\nb\nc", style, 400.0, 3);
+            assert!(
+                (plain - 3.0 * line).abs() < 0.05,
+                "{} px: three lines are {plain} px, Qt's are {}",
+                size.px_in(crate::style::SizeClass::Regular),
+                3.0 * line
+            );
+            // The text engine lays each line out in whole pixels (it rounds the line's ascent and descent, with or without
+            // its `apply_rounding_hack`), where Qt keeps 19.2 px for a 13 px line at 1.2: the line is Qt's rounded.
+            let spaced = text_height("a\nb\nc", style.line_spacing(1.2), 400.0, 3);
+            let wanted = 3.0 * (line * 1.2).round();
+            assert!(
+                (spaced - wanted).abs() < 0.05,
+                "{} px at 1.2: three lines are {spaced} px, a whole-pixel line of Qt's {} is {wanted}",
+                size.px_in(crate::style::SizeClass::Regular),
+                line * 1.2
+            );
+        }
     }
 }
 

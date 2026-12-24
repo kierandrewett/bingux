@@ -341,7 +341,7 @@ impl Component for TextView {
             width: *width.read(),
             scale: scale_now,
         };
-        let row_height = scaled_px(scale_now) * CODE.leading;
+        let row_height = CODE.line_at(scaled_px(scale_now));
 
         let source = resolved.source.clone();
         let end = last.end;

@@ -105,6 +105,15 @@ expire before its card was ever seen, so while a card waits its record's clock i
 only (`design/shell.md`, "Native plugins"): the text engine is handed over as soon as the interface font is in it, and nothing a card
 needs waits for the rest of the warm-up.
 
+The clock does not wait for the compositor's frame: the card is on screen from a frame a few milliseconds after its clock starts. The turn
+that restarts the clock for the last time writes the card's picture and sets the node's opacity (a card under reduced motion is whole and
+opaque in that write), and Gnoblin's frame hook (`Host::frame_hook`, phase `Presented`) reported the frame that has the card 1 to 46 ms
+after it and the frame without it 1 to 32 ms after the record ran out, so the card was on screen for 1.49 to 1.53 s (10 runs on each
+renderer, on a busy machine with a cold page cache, the card's first). A clock started and stopped by screenshots taken from outside
+measured up to 0.4 s less than that on the GLES renderer, because the first capture of a frame that changed takes longest to come back;
+`test_the_first_card_on_a_cold_and_busy_machine_comes_up_and_stays_its_time` takes the time from captures stamped at their start and
+their end for that reason (`docs/desktop-testing.md`).
+
 Configuration (`config.kdl`):
 
 ```kdl

@@ -1,0 +1,28 @@
+[package]
+name = "bingux-shell-capture"
+description = "The capture tool of the Bingux shell (the selector, the toolbar and its settings), as a native Gnoblin plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_capture"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host", features = ["embed"] }
+bingux-ui.workspace = true
+gnoblin.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+bingux-ui = { workspace = true, features = ["testing"] }
+gnoblin-testkit.workspace = true
+gnoblin-proto.workspace = true
+gnoblin-tree-client.workspace = true
+
+[lints]
+workspace = true

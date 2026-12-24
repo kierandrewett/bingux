@@ -44,7 +44,7 @@ use freya::prelude::*;
 use super::{Space, TextSize};
 use crate::surface::over;
 use crate::theme::{Tokens, rgba};
-use crate::typography::{Ink, TextStyle};
+use crate::typography::{Ink, Leading, TextStyle};
 
 /// The desktop's own spaces, fixed at every density (`Theme.qml:152-156, 163-173, 204-206`).
 /// An app space that is the same at both classes is reused instead (`S1` is `spaceSmall`,
@@ -295,6 +295,15 @@ pub enum DeskMotion {
     SwitchWidth,
     /// A digit of a rolling number slides (`RollingNumber.qml`, 140).
     Roll,
+    /// The emoji grid brings the chosen row into view (`EmojiPicker.qml:309-333`, `gridScroll`, 140).
+    GridScroll,
+    /// A capture marker turns to the accent, the edge line of its handle shows, and the toolbar dims while a region is
+    /// dragged (`CaptureRegionMarker.qml:14-18`, `CaptureTool.qml:926-931,1065-1075`, 100).
+    CaptureMarker,
+    /// The capture toolbar swaps its pages (`CaptureTool.qml:1090-1095`, 160).
+    CapturePage,
+    /// The capture toolbar grows to the settings page and back (`CaptureTool.qml:1096-1107`, 180).
+    CaptureResize,
     /// A marquee waits before it scrolls (`MarqueeText.qml:39`, 500).
     MarqueeDwell,
     /// A marquee rests at the end of a pass (`MarqueeText.qml:62`, 800).
@@ -305,13 +314,17 @@ impl DeskMotion {
     /// The duration in milliseconds, before reduced motion.
     pub const fn ms(self) -> u64 {
         match self {
-            DeskMotion::PopupOpen | DeskMotion::Tooltip | DeskMotion::PageSlide => 160,
+            DeskMotion::PopupOpen
+            | DeskMotion::Tooltip
+            | DeskMotion::PageSlide
+            | DeskMotion::CapturePage => 160,
             DeskMotion::PopupClose | DeskMotion::Quick | DeskMotion::OsdLevel => 120,
             DeskMotion::StatusIndicator
             | DeskMotion::MediaAction
             | DeskMotion::OsdClose
             | DeskMotion::CalendarFade
-            | DeskMotion::PreviewFade => 180,
+            | DeskMotion::PreviewFade
+            | DeskMotion::CaptureResize => 180,
             DeskMotion::NotificationEnter | DeskMotion::SessionEnter => 420,
             DeskMotion::NotificationGroup => 260,
             DeskMotion::NotificationStack | DeskMotion::SessionFade => 320,
@@ -326,8 +339,8 @@ impl DeskMotion {
             DeskMotion::PreviewClose => 150,
             DeskMotion::SessionExit => 360,
             DeskMotion::Press | DeskMotion::SwitchWidth => 80,
-            DeskMotion::SwitchTravel => 100,
-            DeskMotion::Roll => 140,
+            DeskMotion::SwitchTravel | DeskMotion::CaptureMarker => 100,
+            DeskMotion::Roll | DeskMotion::GridScroll => 140,
             DeskMotion::MarqueeDwell => 500,
             DeskMotion::MarqueeRest => 800,
         }
@@ -395,7 +408,8 @@ pub enum DeskPaint {
     Danger,
     /// `ThemeQml.dangerInk` (#ffad90): text on a danger-tinted fill.
     DangerInk,
-    /// A slider's boost zone and its marker (`SeekSlider.qml:7`, #ff737d).
+    /// A slider's boost zone and its marker (`SeekSlider.qml:7`, #ff737d), and the error line of the emoji picker's footer
+    /// (`EmojiPicker.qml:741`).
     SliderWarning,
     /// `ThemeQml.tooltipSurface` (rgba 31 31 33 at 82 %).
     TooltipSurface,
@@ -433,6 +447,18 @@ pub enum DeskPaint {
     RecordingShade,
     /// `ThemeQml.captureHighlight`: the accent at 30 %.
     CaptureHighlight,
+    /// The white the capture tool draws with: the selection's border, the size label's text and the title of a highlighted window
+    /// (`CaptureTool.qml:837-847,972-988`, `color: "white"`).
+    CaptureInk,
+    /// The ring of a corner marker (`CaptureRegionMarker.qml`, `surfaceColor(rgba(0, 0, 0, 0.4), color)`): black at 40 %, over the
+    /// marker's own fill in the flat palette.
+    CaptureMarkerRing,
+    /// The capture toolbar's close button (`CaptureTool.qml:1144-1152`, #242424 in both looks).
+    CaptureClose,
+    /// ... under the pointer (#363636).
+    CaptureCloseHover,
+    /// ... while it is down (#424242).
+    CaptureClosePressed,
     /// White, the tint of a folder's highlight and of its inner marks (`Color.white` in `Dock.qml`).
     Highlight,
     /// The ink on the dock's warning badge (`Dock.qml:2316`).
@@ -513,6 +539,14 @@ impl DeskPaint {
             DeskPaint::CaptureRegionShade => glass(Color::from_argb(136, 0, 0, 0), grey(0.20)),
             DeskPaint::RecordingShade => glass(Color::from_argb(51, 0, 0, 0), grey(0.20)),
             DeskPaint::CaptureHighlight => glass(accent.with_af32(0.30), popup),
+            DeskPaint::CaptureInk => Color::WHITE,
+            DeskPaint::CaptureMarkerRing => glass(
+                Color::from_argb(102, 0, 0, 0),
+                DeskPaint::Text.color(tokens),
+            ),
+            DeskPaint::CaptureClose => Color::from_rgb(0x24, 0x24, 0x24),
+            DeskPaint::CaptureCloseHover => Color::from_rgb(0x36, 0x36, 0x36),
+            DeskPaint::CaptureClosePressed => Color::from_rgb(0x42, 0x42, 0x42),
             DeskPaint::Highlight => Color::WHITE,
             DeskPaint::BadgeInk => Color::from_rgb(0x16, 0x16, 0x16),
             DeskPaint::PreviewLight => Color::from_rgb(0xf4, 0xf4, 0xf4),
@@ -736,14 +770,14 @@ impl SessionPalette {
     }
 }
 
-/// The lock clock's time (`AuthClock.qml:350-353`): 120 px Light, letters 3 px closer. Its line is the font's natural one
-/// (1.21); Qt's `lineHeight: 0.85` shortens the box ([`CLOCK_LINE_SCALE`]) and leaves the glyphs where the full line puts them,
+/// The lock clock's time (`AuthClock.qml:350-353`): 120 px Light, letters 3 px closer. Its line is the font's natural one;
+/// Qt's `lineHeight: 0.85` shortens the box ([`CLOCK_LINE_SCALE`]) and leaves the glyphs where the full line puts them,
 /// so the label keeps the natural line and the box around it is the short one.
 pub const CLOCK_TIME: TextStyle = TextStyle {
     size: TextSize::Clock,
     weight: FontWeight::LIGHT,
     ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
+    leading: Leading::NATURAL,
     tracking: -3.0,
     tabular: false,
     mono: false,
@@ -751,10 +785,6 @@ pub const CLOCK_TIME: TextStyle = TextStyle {
 
 /// How much of its natural line the lock clock's time box keeps (`AuthClock.qml:354`, `lineHeight: 0.85`).
 pub(crate) const CLOCK_LINE_SCALE: f32 = 0.85;
-
-/// How far a baseline sits below the top of a natural line, as a fraction of the size: the shell face's ascent over its em
-/// (Adwaita Sans: 1984 over 2048). The lock clock hangs its period on the time's baseline.
-pub(crate) const LINE_ASCENT: f32 = 0.96875;
 
 /// `rect` lifted off the lock screen by the avatar's shadow (`UserAvatar.qml:322-330`): 6 px down, an 18 px blur.
 pub(crate) fn avatar_lifted(rect: Rect, palette: &SessionPalette) -> Rect {
@@ -830,7 +860,7 @@ pub const DESK_TEXT: TextStyle = TextStyle {
     size: TextSize::Md,
     weight: FontWeight::NORMAL,
     ink: Ink::Desk(DeskPaint::Text),
-    leading: 1.21,
+    leading: Leading::NATURAL,
     tracking: 0.0,
     tabular: false,
     mono: false,
