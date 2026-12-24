@@ -54,17 +54,6 @@ class Screenshot:
         r, g, b = region.reshape(-1, 3).mean(axis=0)
         return int(r), int(g), int(b)
 
-    def changed_box(self, other: Screenshot, tolerance: int = 8) -> Box | None:
-        """The smallest box (left, top, right, bottom) that holds every pixel that differs from `other` by more than `tolerance`
-        in some channel, or None when nothing differs."""
-        if self.pixels.shape != other.pixels.shape:
-            raise ValueError(f"screenshots differ in size: {self.pixels.shape} against {other.pixels.shape}")
-        changed = np.abs(self.pixels.astype(np.int16) - other.pixels.astype(np.int16)).max(axis=2) > tolerance
-        rows, columns = np.flatnonzero(changed.any(axis=1)), np.flatnonzero(changed.any(axis=0))
-        if rows.size == 0:
-            return None
-        return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
-
     def changed_fraction(self, other: Screenshot, box: Box | None = None, tolerance: int = 8) -> float:
         """The fraction of pixels of `box` whose largest channel difference exceeds `tolerance`."""
         a = self.pixels if box is None else self.region(box)
