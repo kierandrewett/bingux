@@ -87,12 +87,14 @@ pub struct CutOut {
 }
 
 /// A shadow cast by the drawn shape of what is inside an element (its alpha, not its box): offset by `x` and `y` logical pixels,
-/// blurred with a Gaussian of `sigma` logical pixels.
+/// of which `sharp` (`0.0..=1.0`) is the unblurred shape and the rest is blurred with a Gaussian of `sigma` logical pixels. The
+/// colour's alpha is the strength of the shadow as a whole: `sharp` only moves weight between the two parts.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct SilhouetteShadow {
     pub x: f32,
     pub y: f32,
     pub sigma: f32,
+    pub sharp: f32,
     pub colour: Color,
 }
 

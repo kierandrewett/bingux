@@ -275,14 +275,36 @@ impl RenderPipeline<'_> {
                         }
                         if let Some(shadow) = shadow {
                             let sigma = shadow.sigma * scale_factor;
-                            paint.set_image_filter(image_filters::drop_shadow(
-                                (shadow.x * scale_factor, shadow.y * scale_factor),
+                            let offset = (shadow.x * scale_factor, shadow.y * scale_factor);
+                            let colour = SkColor4f::from(shadow.colour);
+                            let sharp = shadow.sharp.clamp(0.0, 1.0);
+                            // The shadow is `sharp` of the unblurred shape and the rest of the blurred one, each drawn as a shadow of
+                            // its own (coloured by its share) and the shape itself over both. They are composed over each other, which
+                            // is the sum less the product of the two alphas: under 0.03 of full strength at an edge for the dock's
+                            // shadow, and far cheaper than adding them with an arithmetic filter.
+                            let share = |share: f32| {
+                                SkColor4f::new(colour.r, colour.g, colour.b, colour.a * share)
+                            };
+                            let mut layers = vec![image_filters::drop_shadow_only(
+                                offset,
                                 (sigma, sigma),
-                                SkColor4f::from(shadow.colour),
+                                share(1.0 - sharp),
                                 None,
                                 None,
                                 None,
-                            ));
+                            )];
+                            if sharp > 0.0 {
+                                layers.push(image_filters::drop_shadow_only(
+                                    offset,
+                                    (0.0, 0.0),
+                                    share(sharp),
+                                    None,
+                                    None,
+                                    None,
+                                ));
+                            }
+                            layers.push(None);
+                            paint.set_image_filter(image_filters::merge(layers, None));
                             bounds = bounds.with_outset((
                                 sigma * 3.0 + (shadow.x * scale_factor).abs(),
                                 sigma * 3.0 + (shadow.y * scale_factor).abs(),
