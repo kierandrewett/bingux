@@ -393,6 +393,9 @@ class Session:
         # What a run asks of every session (a backtrace for a panic, the shell host's turn log: `docs/desktop-testing.md`, "The turn
         # budget"): the session inherits nothing else.
         env.update({name: os.environ[name] for name in RUN_VARIABLES if name in os.environ})
+        # The shell host's watchdog samples the plugin thread while a callback runs, so that the log scan can tell a callback that
+        # waited from one the machine took time from (`bxdesktop.logs`); `watch` leaves the turn log as it is.
+        env.setdefault("BINGUX_SHELL_TIMING", "watch")
         env.update(self.env)
         return env
 

@@ -54,8 +54,8 @@ const STACK_BYTES: usize = 96 * 1024;
 /// How many frames a line carries at most.
 const FRAMES: usize = 48;
 
-/// Reads `BINGUX_SHELL_TIMING` and `BINGUX_SHELL_STALL_MS`: how long a callback runs before it is looked at, or `None` when the
-/// watchdog is off.
+/// Reads `BINGUX_SHELL_TIMING` (`1`, `true`, `all` or `watch`, which starts the watchdog without logging every turn) and
+/// `BINGUX_SHELL_STALL_MS`: how long a callback runs before it is looked at, or `None` when the watchdog is off.
 pub fn limit_from_env() -> Option<Duration> {
     limit_of(
         std::env::var("BINGUX_SHELL_TIMING").ok().as_deref(),
@@ -64,7 +64,7 @@ pub fn limit_from_env() -> Option<Duration> {
 }
 
 fn limit_of(timing: Option<&str>, stall_ms: Option<&str>) -> Option<Duration> {
-    if !matches!(timing, Some("1" | "true" | "all")) {
+    if !matches!(timing, Some("1" | "true" | "all" | "watch")) {
         return None;
     }
     let asked = stall_ms
@@ -763,6 +763,8 @@ mod tests {
         );
         assert_eq!(limit_of(Some("all"), Some("0")), Some(STALL_AFTER));
         assert_eq!(limit_of(Some("true"), Some("many")), Some(STALL_AFTER));
+        // `watch` is the watchdog alone: the turn log stays as it is without the mode.
+        assert_eq!(limit_of(Some("watch"), None), Some(STALL_AFTER));
     }
 
     #[test]
