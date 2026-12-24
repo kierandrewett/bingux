@@ -586,6 +586,101 @@ fn a_notice_is_a_tinted_box_with_an_edge_of_its_tone() {
     }
 }
 
+fn pill_rows() -> Element {
+    rect()
+        .width(Size::px(520.0))
+        .direction(Direction::Vertical)
+        .spacing(8.0)
+        .child(kiosk_badge("Selected", 1.5))
+        .child(kiosk_chip("sda2  ntfs  200 GiB  Windows 11", 1.5))
+        .child(
+            kiosk_chip("free 150 GiB", 1.5)
+                .tone(KioskTone::Muted)
+                .outlined(),
+        )
+        .into_element()
+}
+
+/// `selectedPill` and the chips of `InstallerDiskPage.qml`: a badge is 28 high and a chip 26 (times the scale), each as wide as its
+/// word and the inset at both sides (10 for the badge, 8 for a chip) and never a dot with the word cut off; the badge is the accent,
+/// a chip the white at 0.10, and an outlined chip has no fill and an edge of the white at 0.30.
+#[test]
+fn a_badge_and_a_chip_are_as_wide_as_their_words() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "kiosk-pills",
+            pill_rows,
+            (560.0, 200.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let tree = shot.tree();
+        let pills: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("KioskPill"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(pills.len(), 3, "a badge and two chips:\n{}", tree.outline());
+        let ui: f32 = 1.5;
+        for (pill, text, height, inset) in [
+            (pills[0], "Selected", 28.0_f32, 10.0_f32),
+            (pills[1], "sda2  ntfs  200 GiB  Windows 11", 26.0, 8.0),
+            (pills[2], "free 150 GiB", 26.0, 8.0),
+        ] {
+            let words = area_of(&tree, None, Some(text));
+            assert!(
+                (pill.height() - (height * ui).round()).abs() < 0.5,
+                "{text:?}: round({height} x {ui}) high: {pill:?}"
+            );
+            assert!(
+                words.width() > 20.0,
+                "{text:?}: the word has its room: {words:?}"
+            );
+            assert!(
+                (pill.width() - words.width() - 2.0 * (inset * ui).round()).abs() < 2.0,
+                "{text:?}: as wide as the word and {inset} x {ui} at each side: {pill:?} {words:?}"
+            );
+            assert!(
+                words.min_x() >= pill.min_x() && words.max_x() <= pill.max_x() + 0.5,
+                "{text:?}: the word is inside the pill: {words:?} {pill:?}"
+            );
+        }
+        let stage = DeskPaint::Stage.color(&tokens);
+        let accent = Paint::Accent.color(&tokens);
+        let badge = shot.at(
+            pills[0].min_x() + 6.0,
+            pills[0].min_y() + pills[0].height() / 2.0,
+        );
+        assert_near("the badge", badge, accent, 6);
+        let chip = shot.at(
+            pills[1].min_x() + 6.0,
+            pills[1].min_y() + pills[1].height() / 2.0,
+        );
+        assert_near("a chip", chip, over(white_at(0.10), stage), 4);
+        let open = shot.at(
+            pills[2].min_x() + 6.0,
+            pills[2].min_y() + pills[2].height() / 2.0,
+        );
+        assert_near("an outlined chip has no fill", open, stage, 4);
+        // The 1 px line is the white at 0.30 over the stage: it is found in the strip along the chip's top, above its text.
+        let edge = shot.bounds(
+            over(white_at(0.30), stage),
+            14,
+            (
+                pills[2].min_x() - 1.0,
+                pills[2].min_y() - 1.0,
+                pills[2].max_x() + 1.0,
+                pills[2].min_y() + 2.0,
+            ),
+        );
+        assert!(edge.is_some(), "an outlined chip has an edge");
+        shot.show("pills");
+    }
+}
+
 fn option_rows() -> Element {
     rect()
         .width(Size::px(400.0))

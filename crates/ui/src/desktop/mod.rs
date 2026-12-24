@@ -131,9 +131,9 @@ pub use kiosk::{
     PAGE_SLIDE, kiosk_backdrop, kiosk_card, kiosk_page_stack, kiosk_screen, kiosk_sweep,
 };
 pub use kiosk_form::{
-    KioskField, KioskLog, KioskNotice, KioskOption, KioskScroll, KioskSwitchRow, KioskText,
-    KioskTone, kiosk_field, kiosk_gutter, kiosk_log, kiosk_notice, kiosk_option, kiosk_scroll,
-    kiosk_switch_row, kiosk_text,
+    KioskField, KioskLog, KioskNotice, KioskOption, KioskPill, KioskScroll, KioskSwitchRow,
+    KioskText, KioskTone, kiosk_badge, kiosk_chip, kiosk_field, kiosk_gutter, kiosk_log,
+    kiosk_notice, kiosk_option, kiosk_scroll, kiosk_switch_row, kiosk_text,
 };
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};

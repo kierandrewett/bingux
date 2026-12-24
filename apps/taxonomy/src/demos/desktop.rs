@@ -1519,6 +1519,20 @@ pub const KIOSK: &[Spec] = &[
                 ),
         )
     }),
+    Spec::forced("A badge and the chips of what a card holds", || {
+        on_stage(
+            vstack(S2).child(kiosk_badge("Selected", 1.0)).child(
+                hstack(S2)
+                    .child(kiosk_chip("sda1  vfat  512 MiB", 1.0))
+                    .child(kiosk_chip("sda2  ntfs  200 GiB  Windows 11", 1.0))
+                    .child(
+                        kiosk_chip("free 150 GiB", 1.0)
+                            .tone(KioskTone::Muted)
+                            .outlined(),
+                    ),
+            ),
+        )
+    }),
     Spec::forced("A scrolling body and the install log", || {
         let tokens = use_tokens();
         let rows = rect()

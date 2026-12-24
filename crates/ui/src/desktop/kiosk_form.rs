@@ -1,7 +1,8 @@
-//! The pieces a kiosk page is made of, beside the card of [`super::kiosk`]: wrapped body text, a boxed notice, a large choice row,
-//! a labelled switch, a pill text field with its caption and message, a scrolling body with a fade and a bar, and a log.
-//! `InstallerText.qml`, `InstallerNotice.qml` (`ShellNotice.qml`), `InstallerOption.qml` (`SessionRow.qml`),
-//! `InstallerSwitchRow.qml`, `InstallerField.qml`, `InstallerScroll.qml` and `InstallerLog.qml`.
+//! The pieces a kiosk page is made of, beside the card of [`super::kiosk`]: wrapped body text, a boxed notice, a pill (the badge of a
+//! chosen card, the chips of what it holds), a large choice row, a labelled switch, a pill text field with its caption and message, a
+//! scrolling body with a fade and a bar, and a log. `InstallerText.qml`, `InstallerNotice.qml` (`ShellNotice.qml`), the pills of
+//! `InstallerDiskPage.qml`, `InstallerOption.qml` (`SessionRow.qml`), `InstallerSwitchRow.qml`, `InstallerField.qml`,
+//! `InstallerScroll.qml` and `InstallerLog.qml`.
 //!
 //! Each takes `ui`, the scale of the card it sits on ([`KioskMetrics::ui_scale`](super::KioskMetrics::ui_scale)): every size
 //! below is `round(px * ui)`, so the pieces grow with the card as the QML's do. They are general: a first-run setup or a login
@@ -289,6 +290,112 @@ impl Component for KioskNotice {
                 _ => AccessibilityRole::Label,
             })
             .a11y_alt(spoken)
+    }
+}
+
+// ---- Pill ----------------------------------------------------------------------------------------------------------------
+
+/// The accent badge of a chosen card (`selectedPill` of `InstallerDiskPage.qml`): 28 px high at scale 1, as wide as its word and
+/// 10 px at each side, the word white, 14 px, semibold, on the accent. A card puts it at the trailing end of its title row.
+pub fn kiosk_badge(text: impl Into<String>, ui: f32) -> KioskPill {
+    KioskPill {
+        text: text.into(),
+        ui,
+        look: PillLook::Badge,
+        tone: KioskTone::Text,
+        outlined: false,
+    }
+}
+
+/// A chip: what a card holds, as a rounded label (the partition chips of `InstallerDiskPage.qml`): 26 px high at scale 1, as wide as
+/// its text and 8 px at each side, 14 px, on the white at 0.10 or, [outlined](KioskPill::outlined), on nothing with a 1 px edge of
+/// the white at 0.30.
+pub fn kiosk_chip(text: impl Into<String>, ui: f32) -> KioskPill {
+    KioskPill {
+        text: text.into(),
+        ui,
+        look: PillLook::Chip,
+        tone: KioskTone::Text,
+        outlined: false,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PillLook {
+    Badge,
+    Chip,
+}
+
+/// See [`kiosk_badge`] and [`kiosk_chip`].
+#[derive(PartialEq)]
+pub struct KioskPill {
+    text: String,
+    ui: f32,
+    look: PillLook,
+    tone: KioskTone,
+    outlined: bool,
+}
+
+impl KioskPill {
+    /// The colour of a chip's text (the text colour unless this says otherwise); a badge's word is always white.
+    pub fn tone(mut self, tone: KioskTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// A chip with an edge and no fill: what a card does not hold yet, such as its free space.
+    pub fn outlined(mut self) -> Self {
+        self.outlined = true;
+        self
+    }
+}
+
+impl Component for KioskPill {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let ui = self.ui;
+        let badge = self.look == PillLook::Badge;
+        let height = scaled(if badge { 28.0 } else { 26.0 }, ui);
+        let inset = scaled(if badge { 10.0 } else { 8.0 }, ui);
+        let label = px_label(
+            if badge {
+                DESK_TEXT.semibold()
+            } else {
+                DESK_TEXT
+            },
+            &tokens,
+            self.text.clone(),
+            scaled(14.0, ui),
+            if badge {
+                white(1.0)
+            } else {
+                self.tone.colour(&tokens)
+            },
+        )
+        .max_lines(1);
+        let frame = rect()
+            .height(Size::px(height))
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    justify(Align::Center),
+                    px(Space::new(inset, inset)),
+                ],
+            )
+            .child(label);
+        let frame = if badge {
+            filled_round(frame, height / 2.0, Paint::Accent.color(&tokens))
+        } else if self.outlined {
+            outlined_frame(frame, height / 2.0, white(0.30), None)
+        } else {
+            filled_round(frame, height / 2.0, white(0.10))
+        };
+        frame
+            .component("KioskPill")
+            .a11y_role(AccessibilityRole::Label)
+            .a11y_alt(self.text.clone())
     }
 }
 
