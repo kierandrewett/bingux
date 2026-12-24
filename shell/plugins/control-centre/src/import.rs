@@ -21,6 +21,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use bingux_config::Loaded;
 use bingux_config::schema::Desktop;
+use bingux_shell_host::Say;
 use gnoblin::{Host, LogLevel};
 use serde_json::{Map, Value, json};
 
@@ -285,7 +286,7 @@ impl Importer {
                 me.schedule();
             }
         }) {
-            self.host.log_at(
+            self.host.say(
                 LogLevel::Warn,
                 &format!("control-centre: the layout import cannot start: {error}"),
             );
@@ -293,7 +294,7 @@ impl Importer {
     }
 
     fn say(&self, level: LogLevel, text: &str) {
-        self.host.log_at(level, &format!("control-centre: {text}"));
+        self.host.say(level, &format!("control-centre: {text}"));
     }
 
     /// One look. True when there is another to make.

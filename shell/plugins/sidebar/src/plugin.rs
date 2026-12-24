@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::embed::{EmbedContent, menu_look, menu_tokens};
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Content, Handle, Hooks, Insets as HostInsets, LateWaker, Look,
@@ -170,7 +171,7 @@ impl Notify for Events {
     fn insets(&self, connector: &str, insets: Insets, corner: u32) {
         let args = bingux_shell_host::inset::args(connector, host_insets(insets, corner));
         if let Err(error) = self.g.emit_event(bingux_shell_host::inset::EVENT, &args) {
-            self.g.host().log_at(
+            self.g.host().say(
                 LogLevel::Warn,
                 &format!("sidebar: the insets were not sent: {error}"),
             );
@@ -618,7 +619,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let store = match Store::start() {
         Ok(store) => Rc::new(store),
         Err(error) => {
-            g.host().log_at(
+            g.host().say(
                 LogLevel::Warn,
                 &format!("sidebar: the writer could not start, so nothing is remembered: {error}"),
             );
@@ -649,13 +650,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                     let _ = binding.set_enabled(false);
                     *events.chord.borrow_mut() = Some(binding);
                 }
-                Err(error) => g.host().log_at(
+                Err(error) => g.host().say(
                     LogLevel::Warn,
                     &format!("sidebar: Ctrl+Shift+F12 cannot be bound, so it does not close the sidebar: {error}"),
                 ),
             }
         }
-        Err(error) => g.host().log_at(
+        Err(error) => g.host().say(
             LogLevel::Warn,
             &format!("sidebar: the seat is not available, so Ctrl+Shift+F12 does not close the sidebar: {error}"),
         ),

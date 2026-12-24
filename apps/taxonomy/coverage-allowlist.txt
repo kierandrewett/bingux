@@ -120,5 +120,6 @@ warm_process_caches              # reads the system font list through fontconfig
 warm_process_caches_with         # the same warm-up, telling its caller as each part ends (the host logs where the time went): no pixels of its own
 expect_warm_up                   # a host says it runs the font warm-up on a thread of its own, so a root mounted before it ends waits for the fonts instead of making them on the host's thread: no pixels of its own
 abandon_warm_up                  # a host says the warm-up it announced will not run, so roots stop waiting for it: no pixels of its own
+take_notes                       # a host asks for the lines the embed layer has to say, to log them on its own thread: no pixels of its own
 set_window_radius                # sets the corner radius a host rounds its surfaces to (the Radius::Window token): a number, no pixels of its own
 prepare_thread                   # warms a thread's shared fonts before its first root: a start-up cost moved out of a turn, no pixels of its own

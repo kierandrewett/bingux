@@ -89,7 +89,8 @@ pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
 pub(crate) use core::shared_collection;
 pub use core::{
-    abandon_warm_up, expect_warm_up, prepare_thread, warm_process_caches, warm_process_caches_with,
+    abandon_warm_up, expect_warm_up, prepare_thread, take_notes, warm_process_caches,
+    warm_process_caches_with,
 };
 pub use shared::Shared;
 
@@ -461,6 +462,8 @@ pub struct EmbedRoot {
     flags: Option<WindowFlags>,
     open_popups: Rc<RefCell<HashSet<Token>>>,
     overlay_open: Rc<Cell<bool>>,
+    /// A menu or dialog of the root's own is up and not closing ([`menus_open`](Self::menus_open)).
+    overlay_showing: Rc<Cell<bool>>,
     /// What a popup root was mounted for, so it can be kept and shown again ([`reopen_popup`](Self::reopen_popup)).
     popup: Option<popup::PopupMount>,
 }
@@ -479,16 +482,20 @@ impl EmbedRoot {
         appearance: Appearance,
     ) -> Self {
         let overlay_open = Rc::new(Cell::new(false));
+        let overlay_showing = Rc::new(Cell::new(false));
         let app: Rc<dyn Fn() -> Element> = Rc::new(move || app().into_element());
         let root: Rc<dyn Fn() -> Element> =
             Rc::new(move || EmbedShell { app: app.clone() }.into_element());
         let mut tokens = None;
         let mut flags = None;
-        let probe = overlay_open.clone();
+        let probe = OverlayProbe {
+            open: overlay_open.clone(),
+            showing: overlay_showing.clone(),
+        };
         let core = Core::new(root, size, scale, |runner| {
             let shared =
                 runner.provide_root_context(|| SharedTokens(State::create(appearance.tokens())));
-            runner.provide_root_context(|| OverlayProbe(probe));
+            runner.provide_root_context(|| probe);
             tokens = Some(shared);
             // A surface of the shell has the keyboard's window in front of it and fills no output until its host says so.
             flags = Some(runner.provide_root_context(|| WindowFlags {
@@ -502,6 +509,7 @@ impl EmbedRoot {
             flags,
             open_popups: Rc::default(),
             overlay_open,
+            overlay_showing,
             popup: None,
         }
     }
@@ -856,6 +864,13 @@ impl EmbedRoot {
         freya_core::accessibility::ime::is_ime_role(self.core.focused_role())
             || self.overlay_open.get()
             || !self.open_popups.borrow().is_empty()
+    }
+
+    /// Whether a menu or dialog of the root is up: from the moment it is asked for until it starts to close (a dismissal,
+    /// Escape, a chosen row). It is false while the card still fades out, so a press that comes then can open the next one. As
+    /// of the root's last pump: a dismissal shows here once the root has taken a turn after it.
+    pub fn menus_open(&self) -> bool {
+        self.overlay_showing.get()
     }
 
     /// Where the components named `name` are laid out, top to bottom and left to right: each one's rectangle in logical pixels

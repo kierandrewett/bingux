@@ -5,15 +5,20 @@
 //! whether or not a picture is set, which is what lets the menu open over the compositor's own background.
 //!
 //! A right press opens the menu where the pointer is. The menu is the shell's menu component (`bingux_ui::desktop::desk_menu`, in
-//! its list layout, with compact rows as `DesktopMenu.qml` has): a small root that exists while the menu is open asks for it with
-//! `Overlays::show_desk_menu`, and the popup backend of the host draws the card as a node of its own over an outside-click
-//! catcher. The component places the card (its corner at the pointer, slid in from an edge that is too near and never flipped,
-//! clear of the bar and the dock's room) and owns the keys, so the host adds no placement policy of its own. When the menu has
-//! closed the root is dropped.
+//! its list layout, with compact rows as `DesktopMenu.qml` has): a small root asks for it with `Overlays::show_desk_menu`, and the
+//! popup backend of the host draws the card as a node of its own over an outside-click catcher. The component places the card (its
+//! corner at the pointer, slid in from an edge that is too near and never flipped, clear of the bar and the dock's room) and owns
+//! the keys, so the host adds no placement policy of its own.
+//!
+//! Each right click toggles the menu. A right click while the menu is up lands on the catcher, whose release closes it; the next
+//! one reaches the desktop from the turn that starts the card's fade, while the card still fades out, and opens the menu again.
+//! A right press that reaches the desktop while the menu is still being opened closes it. The root that asks for the menu is made
+//! at the first right press and kept for the output's life, so its menu's card is kept between opens too and the second open draws
+//! nothing new.
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
 use bingux_shell_host::panels::Dismissal;
@@ -27,15 +32,6 @@ use bingux_ui::embed::{Appearance, PointerButton};
 use bingux_ui::prelude::use_overlays;
 
 use crate::menu::{Entry, Launcher, dispatch};
-
-/// How long the opener root outlives its menu: the popup fades out while it still reads the root's state.
-const LINGER: Duration = Duration::from_millis(500);
-
-/// How often the root is looked at while its menu is open.
-const POLL: Duration = Duration::from_millis(100);
-
-/// How long a root is given to open a menu before it is dropped as one that never will.
-const GIVE_UP: Duration = Duration::from_secs(3);
 
 /// How the menu's card moves on one renderer, and what the roots that draw it are told.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,11 +69,12 @@ pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
 }
 
 /// The root that opens the menu: a press anywhere on it shows the entries at the place the content left in `at`, on an output of
-/// `output` logical pixels.
+/// the size in `output` (logical pixels; both are read at the press). A menu that is still fading out lets the press through
+/// (its shield takes no input once it closes) and is shown again at once, at the new place.
 #[derive(Clone)]
 struct OpenMenu {
     at: Rc<Cell<(f32, f32)>>,
-    output: (f32, f32),
+    output: Rc<Cell<(f32, f32)>>,
     entries: Rc<Vec<Entry>>,
     launcher: Rc<dyn Launcher>,
 }
@@ -93,7 +90,7 @@ impl Component for OpenMenu {
         let overlays = use_overlays();
         let (at, output, entries, launcher) = (
             Rc::clone(&self.at),
-            self.output,
+            Rc::clone(&self.output),
             Rc::clone(&self.entries),
             Rc::clone(&self.launcher),
         );
@@ -110,9 +107,10 @@ impl Component for OpenMenu {
                         })
                     })
                     .collect();
+                let (width, height) = output.get();
                 let menu = desk_menu(items)
                     .compact()
-                    .output(output.0, output.1)
+                    .output(width, height)
                     .name("Desktop menu");
                 overlays.show_desk_menu(DeskMenuAt::Desktop(at.get()), menu);
             })
@@ -122,17 +120,20 @@ impl Component for OpenMenu {
 /// The root's size in logical pixels: it only has to take one press, so it is as small as it can be.
 const ROOT_SIZE: f32 = 8.0;
 
-/// A menu that is open: the root that asked for it, and what it needs to be dropped when it has closed.
-struct Open {
+/// The root that asks for the menu, with where the next menu opens and what it draws into.
+struct Opener {
     root: EmbedContent,
     frame: Frame,
-    since: Instant,
-    /// When the root is next looked at to see whether its menu has closed.
-    poll: Instant,
-    /// A popup of the menu has been seen open.
-    seen: bool,
-    /// When the last popup was seen to have closed.
-    closed: Option<Instant>,
+    at: Rc<Cell<(f32, f32)>>,
+}
+
+impl Opener {
+    /// Takes the root's turn now: what happened to its menu since its last turn (an outside click dismissed it) shows in its
+    /// state, and what it was just asked goes to the host in this turn.
+    fn turn(&mut self, now: Instant) {
+        self.root.tick(now);
+        let _ = self.root.render(&mut self.frame);
+    }
 }
 
 /// What the renderer decided, known at the first size: the backend whose popups have the card's look and motion, and the
@@ -146,12 +147,13 @@ struct Styled {
 pub struct Desktop {
     attach: Attach,
     styled: Option<Styled>,
-    /// The output's size in logical pixels, from the last resize.
-    size: (f32, f32),
+    /// The output's size in logical pixels, from the last resize; the menu reads it when it opens.
+    size: Rc<Cell<(f32, f32)>>,
     entries: Rc<Vec<Entry>>,
     launcher: Rc<dyn Launcher>,
     waker: Option<Waker>,
-    open: Option<Open>,
+    /// Made at the first right press.
+    opener: Option<Opener>,
     /// Asked when another plugin's panel opens: the menu goes.
     dismissal: Rc<Dismissal>,
 }
@@ -167,88 +169,83 @@ impl Desktop {
         Self {
             attach: attach.clone(),
             styled: None,
-            size: (0.0, 0.0),
+            size: Rc::new(Cell::new((0.0, 0.0))),
             entries,
             launcher,
             waker: None,
-            open: None,
+            opener: None,
             dismissal,
         }
     }
 
-    /// Opens the menu with its corner at (`x`, `y`) in the output's own logical pixels.
-    fn open_at(&mut self, x: f64, y: f64, now: Instant) {
-        let Some(styled) = &self.styled else {
-            return;
-        };
-        if self.open.is_some() {
-            return;
+    /// The root that asks for the menu, made the first time.
+    fn opener(&mut self) -> Option<&mut Opener> {
+        let styled = self.styled.as_ref()?;
+        if self.opener.is_none() {
+            let at = Rc::new(Cell::new((0.0, 0.0)));
+            let menu = OpenMenu {
+                at: Rc::clone(&at),
+                output: Rc::clone(&self.size),
+                entries: Rc::clone(&self.entries),
+                launcher: Rc::clone(&self.launcher),
+            };
+            let mut root = EmbedContent::new(
+                move || menu.clone(),
+                (ROOT_SIZE, ROOT_SIZE),
+                1.0,
+                styled.appearance.clone(),
+            );
+            styled.popups.bind(root.id(), &self.attach);
+            root.root_mut()
+                .set_popup_backend(Rc::new(styled.popups.clone()));
+            if let Some(waker) = &self.waker {
+                root.set_waker(waker.clone());
+            }
+            self.opener = Some(Opener {
+                root,
+                frame: Frame::new(ROOT_SIZE as u32, ROOT_SIZE as u32),
+                at,
+            });
         }
-        let menu = OpenMenu {
-            at: Rc::new(Cell::new((x as f32, y as f32))),
-            output: self.size,
-            entries: Rc::clone(&self.entries),
-            launcher: Rc::clone(&self.launcher),
-        };
-        let mut root = EmbedContent::new(
-            move || menu.clone(),
-            (ROOT_SIZE, ROOT_SIZE),
-            1.0,
-            styled.appearance.clone(),
-        );
-        styled.popups.bind(root.id(), &self.attach);
-        root.root_mut()
-            .set_popup_backend(Rc::new(styled.popups.clone()));
-        if let Some(waker) = &self.waker {
-            root.set_waker(waker.clone());
-        }
-        // The press the root takes is at its own middle: where the menu opens is what `at` says.
-        let middle = ROOT_SIZE / 2.0;
-        root.root_mut().pointer_move(middle, middle);
-        root.root_mut()
-            .pointer_down(middle, middle, PointerButton::Right);
-        root.root_mut()
-            .pointer_up(middle, middle, PointerButton::Right);
-        self.open = Some(Open {
-            root,
-            frame: Frame::new(ROOT_SIZE as u32, ROOT_SIZE as u32),
-            since: now,
-            poll: now + POLL,
-            seen: false,
-            closed: None,
-        });
+        self.opener.as_mut()
     }
 
-    /// Drops the root once its menu has closed and had time to fade.
-    fn settle(&mut self, now: Instant) {
-        let (Some(open), Some(styled)) = (&mut self.open, &self.styled) else {
+    /// A right press at (`x`, `y`) in the output's own logical pixels: closes the menu when it is open or being opened, and opens
+    /// it with its corner there otherwise.
+    fn right_press(&mut self, x: f64, y: f64, now: Instant) {
+        let open = {
+            let Some(opener) = self.opener() else {
+                return;
+            };
+            // The root hears that its menu was dismissed (an outside click) in its next turn: take it now, so a press that comes
+            // straight after the click that closed the menu opens it again instead of closing it a second time.
+            opener.turn(now);
+            opener.root.root().menus_open()
+        };
+        if open {
+            if let Some(styled) = &self.styled {
+                styled.popups.dismiss_all();
+            }
+            return;
+        }
+        let Some(opener) = self.opener.as_mut() else {
             return;
         };
-        // A root made while the font warm-up runs builds nothing until it ends (seconds on a loaded machine with a cold cache), and
-        // its menu opens then: the wait is not time the click has had to open a menu.
-        if !open.seen && open.root.root_mut().waits_for_fonts() {
-            open.since = now;
-        }
-        let popups = styled.popups.open_count();
-        if popups > 0 {
-            open.seen = true;
-            open.closed = None;
-        } else if open.seen && open.closed.is_none() {
-            open.closed = Some(now);
-        }
-        let done = open
-            .closed
-            .is_some_and(|at| now.duration_since(at) >= LINGER)
-            || (!open.seen && now.duration_since(open.since) >= GIVE_UP);
-        if done && let Some(open) = self.open.take() {
-            styled.popups.unbind(open.root.id());
-        }
+        opener.at.set((x as f32, y as f32));
+        // The press the root takes is at its own middle: where the menu opens is what `at` says.
+        let middle = ROOT_SIZE / 2.0;
+        let root = opener.root.root_mut();
+        root.pointer_move(middle, middle);
+        root.pointer_down(middle, middle, PointerButton::Right);
+        root.pointer_up(middle, middle, PointerButton::Right);
+        // The menu it asks for goes to the host in this turn.
+        opener.turn(now);
     }
 }
 
 impl Content for Desktop {
     fn resize(&mut self, width: f64, height: f64, _scale: f64, caps: &Caps) {
-        self.size = (width as f32, height as f32);
+        self.size.set((width as f32, height as f32));
         if self.styled.is_some() {
             return;
         }
@@ -275,10 +272,10 @@ impl Content for Desktop {
                 y,
                 button: bingux_shell_host::Button::Right,
                 pressed: true,
-            } => self.open_at(*x, *y, Instant::now()),
+            } => self.right_press(*x, *y, Instant::now()),
             other => {
-                if let Some(open) = &mut self.open {
-                    open.root.input(other);
+                if let Some(opener) = &mut self.opener {
+                    opener.root.input(other);
                 }
             }
         }
@@ -286,29 +283,20 @@ impl Content for Desktop {
 
     fn tick(&mut self, now: Instant) {
         if self.dismissal.take()
-            && self.open.is_some()
             && let Some(styled) = &self.styled
         {
             styled.popups.dismiss_all();
         }
-        if let Some(open) = &mut self.open {
-            open.root.tick(now);
-            open.poll = now + POLL;
-            let _ = open.root.render(&mut open.frame);
+        if let Some(opener) = &mut self.opener {
+            opener.turn(now);
         }
-        self.settle(now);
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
         if self.dismissal.pending() {
             return Some(Instant::now());
         }
-        let open = self.open.as_ref()?;
-        Some(
-            open.root
-                .next_frame_due()
-                .map_or(open.poll, |due| due.min(open.poll)),
-        )
+        self.opener.as_ref()?.root.next_frame_due()
     }
 
     fn render(&mut self, _frame: &mut Frame) -> Damage {

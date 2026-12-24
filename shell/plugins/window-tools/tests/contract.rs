@@ -130,6 +130,7 @@ fn harness_with(outputs: &[Output], software: bool) -> Harness {
             menu_opened: Rc::new(|| {}),
             caps: Rc::new(move || -> Caps { caps_handle.caps() }),
             after: Rc::new(move |wait, run| queue.borrow_mut().push((wait, run))),
+            log: Rc::new(|_| {}),
         },
     );
     rig.start();

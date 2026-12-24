@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
 use bingux_shell_host::panels;
 use bingux_shell_host::{
@@ -214,11 +215,11 @@ impl Plugin {
                     self.hub.wake();
                 }
                 Message::Menu { key, menu } => self.open_tray_menu_of(key, menu),
-                Message::Trouble(text) => self
-                    .host
-                    .log_at(LogLevel::Warn, &format!("top-bar: {text}")),
+                Message::Trouble(text) => {
+                    self.host.say(LogLevel::Warn, &format!("top-bar: {text}"))
+                }
                 Message::MenuFailed { key } => {
-                    self.host.log_at(
+                    self.host.say(
                         LogLevel::Warn,
                         &format!("top-bar: the menu of {key} could not be read"),
                     );
@@ -434,7 +435,7 @@ impl Plugin {
             panels::REQUEST,
             &events::request(panel, Action::Toggle, anchor, &output),
         ) {
-            self.host.log_at(
+            self.host.say(
                 LogLevel::Warn,
                 &format!("top-bar: the {panel} panel could not be asked for: {error}"),
             );
@@ -533,7 +534,7 @@ impl Actions for Plugin {
         // No source lists layouts for the bar (design/surfaces/top-bar.md, "Gnoblin gaps"), so `Keyboard.available` is never set,
         // the selector is not drawn and the menu that calls this never opens. A call that arrives anyway is a bug: say so rather
         // than pretend it failed.
-        self.host.log_at(
+        self.host.say(
             LogLevel::Warn,
             &format!("top-bar: keyboard layout {index} chosen, but no source lists layouts"),
         );
@@ -578,7 +579,7 @@ impl PaneActions for Plugin {
     fn metrics(&self, command: MetricsCommand) {
         let host = self.host.clone();
         let chosen = self.desk.metrics_command(command, move |problem| {
-            host.log_at(LogLevel::Warn, &format!("top-bar: {problem}"));
+            host.say(LogLevel::Warn, &format!("top-bar: {problem}"));
         });
         if let Some(view) = chosen {
             self.popups.resize(Panel::Metrics, |room| {
@@ -659,7 +660,7 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
     let next = clock::next_tick_ms(now, seconds);
     let (host_again, hub_again) = (host.clone(), hub.clone());
     if let Err(error) = host.after(next, move |_| tick_clock(&host_again, &hub_again, seconds)) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("top-bar: the clock timer could not be armed: {error}"),
         );
@@ -683,7 +684,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         config.monitors = bingux_shell_panes::preferences::load(path);
     }
     for problem in problems {
-        host.log_at(LogLevel::Warn, &format!("top-bar: {problem}"));
+        host.say(LogLevel::Warn, &format!("top-bar: {problem}"));
     }
     let model = Model::new(&config);
     let wake = LateWaker::new();
@@ -694,7 +695,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     tick_clock(&host, &hub, config.clock_seconds);
     // The recording indicator follows the capture plugin's phases.
     if let Err(error) = crate::recording::start(&host, &hub) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("top-bar: the recording indicator cannot follow the capture: {error}"),
         );
@@ -702,7 +703,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     // The sources keep their own bindings alive; the plugin lives as long as the generation.
     match crate::sources::start(g, &hub) {
         Ok(sources) => std::mem::forget(sources),
-        Err(error) => host.log_at(
+        Err(error) => host.say(
             LogLevel::Warn,
             &format!("top-bar: the services could not be read: {error}"),
         ),
@@ -880,13 +881,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 followed.inset_changed(connector, insets);
             })
         {
-            host_log.log_at(
+            host_log.say(
                 LogLevel::Warn,
                 &format!("top-bar: the sidebar's insets are not followed: {error}"),
             );
         }
     });
-    host.log_at(
+    host.say(
         LogLevel::Info,
         &format!(
             "top-bar: init took {:.1} ms",

@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use bingux_shell_host::Say;
 use gnoblin::process::Stream;
 use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
@@ -197,7 +198,7 @@ impl Live {
                 let changed = changed.clone();
                 move |g, player| {
                     if let Err(error) = watch_player(&player, &changed) {
-                        g.log(&format!("dock: a media player cannot be watched: {error}"));
+                        g.note(&format!("dock: a media player cannot be watched: {error}"));
                     }
                     changed();
                 }
@@ -536,7 +537,7 @@ impl Backend for Live {
         let name = bus.to_owned();
         let settled = operation.and_then(|operation| {
             operation.catch(move |g, error, code| {
-                g.log(&format!("dock: the player {name} refused: {code}: {error}"));
+                g.note(&format!("dock: the player {name} refused: {code}: {error}"));
                 Ok(())
             })
         });
@@ -550,8 +551,7 @@ impl Backend for Live {
     }
 
     fn warn(&self, message: &str) {
-        self.host
-            .log_at(LogLevel::Warn, &format!("dock: {message}"));
+        self.host.say(LogLevel::Warn, &format!("dock: {message}"));
     }
 }
 

@@ -50,6 +50,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::{Anchor, Band, Caps, Size, SurfaceSpec};
 use gnoblin::stdlib::{ObjectsStdExt, Repositioning};
@@ -145,6 +146,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let host = g.host().clone();
         let after_host = host.clone();
         let opened_host = host.clone();
+        let log_host = host.clone();
         let tools = Tools::new(
             handle,
             waker,
@@ -163,6 +165,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                         }
                     });
                 }),
+                log: Rc::new(move |text: &str| log_host.say(LogLevel::Warn, text)),
             },
         );
         *tools_slot.borrow_mut() = Some(Rc::clone(&tools));
@@ -173,7 +176,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             );
         }
         if let Err(error) = listen(&g, &tools, desktop.as_ref()) {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("window-tools: it could not listen to the compositor: {error}"),
             );
@@ -325,7 +328,7 @@ fn watch_workspaces(g: &Gnoblin, tools: &Rc<Tools>) -> gnoblin::Result<()> {
     workspaces
         .on_added(move |g, workspace| {
             if let Err(error) = watch_workspace(&workspace, &tools) {
-                g.host().log_at(
+                g.host().say(
                     LogLevel::Warn,
                     &format!("window-tools: a new workspace is not followed: {error}"),
                 );
@@ -344,7 +347,7 @@ fn watch_workspace(
     workspace
         .on_shown(move |g, _output| {
             let (Ok(id), Ok(index), Ok(name)) = (named.id(), named.index(), named.name()) else {
-                g.host().log_at(
+                g.host().say(
                     LogLevel::Warn,
                     "window-tools: a shown workspace's id, index or name could not be read",
                 );
