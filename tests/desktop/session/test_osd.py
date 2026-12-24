@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import shutil
 import time
+from typing import NamedTuple
 
 import numpy as np
 import pytest
@@ -133,6 +134,68 @@ def card_box(
     return shot, changed_box(blank, shot.pixels)
 
 
+class Frame(NamedTuple):
+    """One capture of a [`Watch`]: when it started and ended (seconds since the epoch) and what it has."""
+
+    started: float
+    ended: float
+    pixels: np.ndarray
+
+
+class Watch:
+    """A grim loop inside the session that captures one region of the output again and again, back to back, and stamps each
+    capture with the time it started and the time it ended. A capture is written raw (PPM) and is of a region the size of the card,
+    so it is the wait for the compositor's frame and little else; what it has was in the compositor's frame at some moment between
+    the two stamps."""
+
+    def __init__(self, session: Session, region: tuple[int, int, int, int]) -> None:
+        x, y, width, height = region
+        self.directory = session.root / "tmp" / "watch"
+        shutil.rmtree(self.directory, ignore_errors=True)
+        self.directory.mkdir(parents=True)
+        script = (
+            "i=0; while [ ! -e /tmp/watch/stop ]; do i=$((i+1)); s=$(date +%s%N); "
+            f"grim -t ppm -g '{x},{y} {width}x{height}' /tmp/watch/$i.ppm; "
+            "e=$(date +%s%N); echo $i $s $e >> /tmp/watch/times; done"
+        )
+        self.loop = session.spawn(["sh", "-c", script], name="watch")
+        self.frames: list[Frame] = []
+        self._lines = 0
+
+    def read(self) -> list[Frame]:
+        """The captures made so far."""
+        try:
+            lines = (self.directory / "times").read_text().splitlines()
+        except FileNotFoundError:
+            return self.frames
+        for line in lines[self._lines :]:
+            fields = line.split()
+            if len(fields) != 3:
+                break  # a line still being written
+            self._lines += 1
+            index, started, ended = fields
+            picture = self.directory / f"{index}.ppm"
+            if not picture.exists():
+                continue  # a capture grim did not make
+            with Image.open(picture) as image:
+                pixels = np.asarray(image.convert("RGB")).copy()
+            picture.unlink()
+            self.frames.append(Frame(int(started) / 1e9, int(ended) / 1e9, pixels))
+        return self.frames
+
+    def stop(self) -> list[Frame]:
+        """Ends the loop after its capture in progress and returns every capture."""
+        (self.directory / "stop").touch()
+        self.loop.process.wait(timeout=60)
+        return self.read()
+
+
+def card_region(session: Session) -> tuple[int, int, int, int]:
+    """The card's place on the output with a margin of 10 px, as grim's `-g` takes it: x, y, width, height."""
+    _, _, width, height = session.size
+    return (width - CARD[0]) // 2 - 10, height - BOTTOM_GAP - CARD[1] - 10, CARD[0] + 20, CARD[1] + 20
+
+
 def seconds_to_the_card(session: Session, blank: np.ndarray, *card) -> float:
     """From asking for a card to the first frame that shows any of it.
 
@@ -201,28 +264,54 @@ def test_the_first_card_on_a_cold_and_busy_machine_comes_up_and_stays_its_time(
     """The plugin's library, the compositor's, the fonts and fontconfig are out of the page cache and the disk and CPUs are busy
     (every read of the interface font, which the card needs, waits in the disk's queue). The card is asked for as soon as the
     session is up. It comes up when its fonts are made, whole, and it is on show for its 1.5 s from then: a record that aged
-    while its card waited would have gone before it was ever drawn."""
+    while its card waited would have gone before it was ever drawn.
+
+    How long the card is on show is read from a `Watch`, not from screenshots taken from outside. On a busy machine a screenshot
+    from outside takes 0.1 to 0.5 s, and the first one that has the card in it takes longest, so the time between the return of
+    that screenshot and the return of the first one without the card was up to 0.4 s less than the time the card was on screen
+    (it read 1.07 s for a card that the compositor presented for 1.49 to 1.53 s: Gnoblin's frame hook, in 10 runs on each renderer,
+    put the frame with the card 1 to 46 ms after the plugin's clock started and the frame without it 1 to 32 ms after the clock
+    ran out). The watch stamps each capture with the time it started and the time it ended, so what it knows is a pair of bounds:
+    the card was on show for at least the time from the end of the first capture that has it to the start of the last, and at
+    most the time from the start of the capture before the first to the end of the first without it. A stall of the loop on a busy
+    machine (up to 0.5 s) widens the pair, so the lower bound alone would fail a card that was shown for its whole time. The test
+    fails when the upper bound is under 1.2 s: the card was certainly on show for less. It prints both."""
     cold = [osd_binary, plugin_stack.gnoblin_prefix, *fontconfig_files()]
     with ColdBusyMachine(artifact_root / "load", cold=cold):
         session = start(env={"BINGUX_REDUCED_MOTION": "1"})
-        blank = session.settled().pixels.copy()
-        asked = time.monotonic()
+        session.settled()
+        watch = Watch(session, card_region(session))
+        session.wait_until(watch.read, 10, "the first capture of the watch", interval=0.05)
+        time.sleep(0.5)  # a few captures of the desktop with no card, to compare the rest with
+        asked = time.time()
         show(session, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
 
-        def up():
-            shot = session.capture().pixels.copy()
-            return [shot] if changed_box(blank, shot) is not None else None
+        def card_came_and_went():
+            frames = watch.read()
+            card = [changed_box(frames[0].pixels, frame.pixels) is not None for frame in frames]
+            return frames if any(card) and not card[-1] else None
 
-        first = session.wait_until(up, 10, "the card to appear", interval=0.05)[0]
-        appeared = time.monotonic()
-        time.sleep(0.06)
-        assert changed_box(first, session.capture().pixels.copy()) is None, "the card is whole when it first shows"
-        session.wait_until(
-            lambda: changed_box(blank, session.capture().pixels) is None, 6, "the card to go", interval=0.1
-        )
-        gone = time.monotonic()
-    print(f"card up {appeared - asked:.2f} s after the call, on show for {gone - appeared:.2f} s")
-    assert gone - appeared >= 1.2, f"the card was on show for only {gone - appeared:.2f} s"
+        session.wait_until(card_came_and_went, 16, "the card to come and go", interval=0.1)
+        frames = watch.stop()
+    blank = frames[0]
+    assert blank.ended < asked, "the first capture of the watch was taken before the card was asked for"
+    card = [changed_box(blank.pixels, frame.pixels) is not None for frame in frames]
+    first = card.index(True)
+    last = len(card) - 1 - card[::-1].index(True)
+    assert all(card[first : last + 1]), "the card goes on showing from its first capture to its last"
+    first_picture = frames[first].pixels
+    assert all(changed_box(first_picture, frame.pixels) is None for frame in frames[first : last + 1]), (
+        "the card is whole when it first shows"
+    )
+    # The card was up from the end of the first capture that has it to the start of the last, and was not up before the start of the
+    # capture before the first nor after the end of the first one without it.
+    at_least = frames[last].started - frames[first].ended
+    at_most = frames[last + 1].ended - frames[first - 1].started
+    print(
+        f"card up {frames[first].started - asked:.2f} s after the call, on show for between {at_least:.2f} and {at_most:.2f} s "
+        f"({len(frames)} captures)"
+    )
+    assert at_most >= 1.2, f"the card was on show for at most {at_most:.2f} s (at least {at_least:.2f} s)"
     log = session.tail("gnoblin.log", 1_000_000)
     assert "ran past its" not in log, "a callback of the plugin thread ran past its budget"
 
