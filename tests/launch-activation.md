@@ -16,8 +16,9 @@ python3 tests/dock-desktop-action.py
 
 These use private D-Bus and desktop entries. They cover default/action/new-window
 Exec tokens, stale inherited environment, the manager argv boundary and rejection
-fallback, action identity, field codes, working directory, and real GIO D-Bus
-`Activate`/`ActivateAction` startup data. The manager is a subprocess fixture,
+fallback, action identity, field codes, working directory, real GIO D-Bus
+`Activate`/`ActivateAction` startup data, and a D-Bus activatable app that the bus
+cannot start (a launch failure). The manager is a subprocess fixture,
 not the session's real user manager. The extracted QML routing check is additional
 coverage; it does not prove native input or focus.
 
