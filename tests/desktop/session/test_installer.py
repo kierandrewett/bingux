@@ -48,15 +48,26 @@ TITLE_LINE = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 170)
 # The consent row's words, less the first one: Tesseract reads a capital I alone as a bar or an l, so "I understand" never matches.
 CONSENT = "understand that everything"
 GIB = 1024**3
+# The time zone map at 1920 by 1080 (design/surfaces/installer.md, "Geometry"): the page is the card's inner width (1594 px) and the
+# map takes what the 450 px list column and the 30 px gap leave, 1114 px, at the aspect of 360 by 145 degrees (449 px high), 58 px in
+# from the card's left edge and 187 px under its top.
+MAP = (CARD[0] + 58, CARD[1] + 187, 1114, 449)
+# What the partitions page's rows put where, at the same size (the pictures of the default layout): the "Remove" button of the root
+# partition's row and the action of the EFI system partition's row, in the card's own pixels.
+REMOVE_ROOT = (1533, 595)
+EFI_ACTION = (439, 436)
 
 NMCLI = r"""#!/usr/bin/env python3
+import os
 import sys
 args = sys.argv[1:]
 if "wifi" in args and "list" in args:
-    print("*:82:WPA2:HomeNet")
-    print(" :64:WPA2:Cafe Guest")
-    print(" :41:WPA2:Neighbour")
-    print(" :23::Open Lobby")
+    # A computer without a Wi-Fi adapter lists nothing; the test makes one by creating this file.
+    if not os.path.exists("/tmp/nmcli-no-wifi"):
+        print("*:82:WPA2:HomeNet")
+        print(" :64:WPA2:Cafe Guest")
+        print(" :41:WPA2:Neighbour")
+        print(" :23::Open Lobby")
 elif "device" in args:
     print("eth0:ethernet:connected")
 """
@@ -379,6 +390,21 @@ def show_the_wallpaper(session: Session, timeout: float = 30.0) -> None:
     session.wait_until(shown, timeout, "the solid wallpaper", interval=0.4)
 
 
+def wait_for_text(session: Session, phrase: str, timeout: float = 10.0, box=CARD) -> None:
+    """Waits until the words `phrase` are on the screen."""
+    session.wait_until(
+        lambda: session.capture().find_text(phrase, box=box) is not None,
+        timeout,
+        f"{phrase!r} on the screen",
+        interval=0.4,
+    )
+
+
+def on_the_map(lon: float, lat: float) -> tuple[int, int]:
+    """Where the dot of a place is on the time zone map: longitude and latitude are an equirectangular map from 85 north to 60 south."""
+    return round(MAP[0] + (lon + 180) / 360 * MAP[2]), round(MAP[1] + (85 - lat) / 145 * MAP[3])
+
+
 def shoot(session: Session, name: str) -> None:
     """Keeps the screen as `name` once the card has stopped moving, and the card's own pixels in `BINGUX_INSTALLER_SHOTS`."""
     shot = session.settled(CARD, quiet=0.5)
@@ -683,12 +709,25 @@ def test_every_page_and_state_is_kept_as_a_picture(start):
     on_page(session, "Keyboard", name="03-keyboard")
     field(session, "Try the layout", "hello keys", below=44)
     shoot(session, "04-keyboard-typed")
+    # A computer with no Wi-Fi adapter first, then the page again with the networks the stand-in lists.
+    no_wifi = session.root / "tmp" / "nmcli-no-wifi"
+    no_wifi.write_text("")
     go_on(session)
     on_page(session, "Network")
-    session.wait_until(lambda: session.capture().find_text("HomeNet", box=CARD) is not None, 20, "the networks to list")
+    wait_for_text(session, "No Wi-Fi networks found", timeout=20)
+    shoot(session, "05a-network-no-wifi")
+    no_wifi.unlink()
+    session.key("Escape")
+    on_page(session, "Keyboard")
+    session.key("Return")
+    on_page(session, "Network")
+    wait_for_text(session, "HomeNet", timeout=20)
     shoot(session, "06-network-fixture-list")
     go_on(session)
     on_page(session, "Time zone", name="07-timezone")
+    session.click(*on_the_map(139.7447, 35.6544))
+    wait_for_text(session, "Time zone: Asia/Tokyo")
+    shoot(session, "08-timezone-tokyo")
     session.key("Return")
     on_page(session, "Computer name", name="09-hostname")
     field(session, "Computer name", "", below=44)
@@ -710,6 +749,12 @@ def test_every_page_and_state_is_kept_as_a_picture(start):
     shoot(session, "15-disk-manual")
     session.key("Return")
     on_page(session, "Partitions", name="16-partitions-default")
+    session.click(CARD[0] + REMOVE_ROOT[0], CARD[1] + REMOVE_ROOT[1])
+    wait_for_text(session, "Exactly one root partition is required")
+    shoot(session, "17-partitions-no-root-problem")
+    session.click(CARD[0] + EFI_ACTION[0], CARD[1] + EFI_ACTION[1])
+    wait_for_text(session, "Choose a partition for the EFI")
+    shoot(session, "18-partitions-esp-reuse-no-device")
     session.key("Escape")
     on_page(session, "Disk")
     press_text(session, "Erase the whole disk")
