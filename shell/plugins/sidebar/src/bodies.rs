@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use bingux_shell_host::LateWaker;
+use bingux_shell_host::Say;
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::{Element, IntoElement};
 use gnoblin::Gnoblin;
@@ -64,7 +65,7 @@ impl PaneBodies {
                 media.refresh();
             }
         }) {
-            self.g.host().log_at(
+            self.g.host().say(
                 gnoblin::LogLevel::Warn,
                 &format!("sidebar: the media timer could not be armed: {error}"),
             );

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use gnoblin::{Host, LogLevel};
 
+use crate::log::Say;
 use crate::worker::{Pending, SHUTDOWN_WAIT, Started, Worker};
 
 /// A job: it says why it failed, when it did.
@@ -19,6 +20,8 @@ type Job = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 /// The thread, and the count of what it was given and has not done.
 struct Inner {
+    /// Where a job that fails where it is given says why (the plugin thread: [`Say`]), or `None` for chores with no compositor.
+    host: Option<Host>,
     /// `None` runs each job at once where it is given.
     queue: Option<Sender<(Job, Started)>>,
     pending: Pending,
@@ -44,8 +47,8 @@ impl Chores {
             move |_| {
                 for (job, started) in jobs {
                     if let Err(why) = job() {
-                        let text = format!("{label}: {why}");
-                        let _ = poster.post(move |host| host.log_at(LogLevel::Warn, &text));
+                        // `Poster::log_at` is callable from any thread: the line is written here, not by the plugin thread.
+                        poster.log_at(LogLevel::Warn, &format!("{label}: {why}"));
                     }
                     drop(started);
                 }
@@ -54,6 +57,7 @@ impl Chores {
         .ok();
         let chores = Self {
             inner: Rc::new(Inner {
+                host: Some(host.clone()),
                 queue: worker.is_some().then_some(queue),
                 pending: Pending::default(),
                 _worker: worker,
@@ -71,6 +75,7 @@ impl Chores {
     pub fn inline() -> Self {
         Self {
             inner: Rc::new(Inner {
+                host: None,
                 queue: None,
                 pending: Pending::default(),
                 _worker: None,
@@ -87,20 +92,25 @@ impl Chores {
                 if let Err(failed) = queue.send((job, started)) {
                     // The thread is gone: do it here.
                     let (job, started) = failed.0;
-                    Self::do_here(job);
+                    self.do_here(job);
                     drop(started);
                 }
             }
             None => {
-                Self::do_here(job);
+                self.do_here(job);
                 drop(started);
             }
         }
     }
 
-    fn do_here(job: Job) {
+    fn do_here(&self, job: Job) {
         if let Err(why) = job() {
-            eprintln!("chores: {why}");
+            match &self.inner.host {
+                Some(host) => host.say(LogLevel::Warn, &format!("chores: {why}")),
+                // No compositor (a test): the only place a failure can go.
+                #[allow(clippy::disallowed_macros)]
+                None => eprintln!("chores: {why}"),
+            }
         }
     }
 
@@ -135,6 +145,7 @@ mod tests {
         .unwrap();
         Chores {
             inner: Rc::new(Inner {
+                host: None,
                 queue: Some(queue),
                 pending: Pending::default(),
                 _worker: Some(worker),

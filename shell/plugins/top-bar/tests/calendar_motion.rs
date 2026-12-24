@@ -70,7 +70,7 @@ fn the_grid_slides_to_the_next_month_and_is_drawn_part_way_on_the_way() {
             )
         })
         .collect();
-    eprintln!("{report}");
+    println!("{report}");
     // The first frame that is the settled month, and the frames before it that are neither month: a frame counts as part way when
     // it differs from both months in at least 0.03 of the grid's pixels, two thirds of what the months differ by.
     let landed = frames

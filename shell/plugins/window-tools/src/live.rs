@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::stdlib::{ClientState, WindowState};
 use gnoblin::{Client, Gnoblin, LogLevel};
@@ -77,7 +78,7 @@ impl Live {
     }
 
     fn warn(&self, what: &str, error: &dyn std::fmt::Display) {
-        self.g.host().log_at(
+        self.g.host().say(
             LogLevel::Warn,
             &format!("window-tools: {what} failed: {error}"),
         );

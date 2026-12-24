@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use crate::gnoblin_stage::GnoblinStage;
+use crate::log::{self, Say};
 use crate::shell::Shell;
 use crate::stall;
 use crate::timing::{self, Meter, SLOW_CALLBACK};
@@ -67,7 +68,7 @@ pub fn watch<R>(host: &Host, what: &str, work: impl FnOnce() -> R) -> R {
     let result = work();
     let spent = meter.spent();
     if spent.wall >= SLOW_CALLBACK {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!(
                 "shell: slow callback {what} (wall time over {} ms; the compositor strikes one at 2000 ms): {}{}",
@@ -103,6 +104,8 @@ fn shutdown() {
         }
         drop(running);
     }
+    // Last: what the shell said while it went is in the queue.
+    log::finish();
 }
 
 /// Takes one turn of the shell and arms the timer for the next one. A turn that finds the shell busy (a callback fired inside
@@ -124,7 +127,7 @@ fn turn() {
         prepare(running);
         let spent = whole.spent();
         if spent.wall >= SLOW_CALLBACK {
-            running.host.log_at(
+            running.host.say(
                 LogLevel::Warn,
                 &format!(
                     "shell: slow callback (wall time over {} ms; the compositor strikes one at 2000 ms): {} pump_us={} arm_us={} prepare_us={}{}",
@@ -197,7 +200,7 @@ fn arm(running: &mut Running) {
     });
     match fired {
         Ok(subscription) => running.timer = Some(Timer { at, subscription }),
-        Err(error) => running.host.log_at(
+        Err(error) => running.host.say(
             LogLevel::Warn,
             &format!("shell: the timer could not be armed: {error}"),
         ),
@@ -236,17 +239,16 @@ fn warm_fonts(host: &Host) -> Option<crate::worker::Worker> {
                 // hand-over of the text engine; the rest is time nothing waits for. A start is not a warning, so with no timing asked
                 // for the host says nothing: the session tests fail on a `shell:` line.
                 if timing::mode_from_env() == timing::Mode::Every {
-                    let _ = poster.post(move |host| {
-                        host.log_at(
-                            LogLevel::Info,
-                            &format!(
-                                "shell-warm-up {} roots_waited_us={} parts=[{}]",
-                                spent.line(),
-                                roots_waited.as_micros(),
-                                parts.join(", ")
-                            ),
-                        );
-                    });
+                    // From this thread: `Poster::log_at` is callable from any thread, and the plugin thread has no need to write it.
+                    poster.log_at(
+                        LogLevel::Info,
+                        &format!(
+                            "shell-warm-up {} roots_waited_us={} parts=[{}]",
+                            spent.line(),
+                            roots_waited.as_micros(),
+                            parts.join(", ")
+                        ),
+                    );
                 }
             },
         )
@@ -273,7 +275,7 @@ pub fn timed_entry<T>(g: &Gnoblin, plugin: &str, entry: impl FnOnce() -> T) -> T
     let cpu = timing::thread_cpu().saturating_sub(before);
     let budget = timing::budget_from_env();
     if cpu > budget {
-        g.host().log_at(
+        g.say(
             LogLevel::Warn,
             &format!(
                 "shell: slow turn (budget {} us of cpu, writes apart): entry of {plugin}: cpu_us={}",
@@ -282,7 +284,7 @@ pub fn timed_entry<T>(g: &Gnoblin, plugin: &str, entry: impl FnOnce() -> T) -> T
             ),
         );
     } else if timing::mode_from_env() == timing::Mode::Every {
-        g.host().log_at(
+        g.say(
             LogLevel::Info,
             &format!("shell-entry plugin={plugin} cpu_us={}", cpu.as_micros()),
         );
@@ -302,6 +304,8 @@ where
 {
     crate::install::init(g);
     let host = g.host().clone();
+    // Before anything logs from the plugin thread (see `log`).
+    log::start(&host);
     let _ = host.on_shutdown(|_| shutdown())?;
     let stage = GnoblinStage::new(g, Rc::new(turn))?;
     let mut shell = Shell::new(stage);
