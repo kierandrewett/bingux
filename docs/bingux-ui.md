@@ -4031,6 +4031,15 @@ load)` loads a `Resource<T>` in the background: it is `Loading`, then
   effects (`EffectExt::cut_outs`, `desaturate`, `silhouette_shadow`): the element and everything in it is drawn in a layer that the
   effects are applied to, so an SVG icon and a raster one are treated alike on every renderer, and `desktop::ICON_SHADOW` is the
   dock's shadow. The dock uses them where the renderer draws the glass palette (`design/surfaces/dock.md`).
+  Drawn live, the shadow is a blur over a layer the size of the icon in every frame (a millisecond and more for one 56 px icon,
+  four times that at twice the scale), so an icon from a file does not draw its effects live once it can help it. A picture viewer
+  (`SvgViewer`, `ImageViewer`) that has any of the three effects draws them into its picture on a worker, with the same layer
+  freya-core draws them with (`freya_core::layer_effects`), as soon as its raster is in, and draws that picture as one image from
+  then on (`freya_components::baked`). The picture is cached like the raster is, under a key of the raster (the icon, its size and
+  its colour scheme), the effects and the scale, and `EmbedRoot::is_whole` waits for it. Until it lands the icon is drawn without
+  its shadow, and a cut-out part way through fading is drawn live (the picture baked for it is the one for the cut-out at rest,
+  made while it fades). The tile of an icon the theme has not got and a bundled glyph are not pictures from a file, and have their
+  effects drawn live. This holds for any picture viewer given those effects, not for the icon alone.
 - **A subpage** is a route (`.route("network/wifi")` in the app's
   [route table](#navigation)), opened with `router.push(&location)`. The header
   shows a Back button and the route's title; Alt+Left, Escape over a menu and

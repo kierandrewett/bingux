@@ -166,6 +166,27 @@ fn render_bare(name: &str, build: fn() -> Element, size: (f32, f32), scheme: Sch
     }
 }
 
+/// As [`render`], and until every picture in the specimen is in: an icon from a file has its effects baked into its picture on a
+/// worker once its raster is made, which a loaded machine can take longer over than the settle.
+fn render_whole(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+    flat: bool,
+) -> Shot {
+    let mut shot = render(name, build, size, scale, scheme, flat);
+    let whole = shot.shot.settle_until(Duration::from_secs(60), |snapshot| {
+        snapshot
+            .runner()
+            .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
+    });
+    assert!(whole, "{name}: the pictures in the specimen land");
+    shot.shot.settle(Duration::from_millis(100));
+    shot
+}
+
 impl Shot {
     fn tokens(&self) -> Tokens {
         tokens(self.scheme, self.flat)
@@ -3781,8 +3802,10 @@ fn docked_badged_cut() -> Element {
 /// `AppIcon.qml:30-39`: a docked icon casts its shadow only where the renderer draws the glass palette (`AppBody::effects`).
 #[test]
 fn a_docked_icon_has_its_shadow_only_with_effects() {
+    // The lookup of the icon is cached before the specimens mount, so none of them is drawn as a slot still looking it up.
+    crate::app_icon::resolve("application-x-executable", 112);
     for (scheme, flat, scale) in LOOKS {
-        let mut plain = render(
+        let mut plain = render_whole(
             "docked-plain",
             docked_plain,
             (104.0, 104.0),
@@ -3790,7 +3813,7 @@ fn a_docked_icon_has_its_shadow_only_with_effects() {
             scheme,
             flat,
         );
-        let mut shadowed = render(
+        let mut shadowed = render_whole(
             "docked-shadow",
             docked_shadowed,
             (104.0, 104.0),
@@ -3815,8 +3838,10 @@ fn a_docked_icon_has_its_shadow_only_with_effects() {
 /// icon shows through the ring; with no effects (the flat palette) the icon runs under the badge's edge.
 #[test]
 fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
+    // The lookup of the icon is cached before the specimens mount, so none of them is drawn as a slot still looking it up.
+    crate::app_icon::resolve("application-x-executable", 112);
     for (scheme, flat, scale) in LOOKS {
-        let mut plain = render(
+        let mut plain = render_whole(
             "docked-badged",
             docked_badged_plain,
             (104.0, 104.0),
@@ -3824,7 +3849,7 @@ fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
             scheme,
             flat,
         );
-        let mut cut = render(
+        let mut cut = render_whole(
             "docked-cut",
             docked_badged_cut,
             (104.0, 104.0),

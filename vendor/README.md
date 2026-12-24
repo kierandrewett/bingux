@@ -50,6 +50,21 @@ task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream l
   (`MultiEffect` with a gradient mask) shows a list's content over the card. It is applied to each element, not to the
   composite of the subtree, so where two translucent elements overlap inside a fade the lower one shows a little more than
   under a layer's mask. Held by `bingux-ui`'s `desktop::tests` (`a_list_that_scrolls_fades_at_the_edge_with_more_beyond_it`).
+- `freya-core/src/data.rs` (`CutOut`, `SilhouetteShadow`, `EffectState::{cut_outs, desaturations, silhouette_shadows}`),
+  `elements/extensions.rs` (`cut_outs`, `desaturate`, `silhouette_shadow`), `layer_effects.rs` and `render_pipeline.rs`: **element
+  effects.** An element can cut rounded rectangles out of what is inside it, draw it grey and cast a soft shadow of its shape.
+  Each descendant is drawn in a layer whose paint carries the grey and the shadow (`layer_effects::EffectLayer`), and takes the
+  cut-outs out of itself before the layer is composed, so the shadow follows what is left. Held by `bingux-ui`'s
+  `desktop::tests` (`an_icon_casts_a_soft_shadow_of_its_shape_under_it`, `a_cut_out_of_an_icon_shows_what_is_behind_it`,
+  `desaturating_what_is_inside_an_element_greys_it_by_the_amount`).
+- `freya-components/src/baked.rs`, `svg_viewer.rs` and `image_viewer.rs`: **baked effects.** The shadow is a blur over a layer in
+  every frame the element is painted, which is the dock's whole paint budget at 12 icons. An `SvgViewer` or `ImageViewer` that has
+  any of those effects draws them once, on a worker, into a picture of its raster (with the same `layer_effects` the pipeline
+  draws them with, so the picture is the live effect) and draws that picture as one image from then on. It is a cached asset
+  keyed by the raster, the effects and the scale, so `AssetCacher::loading` (and `EmbedRoot::is_whole`) wait for it; until it lands
+  the picture is drawn without its shadow, and a cut-out that is part way through fading is drawn live. `baked::set_live_only`
+  turns it off on a thread, for the test that compares the two (`an_icon_with_its_effects_baked_into_its_picture_is_the_live_effect_drawn_once`)
+  and for `crates/ui/tests/dock_paint_cost.rs`.
 - `freya-core/src/accessibility/tree.rs`: **accessible names.** A name an element was given
   (`a11y_alt`) is never replaced by its first child's text (upstream overwrote it). A node whose
   role is named by its content (button, tab, check box, menu item, option, heading, combo box,

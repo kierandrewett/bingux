@@ -12,6 +12,7 @@ use freya_engine::prelude::{AlphaType, ColorType, FontMgr, ImageInfo, svg, wrap_
 use torin::prelude::{Size, Size2D};
 
 use crate::{
+    baked::bake,
     cache::*,
     image_viewer::{DecodeSize, ImageSource},
     loader::CircularLoader,
@@ -433,13 +434,28 @@ impl Component for SvgViewer {
             .expect("Asset should exist by now");
         let last = use_hook(|| Rc::new(RefCell::new(None::<ImageHandle>)));
 
-        let picture = |handle: ImageHandle| -> Element {
+        let picture = |handle: ImageHandle, effect: &EffectData| -> Element {
             image(handle)
                 .accessibility(self.accessibility.clone())
                 .layout(layout.clone())
                 .image_data(self.image_data.clone())
-                .effect(self.effect.clone())
+                .effect(effect.clone())
                 .children(self.children.clone())
+                .event_handlers(self.event_handlers.clone())
+                .on_sized(move |event: Event<SizedEventData>| {
+                    measured.set_if_modified(Some(event.visible_area.size));
+                })
+                .on_styled(move |event: Event<StyledEventData>| {
+                    let color = event.text_style.color.as_color().unwrap_or(Color::BLACK);
+                    inherited_color.set_if_modified(Some(color));
+                })
+                .into_element()
+        };
+        // The empty box of the picture's size that a picture with its effects baked in sits in.
+        let frame = || -> Element {
+            rect()
+                .accessibility(self.accessibility.clone())
+                .layout(layout.clone())
                 .event_handlers(self.event_handlers.clone())
                 .on_sized(move |event: Event<SizedEventData>| {
                     measured.set_if_modified(Some(event.visible_area.size));
@@ -457,13 +473,27 @@ impl Component for SvgViewer {
                 if self.keep_previous {
                     *last.borrow_mut() = Some(handle.clone());
                 }
-                picture(handle)
+                let baked = self.children.is_empty().then(|| {
+                    bake(
+                        &handle,
+                        &self.effect,
+                        &layout,
+                        &self.image_data,
+                        self.asset_age,
+                        frame,
+                        |effect| picture(handle.clone(), effect),
+                    )
+                });
+                match baked.flatten() {
+                    Some(baked) => baked,
+                    None => picture(handle, &self.effect),
+                }
             }
             Asset::Error(err) => {
                 // A raster that failed leaves the last picture up, as one that is still being made does: a viewer that
                 // keeps its previous picture shows the error only when it never had one.
                 match self.keep_previous.then(|| last.borrow().clone()).flatten() {
-                    Some(handle) => picture(handle),
+                    Some(handle) => picture(handle, &self.effect),
                     None => match &self.error_renderer {
                         Some(renderer) => renderer.call(err),
                         None => err.into(),
@@ -473,7 +503,7 @@ impl Component for SvgViewer {
             Asset::Pending | Asset::Loading => {
                 let previous = self.keep_previous.then(|| last.borrow().clone()).flatten();
                 match previous {
-                    Some(handle) => picture(handle),
+                    Some(handle) => picture(handle, &self.effect),
                     None => rect()
                         .layout(layout.clone())
                         .event_handlers(self.event_handlers.clone())

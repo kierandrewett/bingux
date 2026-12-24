@@ -18,7 +18,7 @@ use torin::prelude::{Size, Size2D};
 #[cfg(feature = "remote-asset")]
 use url::Url;
 
-use crate::{cache::*, loader::CircularLoader};
+use crate::{baked::bake, cache::*, loader::CircularLoader};
 
 /// Supported image sources for [`ImageViewer`].
 ///
@@ -525,15 +525,41 @@ impl Component for ImageViewer {
                 if fading {
                     effect.opacity = Some(opacity);
                 }
-                image(asset)
-                    .accessibility(self.accessibility.clone())
-                    .a11y_role(AccessibilityRole::Image)
-                    .layout(self.layout.clone())
-                    .image_data(self.image_data.clone())
-                    .effect(effect)
-                    .children(self.children.clone())
-                    .style(self.style.clone())
-                    .into_element()
+                let picture = |effect: &EffectData| -> Element {
+                    image(asset.clone())
+                        .accessibility(self.accessibility.clone())
+                        .a11y_role(AccessibilityRole::Image)
+                        .layout(self.layout.clone())
+                        .image_data(self.image_data.clone())
+                        .effect(effect.clone())
+                        .children(self.children.clone())
+                        .style(self.style.clone())
+                        .into_element()
+                };
+                // The empty box of the picture's size that a picture with its effects baked in sits in.
+                let frame = || -> Element {
+                    rect()
+                        .accessibility(self.accessibility.clone())
+                        .a11y_role(AccessibilityRole::Image)
+                        .layout(self.layout.clone())
+                        .into_element()
+                };
+                let baked =
+                    (self.children.is_empty() && self.style == StyleState::default()).then(|| {
+                        bake(
+                            &asset,
+                            &effect,
+                            &self.layout,
+                            &self.image_data,
+                            self.asset_age,
+                            frame,
+                            &picture,
+                        )
+                    });
+                match baked.flatten() {
+                    Some(baked) => baked,
+                    None => picture(&effect),
+                }
             }
             Asset::Pending | Asset::Loading => rect()
                 .layout(self.layout.clone())

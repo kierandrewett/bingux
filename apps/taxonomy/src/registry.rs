@@ -1352,7 +1352,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Application icons",
         category: Category::Icons,
         page: "Application icons",
-        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon (.shadow(SilhouetteShadow) .cut_outs(Vec<CutOut>) .desaturate(amount)); pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
+        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon (.shadow(SilhouetteShadow) .cut_outs(Vec<CutOut>) .desaturate(amount): baked into the icon's picture on a worker); pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
         doc: "icons",
         covers: &[
             "AppIcon",
