@@ -383,16 +383,20 @@ fn a_hosted_session_asks_the_session_manager_and_draws_no_fade_of_its_own() {
     );
     // An accepted request is not a success: the page is busy until the monitor says how it ended.
     assert!(hosted_view(&hub).1);
+    // The event can come before `bsmctl`'s answer has been read; the client keeps it and applies it when the answer names
+    // operation 4, so the label shows once both are in.
     plugin.bsm_event(&Event::Transition {
         id: "4".to_owned(),
         phase: "authorising".to_owned(),
         reason: String::new(),
     });
-    assert_eq!(
-        hosted_view(&hub).0,
-        Manager::Hosted {
-            phase: "Checking permission"
-        }
+    assert!(
+        deliver_until(&plugin, || hosted_view(&hub).0
+            == Manager::Hosted {
+                phase: "Checking permission"
+            }),
+        "the label follows the manager's phase: {:?}",
+        hosted_view(&hub).0
     );
     plugin.bsm_event(&Event::Finished {
         id: "4".to_owned(),
