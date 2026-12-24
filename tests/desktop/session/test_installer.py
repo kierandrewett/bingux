@@ -40,6 +40,8 @@ SIZE = (1920, 1080)
 # The card at 1920 by 1080 with a 32 px bar (design/surfaces/installer.md, "Geometry"): 1710 by 962, centred and 16 px lower.
 CARD = (105, 75, 1815, 1037)
 TITLE_AREA = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 280)
+# The consent row's words, less the first one: Tesseract reads a capital I alone as a bar or an l, so "I understand" never matches.
+CONSENT = "understand that everything"
 GIB = 1024**3
 
 NMCLI = r"""#!/usr/bin/env python3
@@ -268,11 +270,21 @@ def library(plugin_stack):
 
 
 @pytest.fixture
-def start(request, plugin_stack, artifact_root, library):
+def bar_library(plugin_stack):
+    found = plugin_stack.shell_plugin("bingux-shell-top-bar")
+    if found is None:
+        pytest.skip(
+            "the top bar is not built: `cargo build --manifest-path shell/Cargo.toml -p bingux-shell-top-bar`, then BINGUX_SHELL_TARGET"
+        )
+    return found
+
+
+@pytest.fixture
+def start(request, plugin_stack, artifact_root, library, bar_library):
     sessions: list[tuple[Session, Daemon | None]] = []
 
     def start(name: str = "", daemon: bool = True) -> tuple[Session, Daemon | None]:
-        config = session_config(request, plugin_stack, library)
+        config = session_config(request, plugin_stack, library, bar_library)
         label = f"installer-{request.node.name}{name}"
         session = Session(
             plugin_stack,
@@ -311,11 +323,13 @@ def start(request, plugin_stack, artifact_root, library):
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
 
 
-def session_config(request, plugin_stack, library) -> SessionConfig:
+def session_config(request, plugin_stack, library, bar_library) -> SessionConfig:
     return SessionConfig(
         renderer=request.config.getoption("--renderer"),
         plugins=(
             backdrop.plugin(plugin_stack),
+            # The bar the live image's session file runs, in the context of a host that comes before a login.
+            native_plugin("top-bar", bar_library, context="kiosk"),
             native_plugin(
                 "installer",
                 library,
@@ -396,6 +410,35 @@ def press_text(session: Session, phrase: str, box=CARD, timeout: float = 10.0) -
     session.click(*centre(spot[-1]))
 
 
+# The consent switch: the QML's InstallerSwitchRow toggles on the switch alone, the words beside it take no press. The switch sits at
+# the row's right end, 64 px inside the card (the page's padding), and is 36 px wide: its centre is 82 px from the card's edge.
+CONSENT_SWITCH_X = CARD[2] - 82
+
+
+def switch_consent_on(session: Session) -> None:
+    """Presses the consent switch, in the row of the words `CONSENT`."""
+    spot = []
+
+    def found():
+        box_of = session.capture().find_text(CONSENT, box=CARD)
+        if box_of is not None:
+            spot.append(box_of)
+            return True
+        return False
+
+    session.wait_until(found, 10.0, "the consent row on the screen", interval=0.4)
+    at = centre(spot[-1])[1]
+    # As a person does: the pointer comes to the switch and the card shows it there (the hover), then the press.
+    session.move(CONSENT_SWITCH_X, at)
+    session.settled(CARD, quiet=0.5)
+    session.click(CONSENT_SWITCH_X, at)
+    session.wait_until(
+        lambda: session.capture().find_text("Turn this on to continue", box=CARD) is None,
+        10,
+        "the consent note to go once the switch is on",
+    )
+
+
 LEFT_HALF = (CARD[0], CARD[1], (CARD[0] + CARD[2]) // 2, CARD[3])
 
 
@@ -420,6 +463,19 @@ def go_on(session: Session) -> None:
     """Presses the card's main button, bottom right (design/surfaces/installer.md, "Geometry": 225 by 66 at the card's padding of 58).
     After typing in a field Return stays with the field, so a person clicks the button. Its label is too small to read by OCR."""
     session.click(CARD[2] - 58 - 112, CARD[3] - 58 - 33)
+
+
+def wait_for_the_log(session: Session, before) -> None:
+    """The log panel opens under the buttons of the error page. Its label and lines are too small for the OCR to be a check, so the
+    check is that the body under the buttons, which was empty, now has a panel in it."""
+    top, bottom = CARD[1] + 450, CARD[3] - 130
+
+    def opened():
+        now = session.capture().pixels[top:bottom, CARD[0] : CARD[2]].astype(int)
+        changed = (abs(now - before[top:bottom, CARD[0] : CARD[2]].astype(int)) > 12).any(axis=2)
+        return int(changed.sum()) > 5000
+
+    session.wait_until(opened, 10, "the log to open under the buttons", interval=0.4)
 
 
 def to_summary(session: Session, hostname: str) -> None:
@@ -462,12 +518,7 @@ def test_the_wizard_walks_to_the_finished_page_and_restart_reboots(start):
     session, daemon = start()
     to_summary(session, "inst-box")
     session.screenshot("summary")
-    press_text(session, "I understand")
-    session.wait_until(
-        lambda: session.capture().find_text("Erase and install", box=CARD) is not None,
-        10,
-        "the button to say what it does",
-    )
+    switch_consent_on(session)
     session.key("Return")
     session.wait_until(lambda: daemon.of("install"), 10, "the plan to reach the daemon")
     plan = daemon.of("install")[0]["plan"]
@@ -477,7 +528,7 @@ def test_the_wizard_walks_to_the_finished_page_and_restart_reboots(start):
     assert plan["users"][0]["full_name"] == "Alex Morgan", plan
     on_page(session, "Bingux is installed", timeout=30)
     session.screenshot("finished")
-    press_text(session, "Restart")
+    go_on(session)  # the primary button: "Restart" is also a word of the page's lead, where the OCR finds it first
     reboot = session.root / "tmp" / "reboot.log"
     session.wait_until(reboot.exists, 10, "the reboot program to run")
     assert "reboot" in reboot.read_text()
@@ -487,12 +538,13 @@ def test_the_wizard_walks_to_the_finished_page_and_restart_reboots(start):
 def test_a_failed_install_ends_on_the_error_page_with_the_log(start):
     session, daemon = start()
     to_summary(session, "fails")
-    press_text(session, "I understand")
+    switch_consent_on(session)
     session.key("Return")
     on_page(session, "Preparing the disk failed", timeout=30)
     session.screenshot("error")
+    before = session.settled(CARD, quiet=0.5).pixels
     press_text(session, "View log")
-    session.wait_until(lambda: session.capture().find_text("Hide log", box=CARD) is not None, 10, "the log to open")
+    wait_for_the_log(session, before)
     session.screenshot("error-log")
     session.log_report().assert_clean()
 
@@ -500,7 +552,7 @@ def test_a_failed_install_ends_on_the_error_page_with_the_log(start):
 def test_cancel_during_the_install_reaches_the_daemon_and_ends_cancelled(start):
     session, daemon = start()
     to_summary(session, "hold")
-    press_text(session, "I understand")
+    switch_consent_on(session)
     session.key("Return")
     on_page(session, "Installing Bingux", timeout=20)
     session.screenshot("progress")
@@ -616,7 +668,7 @@ def test_every_page_and_state_is_kept_as_a_picture(start):
     on_page(session, "Network")
     session.wait_until(lambda: session.capture().find_text("HomeNet", box=CARD) is not None, 20, "the networks to list")
     shoot(session, "06-network-fixture-list")
-    session.key("Return")
+    go_on(session)
     on_page(session, "Time zone", name="07-timezone")
     session.key("Return")
     on_page(session, "Computer name", name="09-hostname")
@@ -652,7 +704,7 @@ def test_every_page_and_state_is_kept_as_a_picture(start):
     shoot(session, "21-account-filled")
     go_on(session)
     on_page(session, "Ready to install", name="22-summary-consent-off")
-    press_text(session, "I understand")
+    switch_consent_on(session)
     shoot(session, "23-summary-consent-on")
     session.key("Return")
     session.wait_until(
@@ -667,9 +719,10 @@ def test_every_page_and_state_is_kept_as_a_picture(start):
 def test_the_error_page_and_its_log_are_kept_as_pictures(start):
     session, daemon = start()
     to_summary(session, "fails")
-    press_text(session, "I understand")
+    switch_consent_on(session)
     session.key("Return")
     on_page(session, "Preparing the disk failed", timeout=30, name="26-error-storage-failed")
+    before = session.settled(CARD, quiet=0.5).pixels
     press_text(session, "View log")
-    session.wait_until(lambda: session.capture().find_text("Hide log", box=CARD) is not None, 10, "the log to open")
+    wait_for_the_log(session, before)
     shoot(session, "27-error-view-log")
