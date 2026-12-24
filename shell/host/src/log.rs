@@ -14,6 +14,12 @@
 //!
 //! The queue belongs to the plugin's generation: [`start`] makes it (the host's `start` does) and [`finish`] gives it a moment to
 //! empty and lets it go. Code that runs with none (a test with no compositor, a line from before `start`) logs directly.
+//!
+//! Why [`finish`] waits: the core refuses a call of a retired generation (`Poster::log_at` included), so a line still queued when the
+//! generation ends cannot be written afterwards by the detached thread, whether the compositor is exiting or the plugin reloads; the
+//! host cannot tell the two apart. The wait is bounded by [`FINISH_WAIT`] and costs nothing when the queue is empty. Each generation
+//! has its own queue, thread and dropped count (the state is thread-local to the plugin library), so a plugin turned off and on again
+//! quickly has two threads whose lines the core's log writes whole, one line at a time, and neither count is shared or lost.
 
 use std::cell::RefCell;
 use std::io;
