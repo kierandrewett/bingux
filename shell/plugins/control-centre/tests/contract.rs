@@ -82,7 +82,10 @@ fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms_on_one_track() {
     let (mut rig, plugin, _hub) = setup(&one_output());
     rig.comp.clear_sent();
     plugin.open_on(OUTPUT, Some(Rect::new(1800.0, 0.0, 71.0, 32.0)));
-    rig.turn();
+    // The card's first picture is painted over a few turns, and its motion starts when the picture is written.
+    for _ in 0..8 {
+        rig.turn();
+    }
     let popups = rig.shell.open_popups();
     let node = rig.shell.popup_node(popups[0]).expect("the card's node");
     let frame = rig.comp.parent_of(node.0).expect("the card's frame");

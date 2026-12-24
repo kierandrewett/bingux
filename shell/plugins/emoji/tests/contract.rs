@@ -185,7 +185,10 @@ fn the_card_opens_at_740_215_on_a_1080p_output_and_takes_the_keyboard() {
 fn it_fades_in_over_160_ms_from_a_scale_of_0_9_and_fades_out_over_120_ms_without_scaling() {
     let mut s = setup(&GPU_KINDS, "motion");
     s.core.open();
-    s.rig.turn();
+    // The card's first picture is painted over a few turns, and its motion starts when the picture is written.
+    for _ in 0..8 {
+        s.rig.turn();
+    }
     let card = open_card(&s.rig);
     let fades = timed(&s.rig, card, "opacity");
     assert!(
@@ -321,6 +324,9 @@ fn an_idle_card_writes_no_pixels() {
     let mut s = setup(&GPU_KINDS, "idle");
     s.core.open();
     s.rig.advance(Duration::from_millis(600));
+    for _ in 0..8 {
+        s.rig.turn();
+    }
     let card = open_card(&s.rig);
     let before = s.rig.stage().picture_writes(card);
     assert!(before > 0, "the first frame was written");
