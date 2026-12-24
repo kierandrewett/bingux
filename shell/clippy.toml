@@ -1,0 +1,16 @@
+# What a plugin of this workspace may not call on the plugin thread: the one thread every plugin's callbacks share (design/shell.md,
+# "Native plugins"). Gnoblin's console log writes each line from the thread that logs it, to a pipe that the guardian reads, so a
+# write waits for as long as the pipe is full (a slow reader, a loaded machine). `bingux_shell_host::Say::say` and `note` queue the
+# line for a thread of the plugin to write (`bingux-shell-host/src/log.rs`); `Poster::log_at` is for a thread that may wait.
+# Programs of their own (`lock`, `greeter`, `tools/`) have a `clippy.toml` that lifts this.
+disallowed-methods = [
+    { path = "gnoblin::Host::log_at", reason = "writes to the compositor's log from the calling thread: use `Say::say`, or `Poster::log_at` off the plugin thread" },
+    { path = "gnoblin::Host::log", reason = "writes to the compositor's log from the calling thread: use `Say::note`" },
+    { path = "gnoblin::Gnoblin::log_at", reason = "writes to the compositor's log from the calling thread: use `Say::say`" },
+    { path = "gnoblin::Gnoblin::log", reason = "writes to the compositor's log from the calling thread: use `Say::note`" },
+]
+disallowed-macros = [
+    { path = "std::eprintln", reason = "a write to standard error waits for the pipe's reader: use `Say::say`, or a thread of the plugin" },
+    { path = "std::eprint", reason = "a write to standard error waits for the pipe's reader: use `Say::say`, or a thread of the plugin" },
+    { path = "std::dbg", reason = "writes to standard error: not in a plugin" },
+]

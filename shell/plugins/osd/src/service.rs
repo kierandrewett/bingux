@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bingux_shell_host::Say;
 use bingux_ui::desktop::OsdReading;
 use gnoblin::services::audio::{Audio, AudioDevice};
 use gnoblin::services::prelude::*;
@@ -102,7 +103,7 @@ fn bind(shared: &Rc<RefCell<Inner>>, direction: Direction) {
         ] {
             match listener {
                 Ok(listener) => listeners.push(listener),
-                Err(error) => shared.borrow().host.log_at(
+                Err(error) => shared.borrow().host.say(
                     LogLevel::Warn,
                     &format!("osd: a device could not be listened to: {error}"),
                 ),
@@ -138,7 +139,7 @@ fn schedule(shared: &Rc<RefCell<Inner>>) {
     if let Err(error) = armed {
         let mut inner = shared.borrow_mut();
         inner.debounce = Debounce::Idle;
-        inner.host.log_at(
+        inner.host.say(
             LogLevel::Warn,
             &format!("osd: the debounce timer could not be armed: {error}"),
         );

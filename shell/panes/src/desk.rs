@@ -11,6 +11,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::LateWaker;
+use bingux_shell_host::Say;
 use bingux_ui::calendar::Date;
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::platform::apps::DesktopEntry;
@@ -448,7 +449,7 @@ pub fn launch_calendar(host: &Host, who: &str, launch: Launch) {
         .args(args)
         .on_exit(move |_, exit| {
             if !exit.success() {
-                log.log_at(
+                log.say(
                     LogLevel::Warn,
                     &format!("{name}: the calendar could not be opened"),
                 );
@@ -456,7 +457,7 @@ pub fn launch_calendar(host: &Host, who: &str, launch: Launch) {
         })
         .spawn();
     if let Err(error) = started {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("{who}: the calendar could not be opened: {error}"),
         );

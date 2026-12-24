@@ -10,6 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::Stop;
 use gnoblin::{Host, LogLevel};
 
@@ -194,7 +195,7 @@ impl Plugin {
                 }
             });
         if let (Err(error), Some(host)) = (spawned, &self.host) {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("control-centre: a notice could not be sent: {error}"),
             );

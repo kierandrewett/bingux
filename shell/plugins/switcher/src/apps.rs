@@ -4,10 +4,12 @@
 //! its icon (`application-x-executable` when it has none). The lookup reads files, so it runs on a thread of its own and the
 //! answer is posted back to the plugin's thread; until it arrives a window has the generic icon and its title.
 
-use bingux_shell_host::Worker;
+use bingux_shell_host::{Say, Worker};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
+
+use gnoblin::{Host, LogLevel};
 
 use bingux_ui::platform::apps::{DesktopEntry, Dirs, find_entry, scan};
 
@@ -91,11 +93,12 @@ pub struct Apps {
 impl Apps {
     /// Starts the lookup thread. `answer` is called on the plugin's thread through `post` with each result.
     pub fn start(
+        host: &Host,
         post: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
         answer: fn(String, AppInfo),
     ) -> Self {
         let (to_worker, requests) = channel();
-        let worker = spawn(requests, post, answer);
+        let worker = spawn(host, requests, post, answer);
         Self {
             known: RefCell::new(HashMap::new()),
             asked: RefCell::new(HashSet::new()),
@@ -122,6 +125,7 @@ impl Apps {
 }
 
 fn spawn(
+    host: &Host,
     requests: Receiver<String>,
     post: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
     answer: fn(String, AppInfo),
@@ -140,7 +144,10 @@ fn spawn(
     match spawned {
         Ok(worker) => Some(worker),
         Err(error) => {
-            eprintln!("switcher: the application lookup could not start: {error}");
+            host.say(
+                LogLevel::Warn,
+                &format!("switcher: the application lookup could not start: {error}"),
+            );
             None
         }
     }

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::{Rect, Worker};
 use gnoblin::objects::Client;
 use gnoblin::services::notifications::{
@@ -77,7 +78,7 @@ impl Live {
 
     fn warn(&self, text: &str) {
         self.host
-            .log_at(LogLevel::Warn, &format!("notifications: {text}"));
+            .say(LogLevel::Warn, &format!("notifications: {text}"));
     }
 
     /// Tells the hub when the user has had no input for two minutes and when they are back, so that what arrives while they
@@ -187,7 +188,7 @@ impl Backend for Live {
         match notification.invoke(&key) {
             Ok(operation) => {
                 let _ = operation.catch(move |g, error, code| {
-                    g.log(&format!("notifications: {key}: {code}: {error}"));
+                    g.note(&format!("notifications: {key}: {code}: {error}"));
                     let _ = &poster;
                     Ok(())
                 });
@@ -297,7 +298,7 @@ impl Backend for Live {
             .args(["launch", &app.path.to_string_lossy()])
             .on_exit(move |host, exit| {
                 if exit.code != Some(0) {
-                    host.log_at(
+                    host.say(
                         LogLevel::Warn,
                         &format!(
                             "notifications: {name} could not be started: {}",
@@ -394,7 +395,7 @@ fn serve(live: &Rc<Live>) -> gnoblin::Result<()> {
     notifications
         .serve_with(&options)?
         .catch(move |g, error, code| {
-            g.log(&format!("notifications: not serving ({code}): {error}"));
+            g.note(&format!("notifications: not serving ({code}): {error}"));
             refused.waiting.set(agent_is_missing(&code.to_string()));
             // The agent may have come between the refusal and now.
             claim_if_waiting(&refused);
