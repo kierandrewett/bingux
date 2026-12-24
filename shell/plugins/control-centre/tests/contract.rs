@@ -6,6 +6,8 @@
 #[path = "../../../host/tests/support/mod.rs"]
 mod support;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_control_centre::bsm::Event;
@@ -243,24 +245,109 @@ fn a_session_action_puts_the_overlay_over_the_card_so_the_whole_screen_goes_blac
     );
 }
 
-#[test]
-fn a_refused_session_request_brings_the_screen_back_and_says_so() {
-    let (mut rig, plugin, hub) = setup(&one_output());
-    // `gnoblinctl` is not on the test machine's path, so the request fails at once.
-    Actions::session_run(plugin.as_ref(), SessionAction::Suspend);
-    let mut said = String::new();
+/// A stand-in for the compositor's session verbs: it records the methods asked and, when `answer` says so, answers each at once
+/// (`Some(true)` accepts, `Some(false)` refuses); with `None` the request stays unanswered, as one that the session is still
+/// carrying out.
+fn fake_session(plugin: &Plugin, answer: Option<bool>) -> Rc<RefCell<Vec<&'static str>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&asked);
+    plugin.use_session_call(Rc::new(
+        move |method: &'static str, answered: Box<dyn FnOnce(bool)>| {
+            seen.borrow_mut().push(method);
+            if let Some(ok) = answer {
+                answered(ok);
+            }
+            true
+        },
+    ));
+    asked
+}
+
+/// Looks at the session action's clock every 50 ms, as the plugin's own timer does, until `done` holds or three seconds pass.
+fn run_clock(rig: &mut Rig, plugin: &Rc<Plugin>, mut done: impl FnMut() -> bool) -> bool {
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(50));
-        // No host runs the plugin's timers or posts a worker's answer here: the test does both.
+        // No host runs the plugin's timers here: the test does.
         plugin.advance_session(Instant::now());
         plugin.deliver();
         rig.turn();
-        said = hub.model.view.peek().session.error.clone();
-        if !said.is_empty() {
-            break;
+        if done() {
+            return true;
         }
     }
-    assert_eq!(said, "Could not complete this request. Try again.");
+    false
+}
+
+#[test]
+fn each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black() {
+    for (action, method) in [
+        (SessionAction::Suspend, "suspend"),
+        (SessionAction::Logout, "logout"),
+        (SessionAction::Reboot, "reboot"),
+        (SessionAction::Poweroff, "poweroff"),
+    ] {
+        let (mut rig, plugin, _hub) = setup(&one_output());
+        let asked = fake_session(&plugin, None);
+        Actions::session_run(plugin.as_ref(), action);
+        plugin.advance_session(Instant::now());
+        assert!(
+            asked.borrow().is_empty(),
+            "{action:?} asks for nothing before the screen has faded to black"
+        );
+        let seen = Rc::clone(&asked);
+        assert!(
+            run_clock(&mut rig, &plugin, move || !seen.borrow().is_empty()),
+            "{action:?} never asked"
+        );
+        assert_eq!(*asked.borrow(), [method], "{action:?} asks for {method}");
+        // It is asked once, not at every look at the clock.
+        plugin.advance_session(Instant::now());
+        assert_eq!(asked.borrow().len(), 1);
+    }
+}
+
+#[test]
+fn an_accepted_session_request_keeps_the_screen_black_until_the_session_ends() {
+    let (mut rig, plugin, hub) = setup(&one_output());
+    let asked = fake_session(&plugin, Some(true));
+    Actions::session_run(plugin.as_ref(), SessionAction::Reboot);
+    let seen = Rc::clone(&asked);
+    assert!(run_clock(&mut rig, &plugin, move || !seen.borrow().is_empty()));
+    plugin.deliver();
+    rig.turn();
+    let view = hub.model.view.peek();
+    assert!(view.session.busy, "the card waits for the session to end");
+    assert!(view.session.error.is_empty());
+}
+
+#[test]
+fn a_refused_session_request_brings_the_screen_back_and_says_so() {
+    let (mut rig, plugin, hub) = setup(&one_output());
+    let asked = fake_session(&plugin, Some(false));
+    Actions::session_run(plugin.as_ref(), SessionAction::Suspend);
+    let seen = hub.clone();
+    assert!(run_clock(&mut rig, &plugin, move || {
+        !seen.model.view.peek().session.error.is_empty()
+    }));
+    assert_eq!(*asked.borrow(), ["suspend"]);
+    let view = hub.model.view.peek();
+    assert_eq!(view.session.error, "Could not complete this request. Try again.");
+    assert!(!view.session.busy);
+}
+
+#[test]
+fn a_request_that_cannot_go_out_brings_the_screen_back_and_says_so() {
+    // No host runs this plugin, so there is no compositor to ask.
+    let (mut rig, plugin, hub) = setup(&one_output());
+    Actions::session_run(plugin.as_ref(), SessionAction::Suspend);
+    let seen = hub.clone();
+    assert!(run_clock(&mut rig, &plugin, move || {
+        !seen.model.view.peek().session.error.is_empty()
+    }));
+    assert_eq!(
+        hub.model.view.peek().session.error,
+        "Could not complete this request. Try again."
+    );
     assert!(!hub.model.view.peek().session.busy);
 }
 
