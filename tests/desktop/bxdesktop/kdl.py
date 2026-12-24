@@ -14,7 +14,7 @@ one does, so a test never runs a plugin the real session does not; a test that w
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 Value = str | int | float | bool | Path
@@ -129,6 +129,11 @@ class SessionConfig:
     # The bundled plugins this session switches off (`shipped_switches()` for a session of Bingux plugins, which `Session` sets). A
     # block of the same name in `plugins` or `blocks` replaces its switch: that is how a test turns a bundled plugin on.
     switched_off: tuple[Block, ...] = ()
+    # Whether the compositor tells clients to repeat a held key. A session test types with a virtual keyboard, and a client that sees
+    # a key held for the repeat delay (200 ms) starts to repeat it. A key is held that long whenever the machine is too busy to
+    # run the process that sends the release, so a test on a loaded machine would type text with letters repeated. A session
+    # turns the repeat off (`input { keyboard { repeat false } }`) unless the test is about the repeat.
+    key_repeat: bool = False
 
     def render(self) -> str:
         compositor = Block("compositor", (("renderer", self.renderer),))
@@ -136,10 +141,32 @@ class SessionConfig:
         if self.drop_ins:
             out.append('include "conf.d/*.kdl"')
         out += compositor.lines()
-        named = {block.name for block in (*self.plugins, *self.blocks)}
+        blocks = (*self.plugins, *self.blocks)
+        if not self.key_repeat:
+            blocks = _without_key_repeat(blocks)
+        named = {block.name for block in blocks}
         for block in self.switched_off:
             if block.name not in named:
                 out += block.lines()
-        for block in (*self.plugins, *self.blocks):
+        for block in blocks:
             out += block.lines()
         return "\n".join(out) + "\n"
+
+
+def _without_key_repeat(blocks: tuple[Block, ...]) -> tuple[Block, ...]:
+    """`blocks` with `repeat false` in the `keyboard` block of `input`: in the test's own `input` block when it has one (a
+    `repeat` of its own is left alone), else in a block of its own at the front."""
+    off = Block("keyboard", (("repeat", False),))
+    for index, block in enumerate(blocks):
+        if block.name != "input":
+            continue
+        children = list(block.children)
+        for position, child in enumerate(children):
+            if child.name == "keyboard":
+                if not any(key == "repeat" for key, _ in child.settings):
+                    children[position] = replace(child, settings=(("repeat", False), *child.settings))
+                break
+        else:
+            children.append(off)
+        return (*blocks[:index], replace(block, children=tuple(children)), *blocks[index + 1 :])
+    return (Block("input", children=(off,)), *blocks)

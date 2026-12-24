@@ -1,8 +1,9 @@
 """Keyboard and pointer input for a session, through the Wayland protocols Gnoblin serves.
 
 * **Keyboard**: `wtype`, which speaks `zwp_virtual_keyboard_v1`. Each call is one short process in the session, so it cannot hold
-  a modifier across a screenshot. `virtual-keyboard` (`tests/lib/virtual-keyboard.c`), one process kept running, can: `down KEYSYM`,
-  `up KEYSYM` and `tap KEYSYM`, each answered with `ok`.
+  a modifier across a screenshot, and it waits for the compositor between a key's press and its release. `virtual-keyboard`
+  (`tests/lib/virtual-keyboard.c`), one process kept running, can hold a modifier: `down KEYSYM`, `up KEYSYM` and `tap KEYSYM` (the
+  press and the release written together), each answered with `ok`. Text is typed with the taps (`strokes`).
 * **Pointer**: `virtual-pointer`, a small client of `zwlr_virtual_pointer_v1` (`tests/lib/virtual-pointer.c`). A headless
   session has no pointer device, so a client sees no `wl_pointer` until a virtual one exists. One process is kept running,
   and told what to do on its standard input: `move X Y`, `press [BUTTON]`, `release [BUTTON]` (`left`, `right` or `middle`), `scroll N`, `hscroll N`, each answered with `ok`.
@@ -48,6 +49,37 @@ def wtype_argv(chord: tuple[str, ...]) -> list[str]:
     for name in reversed(names):
         argv += ["-m", name]
     return argv
+
+
+# The keys of a US layout that type a punctuation mark with no modifier, by the character, as the keysym names `virtual-keyboard` takes.
+_PLAIN = {
+    " ": "space", "\n": "Return", "\t": "Tab", "-": "minus", "=": "equal", "[": "bracketleft", "]": "bracketright",
+    "\\": "backslash", ";": "semicolon", "'": "apostrophe", ",": "comma", ".": "period", "/": "slash", "`": "grave",
+}  # fmt: skip
+# What Shift turns each of those keys, and the digits, into: the character, then the key it is on.
+_SHIFTED = {
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0", "_": "minus",
+    "+": "equal", "{": "bracketleft", "}": "bracketright", "|": "backslash", ":": "semicolon", '"': "apostrophe",
+    "<": "comma", ">": "period", "?": "slash", "~": "grave",
+}  # fmt: skip
+
+
+def strokes(text: str) -> list[tuple[str, bool]] | None:
+    """The keys that type `text` on a US layout, each as its keysym name and whether Shift is held, or None when a character has no key
+    there (the text is then typed another way)."""
+    keys: list[tuple[str, bool]] = []
+    for char in text:
+        if char.isascii() and char.isalpha():
+            keys.append((char.lower(), char.isupper()))
+        elif char.isascii() and char.isdigit():
+            keys.append((char, False))
+        elif char in _PLAIN:
+            keys.append((_PLAIN[char], False))
+        elif char in _SHIFTED:
+            keys.append((_SHIFTED[char], True))
+        else:
+            return None
+    return keys
 
 
 def build_virtual_pointer(directory: Path) -> Path:

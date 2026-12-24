@@ -8,6 +8,7 @@ without a control socket, or report a configuration fallback, as Gnoblin does
 on a busy machine (E2E runs 1, 3, 4 and 5 on 5f53de8.iso).
 """
 
+import importlib.util
 import os
 import shutil
 import signal
@@ -16,6 +17,18 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+
+def _load_procguard():
+    """`tests/desktop/bxdesktop/procguard.py`, loaded from its file: the package it is in needs the desktop tests' libraries."""
+    path = Path(__file__).resolve().parent / "desktop" / "bxdesktop" / "procguard.py"
+    spec = importlib.util.spec_from_file_location("bxdesktop_procguard", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+procguard = _load_procguard()
 
 REPO = Path(__file__).resolve().parents[1]
 SESSION = REPO / "distro/installer/session"
@@ -103,14 +116,13 @@ class SessionCase(unittest.TestCase):
     def stop_session(self):
         if self.session is None:
             return
-        if self.session.poll() is None:
-            self.session.kill()
-            self.session.wait()
+        # The loop's compositor is a child of the loop: the whole group goes, or the fake compositor outlives the test.
+        procguard.terminate(self.session, grace=5.0)
         self.session.stdout.close()
         self.session.stderr.close()
 
     def start(self, *modes):
-        self.session = subprocess.Popen(
+        self.session = procguard.popen(
             [str(SESSION / "bingux-live-session"), *modes],
             env=self.env,
             stdout=subprocess.PIPE,
