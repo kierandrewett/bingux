@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bxdesktop import Session, Stack  # noqa: E402
+from bxdesktop import procguard  # noqa: E402
 from bxdesktop.kdl import SessionConfig, native_plugin  # noqa: E402
 from bxdesktop.session import processes_in_namespace  # noqa: E402
 
@@ -83,7 +84,7 @@ def main() -> int:
         )
         time.sleep(4.0)
         pid = compositor_pid(desktop)
-        tracer = subprocess.Popen(
+        tracer = procguard.popen(
             ["strace", "-f", "-ttt", "-T", "-s", "0", "-o", str(trace)]
             + [arg for task in sorted(Path(f"/proc/{pid}/task").iterdir()) for arg in ("-p", task.name)],
             stderr=subprocess.DEVNULL,
@@ -102,8 +103,7 @@ def main() -> int:
                 check=False,
             )  # fmt: skip
         time.sleep(3.0)
-        tracer.terminate()
-        tracer.wait(timeout=10)
+        procguard.terminate(tracer, grace=10.0)
         log = desktop.gnoblinctl("log", "--limit", "100000", check=False)
     turn = [line for line in log.splitlines() if "shell-turn" in line or "slow turn" in line or "first-paint" in line]
     print("turn lines:")

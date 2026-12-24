@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import imaging, wlinput
+from . import imaging, procguard, wlinput
 from .kdl import Block, SessionConfig, shipped_switches
 from .logs import LogReport, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
@@ -591,13 +591,12 @@ class Session:
         )
         argv = bwrap_argv(spec, str(stack.tools["bwrap"]))
         (self.artefacts / "bwrap-command.txt").write_text(" \\\n  ".join(argv) + "\n")
-        self._bwrap = subprocess.Popen(
+        self._bwrap = procguard.popen(
             argv,
             stdin=subprocess.DEVNULL,
             stdout=(self.artefacts / "bwrap.log").open("wb"),
             stderr=subprocess.STDOUT,
             pass_fds=(status_write,),
-            start_new_session=True,
             env={"PATH": "/usr/bin:/bin"},
         )
         os.close(status_write)
@@ -670,24 +669,26 @@ class Session:
 
         def start() -> subprocess.Popen:
             _, _, width, height = self.size  # read when the pointer starts, so a changed layout is followed
-            return subprocess.Popen(
+            return procguard.popen(
                 self._nsenter(["/tmp/" + pointer_program.name, str(width), str(height)]),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=(self.artefacts / "virtual-pointer.log").open("ab"),
                 env=self.client_env(),
                 text=True,
+                own_group=False,
             )
 
         self._pointer = wlinput.VirtualPointer(start)
         self._keyboard = wlinput.VirtualPointer(
-            lambda: subprocess.Popen(
+            lambda: procguard.popen(
                 self._nsenter(["/tmp/" + keyboard_program.name]),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=(self.artefacts / "virtual-keyboard.log").open("ab"),
                 env=self.client_env(),
                 text=True,
+                own_group=False,
             )
         )
         self._keyboard.send("tap Shift_L")  # the keyboard is new to the seat, as the pointer's first motion is
@@ -865,13 +866,12 @@ class Session:
         log = self.artefacts / f"{label}-{len(self._spawned)}.log"
         full = self.client_env()
         full.update(env or {})
-        process = subprocess.Popen(
+        process = procguard.popen(
             self._nsenter(argv),
             env=full,
             stdin=subprocess.DEVNULL,
             stdout=log.open("wb"),
             stderr=subprocess.STDOUT,
-            start_new_session=True,
         )
         client = Client(self, argv, process, log)
         self._spawned.append(client)
