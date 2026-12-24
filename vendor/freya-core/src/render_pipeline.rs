@@ -1,7 +1,6 @@
 use freya_engine::prelude::{
-    BlendMode, Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, Paint,
-    SaveLayerRec, Shader, SkColor, SkColor4f, SkMatrix, SkPoint, SkRRect, SkRect, TileMode, blur,
-    color_filters, image_filters, shaders,
+    Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, SaveLayerRec, Shader,
+    SkColor4f, SkMatrix, SkPoint, TileMode, blur, shaders,
 };
 use rustc_hash::FxHashMap;
 use torin::prelude::Area;
@@ -9,6 +8,7 @@ use torin::prelude::Area;
 use crate::{
     data::EdgeFade,
     element::{ClipContext, RenderContext},
+    layer_effects::{EffectLayer, combined_desaturation, draw_cut_out},
     node_id::NodeId,
     prelude::Color,
     style::shadow::ShadowPosition,
@@ -249,69 +249,15 @@ impl RenderPipeline<'_> {
 
                     // What is inside an element that cuts out, desaturates or casts a shadow of its shape is drawn in a layer of its own,
                     // which the effects are applied to as it is composed: the shadow is cast by the picture after its cut-outs.
-                    let desaturation = 1.0
-                        - effect_state
-                            .desaturations
-                            .iter()
-                            .fold(1.0_f32, |kept, amount| {
-                                kept * (1.0 - amount.clamp(0.0, 1.0))
-                            });
+                    let desaturation =
+                        combined_desaturation(effect_state.desaturations.iter().copied());
                     let shadow = effect_state.silhouette_shadows.last().copied();
                     if !effect_state.cut_outs.is_empty() || desaturation > 0.0 || shadow.is_some() {
-                        let mut paint = Paint::default();
-                        let mut bounds = layer_bounds;
-                        if desaturation > 0.0 {
-                            // The same Rec. 601 mix as `ImageData::saturation`, from `1 - amount` of the colour to none of it.
-                            let s = 1.0 - desaturation;
-                            let (r, g, b) = (0.299_f32, 0.587_f32, 0.114_f32);
-                            #[rustfmt::skip]
-                            let matrix = [
-                                r + (1.0 - r) * s, g - g * s,         b - b * s,         0.0, 0.0,
-                                r - r * s,         g + (1.0 - g) * s, b - b * s,         0.0, 0.0,
-                                r - r * s,         g - g * s,         b + (1.0 - b) * s, 0.0, 0.0,
-                                0.0,               0.0,               0.0,               1.0, 0.0,
-                            ];
-                            paint.set_color_filter(color_filters::matrix_row_major(&matrix, None));
-                        }
-                        if let Some(shadow) = shadow {
-                            let sigma = shadow.sigma * scale_factor;
-                            let offset = (shadow.x * scale_factor, shadow.y * scale_factor);
-                            let colour = SkColor4f::from(shadow.colour);
-                            let sharp = shadow.sharp.clamp(0.0, 1.0);
-                            // The shadow is `sharp` of the unblurred shape and the rest of the blurred one, each drawn as a shadow of
-                            // its own (coloured by its share) and the shape itself over both. They are composed over each other, which
-                            // is the sum less the product of the two alphas: under 0.03 of full strength at an edge for the dock's
-                            // shadow, and far cheaper than adding them with an arithmetic filter.
-                            let share = |share: f32| {
-                                SkColor4f::new(colour.r, colour.g, colour.b, colour.a * share)
-                            };
-                            let mut layers = vec![image_filters::drop_shadow_only(
-                                offset,
-                                (sigma, sigma),
-                                share(1.0 - sharp),
-                                None,
-                                None,
-                                None,
-                            )];
-                            if sharp > 0.0 {
-                                layers.push(image_filters::drop_shadow_only(
-                                    offset,
-                                    (0.0, 0.0),
-                                    share(sharp),
-                                    None,
-                                    None,
-                                    None,
-                                ));
-                            }
-                            layers.push(None);
-                            paint.set_image_filter(image_filters::merge(layers, None));
-                            bounds = bounds.with_outset((
-                                sigma * 3.0 + (shadow.x * scale_factor).abs(),
-                                sigma * 3.0 + (shadow.y * scale_factor).abs(),
-                            ));
-                        }
-                        self.canvas
-                            .save_layer(&SaveLayerRec::default().bounds(&bounds).paint(&paint));
+                        let layer = EffectLayer::new(desaturation, shadow, scale_factor);
+                        let bounds = layer_bounds.with_outset(layer.outset);
+                        self.canvas.save_layer(
+                            &SaveLayerRec::default().bounds(&bounds).paint(&layer.paint),
+                        );
                     }
 
                     // Transform the canvas area given the scale effects
@@ -357,23 +303,9 @@ impl RenderPipeline<'_> {
                         let area = self
                             .scale_transformed_area(cut_layout.visible_area(), &cut_effect.scales);
                         let scale_factor = self.scale_factor as f32;
+                        let origin = (area.min_x(), area.min_y());
                         for cut in cut_data.cut_outs.iter().filter(|cut| cut.strength > 0.0) {
-                            let rect = SkRect::from_xywh(
-                                area.min_x() + cut.x * scale_factor,
-                                area.min_y() + cut.y * scale_factor,
-                                cut.width * scale_factor,
-                                cut.height * scale_factor,
-                            );
-                            let radius = cut.radius * scale_factor;
-                            let mut paint = Paint::default();
-                            paint.set_anti_alias(true);
-                            paint.set_blend_mode(BlendMode::DstOut);
-                            paint.set_color4f(
-                                SkColor4f::new(0.0, 0.0, 0.0, cut.strength.min(1.0)),
-                                None,
-                            );
-                            self.canvas
-                                .draw_rrect(SkRRect::new_rect_xy(rect, radius, radius), &paint);
+                            draw_cut_out(self.canvas, cut, origin, scale_factor);
                         }
                     }
                 }
