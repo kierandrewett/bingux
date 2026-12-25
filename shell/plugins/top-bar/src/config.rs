@@ -13,7 +13,7 @@ use bingux_shell_panes::monitor::{DEFAULT_MONITORS, Monitor};
 use gnoblin::config::Block;
 
 /// The plugin's settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// `desktop.clockSeconds`: the clock shows seconds and ticks every second.
     pub clock_seconds: bool,
