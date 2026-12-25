@@ -48,7 +48,7 @@ impl Costs {
                 values.last().copied().unwrap_or(0)
             )
         }
-        eprintln!(
+        println!(
             "PAINTCOST {what}: painted_frames={} paint_us[{}] plan_us[{}] turns={} tick_us[{}]",
             self.paint.len(),
             spread(&mut self.paint),
@@ -88,7 +88,7 @@ fn the_frames_of_a_hover_and_of_the_focus_moving_cost() {
     root.set_paint_check(false);
     let mut pixels = vec![0; root.pixel_buffer_len()];
     let mut costs = Costs::default();
-    eprintln!(
+    println!(
         "PAINTCOST card new: {} us of the thread's CPU",
         (thread_cpu() - began).as_micros()
     );
@@ -99,7 +99,7 @@ fn the_frames_of_a_hover_and_of_the_focus_moving_cost() {
         let ticked = thread_cpu();
         let shown = !root.render(&mut pixels).is_empty();
         let painted = thread_cpu();
-        eprintln!(
+        println!(
             "PAINTCOST card turn {turn}: tick {} us, render {} us, picture {shown}",
             (ticked - ticking).as_micros(),
             (painted - ticked).as_micros()

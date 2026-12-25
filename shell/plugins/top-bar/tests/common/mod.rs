@@ -166,7 +166,7 @@ impl Costs {
                 values.last().copied().unwrap_or(0)
             )
         }
-        eprintln!(
+        println!(
             "PAINTCOST {what}: painted_frames={} paint_us[{}] plan_us[{}] turns={} tick_us[{}]",
             self.paint.len(),
             spread(&mut self.paint),
