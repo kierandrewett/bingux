@@ -89,7 +89,7 @@ impl Dock {
         })
     }
 
-    /// `dock::windows`: every window the dock follows, with the compositor's id (the one `gnoblinctl window` takes), its app id,
+    /// `dock::windows`: every window the dock follows, with its node's id in the compositor's tree (a number of its own, not the one `gnoblinctl window list` shows; `dock::tile` takes it), its app id,
     /// its title, whether it has the keyboard and whether it is minimised. A dialog of another window is not one.
     pub fn control_windows(&self) -> Value {
         let windows: Vec<Value> = self

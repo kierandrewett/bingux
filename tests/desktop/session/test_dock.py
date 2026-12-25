@@ -446,13 +446,12 @@ def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focu
 def dot_strip(session: Session, geometry: Geometry, index: int = 0) -> tuple[int, list[int]] | None:
     """The strip of window dots under tile `index` as pixels show it: how many columns it covers and the mean colour of those pixels.
 
-    The strip is 8 px high and its bottom is 3 px under the icon's (`DockWindowIndicators.qml`); its dots are 6 high, so the last three
-    rows of each are under the icon's bottom edge. What is not a
-    dot is the tile's own plate or the dock's fill, which is flat across the strip's rows, so a pixel that differs from the colour at
-    the edges of the box in the same row is a dot's. None when there are none."""
-    x, icon_bottom = geometry.tile_x(index), geometry.y + ICON // 2
-    # Only the rows under the icon: above them the strip is over the icon's own pixels.
-    box = (x - 20, icon_bottom, x + 20, icon_bottom + 3)
+    The strip hangs from the tile's bottom: it is 8 px high, its bottom 3 px under the tile's (72 px high, `item`), so its dots, 6 px
+    high, are the rows 32 to 38 under the tile's middle, under the icon (which ends 28 px under it). What is not a dot is the tile's
+    own plate or the dock's fill, which is flat across those rows, so a pixel that differs from the colour at the edges of the box in
+    the same row is a dot's. None when there are none."""
+    x = geometry.tile_x(index)
+    box = (x - 20, geometry.y + 32, x + 20, geometry.y + 38)
     region = session.capture().region(box).astype(np.int16)
     edges = np.concatenate([region[:, :4], region[:, -4:]], axis=1)
     background = np.median(edges, axis=1)
