@@ -1232,3 +1232,29 @@ fn a_refused_answer_shakes_the_field_left_right_and_back() {
     assert_eq!(refusal_shake(1.0), 0.0);
     assert!((refusal_shake(1.0 / 6.0) + 4.0).abs() < 1e-4);
 }
+
+/// A stray Escape does not take the keyboard from a field: the next character still lands in it.
+#[test]
+fn escape_leaves_the_keyboard_in_the_field() {
+    TEXTS.with(|texts| texts.borrow_mut().clear());
+    let mut shot = render(
+        "kiosk-field-escape",
+        field,
+        (440.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let input = tree
+        .nodes
+        .iter()
+        .filter_map(|node| node.area)
+        .find(|area| (area.height() - 69.0).abs() < 0.5 && area.width() > 380.0)
+        .expect("an input 69 px high");
+    shot.press(input.min_x() + 100.0, input.min_y() + 20.0);
+    shot.release(input.min_x() + 100.0, input.min_y() + 20.0);
+    shot.shot.key(Key::Named(NamedKey::Escape));
+    shot.shot.key(Key::Character("x".to_owned()));
+    assert_eq!(last_text(), Some("binguxx".to_owned()));
+}

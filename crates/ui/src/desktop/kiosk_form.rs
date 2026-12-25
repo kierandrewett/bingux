@@ -917,7 +917,9 @@ impl Component for KioskField {
                     event.stop_propagation();
                     true
                 }
-                Key::Named(NamedKey::Escape) | Key::Named(NamedKey::Shift) => true,
+                // Escape is not the field's: it keeps the keyboard, and the card (which sees the key too) goes back when it can.
+                Key::Named(NamedKey::Escape) => false,
+                Key::Named(NamedKey::Shift) => true,
                 Key::Named(NamedKey::Tab) => false,
                 _ => {
                     event.stop_propagation();
