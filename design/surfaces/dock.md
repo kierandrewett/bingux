@@ -137,6 +137,14 @@ D-Bus) and the program is `launch-application.py --dock-feedback [--new-window] 
 `BINGUX_PYTHON`, `BINGUX_HELPER_DIR`). The tile's icon grows to four times and fades over 260 ms from its bottom centre on a
 card of its own. A window with no app id that appears while a launch waits joins that launch's group.
 
+An application that is D-Bus activatable (`DBusActivatable=true` and a file name that is a bus name, as a file manager's is) is
+started by the session bus, and GIO sends it `Activate` or `ActivateAction` without waiting for the reply. The helper first asks the bus
+to start the name (`StartServiceByName`, 15 s) and goes on once the application owns it; GIO's call then goes straight to the
+application, and the helper returns once that call is written to the bus. A call sent while the name has no owner waits in the bus, and
+the bus drops it when its sender has gone: the application started, was told nothing and ended. An application the bus cannot start is
+a launch failure, not silence. The wait is in the helper's `launch_local`, which the launch through the user manager
+(`systemd-run --user`) runs in its unit too.
+
 ## Data
 
 | What                | Source                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -203,7 +211,11 @@ Each is a decision or a gap; none is hidden.
 - Steam games (`steam-games.py`, `SteamApplications.js`): not ported.
 - Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
   without them shows no such badge.
-- The activation token a click passes to the launcher (`LaunchActivation`) is not requested.
+- The activation token a click passes to the launcher (`LaunchActivation`) is not requested: the dock's surfaces are compositor
+  buffer nodes, with no Wayland connection and no input serial of their own, and Gnoblin has no call by which a plugin asks for a
+  token its windows trust. The helper still takes `--activation-token` and hands it to a program through `XDG_ACTIVATION_TOKEN`, to a
+  D-Bus activatable application in the `activation-token` and `desktop-startup-id` platform data of `Activate` and `ActivateAction`
+  (when its entry says `StartupNotify=true`), so a token source in Gnoblin is all that is missing.
 - The icon's drop shadow, the cut-out round a badge and the greyscale of a failed launch's icon are GPU effects of the QML
   that bingux-ui has no equivalent of yet.
 - A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's

@@ -7,7 +7,7 @@
 mod hosted;
 
 use std::cell::{Cell, RefCell};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,6 +25,7 @@ use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip};
 use gnoblin::services::Val;
 use gnoblin::services::audio::AudioDevice;
+use gnoblin::tree::schema::gnoblin::session;
 use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
 
 use bingux_shell_host::panels;
@@ -136,6 +137,8 @@ pub struct Plugin {
     scan: RefCell<Option<Arc<Stop>>>,
     /// The black overlay of each output: the node a motion is played on and the node that sits in the band.
     fades: RefCell<Vec<(Nid, Nid)>>,
+    /// What asks the compositor's session for a verb: the compositor's, unless a test puts another.
+    session_call: RefCell<SessionCall>,
     run: RefCell<Option<Run>>,
     last: RefCell<Timers>,
     /// What reads BlueZ: the system's, unless a test puts another.
@@ -170,6 +173,7 @@ impl Plugin {
     pub fn new(host: Option<Host>, hub: Hub, state_dir: std::path::PathBuf) -> Rc<Self> {
         let measured = Rc::new(Cell::new(0.0_f32));
         let tx = Tx::new(host.as_ref().map(Host::poster));
+        let session_call = host_session_call(host.clone());
         let plugin = Rc::new(Self {
             host,
             model: hub.model,
@@ -186,6 +190,7 @@ impl Plugin {
             awake: RefCell::default(),
             scan: RefCell::default(),
             fades: RefCell::default(),
+            session_call: RefCell::new(session_call),
             run: RefCell::default(),
             last: RefCell::default(),
             bluetooth: RefCell::new(work::system_bluetooth()),
@@ -765,8 +770,7 @@ impl Plugin {
         }
     }
 
-    /// The command of a session action ended: a refused request brings the screen back, an accepted one waits for the session to
-    /// end.
+    /// A session request was answered: a refused one brings the screen back, an accepted one waits for the session to end.
     fn session_done(&self, ok: bool) {
         let now = Instant::now();
         let mut run = self.run.borrow_mut();
@@ -792,35 +796,32 @@ impl Plugin {
 
     /// Looks at the clock of a session action: asks for the request once the screen is black, and gives the screen back when the
     /// session has not ended by the deadline.
-    pub fn advance_session(&self, now: Instant) {
+    pub fn advance_session(self: &Rc<Self>, now: Instant) {
+        let ask = {
+            let mut run = self.run.borrow_mut();
+            let Some(current) = run.as_mut() else { return };
+            if !current.asked && now.duration_since(current.started) >= FADE_OUT + FADE_PAUSE {
+                current.asked = true;
+                current.deadline = Some(now + RECOVER);
+                Some(current.action)
+            } else {
+                None
+            }
+        };
+        // The run is not borrowed while the request goes out: a call that is answered at once would reach `session_done`.
+        if let Some(action) = ask
+            && !self.ask_session(action)
+        {
+            *self.run.borrow_mut() = None;
+            self.fade_to(0.0, 0.18, Curve::OutCubic);
+            self.hub.view(|view| {
+                view.session.busy = false;
+                view.session.error = "Could not complete this request. Try again.".to_owned();
+            });
+            return;
+        }
         let mut run = self.run.borrow_mut();
         let Some(current) = run.as_mut() else { return };
-        if !current.asked && now.duration_since(current.started) >= FADE_OUT + FADE_PAUSE {
-            current.asked = true;
-            current.deadline = Some(now + RECOVER);
-            let action = current.action;
-            // The program may take a while to answer: it runs on a worker, which posts the outcome back.
-            let started = self.tx.start("bingux-cc-session", move |_, tx| {
-                let ok = Command::new(session_program())
-                    .args(["session", action.verb()])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .is_ok_and(|status| status.success());
-                tx.post(move |plugin| plugin.session_done(ok));
-            });
-            if started.is_none() {
-                *run = None;
-                drop(run);
-                self.fade_to(0.0, 0.18, Curve::OutCubic);
-                self.hub.view(|view| {
-                    view.session.busy = false;
-                    view.session.error = "Could not complete this request. Try again.".to_owned();
-                });
-                return;
-            }
-        }
         if current.deadline.is_some_and(|deadline| now >= deadline) {
             *run = None;
             drop(run);
@@ -830,6 +831,29 @@ impl Plugin {
                 view.session.pending = None;
             });
         }
+    }
+
+    /// Asks the compositor's session to do `action` (`gnoblin.session`'s `logout`, `reboot`, `poweroff` or `suspend`). The answer
+    /// reaches [`Self::session_done`] on the plugin thread. False when the request could not go out.
+    fn ask_session(self: &Rc<Self>, action: SessionAction) -> bool {
+        let Some(method) = action.method() else {
+            return false;
+        };
+        let me = Rc::downgrade(self);
+        let call = self.session_call.borrow().clone();
+        call(
+            method,
+            Box::new(move |ok| {
+                if let Some(plugin) = me.upgrade() {
+                    plugin.session_done(ok);
+                }
+            }),
+        )
+    }
+
+    /// Puts `call` in place of the compositor's session verbs. For tests.
+    pub fn use_session_call(&self, call: SessionCall) {
+        *self.session_call.borrow_mut() = call;
     }
 
     /// Looks at a session action's clock again soon, for as long as there is one.
@@ -1478,12 +1502,22 @@ impl Content for Keyed {
     }
 }
 
-/// The program that makes a session request: `$BINGUX_GNOBLINCTL`, else `gnoblinctl` from the search path.
-fn session_program() -> String {
-    std::env::var("BINGUX_GNOBLINCTL")
-        .ok()
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| "gnoblinctl".to_owned())
+/// What asks the compositor's session for a verb: the method's name and what to do with the answer (true when the compositor
+/// accepted it). Answers whether the request went out.
+pub type SessionCall = Rc<dyn Fn(&'static str, Box<dyn FnOnce(bool)>) -> bool>;
+
+/// The call of a running plugin: `gnoblin.session`'s method on the compositor, answered on the plugin thread. With no host there is
+/// no compositor to ask, and no request goes out.
+fn host_session_call(host: Option<Host>) -> SessionCall {
+    Rc::new(
+        move |method: &'static str, answered: Box<dyn FnOnce(bool)>| {
+            let Some(host) = &host else { return false };
+            host.call_verb_with(session::CLASS, method, &[], move |answer| {
+                answered(answer.error.is_none());
+            })
+            .is_ok()
+        },
+    )
 }
 
 thread_local! {

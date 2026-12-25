@@ -575,7 +575,7 @@ In integrated mode a fifth row, "Switch User" (`system-switch-user-symbolic`), i
 **Execute** (:58-76): refused if `!selected`, busy or `!SessionServices.allows("power")`.
 
 - Integrated: `BsmSession.request(pending)`; on false the error is "Power options are not available. Try again in a moment." The result is followed through `BsmSession.finished` (:185-196).
-- Standalone: `gnoblinctl session <suspend|logout|reboot|poweroff>` (:72). The black overlay fades in over 300 ms InOutCubic, then a 50 ms pause, then the request runs. The recovery timer is 10 s. On a non-zero exit the error is "Could not complete this request. Try again." and the overlay is restored (fade-in 180 ms OutCubic). After success of a suspend the recovery timer is 1.5 s.
+- Standalone: the compositor's `gnoblin.session` method `suspend`, `logout`, `reboot` or `poweroff`, called through the SDK (`Host::call_verb_with`; the QML ran `gnoblinctl session <verb>`, :72, a form the pinned Gnoblin's `gnoblinctl` does not have). The black overlay fades in over 300 ms InOutCubic, then a 50 ms pause, then the request runs. The recovery timer is 10 s. When the compositor refuses the call, or it cannot go out, the error is "Could not complete this request. Try again." and the overlay is restored (fade-in 180 ms OutCubic). After success of a suspend the recovery timer is 1.5 s.
 - The black overlay is one Overlay-layer `PanelWindow` per screen: namespace `bingux-session-fade`, no keyboard focus, empty input mask, exclusion Ignore (:132-159).
 
 The step state resets when the page is hidden, unless busy (:54-57).
@@ -824,7 +824,7 @@ The QML shell shows this surface on one output only, the one the top bar is on (
 | Events out   | `bingux.panel.opened` and `bingux.panel.closed` with `controls`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Keyboard     | the popup takes it; Left goes back a page                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Motion       | the card fades in over 160 ms while it grows from 0.9 about the middle of its top edge (`PopupSpec::zoom_from`: one scale track on the card's frame, a 2 px group whose middle is the top edge), and fades out over 120 ms (out cubic); the host starts the opening when the card's first picture is written, so a card that is slow to draw still plays all of it; pages slide 12 px over 160 ms inside the root; the card's height follows its page over 180 ms (out cubic) once it has opened. `BINGUX_REDUCED_MOTION=1` and the software renderer (`Theme.reducedMotion`, `Theme.qml:233`) give the card no motion at all |
-| Session fade | one `bingux-session-fade` node per output on the overlay band, black, no input, opacity 0 at rest; a session action raises it over the card (a popup is made after it and would stay over it), then 300 ms in-out cubic to 1, 50 ms pause, then `gnoblinctl session <verb>` (the program `BINGUX_GNOBLINCTL` names, if set); 10 s recovery (1.5 s after a suspend), 180 ms out cubic back on a refusal                                                                                                                                                                                                                        |
+| Session fade | one `bingux-session-fade` node per output on the overlay band, black, no input, opacity 0 at rest; a session action raises it over the card (a popup is made after it and would stay over it), then 300 ms in-out cubic to 1, 50 ms pause, then the compositor's session method; 10 s recovery (1.5 s after a suspend), 180 ms out cubic back on a refusal                                                                                                                                                                                                                                                                    |
 
 ## Data
 
@@ -852,7 +852,7 @@ apart; the session action's clock every 50 ms while one runs), and the network l
 ## What is a separate program
 
 Nothing: the plugin is a native library of the compositor like the other surfaces. The programs it starts are the same ones the QML
-shell started (`bingux-settings`, `bingux-lock`, `wl-copy`, the inhibitor of Keep Awake, `gnoblinctl session`); none of them is a part
+shell started (`bingux-settings`, `bingux-lock`, `wl-copy`, the inhibitor of Keep Awake); none of them is a part
 of the card.
 
 ## Blocked and not done
@@ -902,7 +902,7 @@ Not done, with the reason:
 - `crates/ui`: `desktop::tests` for the row, the tile and the hover layer.
 - `tests/desktop/session/test_control_centre.py`: the card in a headless Gnoblin session with real input: opening and closing,
   every page by its chevron and back, the toggles, slider drags against a private PipeWire daemon, the power options with their
-  confirmation, the black overlay and a refused request (a stand-in for `gnoblinctl session`, named by `BINGUX_GNOBLINCTL`), the
+  confirmation, the black overlay and a refused request (the contract tests put a stand-in for the compositor's session verbs in place of the call, `Plugin::use_session_call`), the
   open motion and the animated height (glass look, `--renderer gles`; the flat look opens at once, which `--renderer software` checks),
   the keyboard hand-off with real Tab, Enter and Escape, and the full-output captures the parity pairs are made of. The open motion
   is read from frames of eight capture threads at once (`frames_around`): one `grim` run takes longer than a tenth of the motion.

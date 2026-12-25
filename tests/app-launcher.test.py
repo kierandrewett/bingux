@@ -15,6 +15,16 @@ import unittest
 launcher = Path(__file__).resolve().parents[1] / "shell/bingux/launch-application.py"
 
 
+def desktop_class(entry):
+    """A stand-in for the desktop entry class that hands out `entry`: the helper calls an entry's methods through the class."""
+    desktop = Mock()
+    desktop.new.return_value = entry
+    desktop.list_actions.return_value = []
+    desktop.get_filename.return_value = None
+    desktop.launch_uris_as_manager_with_fds.return_value = True
+    return desktop
+
+
 class ApplicationLaunch(unittest.TestCase):
     def test_graphical_environment_is_refreshed_from_user_manager(self):
         spec = importlib.util.spec_from_file_location("launcher_environment", launcher)
@@ -86,17 +96,16 @@ class ApplicationLaunch(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         entry = Mock()
-        entry.list_actions.return_value = []
-        entry.launch_uris_as_manager_with_fds.return_value = True
+        desktop = desktop_class(entry)
         with (
             patch.object(module, "refresh_graphical_environment"),
             patch.object(module.os, "getpriority", return_value=-5),
             patch.object(module.os, "setpriority", side_effect=PermissionError("denied")),
-            patch.object(module.GioUnix.DesktopAppInfo, "new", return_value=entry),
+            patch.object(module, "DesktopAppInfo", desktop),
             patch("sys.stderr", new_callable=io.StringIO) as stderr,
         ):
             self.assertEqual(module.main(["--host-launch", "com.example.App"]), 0)
-        entry.launch_uris_as_manager_with_fds.assert_called_once()
+        desktop.launch_uris_as_manager_with_fds.assert_called_once()
         self.assertIn("Could not reset inherited application priority", stderr.getvalue())
 
     def test_host_manager_timeout_is_reported(self):
@@ -117,16 +126,15 @@ class ApplicationLaunch(unittest.TestCase):
         spec.loader.exec_module(module)
         entry = Mock()
         entry.get_display_name.return_value = "Fallback app"
-        entry.list_actions.return_value = []
-        entry.launch_uris_as_manager_with_fds.return_value = True
+        desktop = desktop_class(entry)
         with (
             patch.object(
                 module.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "No space left on device", "")
             ),
-            patch.object(module.GioUnix.DesktopAppInfo, "new", return_value=entry),
+            patch.object(module, "DesktopAppInfo", desktop),
         ):
             self.assertEqual(module.main(["--dock-feedback", "com.example.Fallback"]), 0)
-        entry.launch_uris_as_manager_with_fds.assert_called_once()
+        desktop.launch_uris_as_manager_with_fds.assert_called_once()
 
     def test_host_feedback_reports_missing_entry(self):
         if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
@@ -165,16 +173,16 @@ class ApplicationLaunch(unittest.TestCase):
         spec.loader.exec_module(module)
         entry = Mock()
         entry.get_display_name.return_value = "Hanging app"
-        entry.list_actions.return_value = []
+        desktop = desktop_class(entry)
 
         def blocked_activation(*_args):
             time.sleep(0.25)
             return True
 
-        entry.launch_uris_as_manager_with_fds.side_effect = blocked_activation
+        desktop.launch_uris_as_manager_with_fds.side_effect = blocked_activation
         module.LAUNCH_ACCEPT_TIMEOUT = 0.05
         with (
-            patch.object(module.GioUnix.DesktopAppInfo, "new", return_value=entry),
+            patch.object(module, "DesktopAppInfo", desktop),
             patch("sys.stderr", new_callable=io.StringIO) as stderr,
         ):
             result = module.main(["bingux-hanging-test"])

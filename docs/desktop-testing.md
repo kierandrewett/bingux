@@ -217,7 +217,9 @@ from the disk (the machine took the time), or the watchdog looked at least every
 watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
-`PATH`.
+`PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so
+a test can have an application that the bus starts when a message goes to its name; its `Exec` runs with the bus's environment, which
+has no `WAYLAND_DISPLAY` until the test calls `UpdateActivationEnvironment` as a login does.
 
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the
@@ -444,7 +446,8 @@ Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); n
 2. `desks.reserve` is a method of the std object model, not a tree operation, so the fake compositor cannot see it. The
    fake writes the screen's `reserve` list instead; tier 3 has to show `safe-areas` honouring the real call.
 3. `NodeEvent` carries no modifier state and no key repeat (`seat.toml`, key events); the host tracks modifier keys and
-   repeats at 500 ms / 30 ms, which may differ from the user's setting.
+   repeats at 500 ms / 30 ms, which may differ from the user's setting, and a plugin cannot read the setting
+   (`design/shell.md`, "Gnoblin gaps"; Gnoblin issue 922).
 4. The cursor is the seat's (`cursor_shape`), not a node's; the host writes it on enter and move and clears it on leave.
 5. Every `pixels` write carries all the rows (`Pixels::encode`); damage only limits the GPU upload. A 2560x64 bar is
    655 KB per write. Partial payloads are already listed in design/shell.md.
