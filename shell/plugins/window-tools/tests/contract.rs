@@ -417,6 +417,8 @@ fn the_card_stands_over_the_dock_edge_the_dock_reports() {
         "{rect:?}"
     );
 }
+
+#[test]
 fn a_window_menu_request_opens_the_menu_of_the_named_window_at_the_point() {
     let mut h = harness();
     h.focus.window.set(Some(7));
