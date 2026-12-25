@@ -2475,7 +2475,8 @@ fn a_live_osd_icon_is_the_accent() {
     ));
 }
 
-/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+/// A status has no bar and no number, and is 80 tall (`OsdCard.qml:67`: the row's 48 and 16 px of padding each side): the row
+/// fills the card between the padding.
 #[test]
 fn a_status_osd_has_no_bar_and_centres_its_row() {
     let mut shot = render(
@@ -2489,17 +2490,21 @@ fn a_status_osd_has_no_bar_and_centres_its_row() {
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
     let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
-    // The row is 48 tall at 26 to 74; the old track's place is the card.
-    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
-    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    // The row is 48 tall at 16 to 64; the card ends at 80, under the bar's old place there is the stage.
+    assert_close("no track", shot.at(M + 300.0, M + 70.0), card);
     assert_close(
-        "the tile is centred",
-        shot.at(M + 18.0, M + 50.0),
+        "below the card",
+        shot.at(M + 20.0, M + 83.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    assert_close(
+        "the tile fills the row",
+        shot.at(M + 18.0, M + 40.0),
         over(palette.tile, card),
     );
-    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert_close("above the tile", shot.at(M + 18.0, M + 10.0), card);
     assert!(
-        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
         "a status icon is the accent"
     );
     shot.show("status");
