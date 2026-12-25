@@ -31,6 +31,7 @@ CARDS = {
     "21-osd-mic-visible": ("microphone-sensitivity-medium-symbolic", "", 0.63, 1.0),
     "09-osd-brightness": ("display-brightness-symbolic", "", None, None),
     "x-osd-amplified": ("audio-volume-overamplified-symbolic", "Speakers", 1.25, 1.5),
+    "x-osd-brightness": ("display-brightness-symbolic", "Brightness", None, None),
     "x-osd-unavailable": ("action-unavailable-symbolic", "Brightness", None, None),
     "x-osd-unavailable-bare": ("action-unavailable-symbolic", "", None, None),
     "x-osd-keyboard-brightness": ("keyboard-brightness-symbolic", "", None, None),
@@ -132,6 +133,10 @@ def main() -> int:
         session = start(stack, root, args.renderer, scale, f"scale-{scale:g}", args.scheme, args.mode)
         directory = root / f"scale-{scale:g}"
         try:
+            # The first card of a session takes the plugin's cold start (fonts, first paint), which on a busy machine is longer
+            # than the 0.6 s a shot waits: a card is shown once and let go before the shots, so none of them is the first.
+            show(session, "x-osd-status")
+            time.sleep(4.0)
             for key in only or (CARDS if scale == 1.0 else ("21-osd-volume-visible",)):
                 show(session, key)
                 time.sleep(0.6)
