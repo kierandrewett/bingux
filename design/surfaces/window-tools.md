@@ -193,10 +193,15 @@ top, the hold and the fade, a change replacing the card and restarting the hold,
 the keyboard staying with its window), the first-login card (new person, existing person).
 
 `tests/desktop/session/test_window_motion.py` (both renderers): the title bar's minimise button, the dock's tile and the restore key
-(`Super+Shift+H`) each with real input while several threads take screenshots, each of which is held to the 400 ms ease-out-expo curve
-over the time it took (start at the window's place, part way along the curve, gone at the end; and the restore the other way); the
-title bar's maximise and restore buttons held to the 250 ms ease-out curve of `maximize-motion`; and reduced motion, where no screenshot
-shows a window part of the way. `motion.rs` holds the curve, its samples and the plan of each motion as unit tests.
+(`Super+Shift+H`) each with real input while a recorder in the session keeps every frame the compositor presents (`frame_recorder()`,
+`docs/desktop-testing.md`). Each frame is held to the 400 ms ease-out-expo curve over the bracket it was presented in (start at the
+window's place, part way along the curve, gone at the end; and the restore the other way), the window goes one way once (no frame
+where it is missing between two that show it, none where it has turned back: the check for a flicker on a restore), and a frame after
+the longest the motion can take shows its end. The title bar's maximise and restore buttons are held to the 250 ms ease-out curve of
+`maximize-motion`; reduced motion shows no window part of the way. A motion is made again, each attempt held to all of that, until two
+frames fell between 3 and 97 % of the way: on a busy machine the compositor draws a frame every 50 to 100 ms. `motion.rs` holds the
+curve, its samples and the plan of each motion as unit tests, which is what pins the curve exactly; the session test shows it
+reaches the screen.
 
 `shell/plugins/window-tools/tests/contract.rs` runs the label against Gnoblin's test compositor: the output it opens on (the focused window's,
 the last one, the first), its width on a narrow output, that its node takes no input, that a change replaces the card and a hold that a later

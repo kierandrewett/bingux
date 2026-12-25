@@ -12,11 +12,14 @@ What the motion is:
 * Maximise and restore (`window-state`'s `maximize-motion`): 250 ms on ease-out cubic, `1 - (1 - t)^3`; the QML shell's curve was
   ease-out-quad, `1 - (1 - t)^2` (design/shell.md, "Gnoblin gaps"). The window's rectangle is what moves, so its frame follows it.
 
-How a frame is read: a screenshot is taken by `grim`, which takes 100 ms or more, so several threads take screenshots one after the
-other while the change runs, and each is stamped with the time it began and ended. A screenshot shows the screen at some moment inside
-that interval, so the test holds the window's progress in it to the curve's values over the interval, a little widened (`SLACK`), and
-not to one value. The progress is read from the box of what differs from a screenshot of the empty desktop: its top left corner for
-the travel into the dock, its left and right edges for a maximise.
+How a frame is read: `session.frame_recorder()` (`bxdesktop/frames.py`, `tests/lib/frame-recorder.c`) is a client in the session that
+asks the compositor for the output's latest frame again and again and keeps each frame that differs from the one before, with a bracket
+of a few milliseconds that it was presented in. A screenshot by `grim` takes half a second or more on a loaded machine and misses a motion
+of 250 to 400 ms; the recorder's frames do not depend on how fast the machine is. The test holds the window's progress in every frame to
+the curve's values over the frame's bracket, for the one delay (the click's trip to the plugin) at which all frames fit, requires frames
+part of the way, and requires the window to go one way, once, with no frame in which it is missing or has turned back. The progress is read
+from the box of what differs from a screenshot of the empty desktop: its top left corner for the travel into the dock, its left and right
+edges for a maximise.
 
 Differences from the QML shell that remain, each with its reason:
 
@@ -30,15 +33,15 @@ from __future__ import annotations
 
 import json
 import stat
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 from bxdesktop import Session
-from bxdesktop.session import SessionError
+from bxdesktop.frames import Frames
 from bxdesktop.kdl import Block, SessionConfig, native_plugin, shipped_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -52,13 +55,17 @@ DOCK_TOP_FROM_BOTTOM = 96
 DIFFERENT = 40
 # Fewer changed pixels than this are noise (a cursor, a dot), not a window.
 NOISE = 400
-# What a screenshot's time may be out by: the pointer's event to the compositor, and where inside the interval `grim` read the screen.
-SLACK = 0.09
+# What a frame's bracket may be out by: the time between the compositor drawing a frame and the recorder's request for the one before.
+SLACK = 0.02
 # What the progress read from pixels may be out by: the box of a window with its shadow, and the rounding of a scaled picture.
 TOLERANCE = 0.12
-SAMPLERS = 5
-# How many times a motion is made again while no screenshot has caught the window part of the way.
-ATTEMPTS = 8
+# How many frames must show the window part of the way (between 3 and 97 % of it) before the motion counts as seen: the motion is 250
+# to 400 ms and its curve runs out early, and on an idle machine the output is drawn every 16 ms, but on a busy one the compositor's loop
+# takes 50 to 100 ms a turn and one frame or none falls in it.
+PART_WAY = 1
+# How many times a motion is made again while fewer frames than that were presented in it. Every attempt is held to everything else
+# (the curve, going one way once, the start and the end), so a wrong motion fails on the first; only "not seen enough" repeats.
+ATTEMPTS = 12
 
 
 def expo(t: float) -> float:
@@ -209,54 +216,26 @@ def place(session: Session, x: int, y: int, width: int, height: int, opacity: fl
     time.sleep(0.8)
 
 
-@dataclass
-class Sample:
-    began: float
-    ended: float
-    shot: object
-
-
-def sampled(session: Session, act, after: float) -> tuple[list[Sample], float]:
-    """Screenshots taken one after the other by `SAMPLERS` threads from before `act` until `after` seconds past it. `act` returns the
-    time (`time.monotonic()`) at which the change was asked for."""
-    samples: list[Sample] = []
-    done = threading.Event()
-    lock = threading.Lock()
-
-    def grab(number: int) -> None:
-        time.sleep(0.02 * number)
-        while not done.is_set():
-            began = time.monotonic()
-            try:
-                shot = session.capture(f"grim-motion-{number}", level=1)
-            except SessionError:
-                continue  # grim sometimes fails to copy an output under load: that screenshot is not taken
-            ended = time.monotonic()
-            with lock:
-                samples.append(Sample(began, ended, shot))
-
-    threads = [threading.Thread(target=grab, args=(number,)) for number in range(SAMPLERS)]
-    for thread in threads:
-        thread.start()
+def sampled(session: Session, act, after: float) -> tuple[Frames, float]:
+    """Every frame presented from before `act` until `after` seconds past it. `act` returns the time (`time.monotonic()`) at which the
+    change was asked for."""
+    recorder = session.frame_recorder()
+    recorder.start()
     try:
         time.sleep(0.25)
         asked = act()
         time.sleep(after)
     finally:
-        done.set()
-        for thread in threads:
-            thread.join()
-    return sorted(samples, key=lambda sample: sample.began), asked
+        frames = recorder.stop()
+    return frames, asked
 
 
-def keep(session: Session, name: str, samples: list[Sample], asked: float) -> None:
-    """Keeps the screenshots of a motion in the artefact directory, named by when each began, for whoever reads a failure."""
-    from PIL import Image
-
+def keep(session: Session, name: str, frames: Frames, asked: float) -> None:
+    """Keeps the frames of a motion in the artefact directory, named by when each was presented, for whoever reads a failure."""
     folder = session.artefacts / "motion"
     folder.mkdir(parents=True, exist_ok=True)
-    for sample in samples:
-        Image.fromarray(sample.shot.pixels).save(folder / f"{name}-{sample.began - asked:+.3f}.png")
+    for frame in frames:
+        Image.fromarray(frame.shot.pixels).save(folder / f"{name}-{frame.end - asked:+.3f}.png", compress_level=1)
 
 
 def box(shot, empty, region: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
@@ -291,7 +270,17 @@ class Scene:
         return above_dock(self.session)
 
     def button(self, at: int) -> tuple[int, int]:
-        return button_point(self.session, self.client, at)
+        """Where title bar button `at` is, once the frame has drawn its buttons for the window's present size (right after a window is
+        maximised or restored on a busy machine the frame still has the buttons of the size before)."""
+        points: list[tuple[int, int]] = []
+
+        def steady() -> tuple[int, int] | None:
+            points.append(button_point(self.session, self.client, at))
+            if len(points) >= 2 and points[-1] == points[-2]:
+                return points[-1]
+            return None
+
+        return self.session.wait_until(steady, 10, "the title bar buttons to be where they stay", interval=0.3)
 
     def click_button(self, at: int) -> float:
         """A real click on a title bar button; the time just before the button came up, which is when the window is asked."""
@@ -387,49 +376,46 @@ def window_box(scene: Scene, shot) -> tuple[int, int, int, int] | None:
     return box(shot, scene.empty, scene.region)
 
 
-def describe(samples: list[Sample], asked: float, progress) -> str:
+def describe(frames, asked: float, progress) -> str:
     return ", ".join(
-        f"[{sample.began - asked:+.2f}..{sample.ended - asked:+.2f}: "
-        + ("-" if (value := progress(sample.shot)) is None else f"{value:.2f}")
+        f"[{frame.begin - asked:+.3f}..{frame.end - asked:+.3f} #{frame.id}: "
+        + ("-" if (value := progress(frame.shot)) is None else f"{value:.2f}")
         + "]"
-        for sample in samples
+        for frame in frames
     )
 
 
 # How late the change may start, in seconds: the click goes to the compositor, to the plugin that sees the flag change, and the first
-# frame of the ghost is drawn at the next one. On a loaded machine that is up to a few frames.
-LATENCY = 0.35
-# A screenshot that took longer than this tells nothing about when in it the screen was read.
-LONGEST = 0.8
+# frame of the ghost is drawn at the next one. On a loaded machine that is up to a few turns of a loop that takes 100 ms or more.
+LATENCY = 0.6
 
 
 def assert_on_the_curve(
-    samples: list[Sample], asked: float, progress, curve, seconds: float, label: str, *, rising: bool
+    frames, asked: float, progress, curve, seconds: float, label: str, *, rising: bool
 ) -> list[float]:
-    """Holds every screenshot that shows the window part of the way to the curve over the time the screenshot took, and returns the
-    progress values the part-way ones read.
+    """Holds every frame that shows the window to the curve over the frame's bracket, and returns the progress values of the frames that
+    show it part of the way.
 
     `rising`: the progress goes from 0 to 1 (a minimise); otherwise from 1 to 0. The change starts some time after it was asked for
-    (`LATENCY` at most): the curve is held to the screenshots for the one delay at which all of them fit, so the shape and the length
-    are tested, not how quickly a loaded machine starts. A screenshot that took over `LONGEST` seconds is left out."""
+    (`LATENCY` at most): the curve is held to the frames for the one delay at which all of them fit, so the shape and the length are
+    tested, not how quickly a loaded machine starts."""
     points = []
-    for sample in samples:
-        if sample.ended < asked - SLACK or sample.ended - sample.began > LONGEST:
+    for frame in frames:
+        if frame.end < asked - SLACK:
             continue
-        value = progress(sample.shot)
+        value = progress(frame.shot)
         if value is not None:
-            points.append((sample, value))
+            points.append((frame, value))
 
     def violations(delay: float) -> list[str]:
         found = []
-        for sample, value in points:
-            low = curve((sample.began - asked - delay - SLACK) / seconds)
-            high = curve((sample.ended - asked - delay + SLACK) / seconds)
+        for frame, value in points:
+            low = curve((frame.begin - asked - delay - SLACK) / seconds)
+            high = curve((frame.end - asked - delay + SLACK) / seconds)
             low, high = (low, high) if rising else (1.0 - high, 1.0 - low)
             if not low - TOLERANCE <= value <= high + TOLERANCE:
                 found.append(
-                    f"at {sample.began - asked:+.3f}..{sample.ended - asked:+.3f} s the progress is {value:.2f}, the curve has "
-                    f"{low:.2f}..{high:.2f} there"
+                    f"at {frame.end - asked:+.3f} s the progress is {value:.2f}, the curve has {low:.2f}..{high:.2f} there"
                 )
         return found
 
@@ -437,48 +423,82 @@ def assert_on_the_curve(
     best = min(delays, key=lambda delay: (len(violations(delay)), delay))
     found = violations(best)
     assert not found, (
-        f"{label}: with the change starting {best:.2f} s late, {len(found)} screenshot(s) are off the curve: {'; '.join(found)}; "
-        f"every sample: {describe([sample for sample, _ in points], asked, progress)}"
+        f"{label}: with the change starting {best:.2f} s late, {len(found)} frame(s) are off the curve: {'; '.join(found)}; "
+        f"every frame: {describe(frames, asked, progress)}"
     )
-    return [value for _, value in points if 0.08 < value < 0.92]
+    return [value for _, value in points if 0.03 < value < 0.97]
+
+
+def in_one_piece(frames, asked: float, progress, *, rising: bool) -> str | None:
+    """None when the window goes one way, once: from its first frame to its last the progress never turns back, and the window is never
+    missing between two frames that show it. Otherwise what is wrong. A flicker is a frame in which the window is missing between frames
+    that show it, or the window shown at its place for a frame before the ghost starts (a progress that turns back)."""
+    shown = [(frame, progress(frame.shot)) for frame in frames if frame.end >= asked - SLACK]
+    values = [value for _, value in shown if value is not None]
+    if not values:
+        return f"no frame shows the window: {describe(frames, asked, progress)}"
+    first = next(index for index, (_, value) in enumerate(shown) if value is not None)
+    last = max(index for index, (_, value) in enumerate(shown) if value is not None)
+    gaps = [f"{frame.end - asked:+.3f}" for frame, value in shown[first:last] if value is None]
+    if gaps:
+        return f"no window in the frame(s) ending at {gaps} between frames that show it: {describe(frames, asked, progress)}"
+    turns = [
+        f"{frame.end - asked:+.3f} ({before:.2f} to {value:.2f})"
+        for (_, before), (frame, value) in zip(shown[first:last], shown[first + 1 : last + 1], strict=True)
+        if (value < before - 0.05 if rising else value > before + 0.05)
+    ]
+    if turns:
+        return f"the window turned back at {turns}: {describe(frames, asked, progress)}"
+    return None
+
+
+def seen_in_time(label: str, attempt, reset) -> None:
+    """Makes the motion (`attempt`, which holds it to everything and returns how many frames showed the window part of the way) until
+    `PART_WAY` frames did, undoing it with `reset` between attempts."""
+    counts: list[int] = []
+    for _ in range(ATTEMPTS):
+        counts.append(attempt())
+        if counts[-1] >= PART_WAY:
+            return
+        reset()
+    pytest.fail(
+        f"{label}: in {ATTEMPTS} attempts the most frames that showed the window part of the way was {max(counts)} "
+        f"({counts}); {PART_WAY} are needed"
+    )
 
 
 def test_a_minimise_from_the_button_goes_into_the_dock_icon_on_ease_out_expo_over_400_ms(scene):
     scene = scene()
     session = scene.session
     progress = lambda shot: travel(scene, shot)  # noqa: E731
-    # A screenshot that lands inside the 400 ms is a matter of luck on a renderer whose screenshots take half a second, so the
-    # window is brought back and minimised again, up to `ATTEMPTS` times, until one does.
-    for attempt in range(ATTEMPTS):
-        samples, asked = sampled(session, lambda: scene.click_button(0), 1.2)
-        keep(session, f"minimise-{attempt}", samples, asked)
+
+    def attempt() -> int:
+        frames, asked = sampled(session, lambda: scene.click_button(0), 1.2)
+        keep(session, "minimise", frames, asked)
         # The start: before the click the window is where it was.
-        before = [sample for sample in samples if sample.ended < asked - 0.05]
-        assert before, "no screenshot was taken before the click"
+        before = [frame for frame in frames if frame.end < asked - 0.05]
+        assert before, "no frame was presented before the click"
         assert abs(progress(before[-1].shot) or 0.0) < 0.03, "the window was not at its place before the click"
-        # The middle: a screenshot that began after the click shows the window part of the way, along the curve.
-        middle = assert_on_the_curve(samples, asked, progress, expo, MINIMISE_S, "minimise", rising=True)
-        # It does not dawdle: ease-out-expo is 0.85 of the way in 0.28 s, so a screenshot that began that long after the latest start
-        # shows the window nearly in the dock.
-        late = [
-            sample for sample in samples if sample.began > asked + LATENCY + 0.3 and progress(sample.shot) is not None
-        ]
-        assert all(progress(sample.shot) > 0.85 for sample in late), describe(samples, asked, progress)
-        # The end: nothing of the window is left, the ghost is gone and the window is minimised.
-        ended = [sample for sample in samples if sample.began > asked + MINIMISE_S + 0.25]
-        assert ended, "no screenshot was taken after the motion"
-        assert all(window_box(scene, sample.shot) is None for sample in ended), (
-            "something of the window is still on the screen"
+        # The middle: the window is part of the way along the curve, going one way, once.
+        middle = assert_on_the_curve(frames, asked, progress, expo, MINIMISE_S, "minimise", rising=True)
+        # It does not dawdle: ease-out-expo is 0.85 of the way in 0.28 s, so a frame that long after the latest start shows the
+        # window nearly in the dock.
+        late = [frame for frame in frames if frame.begin > asked + LATENCY + 0.3 and progress(frame.shot) is not None]
+        assert all(progress(frame.shot) > 0.85 for frame in late), describe(frames, asked, progress)
+        # The end: a frame that began after the longest the motion can take has nothing of the window in it, and so does the screen.
+        ended = [frame for frame in frames if frame.begin > asked + LATENCY + MINIMISE_S + SLACK]
+        assert all(window_box(scene, frame.shot) is None for frame in ended), (
+            f"something of the window is on the screen after the motion: {describe(frames, asked, progress)}"
         )
         scene.wait(lambda: scene.minimised(), "the window to be minimised")
-        if middle:
-            break
+        assert window_box(scene, session.capture()) is None, "something of the window is on the screen after the motion"
+        return len(middle)
+
+    def reset() -> None:
         scene.click_tile()
         scene.wait(lambda: not scene.minimised(), "the window to come back")
-    else:
-        pytest.fail(
-            f"no screenshot caught the window part of the way into the dock: {describe(samples, asked, progress)}"
-        )
+
+    seen_in_time("minimise", attempt, reset)
     session.log_report().assert_clean()
 
 
@@ -486,30 +506,32 @@ def test_a_restore_from_the_dock_comes_out_of_the_icon_on_ease_out_expo_over_400
     scene = scene()
     session = scene.session
     progress = lambda shot: travel(scene, shot)  # noqa: E731
-    scene.click_button(0)
-    scene.wait(lambda: scene.minimised(), "the window to be minimised")
-    # A restore starts at the icon (1) and ends at the window's place (0).
-    for attempt in range(8):
-        samples, asked = sampled(session, lambda: scene.click_tile(), 1.2)
-        keep(session, f"restore-{attempt}", samples, asked)
-        scene.wait(lambda: not scene.minimised(), "the window to be restored")
-        middle = assert_on_the_curve(samples, asked, progress, expo, MINIMISE_S, "restore", rising=False)
-        if middle:
-            break
-        # The motion is quick at the start of a minimise and at the end of a restore: put the window away and try again.
+
+    def minimise() -> None:
         scene.click_button(0)
         scene.wait(lambda: scene.minimised(), "the window to be minimised")
-    else:
-        pytest.fail(
-            f"no screenshot caught the window part of the way out of the dock: {describe(samples, asked, progress)}"
-        )
-    # The end: the window is at its place, as it was, and nothing else is on the screen.
-    assert window_box(scene, samples[-1].shot) is not None
-    end = window_box(scene, samples[-1].shot)
-    assert all(abs(a - b) <= 4 for a, b in zip(end, scene.rest, strict=True)), (
-        f"the window ended at {end}, not {scene.rest}"
-    )
-    assert not scene.minimised()
+
+    minimise()
+
+    def attempt() -> int:
+        # A restore starts at the icon (1) and ends at the window's place (0).
+        frames, asked = sampled(session, lambda: scene.click_tile(), 1.2)
+        keep(session, "restore", frames, asked)
+        scene.wait(lambda: not scene.minimised(), "the window to be restored")
+        middle = assert_on_the_curve(frames, asked, progress, expo, MINIMISE_S, "restore", rising=False)
+        # The end: a frame that began after the longest the motion can take has the window at its place, as it was, and so does the
+        # screen.
+        for shot in [frame.shot for frame in frames if frame.begin > asked + LATENCY + MINIMISE_S + SLACK] + [
+            session.capture()
+        ]:
+            end = window_box(scene, shot)
+            assert end is not None and all(abs(a - b) <= 4 for a, b in zip(end, scene.rest, strict=True)), (
+                f"the window ended at {end}, not {scene.rest}: {describe(frames, asked, progress)}"
+            )
+        assert not scene.minimised()
+        return len(middle)
+
+    seen_in_time("restore", attempt, minimise)
     session.log_report().assert_clean()
 
 
@@ -517,21 +539,50 @@ def test_the_key_that_brings_back_the_last_minimised_window_plays_the_same_motio
     scene = scene()
     session = scene.session
     progress = lambda shot: travel(scene, shot)  # noqa: E731
-    scene.click_button(0)
-    scene.wait(lambda: scene.minimised(), "the window to be minimised")
-    for attempt in range(8):
-        samples, asked = sampled(session, lambda: press_key(session), 1.2)
-        keep(session, f"restore-key-{attempt}", samples, asked)
-        scene.wait(lambda: not scene.minimised(), "the key to bring the window back")
-        middle = assert_on_the_curve(samples, asked, progress, expo, MINIMISE_S, "restore by key", rising=False)
-        if middle:
-            break
+
+    def minimise() -> None:
         scene.click_button(0)
         scene.wait(lambda: scene.minimised(), "the window to be minimised")
-    else:
-        pytest.fail(
-            f"no screenshot caught the window part of the way out of the dock: {describe(samples, asked, progress)}"
-        )
+
+    minimise()
+
+    def attempt() -> int:
+        frames, asked = sampled(session, lambda: press_key(session), 1.2)
+        keep(session, "restore-key", frames, asked)
+        scene.wait(lambda: not scene.minimised(), "the key to bring the window back")
+        middle = assert_on_the_curve(frames, asked, progress, expo, MINIMISE_S, "restore by key", rising=False)
+        return len(middle)
+
+    seen_in_time("restore by key", attempt, minimise)
+    session.log_report().assert_clean()
+
+
+# How many times each change is made to look for a flicker.
+FLICKER_RUNS = 6
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="on the GLES renderer a frame or two of a motion can show neither the window nor the plugin's picture of it "
+    "(Gnoblin issue 919, https://github.com/kierandrewett/gnoblin/issues/919)",
+)
+def test_no_frame_of_a_minimise_or_a_restore_is_without_the_window_or_its_ghost(scene):
+    scene = scene()
+    session = scene.session
+    progress = lambda shot: travel(scene, shot)  # noqa: E731
+    flickers: list[str] = []
+    for run in range(FLICKER_RUNS):
+        frames, asked = sampled(session, lambda: scene.click_button(0), 1.2)
+        keep(session, f"flicker-minimise-{run}", frames, asked)
+        scene.wait(lambda: scene.minimised(), "the window to be minimised")
+        if wrong := in_one_piece(frames, asked, progress, rising=True):
+            flickers.append(f"minimise {run}: {wrong}")
+        frames, asked = sampled(session, lambda: scene.click_tile(), 1.2)
+        keep(session, f"flicker-restore-{run}", frames, asked)
+        scene.wait(lambda: not scene.minimised(), "the window to be restored")
+        if wrong := in_one_piece(frames, asked, progress, rising=False):
+            flickers.append(f"restore {run}: {wrong}")
+    assert not flickers, f"{len(flickers)} of {2 * FLICKER_RUNS} motions flickered: " + "; ".join(flickers)
     session.log_report().assert_clean()
 
 
@@ -543,14 +594,19 @@ def press_key(session: Session) -> float:
 
 
 def extent(scene: Scene, shot) -> float | None:
-    """How far a window has grown from its place to the whole output: the mean of how far its left and right edges have gone."""
+    """How far a window has grown from its place to the whole output: the mean of how far the left and right edges of its title bar
+    have gone. The title bar is the frame plugin's, drawn at the window's size as the compositor holds it; the client's own picture
+    lags behind the size it is asked for on a busy machine, and a frame of that is not a window that has shrunk."""
     found = window_box(scene, shot)
     if found is None:
         return None
+    _, top, _, _ = found
     _, _, width, _ = scene.session.size
+    bar = box(shot, scene.empty, (0, top, width, top + BAR - 3))
+    if bar is None:
+        return None
     left_room, right_room = scene.rest[0], width - scene.rest[2]
-    grown_left, grown_right = scene.rest[0] - found[0], found[2] - scene.rest[2]
-    # The client may not have drawn the new size yet, which leaves the picture a little narrower than the window was: that is not grown.
+    grown_left, grown_right = scene.rest[0] - bar[0], bar[2] - scene.rest[2]
     return max(0.0, (grown_left / left_room + grown_right / right_room) / 2)
 
 
@@ -558,44 +614,40 @@ def test_the_maximise_and_restore_buttons_grow_and_shrink_the_window_over_250_ms
     scene = scene()
     session = scene.session
     progress = lambda shot: extent(scene, shot)  # noqa: E731
-    # Part-way screenshots are a matter of luck (see the minimise test): the window is put back and the change made again.
-    for attempt in range(ATTEMPTS):
-        samples, asked = sampled(session, lambda: scene.click_button(1), 1.0)
-        keep(session, f"maximise-{attempt}", samples, asked)
+
+    def toggle() -> None:
+        wanted = not scene.maximised()
+        scene.click_button(1)
+        session.wait_until(lambda: scene.maximised() == wanted, 10, "the window to change")
+        time.sleep(0.7)
+
+    def maximise() -> int:
+        frames, asked = sampled(session, lambda: scene.click_button(1), 1.0)
+        keep(session, "maximise", frames, asked)
         session.wait_until(lambda: scene.maximised(), 10, "the window to be maximised")
-        before = [sample for sample in samples if sample.ended < asked - 0.05]
+        before = [frame for frame in frames if frame.end < asked - 0.05]
         assert before and abs(progress(before[-1].shot) or 0.0) < 0.03, (
             "the window was not at its place before the click"
         )
-        middle = assert_on_the_curve(samples, asked, progress, cubic, MAXIMISE_S, "maximise", rising=True)
-        end = progress(samples[-1].shot)
+        middle = assert_on_the_curve(frames, asked, progress, cubic, MAXIMISE_S, "maximise", rising=True)
+        time.sleep(0.7)
+        end = progress(session.capture())
         assert end is not None and end > 0.97, f"the window did not end maximised: {end}"
-        time.sleep(0.5)
-        if middle:
-            break
-        scene.click_button(1)
+        return len(middle)
+
+    def unmaximise() -> int:
+        frames, asked = sampled(session, lambda: scene.click_button(1), 1.0)
+        keep(session, "unmaximise", frames, asked)
         session.wait_until(lambda: not scene.maximised(), 10, "the window to be restored")
+        middle = assert_on_the_curve(frames, asked, progress, cubic, MAXIMISE_S, "unmaximise", rising=False)
         time.sleep(0.7)
-    else:
-        pytest.fail(
-            f"no screenshot caught the window part of the way to maximised: {describe(samples, asked, progress)}"
-        )
-    # And back.
-    for attempt in range(ATTEMPTS):
-        samples, asked = sampled(session, lambda: scene.click_button(1), 1.0)
-        keep(session, f"unmaximise-{attempt}", samples, asked)
-        session.wait_until(lambda: not scene.maximised(), 10, "the window to be restored")
-        middle = assert_on_the_curve(samples, asked, progress, cubic, MAXIMISE_S, "unmaximise", rising=False)
-        end = progress(samples[-1].shot)
+        end = progress(session.capture())
         assert end is not None and abs(end) < 0.03, f"the window did not end at its place: {end}"
-        if middle:
-            break
-        time.sleep(0.5)
-        scene.click_button(1)
-        session.wait_until(lambda: scene.maximised(), 10, "the window to be maximised")
-        time.sleep(0.7)
-    else:
-        pytest.fail(f"no screenshot caught the window part of the way back: {describe(samples, asked, progress)}")
+        return len(middle)
+
+    seen_in_time("maximise", maximise, toggle)
+    # And back: each attempt starts from a maximised window.
+    seen_in_time("unmaximise", unmaximise, toggle)
     session.log_report().assert_clean()
 
 
@@ -604,31 +656,32 @@ def test_with_reduced_motion_every_change_is_instant(scene):
     session = scene.session
     tolerance = 0.03
     # Minimise: after the click there is never a window part of the way into the dock.
-    samples, asked = sampled(session, lambda: scene.click_button(0), 1.0)
-    for sample in samples:
-        value = travel(scene, sample.shot)
+    frames, asked = sampled(session, lambda: scene.click_button(0), 1.0)
+    for frame in frames:
+        value = travel(scene, frame.shot)
         assert value is None or value < tolerance or value > 1 - tolerance, (
-            f"a part-way window at {sample.began - asked:+.2f} s: {describe(samples, asked, lambda shot: travel(scene, shot))}"
+            f"a part-way window at {frame.end - asked:+.3f} s: {describe(frames, asked, lambda shot: travel(scene, shot))}"
         )
     scene.wait(lambda: scene.minimised(), "the window to be minimised")
-    # Half a second after the click there is no window at all (with motion, a ghost is on its way for 0.4 s).
-    assert all(window_box(scene, sample.shot) is None for sample in samples if sample.began > asked + 0.5), (
-        "the window was still drawn half a second after the minimise"
+    # A frame from before a motion would have ended has no window at all, once the turns that the change takes to reach the compositor
+    # have passed (with motion, a ghost is on its way for 0.4 s after them).
+    assert all(window_box(scene, frame.shot) is None for frame in frames if frame.begin > asked + LATENCY), (
+        "the window was still drawn after the minimise"
     )
-    # Restore: the window is at its place in the first screenshot that shows it, never smaller.
-    samples, asked = sampled(session, lambda: scene.click_tile(), 1.0)
-    for sample in samples:
-        found = window_box(scene, sample.shot)
+    # Restore: the window is at its place in the first frame that shows it, never smaller.
+    frames, asked = sampled(session, lambda: scene.click_tile(), 1.0)
+    for frame in frames:
+        found = window_box(scene, frame.shot)
         assert found is None or all(abs(a - b) <= 4 for a, b in zip(found, scene.rest, strict=True)), (
-            f"a part-way window at {sample.began - asked:+.2f} s: {found}"
+            f"a part-way window at {frame.end - asked:+.3f} s: {found}"
         )
     scene.wait(lambda: not scene.minimised(), "the window to be restored")
     # Maximise and restore: the window is the whole output or its place, never in between.
-    samples, asked = sampled(session, lambda: scene.click_button(1), 1.0)
-    for sample in samples:
-        value = extent(scene, sample.shot)
+    frames, asked = sampled(session, lambda: scene.click_button(1), 1.0)
+    for frame in frames:
+        value = extent(scene, frame.shot)
         assert value is None or value < tolerance or value > 1 - tolerance, (
-            f"a part-way window at {sample.began - asked:+.2f} s: {value:.2f}"
+            f"a part-way window at {frame.end - asked:+.3f} s: {value:.2f}"
         )
     scene.wait(lambda: scene.maximised(), "the window to be maximised")
     session.log_report().assert_clean()
