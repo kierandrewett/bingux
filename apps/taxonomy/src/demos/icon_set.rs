@@ -283,15 +283,15 @@ pub const APP_ICON: &[Spec] = &[
             strength: 1.0,
         };
         hstack(S3)
-            .child(app_icon("org.gnome.Nautilus", IconSize::AppLarge).shadow(shadow))
+            .child(app_icon("org.gnome.Nautilus", IconSize::AppLarge).silhouette_shadow(shadow))
             .child(
                 app_icon("org.gnome.Nautilus", IconSize::AppLarge)
-                    .shadow(shadow)
+                    .silhouette_shadow(shadow)
                     .cut_outs(vec![badge]),
             )
             .child(
                 app_icon("org.gnome.Nautilus", IconSize::AppLarge)
-                    .shadow(shadow)
+                    .silhouette_shadow(shadow)
                     .desaturate(1.0),
             )
             .into_element()

@@ -3575,7 +3575,7 @@ fn the_notification_badge_is_a_24_px_circle_4_px_past_the_icons_top_right_corner
 fn icon_square(shadow: bool, cut: bool) -> Element {
     let mut icon = app_icon("no-such-icon", IconSize::App).edge(56.0);
     if shadow {
-        icon = icon.shadow(ICON_SHADOW);
+        icon = icon.silhouette_shadow(ICON_SHADOW);
     }
     if cut {
         // A badge's circle (24 px, 4 px past the top right corner) and the 2 px round it.

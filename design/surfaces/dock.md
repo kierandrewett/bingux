@@ -252,7 +252,7 @@ Each is a decision or a gap; none is hidden.
   D-Bus activatable application in the `activation-token` and `desktop-startup-id` platform data of `Activate` and `ActivateAction`
   (when its entry says `StartupNotify=true`), so a token source in Gnoblin is all that is missing. The launcher starts with no token,
   as the QML does for an IPC launch.
-- The icon's effects are bingux-ui's: `AppIcon::shadow`, `cut_outs` and `desaturate` (freya-core's `EffectData`: `silhouette_shadow`,
+- The icon's effects are bingux-ui's: `AppIcon::silhouette_shadow`, `cut_outs` and `desaturate` (freya-core's `EffectData`: `silhouette_shadow`,
   `cut_outs`, `desaturate`, drawn as a layer round what is inside an element, so they hold for an SVG icon and a raster one alike).
   The dock sets them as `AppIcon.qml:30-95` and `Dock.qml:2284-2289` do, and only with a renderer that draws the glass palette
   (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`desktop::ICON_SHADOW`, derived below), a clear ring 2 px

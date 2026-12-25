@@ -4025,7 +4025,7 @@ load)` loads a `Resource<T>` in the background: it is `Loading`, then
   (32, in a row) and `IconSize::AppLarge` (64, at the head of a page). An icon that is not
   found draws a tile with the generic application glyph. An icon an application hands over as pixels (a tray item's
   pixmap) is `pixmap_icon(width, height, rgba, size)`: straight-alpha RGBA, row by row, drawn at the size's pixels.
-  An `AppIcon` can also cast a shadow of its own shape (`.shadow(SilhouetteShadow)`: offset, colour, a Gaussian sigma and the share `sharp` of the shadow that is the unblurred shape), have
+  An `AppIcon` can also cast a shadow of its own shape (`.silhouette_shadow(SilhouetteShadow)`: offset, colour, a Gaussian sigma and the share `sharp` of the shadow that is the unblurred shape), have
   rounded rectangles taken out of it (`.cut_outs(Vec<CutOut>)`, in logical pixels from its top left, each with a strength that
   follows a badge fading in) and be drawn grey (`.desaturate(0.0..=1.0)`, the Rec. 601 weights). They are freya-core element
   effects (`EffectExt::cut_outs`, `desaturate`, `silhouette_shadow`): the element and everything in it is drawn in a layer that the

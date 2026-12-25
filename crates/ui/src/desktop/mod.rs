@@ -73,6 +73,7 @@ mod workspace_change;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
+pub use crate::style::desktop::ICON_SHADOW;
 pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
@@ -99,8 +100,8 @@ pub use dialog::{
     desk_dialog_switch_row,
 };
 pub use dock::{
-    AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, ICON_SHADOW, Indicators,
-    LoadingPill, Mini, Plate, Tile, dock_strip, filled_dock_strip,
+    AppBody, Badges, Body, DockChrome, DockStrip, Dot, FolderBody, Indicators, LoadingPill, Mini,
+    Plate, Tile, dock_strip, filled_dock_strip,
 };
 pub use emoji::{
     EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EMOJI_CATEGORIES, EMOJI_CELL_HEIGHT, EMOJI_COLUMNS,

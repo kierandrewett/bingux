@@ -429,7 +429,7 @@ impl AppIcon {
 
     /// Cast a soft shadow of the icon's own shape (its transparency, not its square), under it. The icon is cut and greyed first,
     /// then shadowed, so the shadow follows what is left of it.
-    pub fn shadow(mut self, shadow: SilhouetteShadow) -> Self {
+    pub fn silhouette_shadow(mut self, shadow: SilhouetteShadow) -> Self {
         self.shadow = Some(shadow);
         self
     }

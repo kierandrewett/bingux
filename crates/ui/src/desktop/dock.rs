@@ -16,7 +16,7 @@ use crate::component::ComponentName;
 use super::accent::icon_accent;
 use super::count::animated_count;
 use super::symbolic::symbolic_icon;
-use crate::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG, Desk};
+use crate::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG, Desk, ICON_SHADOW};
 use crate::style::*;
 use crate::surface::{mix, over, use_tokens};
 use crate::theme::{Tokens, accent_for};
@@ -313,19 +313,6 @@ const BADGE: f32 = 24.0;
 /// How far the icon is cut away round a badge (`DockBadge.cutoutMargin`: `max(1, round(2 * sizeRatio))`).
 const CUT_OUT_MARGIN: f32 = 2.0;
 
-/// The icon's drop shadow, as `MultiEffect { shadowEnabled, shadowBlur: 0.28, shadowVerticalOffset: 1.2, shadowColor:
-/// Theme.contentShadow }` draws it (`AppIcon.qml:33-39`): black at 34 %, 1.2 px down. Qt does not blur it with one Gaussian: the
-/// shadow is the icon's alpha mixed from the unblurred picture and three progressively blurred copies of it, in weights set by
-/// `shadowBlur`, and of that mix 32 % is the shape as it is and the rest is close to a Gaussian of 2.56 px. The derivation, with
-/// Qt's source, is in `design/surfaces/dock.md`.
-pub const ICON_SHADOW: SilhouetteShadow = SilhouetteShadow {
-    x: 0.0,
-    y: 1.2,
-    sigma: 2.56,
-    sharp: 0.3197,
-    colour: Color::from_argb(87, 0, 0, 0),
-};
-
 /// How many layers over the tile's other nodes a badge is painted. Freya paints by depth first and tree order second, so a node
 /// nested deeper than the badge (the icon's own tile, and the glyph in it, are three and four levels down the tile) would be
 /// painted over it. In `AppIcon.qml` the badges are siblings after the image and so are above it: this puts them above whatever
@@ -444,7 +431,7 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     let image = (app.show_icon).then(|| {
         let mut face = app_icon(app.icon.clone(), IconSize::App).edge(body_height.min(icon));
         if app.effects {
-            face = face.shadow(ICON_SHADOW).cut_outs(
+            face = face.silhouette_shadow(ICON_SHADOW).cut_outs(
                 spots
                     .iter()
                     .filter(|(strength, ..)| *strength > 0.0)

@@ -2819,8 +2819,7 @@ fn file_icon_root(effects: bool, scheme: Scheme, scale: f64) -> EmbedRoot {
             let mut icon = crate::app_icon::app_icon(file_icon(), IconSize::App).edge(56.0);
             if effects {
                 icon = icon
-                    // ui-lint: allow(an AppIcon's own silhouette shadow, not a box's)
-                    .shadow(crate::desktop::ICON_SHADOW)
+                    .silhouette_shadow(crate::desktop::ICON_SHADOW)
                     .cut_outs(vec![CutOut {
                         x: 34.0,
                         y: -6.0,
