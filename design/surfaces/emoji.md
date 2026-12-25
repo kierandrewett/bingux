@@ -132,11 +132,11 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 
 ## Not done
 
+The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`), drawn by the picker's own tree (`hover_tip`).
+
 - Caret placement, above. **Gnoblin gap**, not worked around: `text_input_v3` gives the compositor the caret rectangle
   (`set_cursor_rectangle`), and Gnoblin gives a plugin no call that reads it, so the card cannot be put at the caret, nor can the QML's
   220 ms anchor wait (`EmojiPicker.qml:177-195`) be kept. The QML skips it too under the native protocol (`:129-130`).
-- The tooltips of the tone button and the categories (`EmojiPicker.qml:566,677`, `ShellTooltip`): the picker's tree reports no button
-  rectangle yet and the plugin has no tooltip card; the capture plugin's (`shell/plugins/capture/src/tip.rs`) is the pattern to share.
 - Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
 
 Read since the first version: the recents and the skin tone the QML wrote, under
