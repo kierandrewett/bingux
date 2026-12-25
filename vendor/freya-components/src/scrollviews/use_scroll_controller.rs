@@ -439,8 +439,7 @@ impl ScrollController {
 
     /// Chases the controller position from `current`, keeping the current velocity.
     pub fn animate_from(&mut self, current: Point2D) {
-        let time =
-            (*self.smooth.peek()).unwrap_or_else(|| TargetPlatform::get().scroll_smoothing_time());
+        let time = TargetPlatform::get().scroll_smoothing_time();
         self.damp.write().ease_seconds = *self.ease.peek();
         self.start(current, None, time);
     }
