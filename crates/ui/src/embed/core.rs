@@ -1134,8 +1134,6 @@ impl Core {
         if self.orphaned() || !self.fonts_ready() {
             return false;
         }
-        // A wrap noted by another root's turn is not this root's.
-        let _ = freya_core::bingux_input::take_focus_wrap();
         let mut activity = self.pump_once();
         if !self.held.is_empty() {
             // The tree exists now: what was typed or pressed while it did not goes to it, with the focus it has taken.
@@ -1175,9 +1173,6 @@ impl Core {
             self.activity = true;
         }
         self.input_pending = false;
-        if let Some(forward) = freya_core::bingux_input::take_focus_wrap() {
-            self.focus_left = Some(forward);
-        }
         std::mem::take(&mut self.activity)
     }
 
@@ -1340,11 +1335,16 @@ impl Core {
     }
 
     fn commit_accessibility(&mut self) {
+        // A wrap is noted while this root's own focus request is processed, and only then: it is this root's.
+        let _ = freya_core::bingux_input::take_focus_wrap();
         let update = self.accessibility.process_updates(
             &mut self.tree.borrow_mut(),
             &self.events_sender,
             "",
         );
+        if let Some(forward) = freya_core::bingux_input::take_focus_wrap() {
+            self.focus_left = Some(forward);
+        }
         self.platform
             .focused_accessibility_id
             .set_if_modified(update.focus);
