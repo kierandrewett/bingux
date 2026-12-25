@@ -13,6 +13,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use bingux_shell_host::Say;
 use gnoblin::hooks::{InputKind, Verdict as Route};
 use gnoblin::{Binding, Gnoblin, LogLevel};
 
@@ -101,7 +102,7 @@ impl Chords {
                     let _ = binding.set_enabled(false);
                     bindings.push(binding);
                 }
-                Err(error) => host.log_at(
+                Err(error) => host.say(
                     LogLevel::Warn,
                     &format!("switcher: `{chord}` cannot be bound: {error}"),
                 ),

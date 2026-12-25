@@ -1373,6 +1373,34 @@ mod desk_menu {
         pixel.iter().map(|channel| u32::from(*channel)).sum()
     }
 
+    /// A right click that comes while a dismissed menu still fades out opens the next menu at once: a menu that has started to
+    /// close takes no press (its shield goes passive), and `menus_open` says it is closed from the dismissal on, while
+    /// `wants_keyboard` still counts the fading card.
+    #[test]
+    fn a_right_click_while_a_dismissed_menu_fades_out_opens_the_next_at_once() {
+        let mut open = open();
+        assert!(open.root.menus_open(), "the first menu is up");
+        open.host.asked.borrow()[0].1.notify(PopupEvent::Dismissed);
+        frame(&mut open.root, &mut open.pixels);
+        assert!(!open.root.menus_open(), "a dismissed menu is not up");
+        assert!(
+            open.root.wants_keyboard(),
+            "its card still fades out: the overlay is there"
+        );
+        open.root.pointer_move(500.0, 100.0);
+        open.root.pointer_down(500.0, 100.0, PointerButton::Right);
+        open.root.pointer_up(500.0, 100.0, PointerButton::Right);
+        // The press is delivered in one turn and the menu it asked for drawn in the next: still inside the 120 ms fade.
+        frame(&mut open.root, &mut open.pixels);
+        frame(&mut open.root, &mut open.pixels);
+        assert_eq!(
+            open.host.asked.borrow().len(),
+            2,
+            "the press reached the page under the fading menu and asked for the next one"
+        );
+        assert!(open.root.menus_open(), "the next menu is up");
+    }
+
     /// A menu card is a root of its own, 220 px wide, far below the width at which bingux-ui reads a
     /// window as a phone's, and the root that opens it is as small (the wallpaper's is 8 px square,
     /// a click catcher). The card draws the desktop's 14 px body text all the same: the host gives

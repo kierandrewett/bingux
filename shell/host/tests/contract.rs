@@ -1915,6 +1915,77 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
 }
 
 #[test]
+fn while_a_dismissed_popup_fades_out_its_catcher_lets_clicks_through_until_another_opens() {
+    let motion = PopupMotion {
+        seconds: 0.18,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (_, first) = popups.open();
+    let catcher = Nid(popups
+        .rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    assert_ne!(
+        popups.rig.comp.flag(catcher.0, "input"),
+        Some(false),
+        "the catcher of an open card takes clicks"
+    );
+
+    pointer(&popups.rig, catcher, "press", 900.0, 500.0, 0x110);
+    pointer(&popups.rig, catcher, "release", 900.0, 500.0, 0x110);
+    popups.rig.turn();
+    assert!(popups.rig.comp.exists(first.0), "the card fades out");
+    assert_eq!(
+        popups.rig.comp.flag(catcher.0, "input"),
+        Some(false),
+        "while it fades, the next click goes through to what is under the layer"
+    );
+    // The pick skips a node with `input` off and goes on to what is under it: the layer's own group, which covers the output,
+    // must take no pointer either, or it would take the click the catcher lets through.
+    let group = popups
+        .rig
+        .comp
+        .named("bingux-popups DP-1")
+        .expect("the layer's group");
+    assert_eq!(
+        popups.rig.comp.flag(group, "input"),
+        Some(false),
+        "the layer's group takes no pointer"
+    );
+
+    // That click opens the next card before the first has gone: the layer is the same, and its catcher takes clicks again.
+    let (_, second) = popups.open();
+    assert_ne!(second, first);
+    assert!(
+        popups.rig.comp.exists(first.0),
+        "the first card still fades"
+    );
+    assert_eq!(
+        popups.rig.comp.named("bingux-popups-catcher DP-1"),
+        Some(catcher.0),
+        "one layer"
+    );
+    assert_eq!(popups.rig.comp.flag(catcher.0, "input"), Some(true));
+
+    popups.rig.comp.track_ended(first.0, "opacity", true, None);
+    popups.rig.turn();
+    assert!(!popups.rig.comp.exists(first.0));
+    assert_eq!(
+        popups.rig.comp.flag(catcher.0, "input"),
+        Some(true),
+        "the end of the first card's fade leaves the open one's catcher as it is"
+    );
+    assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
 fn a_popup_that_opens_whole_and_has_no_fade_out_closes_at_once() {
     // A switcher under reduced motion: no time to open, none to leave. The compositor takes no zero-second animation, so the
     // popup is removed in the turn that closes it and no fade is asked for.

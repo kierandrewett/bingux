@@ -194,6 +194,33 @@ static EXPECTED: AtomicBool = AtomicBool::new(false);
 /// The wake-ups of the roots that are waiting for the text engine ([`Core::pending`]).
 static WAITING: Mutex<Vec<std::sync::Weak<WakeHook>>> = Mutex::new(Vec::new());
 
+/// What the embed layer has to say about its work, for the host to log: a standard error that is a pipe can be full, and a write to it
+/// would hold the plugin thread. Every line is a problem (a font that did not load), so the few kept are the first of a run.
+static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// How many lines [`NOTES`] keeps before the later ones are dropped.
+const NOTES_KEPT: usize = 32;
+
+/// Keeps `text` for [`take_notes`].
+fn note(text: String) {
+    let mut notes = NOTES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if notes.len() < NOTES_KEPT {
+        notes.push(text);
+    }
+}
+
+/// The lines the embed layer has had to say since the last call, oldest first: a host logs them where it logs its own, on any
+/// thread. The layer itself writes nothing to standard error, which on the plugin thread of a compositor may wait for a reader.
+pub fn take_notes() -> Vec<String> {
+    std::mem::take(
+        &mut *NOTES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
 /// Whether the text engine is still being made by the warm-up thread: a root mounted now leaves its text engine, and so its first
 /// frame, until the engine is there rather than make the fonts itself.
 fn warm_up_in_flight() -> bool {
@@ -246,10 +273,10 @@ fn interface_faces() -> &'static [SharedFace] {
             .filter_map(|bytes| {
                 let made = FontMgr::default().new_from_data(SkData::new_copy(bytes), None);
                 if made.is_none() {
-                    eprintln!(
+                    note(format!(
                         "[embed] could not load the font {}",
                         crate::theme::font_family()
-                    );
+                    ));
                 }
                 made.map(SharedFace)
             })
@@ -323,7 +350,7 @@ impl SharedFonts {
 
 fn register_typeface(provider: &mut TypefaceFontProvider, name: &str, data: &[u8]) -> bool {
     let Some(typeface) = FontMgr::default().new_from_data(SkData::new_copy(data), None) else {
-        eprintln!("[embed] could not load the font {name}");
+        note(format!("[embed] could not load the font {name}"));
         return false;
     };
     register_font_typeface(provider, name, typeface);
@@ -1672,10 +1699,10 @@ impl Core {
             let found = self.difference(pixels, (width, height), record.as_ref(), boxes);
             CHECK_TIME.with(|spent| spent.set(spent.get() + thread_cpu().saturating_sub(began)));
             if let Some((message, whole)) = found {
-                eprintln!("{message}");
                 if paint_check_is_strict() {
                     panic!("{message}");
                 }
+                note(message);
                 // The picture is repaired: the whole of it is new to the host.
                 pixels.copy_from_slice(&whole);
                 full = true;
@@ -1857,7 +1884,9 @@ impl Core {
             Some(width as usize * 4),
             surface_props().as_ref(),
         ) else {
-            eprintln!("[embed] could not wrap the buffer ({width}x{height}) as a surface");
+            note(format!(
+                "[embed] could not wrap the buffer ({width}x{height}) as a surface"
+            ));
             return false;
         };
         let tree = self.tree.borrow();
@@ -2092,4 +2121,38 @@ pub(super) fn shared_text_width(text: &str) -> f32 {
         paragraph.layout(f32::MAX);
         paragraph.longest_line()
     })
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn the_notes_are_taken_once_oldest_first_and_only_so_many_are_kept() {
+        // Other tests of the process may add a note of their own: only this test's lines are looked at.
+        let _ = take_notes();
+        for number in 0..NOTES_KEPT + 5 {
+            note(format!("note-test {number}"));
+        }
+        let taken: Vec<String> = take_notes()
+            .into_iter()
+            .filter(|text| text.starts_with("note-test "))
+            .collect();
+        assert!(!taken.is_empty() && taken.len() <= NOTES_KEPT);
+        assert_eq!(taken[0], "note-test 0", "the first of a run is kept");
+        let numbers: Vec<usize> = taken
+            .iter()
+            .filter_map(|text| text.strip_prefix("note-test ")?.parse().ok())
+            .collect();
+        assert!(
+            numbers.windows(2).all(|pair| pair[0] < pair[1]),
+            "oldest first: {numbers:?}"
+        );
+        assert!(
+            !take_notes()
+                .iter()
+                .any(|text| text.starts_with("note-test ")),
+            "taking empties the queue"
+        );
+    }
 }

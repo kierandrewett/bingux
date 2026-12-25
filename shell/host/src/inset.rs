@@ -11,6 +11,7 @@
 
 use gnoblin::{Gnoblin, LogLevel, Val};
 
+use crate::log::Say;
 use crate::place::Rect;
 use crate::shell::Handle;
 
@@ -114,7 +115,7 @@ pub fn follow(
         Ok(())
     })?;
     if let Err(error) = g.emit_event(REQUEST, &[]) {
-        g.host().log_at(
+        g.host().say(
             LogLevel::Warn,
             &format!("shell: the sidebar's insets were not asked for: {error}"),
         );

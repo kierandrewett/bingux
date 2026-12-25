@@ -67,6 +67,8 @@ pub struct Callbacks {
     pub caps: Rc<dyn Fn() -> Caps>,
     /// Runs a closure on the plugin's thread later.
     pub after: After,
+    /// Says a problem in the session's log (a warning), without waiting for it.
+    pub log: Rc<dyn Fn(&str)>,
 }
 
 /// The window tools.
@@ -81,6 +83,7 @@ pub struct Tools {
     menu_opened: Rc<dyn Fn()>,
     caps: Rc<dyn Fn() -> Caps>,
     after: After,
+    log: Rc<dyn Fn(&str)>,
     queue: RefCell<Queue>,
     dialog: RefCell<Option<Shown>>,
     labels: RefCell<Labels>,
@@ -114,6 +117,7 @@ impl Tools {
             menu_opened,
             caps,
             after,
+            log,
         } = callbacks;
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -125,6 +129,7 @@ impl Tools {
             menu_opened,
             caps,
             after,
+            log,
             queue: RefCell::new(Queue::new()),
             dialog: RefCell::new(None),
             labels: RefCell::new(Labels::new()),
@@ -710,7 +715,10 @@ impl Tools {
             .stderr(Stdio::null())
             .spawn();
         if let Err(error) = started {
-            eprintln!("window-tools: {} did not start: {error}", self.settings);
+            (self.log)(&format!(
+                "window-tools: {} did not start: {error}",
+                self.settings
+            ));
         }
         self.dismiss_intro();
     }
@@ -725,7 +733,9 @@ impl Tools {
         if let Some(paths) = &self.intro_paths
             && let Err(error) = intro::complete(paths)
         {
-            eprintln!("window-tools: the introduction could not be recorded as seen: {error}");
+            (self.log)(&format!(
+                "window-tools: the introduction could not be recorded as seen: {error}"
+            ));
         }
     }
 

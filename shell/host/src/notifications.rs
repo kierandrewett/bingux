@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use crate::log::Say;
 use gnoblin::{Host, LogLevel};
 
 /// The export that answers the per-sender counts and newest cards, as one JSON text.
@@ -29,7 +30,7 @@ pub fn follow(host: &Host, reader: &'static str, answer: impl Fn(&str) + 'static
         let host = host.clone();
         Rc::new(move || match host.call_export(APPS_EXPORT, &[]) {
             Ok(text) => answer(&text),
-            Err(error) => host.log_at(
+            Err(error) => host.say(
                 LogLevel::Info,
                 &format!("{reader}: no per-app notifications: {error}"),
             ),
@@ -40,7 +41,7 @@ pub fn follow(host: &Host, reader: &'static str, answer: impl Fn(&str) + 'static
         heard();
         Ok(())
     }) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("{reader}: the notification events cannot be heard: {error}"),
         );

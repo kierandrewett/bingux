@@ -49,6 +49,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::panels;
 use bingux_shell_host::{Caps, Rect, Worker};
 use bingux_ui::embed::Appearance;
@@ -115,7 +116,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 hub.insets_changed();
             },
         ) {
-            followed_g.host().log_at(
+            followed_g.host().say(
                 LogLevel::Warn,
                 &format!("notifications: the sidebar's insets are not followed: {error}"),
             );
@@ -125,13 +126,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         hub.restore(&text);
     }
     if let Err(error) = service::attach(g, &live, &hub) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("notifications: the notification service is not available: {error}"),
         );
     }
     if let Err(error) = live.watch_away() {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("notifications: idle time is not available, so nothing stays on screen while you are away: {error}"),
         );
@@ -257,7 +258,7 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
     })?;
     // A dock that asked before the export existed got no answer and waits for this.
     if let Err(error) = g.host().emit_event(senders::CHANGED, &[]) {
-        g.host().log_at(
+        g.host().say(
             LogLevel::Warn,
             &format!(
                 "notifications: the first change of the senders could not be announced: {error}"
@@ -327,7 +328,7 @@ pub fn emit(g: &gnoblin::Host, out: &Out) {
         Out::SendersChanged => g.emit_event(senders::CHANGED, &[]),
     };
     if let Err(error) = result {
-        g.log_at(
+        g.say(
             LogLevel::Warn,
             &format!("notifications: an event could not be sent: {error}"),
         );

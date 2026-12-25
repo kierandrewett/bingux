@@ -1001,6 +1001,9 @@ struct Layer {
     group: Nid,
     catcher: Nid,
     rect: Rect,
+    /// Whether the catcher takes input: only while a card of it is open. A layer whose cards are all fading out stays in the
+    /// tree until the last one has gone, and lets every click through to what is under it meanwhile.
+    catching: bool,
 }
 
 /// The group of the free cards of one output: a plain group at the overlay band at the output's rectangle, with no catcher in it.
@@ -2887,6 +2890,7 @@ impl<S: Stage> Shell<S> {
             self.deadlines
                 .push((now + SHOW_AT_LAST, Deadline::Show(id)));
         }
+        self.sync_catcher(output.id);
         self.apply_views(id, &spec_views);
         self.refocus();
         if let Some(on_open) = self
@@ -3083,6 +3087,10 @@ impl<S: Stage> Shell<S> {
             .stage
             .set(group, "band", Val::from(Band::Overlay.name()))
             .and_then(|()| self.stage.set(group, "input_mode", Val::from("capture")))
+            // The group covers the output and takes no pointer itself, as the cards' group does: the catcher in it takes the
+            // presses while a card is open, and while every card is fading out the pick goes past the group to what is under
+            // it (`sync_catcher`). A group with `input` on would take those presses itself, and nothing would answer them.
+            .and_then(|()| self.stage.set(group, "input", Val::Bool(false)))
             .and_then(|()| self.stage.set(catcher, "width", Val::Num(rect.width)))
             .and_then(|()| self.stage.set(catcher, "height", Val::Num(rect.height)))
             .and_then(|()| self.stage.set(catcher, "label", Val::from("")))
@@ -3114,6 +3122,7 @@ impl<S: Stage> Shell<S> {
                 group,
                 catcher,
                 rect,
+                catching: true,
             },
         );
         Some(group)
@@ -3198,6 +3207,31 @@ impl<S: Stage> Shell<S> {
         }
     }
 
+    /// Makes the catcher of `output` take input while a card of its layer is open, and let it through while every card of it is
+    /// fading out. A card that is going takes no input ([`close_popup`](Self::close_popup)), so without this the click after an
+    /// outside click that closed a menu would land on the empty catcher for the length of the fade, and close nothing and open
+    /// nothing.
+    fn sync_catcher(&mut self, output: Nid) {
+        let catching = self
+            .popups
+            .iter()
+            .any(|p| p.output == output && p.is_open() && !p.spec.free);
+        let Some(layer) = self.layers.get_mut(&output) else {
+            return;
+        };
+        if layer.catching == catching {
+            return;
+        }
+        layer.catching = catching;
+        let catcher = layer.catcher;
+        if let Err(error) = self.stage.set(catcher, "input", Val::Bool(catching)) {
+            self.log(
+                Level::Warn,
+                &format!("shell: the popup catcher could not be switched: {error}"),
+            );
+        }
+    }
+
     /// Closes a popup and the popups opened from it. With a motion it fades out first, then the compositor's `track_ended` (or
     /// a deadline) removes it.
     pub fn close_popup(&mut self, id: PopupId, now: Instant) {
@@ -3215,9 +3249,10 @@ impl<S: Stage> Shell<S> {
         };
         popup.phase = Phase::Closing;
         popup.opening = None;
-        let (node, motion) = (popup.node, popup.spec.motion);
+        let (node, motion, output) = (popup.node, popup.spec.motion, popup.output);
         let _ = self.stage.set(node, "input", Val::Bool(false));
         self.input.forget_node(node);
+        self.sync_catcher(output);
         self.refocus();
         match motion.filter(|motion| motion.closing().0 > 0.0) {
             Some(motion) => {
@@ -3349,6 +3384,8 @@ impl<S: Stage> Shell<S> {
         }
         self.refocus();
         self.drop_layer_if_unused(popup.output);
+        // An open card can end here without a close first (its node left the tree): the catcher follows what is still open.
+        self.sync_catcher(popup.output);
         if let Some(on_close) = &popup.spec.hooks.on_close {
             on_close();
         }

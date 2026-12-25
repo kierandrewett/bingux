@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::{
     Caps, Content, Cursor, Damage, Frame, Handle, Input, Look, PopupId, PopupSpec, Rect, Waker,
@@ -187,7 +188,7 @@ impl<Source: Clone + PartialEq + 'static> Tooltips<Source> {
                 .saturating_add(1),
             move |_| again.tick(),
         ) {
-            self.host.log_at(
+            self.host.say(
                 LogLevel::Warn,
                 &format!(
                     "{}: the tooltip timer could not be armed: {error}",

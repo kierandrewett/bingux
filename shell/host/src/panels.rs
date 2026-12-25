@@ -14,6 +14,7 @@ use std::rc::{Rc, Weak};
 use gnoblin::{Host, LogLevel, Val};
 
 use crate::Waker;
+use crate::log::Say;
 
 /// A control that owns no panel asks for one: panel, action (`toggle`, `open` or `close`), the control's rectangle (x, y, width,
 /// height) in global logical pixels and the output's connector.
@@ -33,7 +34,7 @@ pub fn panel_of(args: &[Val]) -> Option<&str> {
 
 fn announce(host: &Host, event: &str, panel: &str) {
     if let Err(error) = host.emit_event(event, &[Val::Text(panel.to_owned())]) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("panels: `{event}` for `{panel}` was not sent: {error}"),
         );
@@ -67,7 +68,7 @@ pub fn listen(
         Ok(())
     });
     if let Err(error) = heard {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("{reader}: the panel events cannot be heard: {error}"),
         );

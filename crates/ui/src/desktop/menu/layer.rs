@@ -23,7 +23,7 @@ use crate::popup_windows::backend::Parent;
 use crate::popup_windows::place::resolve;
 use crate::popup_windows::portal::{Want, use_native_popup};
 use crate::shell::overlays::Overlays;
-use crate::shell::panel::{PanelRect, shield};
+use crate::shell::panel::{PanelRect, passive_shield, shield};
 use crate::style::*;
 use crate::surface::use_tokens;
 
@@ -295,6 +295,10 @@ impl Component for DeskMenuLayer {
                     content,
                 },
             );
+            if closing {
+                // A menu that has started to close takes no input: the next press goes to what is under it.
+                return passive_shield(&tokens).layer(self.layer).into_element();
+            }
             return shield(&tokens, core, dismiss, escape)
                 .layer(self.layer)
                 .a11y_id(focus)
@@ -337,9 +341,11 @@ impl Component for DeskMenuLayer {
             .on_wheel(|event: Event<WheelEventData>| event.stop_propagation())
             .on_key_down(move |event: Event<KeyboardEventData>| key_handler.call(event))
             .child(card);
-        shield(&tokens, core, dismiss, escape)
-            .layer(self.layer)
-            .child(surface)
-            .into_element()
+        let backdrop = if closing {
+            passive_shield(&tokens)
+        } else {
+            shield(&tokens, core, dismiss, escape)
+        };
+        backdrop.layer(self.layer).child(surface).into_element()
     }
 }

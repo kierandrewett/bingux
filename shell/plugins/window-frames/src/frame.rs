@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::stage::Val as StageVal;
 use bingux_shell_host::{Handle as HostHandle, MountId, MountSpec, Nid};
 use bingux_ui::embed::Appearance;
@@ -152,7 +153,7 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
             node.set(Some(made));
             for (key, value) in pending.borrow_mut().drain(..) {
                 if let Err(error) = write(&host.node(NodeId(made.0)), key, &value) {
-                    host.log(&format!(
+                    host.note(&format!(
                         "window-frames: the bar's {key} was not written: {error}"
                     ));
                 }

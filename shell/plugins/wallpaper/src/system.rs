@@ -1,5 +1,6 @@
 //! What the desktop menu does to the real system: look for a program, start it, and tell the person when it is missing.
 
+use bingux_shell_host::Say;
 use bingux_ui::platform::notify::Notification;
 use gnoblin::process::Stream;
 use gnoblin::{Host, LogLevel, Poster};
@@ -43,7 +44,7 @@ impl Launcher for System {
     }
 
     fn report(&self, title: &str, detail: &str) {
-        self.host.log_at(
+        self.host.say(
             LogLevel::Warn,
             &format!("bingux-desktop-menu: {title}: {detail}"),
         );
@@ -67,7 +68,7 @@ impl Launcher for System {
                 }
             });
         if let Err(error) = spawned {
-            self.host.log_at(
+            self.host.say(
                 LogLevel::Warn,
                 &format!("bingux-desktop-menu: the notification could not be sent: {error}"),
             );
@@ -76,6 +77,6 @@ impl Launcher for System {
 
     fn warn(&self, message: &str) {
         self.host
-            .log_at(LogLevel::Warn, &format!("bingux-desktop-menu: {message}"));
+            .say(LogLevel::Warn, &format!("bingux-desktop-menu: {message}"));
     }
 }

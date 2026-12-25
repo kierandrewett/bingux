@@ -190,6 +190,14 @@ impl Overlays {
         self.menu.read().is_some() || self.desk_menu.read().is_some()
     }
 
+    /// Whether a dialog, a menu or the shell's menu is up and not closing: false from the moment one starts to fade out (a
+    /// dismissal, Escape, a chosen row), when [`dialog_open`](Self::dialog_open) and the others still say it is there.
+    pub(crate) fn showing(self) -> bool {
+        (self.dialog.read().is_some() && !*self.dialog_closing.read())
+            || (self.menu.read().is_some() && !*self.menu_closing.read())
+            || (self.desk_menu.read().is_some() && !*self.desk_closing.read())
+    }
+
     /// Close the open dialog. It animates out before it leaves the window.
     pub fn dismiss_dialog(mut self) {
         if self.dialog.read().is_some() && !*self.dialog_closing.read() {
@@ -437,10 +445,13 @@ pub fn use_overlays() -> Overlays {
     use_consume::<Overlays>()
 }
 
-/// A root context a host provides to learn whether a dialog or menu of the window's own is open
-/// (`EmbedRoot::wants_keyboard`).
+/// A root context a host provides to learn whether a dialog or menu of the window's own is open: `open` while one is there,
+/// fading out included (`EmbedRoot::wants_keyboard`), and `showing` while one is up and not closing (`EmbedRoot::menus_open`).
 #[derive(Clone)]
-pub(crate) struct OverlayProbe(pub(crate) Rc<std::cell::Cell<bool>>);
+pub(crate) struct OverlayProbe {
+    pub(crate) open: Rc<std::cell::Cell<bool>>,
+    pub(crate) showing: Rc<std::cell::Cell<bool>>,
+}
 
 /// Provides [`Overlays`] for the main window and draws its layers over `child`.
 #[derive(PartialEq)]
@@ -467,8 +478,9 @@ impl Component for OverlayHost {
         use_provide_context(|| overlays);
         // A host that gives the keyboard to a surface only while it needs it asks whether a menu
         // or dialog is open.
-        if let Some(OverlayProbe(open)) = try_consume_root_context::<OverlayProbe>() {
+        if let Some(OverlayProbe { open, showing }) = try_consume_root_context::<OverlayProbe>() {
             open.set(overlays.dialog_open() || overlays.menu_open() || overlays.desk_menu_open());
+            showing.set(overlays.showing());
         }
         // A vetoed pop asks its question through these overlays.
         use_hook(move || {

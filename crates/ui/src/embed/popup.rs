@@ -60,6 +60,7 @@ pub(super) fn mount(request: &OpenRequest, token: Token, scale: f64) -> EmbedRoo
         flags: None,
         open_popups: Rc::default(),
         overlay_open: Rc::default(),
+        overlay_showing: Rc::default(),
         popup: Some(PopupMount {
             content,
             slot,
