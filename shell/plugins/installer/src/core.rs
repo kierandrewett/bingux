@@ -124,7 +124,7 @@ impl Core {
                     self.wizard.on_scanned(scanned);
                     Vec::new()
                 }
-                Done::Joined(ok) => self.wizard.on_joined(ok),
+                Done::Joined { ok, error } => self.wizard.on_joined(ok, error),
                 Done::Saved { path, error } => {
                     self.wizard.on_saved(path, error);
                     Vec::new()

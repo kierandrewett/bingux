@@ -7,7 +7,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bingux_shell_host::{LateWaker, Worker};
+use bingux_shell_host::{LateWaker, Say, Worker};
+use gnoblin::LogLevel;
 
 use crate::network::Scanned;
 use crate::wizard::Program;
@@ -16,7 +17,11 @@ use crate::wizard::Program;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Done {
     Scanned(Scanned),
-    Joined(bool),
+    /// A join ended: `ok` when it worked; `error` says why the program could not run at all (no thread for it).
+    Joined {
+        ok: bool,
+        error: Option<String>,
+    },
     /// The log was written to `path`, or `error` says why not.
     Saved {
         path: String,
@@ -53,6 +58,7 @@ struct Run {
 }
 
 pub struct Commands {
+    say: Box<dyn Say>,
     programs: Programs,
     waker: LateWaker,
     queue: Arc<Mutex<Vec<Done>>>,
@@ -84,8 +90,10 @@ fn run(program: &str, args: &[&str], input: Option<&str>) -> Option<String> {
 }
 
 impl Commands {
-    pub fn new(programs: Programs, waker: LateWaker) -> Self {
+    /// `say` is where a worker that cannot start is logged (the plugin thread's [`Say`]).
+    pub fn new(programs: Programs, waker: LateWaker, say: Box<dyn Say>) -> Self {
         Self {
+            say,
             programs,
             waker,
             queue: Arc::new(Mutex::new(Vec::new())),
@@ -131,6 +139,10 @@ impl Commands {
                 _worker: worker,
             }),
             Err(error) => {
+                self.say.say(
+                    LogLevel::Warn,
+                    &format!("installer: no thread for {name}: {error}"),
+                );
                 self.queue
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -167,12 +179,17 @@ impl Commands {
                     ],
                     None,
                 );
-                Some(Done::Scanned(Scanned { devices, wifi }))
+                Some(Done::Scanned(Scanned {
+                    devices,
+                    wifi,
+                    error: None,
+                }))
             },
-            |_| {
+            |error| {
                 Done::Scanned(Scanned {
                     devices: None,
                     wifi: None,
+                    error: Some(error.to_string()),
                 })
             },
         );
@@ -191,9 +208,15 @@ impl Commands {
                 }
                 args.extend(["device", "wifi", "connect", ssid.as_str()]);
                 let input = password.map(|password| format!("{password}\n"));
-                Some(Done::Joined(run(&nmcli, &args, input.as_deref()).is_some()))
+                Some(Done::Joined {
+                    ok: run(&nmcli, &args, input.as_deref()).is_some(),
+                    error: None,
+                })
             },
-            |_| Done::Joined(false),
+            |error| Done::Joined {
+                ok: false,
+                error: Some(error.to_string()),
+            },
         );
     }
 
@@ -260,6 +283,11 @@ fn write_log(path: &str, text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    struct Quiet;
+    impl Say for Quiet {
+        fn say(&self, _: LogLevel, _: &str) {}
+    }
+
     #[test]
     fn a_log_that_cannot_be_written_says_why_and_one_that_can_is_on_disk() {
         let dir = tempfile::tempdir().unwrap();
@@ -299,7 +327,7 @@ mod tests {
             live_switch: vec!["sh".to_owned(), "-c".to_owned(), "exit 1".to_owned()],
             reboot: vec!["/nonexistent/reboot".to_owned()],
         };
-        let mut commands = Commands::new(programs, LateWaker::new());
+        let mut commands = Commands::new(programs, LateWaker::new(), Box::new(Quiet));
         commands.start(Program::LiveSwitch);
         assert!(matches!(
             wait_for(&commands),
@@ -319,7 +347,7 @@ mod tests {
             live_switch: vec!["true".to_owned()],
             reboot: vec!["true".to_owned()],
         };
-        let mut commands = Commands::new(programs, LateWaker::new());
+        let mut commands = Commands::new(programs, LateWaker::new(), Box::new(Quiet));
         commands.start(Program::Reboot);
         assert_eq!(
             wait_for(&commands),
@@ -332,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_log_that_cannot_be_written_says_so_and_one_that_can_names_its_file() {
-        let mut commands = Commands::new(Programs::default(), LateWaker::new());
+        let mut commands = Commands::new(Programs::default(), LateWaker::new(), Box::new(Quiet));
         commands.save_log("one\n".to_owned());
         let Done::Saved { path, error } = wait_for(&commands) else {
             panic!("a save");

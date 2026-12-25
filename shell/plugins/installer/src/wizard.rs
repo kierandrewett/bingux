@@ -948,8 +948,8 @@ impl Wizard {
         });
     }
 
-    pub fn on_joined(&mut self, ok: bool) -> Vec<Effect> {
-        self.network.joined(ok);
+    pub fn on_joined(&mut self, ok: bool, error: Option<String>) -> Vec<Effect> {
+        self.network.joined(ok, error);
         vec![Effect::Scan]
     }
 

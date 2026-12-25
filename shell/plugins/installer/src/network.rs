@@ -34,6 +34,8 @@ pub struct Scanned {
     pub devices: Option<String>,
     /// The output of the Wi-Fi list, or none when `nmcli` failed.
     pub wifi: Option<String>,
+    /// Why the scan could not run at all (the worker thread did not start), when that is so.
+    pub error: Option<String>,
 }
 
 /// The page's state.
@@ -132,6 +134,11 @@ impl Network {
         if let Some(devices) = scanned.devices {
             self.wired = parse_wired(&devices);
         }
+        if let Some(error) = scanned.error {
+            self.status = format!("Could not look for networks: {error}");
+            self.status_error = true;
+            return;
+        }
         match scanned.wifi {
             Some(text) => {
                 self.networks = parse_wifi(&text);
@@ -155,11 +162,14 @@ impl Network {
         Some((self.selected.clone(), password))
     }
 
-    pub fn joined(&mut self, ok: bool) {
+    /// A join ended. `error` is why the program could not run at all, which the page says instead of the password hint.
+    pub fn joined(&mut self, ok: bool, error: Option<String>) {
         self.busy = false;
         self.password.clear();
         self.status_error = !ok;
-        self.status = if ok {
+        self.status = if let Some(error) = error {
+            format!("Could not join {}: {error}", self.selected)
+        } else if ok {
             format!("Connected to {}.", self.selected)
         } else {
             format!(
@@ -221,6 +231,7 @@ mod tests {
         network.scanned(Scanned {
             devices: None,
             wifi: Some(WIFI.to_owned()),
+            error: None,
         });
         network.select("CoffeeShop".to_owned());
         assert!(network.needs_password() && !network.can_join());
@@ -232,7 +243,7 @@ mod tests {
         );
         assert!(network.busy && network.status == "Joining CoffeeShop\u{2026}");
         assert!(!network.can_join(), "busy");
-        network.joined(false);
+        network.joined(false, None);
         assert!(network.status_error);
         network.select("OpenAir".to_owned());
         assert_eq!(network.begin_join(), Some(("OpenAir".to_owned(), None)));
@@ -246,10 +257,33 @@ mod tests {
         network.scanned(Scanned {
             devices: Some(String::new()),
             wifi: None,
+            error: None,
         });
         assert_eq!(network.status, NO_WIFI);
         assert!(network.status_error);
         network.select("x".to_owned());
         assert_eq!(network.status, "", "selecting a network clears the status");
+    }
+
+    #[test]
+    fn a_scan_or_join_that_could_not_start_says_why_on_the_page() {
+        let mut network = Network::default();
+        network.scanned(Scanned {
+            devices: None,
+            wifi: None,
+            error: Some("Resource temporarily unavailable".to_owned()),
+        });
+        assert_eq!(
+            network.status,
+            "Could not look for networks: Resource temporarily unavailable"
+        );
+        assert!(network.status_error);
+        network.selected = "HomeNet".to_owned();
+        network.joined(false, Some("Resource temporarily unavailable".to_owned()));
+        assert_eq!(
+            network.status,
+            "Could not join HomeNet: Resource temporarily unavailable"
+        );
+        assert!(network.status_error && !network.busy);
     }
 }

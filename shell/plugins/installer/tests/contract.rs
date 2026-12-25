@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use bingux_shell_host::{LateWaker, Nid, OutputInfo, Stage};
+use bingux_shell_host::{LateWaker, Nid, OutputInfo, Say, Stage};
 use bingux_shell_installer::client::{Client, UNREACHABLE};
 use bingux_shell_installer::content::place;
 use bingux_shell_installer::core::Core;
@@ -26,6 +26,7 @@ use bingux_shell_installer::exec::{Commands, Programs};
 use bingux_shell_installer::plugin::{Config, install};
 use bingux_shell_installer::state::ProbeState;
 use bingux_shell_installer::wizard::{InstallState, Msg, Page};
+use gnoblin::LogLevel;
 use serde_json::{Value, json};
 use support::Rig;
 
@@ -51,6 +52,13 @@ impl Heard {
 /// The daemon: a probe gives one 64 GiB disk; an install streams progress and a log line, then ends by the plan's hostname:
 /// `fails` is a `storage_failed` error, `hold` waits in the `validate` phase for a cancel (and then ends `cancelled`), anything
 /// else is a result.
+/// The plugin thread's log: nothing here reads it.
+struct Quiet;
+
+impl Say for Quiet {
+    fn say(&self, _: LogLevel, _: &str) {}
+}
+
 fn serve(socket: PathBuf) -> (Heard, Arc<AtomicBool>) {
     let listener = UnixListener::bind(&socket).expect("a socket");
     let heard = Heard::default();
@@ -166,7 +174,7 @@ fn fixture(with_daemon: bool) -> Fixture {
     };
     let (metrics, _, _) = place(&output(), config.bar_height);
     let client = Client::new(socket, late.clone());
-    let commands = Commands::new(config.programs.clone(), late.clone());
+    let commands = Commands::new(config.programs.clone(), late.clone(), Box::new(Quiet));
     let core = Rc::new(RefCell::new(Core::new(client, commands, metrics)));
     rig.shell.bind(&late);
     install(&mut rig.shell, &core, &config, &output());
