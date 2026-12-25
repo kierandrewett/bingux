@@ -503,6 +503,10 @@ enum Request {
         property: &'static str,
         value: f64,
     },
+    PopupVisible {
+        id: PopupId,
+        visible: bool,
+    },
     PopupAnimate {
         id: PopupId,
         motion: Motion,
@@ -827,6 +831,12 @@ impl Handle {
             property,
             value,
         });
+    }
+
+    /// Shows or hides a popup: a hidden popup is neither drawn nor hit, and keeps its content and its place (the node's
+    /// `visible`). Does nothing for a popup that is gone.
+    pub fn set_popup_visible(&self, id: PopupId, visible: bool) {
+        self.push(Request::PopupVisible { id, visible });
     }
 
     /// Plays a [`Motion`] on a popup's node. `x` and `y` are in global logical pixels, as [`PopupSpec::rect`] is.
@@ -2331,6 +2341,7 @@ impl<S: Stage> Shell<S> {
                     value,
                 } => self.popup_number(id, property, value),
                 Request::PopupClip { id, rect } => self.popup_clip(id, rect),
+                Request::PopupVisible { id, visible } => self.popup_visible(id, visible),
                 Request::PopupZoom { id, zoom } => {
                     let node = self
                         .popups
@@ -2871,6 +2882,18 @@ impl<S: Stage> Shell<S> {
 
     /// Writes a number to a popup, translating a global `x` or `y` to the output's own: a card's place is its frame's, and its
     /// frame's top is half a [`PIVOT_BAND`] above the card's top edge.
+    fn popup_visible(&mut self, id: PopupId, visible: bool) {
+        let Some(popup) = self.popups.iter().find(|p| p.id == id && p.is_open()) else {
+            return;
+        };
+        if let Err(error) = self.stage.set(popup.node, "visible", Val::Bool(visible)) {
+            self.log(
+                Level::Warn,
+                &format!("shell: a popup could not be shown or hidden: {error}"),
+            );
+        }
+    }
+
     fn popup_number(&mut self, id: PopupId, property: &'static str, value: f64) {
         let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
             return;

@@ -2806,6 +2806,21 @@ fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels(
 }
 
 #[test]
+fn a_hidden_popup_is_neither_drawn_nor_hit_and_comes_back_where_it_was() {
+    let mut popups = with_popup(free_card);
+    let (id, node) = popups.open();
+    let place = card_of(&popups.rig, node);
+    assert!(visible_of(&popups.rig, node));
+    popups.rig.shell.handle().set_popup_visible(id, false);
+    popups.rig.turn();
+    assert!(!visible_of(&popups.rig, node));
+    popups.rig.shell.handle().set_popup_visible(id, true);
+    popups.rig.turn();
+    assert!(visible_of(&popups.rig, node));
+    assert_eq!(card_of(&popups.rig, node), place);
+}
+
+#[test]
 fn a_clip_that_only_changes_size_leaves_the_card_and_one_that_moves_writes_it_again() {
     let mut popups = with_popup(clipped_card);
     let (id, node) = popups.open();

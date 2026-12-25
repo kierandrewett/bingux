@@ -579,6 +579,18 @@ fn subscribe(g: &Gnoblin) -> gnoblin::Result<()> {
         let look = look.clone();
         move |_, _| look()
     })?;
+    // The capture selector takes the input while it is open: the pill and the edge sensor go and the panel hears nothing
+    // (`shell.qml:170`, `inputSuspended: captureTool.opened`; `TerminalSidebar.qml:667-668,678,1135`).
+    bingux_shell_host::panels::follow(
+        host,
+        "sidebar",
+        bingux_shell_host::panels::CAPTURE_PANEL,
+        |opened| {
+            if let Some(sidebar) = active() {
+                sidebar.with(|core, at| core.set_suspended(opened, at));
+            }
+        },
+    );
     // A plugin that starts after the sidebar asks for the insets it missed.
     host.on_event(bingux_shell_host::inset::REQUEST, move |_| {
         if let Some(sidebar) = active() {

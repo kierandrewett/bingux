@@ -146,6 +146,9 @@ struct Core {
     clearing_until: Option<Instant>,
     /// What [`Hub::senders`] answered when the senders last heard of a change.
     senders_told: String,
+    /// The capture selector is open: the cards are hidden and take no input (`NotificationSurface.qml:54-63`,
+    /// `inputSuspended`). They keep their state and their time.
+    suspended: bool,
     me: std::rc::Weak<Hub>,
 }
 
@@ -232,6 +235,7 @@ impl Hub {
                 clip: None,
                 clearing_until: None,
                 senders_told: crate::senders::answer(&[], &|_| false),
+                suspended: false,
                 me: me.clone(),
             }),
         })
@@ -370,6 +374,34 @@ impl Hub {
 
     pub fn do_not_disturb(&self) -> bool {
         self.core.borrow().model.do_not_disturb
+    }
+
+    /// The capture selector came or went (`shell.qml:343`: `inputSuspended: captureTool.opened`). While it is open the toasts
+    /// and the history are neither drawn nor hit (`NotificationSurface.qml:54-55`, `visible: !inputSuspended && ...`); what they
+    /// held, and the time their toasts have left, is as it was when they come back.
+    pub fn set_suspended(&self, on: bool) {
+        let mut core = self.core.borrow_mut();
+        if core.suspended == on {
+            return;
+        }
+        core.suspended = on;
+        if let Some(handle) = core.handle.clone() {
+            for popup in core
+                .toasts
+                .iter()
+                .map(|t| t.popup)
+                .chain(core.history.iter().map(|h| h.popup))
+            {
+                handle.set_popup_visible(popup, !on);
+            }
+        }
+        drop(core);
+        self.wake();
+    }
+
+    /// Whether the capture selector has the cards put away.
+    pub fn suspended(&self) -> bool {
+        self.core.borrow().suspended
     }
 
     /// The user has been idle for two minutes, or is back: what arrives while they are away stays on screen.
@@ -610,6 +642,9 @@ impl Hub {
         );
         // The new card is cut to the whole room until the next layout narrows every card to the column.
         core.clip = None;
+        if core.suspended {
+            handle.set_popup_visible(popup, false);
+        }
     }
 
     fn toast_view_of(core: &Core, key: &str, offset: f32, now: Instant) -> Option<ToastView> {
@@ -1267,6 +1302,9 @@ impl Hub {
             );
         }
         asked_as.set(Some(popup));
+        if core.suspended {
+            handle.set_popup_visible(popup, false);
+        }
         core.history = Some(History {
             popup,
             view,

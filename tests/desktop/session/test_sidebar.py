@@ -85,13 +85,16 @@ def start(request, plugin_stack, artifact_root):
     sidebar = plugin_stack.shell_plugin("bingux-shell-sidebar")
     bar = plugin_stack.shell_plugin("bingux-shell-top-bar")
     dock = plugin_stack.shell_plugin("bingux-shell-dock")
+    capture = plugin_stack.shell_plugin("bingux-shell-capture")
     if sidebar is None or bar is None:
         pytest.skip(
             "bingux-shell-sidebar or bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`"
         )
     sessions: list[Session] = []
 
-    def start(files: dict[str, str] | None = None, with_dock: bool = False) -> Session:
+    def start(files: dict[str, str] | None = None, with_dock: bool = False, with_capture: bool = False) -> Session:
+        if with_capture and capture is None:
+            pytest.skip("bingux-shell-capture is not built: `cargo build --manifest-path shell/Cargo.toml`")
         if with_dock and dock is None:
             pytest.skip("bingux-shell-dock is not built: `cargo build --manifest-path shell/Cargo.toml`")
         label = f"sidebar-{request.node.name}"
@@ -101,6 +104,8 @@ def start(request, plugin_stack, artifact_root):
             native_plugin("sidebar", sidebar),
         ]
         home = dict(files or {})
+        if with_capture:
+            plugins.append(native_plugin("bingux-capture", capture))
         if with_dock:
             plugins.append(native_plugin("dock", dock))
             home.update(DOCK_FILES)
@@ -117,7 +122,13 @@ def start(request, plugin_stack, artifact_root):
         )
         sessions.append(session)
         session.start()
-        for name in ("top-bar", "sidebar", *(("dock",) if with_dock else ())):
+        names = (
+            "top-bar",
+            "sidebar",
+            *(("bingux-capture",) if with_capture else ()),
+            *(("dock",) if with_dock else ()),
+        )
+        for name in names:
             session.wait_until(lambda name=name: plugin_state(session, name) == "running", 30, f"{name} to run")
         output = session._objects("output")[0]["id"]
         session.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}", "scale=1")
@@ -347,6 +358,19 @@ def test_a_fullscreen_window_closes_the_sidebar(start):
         15,
         "the sidebar to close under a full screen window",
     )
+
+
+def test_the_capture_selector_suspends_the_sidebar_while_it_is_open(start):
+    """`shell.qml:170` `inputSuspended: captureTool.opened`: the panel hears nothing and the pill and the edge sensor go."""
+    session = start(with_capture=True)
+    assert not status(session)["suspended"]
+    session.key("Alt_L", "s", settle=0.6)
+    session.wait_until(lambda: status(session)["suspended"], 15, "the sidebar to be suspended by the selector")
+    session.key("Alt_L", "s", settle=0.6)
+    session.wait_until(
+        lambda: not status(session)["suspended"], 15, "the sidebar to come back when the selector closes"
+    )
+    session.log_report().assert_clean()
 
 
 def test_the_picker_menu_opens_and_chooses_a_panel(start):
