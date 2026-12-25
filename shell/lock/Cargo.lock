@@ -388,6 +388,7 @@ name = "bingux-lock"
 version = "0.1.0"
 dependencies = [
  "bingux-pam",
+ "bingux-statusd-client",
  "bingux-ui",
  "serde_json",
 ]
@@ -420,6 +421,14 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "bingux-statusd-client"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

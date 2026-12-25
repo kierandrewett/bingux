@@ -14,6 +14,7 @@ compositor refuses `grim` while the session is locked, see `Screen`):
 - what is typed while the session is locked reaches no window behind the lock, and the first keys after the unlock do;
 - every output is covered and has its own field;
 - killing the program leaves the session locked;
+- the bar's system monitor pill shows the readings of the status daemon's records, and its graph after 10 s of history;
 - the keyboard layout selector on the bar lists the layouts of the status daemon's records, opens a menu under it and changes the
   layout through `gnoblinctl input select`;
 - on a renderer with effects the field shows the wallpaper behind it blurred, and on software rendering it does not;
@@ -60,7 +61,8 @@ case "$*" in
 esac
 """
 
-# The status daemon's metrics stream, with the keyboard layouts of one record sent every second to each client.
+# The status daemon's metrics stream, with the readings and the keyboard layouts of one record sent every second to each client:
+# the processor at 42 %, 4 of 8 GiB of memory used, the monitor pill's "CPU 42%" and "RAM 4.0G".
 METRICS_SERVER = r"""
 import json, os, socket, threading, time
 path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "bingux", "metrics-v1.sock")
@@ -69,7 +71,7 @@ if os.path.exists(path):
     os.unlink(path)
 source = lambda id, short, name: {"type": "xkb", "id": id, "shortName": short, "displayName": name}
 record = {
-    "protocolVersion": 1, "type": "metrics", "cpuPercent": 1.0, "memoryTotalBytes": 1000, "memoryUsedBytes": 500,
+    "protocolVersion": 1, "type": "metrics", "cpuPercent": 42.0, "memoryTotalBytes": 8 << 30, "memoryUsedBytes": 4 << 30,
     "networkReceiveBytesPerSecond": None, "networkTransmitBytesPerSecond": None, "desktopStateAvailable": True,
     "inputSources": [source("gb", "en", "English (UK)"), source("de", "de", "German")],
     "currentInputSource": source("gb", "en", "English (UK)"),
@@ -597,6 +599,35 @@ def test_the_keyboard_layout_selector_lists_the_layouts_and_changes_one(rig):
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close"
     )
+
+
+def accent_pixels(shot, box):
+    """How many pixels of `box` are the accent's blue: the graph of the processor in the bar's monitor pill is the only thing of that colour in it."""
+    left, top, right, bottom = box
+    region = shot.pixels[top:bottom, left:right].astype(int)
+    return int(((region[:, :, 2] - region[:, :, 0] > 80) & (region[:, :, 2] > 150)).sum())
+
+
+def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig):
+    desktop = rig.session
+    rig.neighbours()
+    rig.layouts()
+    rig.lock()
+    left, top, width, height = desktop.size
+    # The right zone, before the layout selector and the bell: the pill is about 140 px wide, the selector about 50.
+    bar = (left + width - 420, top, left + width - 90, top + 32)
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("42%", box=bar) is not None, 30, "the processor's reading in the bar"
+    )
+    shot = desktop.screenshot("monitor-pill")
+    assert shot.find_text("CPU", box=bar), "the processor's caption"
+    assert shot.find_text("RAM", box=bar), "the memory's caption"
+    assert shot.find_text("4.0G", box=bar), "the memory's reading, 4 of 8 GiB used"
+    assert accent_pixels(shot, bar) == 0, "no graph before there are 10 s of history"
+    # A graph shows once the history spans 10 s (`SystemMetrics.qml`), the processor's in the accent.
+    desktop.wait_until(lambda: accent_pixels(desktop.capture(), bar) > 8, 40, "the processor's graph")
+    desktop.screenshot("monitor-pill-graph")
+    assert rig.state() == "locked", "a pill on the lock screen does not unlock it"
 
 
 def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_up(rig):

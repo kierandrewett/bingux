@@ -23,6 +23,7 @@ test-pam-dir = []
 [dependencies]
 bingux-ui = { path = "../../crates/ui", default-features = false, features = ["session-lock"] }
 bingux-pam = { path = "../../crates/pam" }
+bingux-statusd-client = { path = "../../crates/statusd-client" }
 serde_json = "1"
 
 [dev-dependencies]
