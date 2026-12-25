@@ -170,7 +170,7 @@ def test_the_compositors_strike_on_a_callback_that_only_waited_for_a_cpu_is_the_
     report = scan(tmp_path, STRIKE, between, HELD.format(asleep=0, switches=0, plugin="greetd-greeter"))
     report.assert_clean()
     assert [finding.kind for finding in report.findings] == ["allowed"]
-    assert "no wait of the code" in report.findings[0].reason
+    assert "run queue" in report.findings[0].reason
 
 
 def test_the_strike_stays_an_error_when_the_callback_slept_or_its_line_is_not_there(tmp_path: Path):
@@ -188,3 +188,14 @@ def test_the_strike_stays_an_error_when_the_callback_slept_or_its_line_is_not_th
         finding.kind
         for finding in scan(tmp_path, STRIKE, short.format(asleep=0, switches=0, plugin="greetd-greeter")).findings
     ] == ["error"]
+
+
+def test_the_strike_stays_an_error_when_the_callback_was_on_a_cpu_for_all_of_its_time(tmp_path: Path):
+    busy = HELD.replace("cpu_us=76812", "cpu_us=2070000").replace("runnable_wait_us=2000491", "runnable_wait_us=1200")
+    report = scan(tmp_path, STRIKE, busy.format(asleep=0, switches=0, plugin="greetd-greeter"))
+    assert [finding.kind for finding in report.findings] == ["error"], "a callback that burned its 2 s is a plugin's"
+    half = HELD.replace("runnable_wait_us=2000491", "runnable_wait_us=1000000")
+    report = scan(tmp_path, STRIKE, half.format(asleep=0, switches=0, plugin="greetd-greeter"))
+    assert [finding.kind for finding in report.findings] == ["error"], (
+        "half in the run queue is not the machine's alone"
+    )

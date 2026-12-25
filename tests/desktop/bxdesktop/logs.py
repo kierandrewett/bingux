@@ -100,6 +100,8 @@ SLOW_CALLBACK = re.compile(
     r"shell: slow callback\b.*?\bwall_us=(?P<wall>\d+)\b.*\bgeneration=(?P<generation>\d+) plugin=\"(?P<plugin>[^\"]+)\""
 )
 STRIKE_LIMIT_US = 2_000_000
+CPU_US = re.compile(r"\bcpu_us=(\d+)\b")
+RUNNABLE_WAIT_US = re.compile(r"\brunnable_wait_us=(\d+)\b")
 # How many lines after a strike the line of the callback it struck can be: the compositor's own lines and the host's turn line come between.
 STRIKE_LOOKAHEAD = 40
 
@@ -221,8 +223,8 @@ def classify(line: str, source: str) -> Finding | None:
 
 def machine_strike(finding: Finding, following: list[str]) -> Finding | None:
     """The finding turned `allowed` when `finding` is the compositor's strike on a callback that ran past 2 s and its `slow callback`
-    line (one of the next lines of the log) shows no wait of the code: the callback was on a CPU or in the run queue for all of
-    it. The strike is the same stretch of time as the line that follows it, and that line has its own rule above."""
+    line (one of the next lines of the log) shows the time went to the run queue: the callback waited for a CPU for nine tenths of its
+    wall time and used little of one. A callback that was on a CPU the whole time (a decode, a layout loop) stays an error. The strike is the same stretch of time as the line that follows it, and that line has its own rule above."""
     strike = STRIKE.search(finding.line)
     if not strike:
         return None
@@ -236,12 +238,16 @@ def machine_strike(finding: Finding, following: list[str]) -> Finding | None:
         ):
             if asleep_finding(line, finding.source):
                 return None
+            wall = int(slow.group("wall"))
+            cpu, waited = CPU_US.search(line), RUNNABLE_WAIT_US.search(line)
+            if not cpu or not waited or int(waited.group(1)) * 10 < wall * 9 or int(cpu.group(1)) * 10 > wall:
+                return None
             return Finding(
                 "allowed",
                 finding.source,
                 finding.line,
-                "the compositor struck a callback that held the plugin thread for over 2 s, and its own slow-callback line shows no wait "
-                "of the code (the time went to the run queue and the machine): a loaded machine, not a plugin",
+                "the compositor struck a callback that held the plugin thread for over 2 s, and its own slow-callback line shows the "
+                "time went to the run queue (nine tenths of it waiting for a CPU, little used): a loaded machine, not a plugin",
             )
     return None
 
