@@ -292,8 +292,12 @@ for. A selector with no frozen picture is not held.
 - The recording guide is shown: while a region is recorded `open_guides` puts a thin shade over every output that leaves the bar
   clear, with an outline and the markers round the region (`RecordingRegion.qml`; `surface.rs`, `open_guides` and `close_guides`). The
   first version of this page said nothing showed it.
-- The close button cannot be reached with Tab. The QML's is in the toolbar's window, so Tab walks to it. Here it is a card of its own, and the
-  keyboard is the toolbar's: the plugin cannot tell from outside the tree that Tab left its last button, so it cannot hand the keyboard over.
+- The close button cannot be reached with Tab. The QML's is in the toolbar's window, so Tab walks to it; here it is a card of its
+  own. Two things are missing, both on this side of Gnoblin: (1) the host can give the keyboard only to the topmost popup that wants
+  it (`shell/host/src/shell.rs`, the focus settle near `Keyboard::Held`), and `Handle` has no call that moves it to another of the
+  plugin's own popups; (2) the toolbar's tree does not tell its owner that Tab left its last focusable control (Freya's focus
+  traversal is internal to the tree, and `BarContent::input` only sees the key), so the plugin cannot know when to hand over. Both
+  are needed: a `Handle::focus_popup` and an `on_focus_leave(Direction)` out of the embed root.
 - The bar's recording indicator (the countdown, "Starting…", the time, "Saving…" and the stop) is the top bar's: it follows `bingux.capture.state` and a press on it
   calls `capture::stop` (`shell/plugins/top-bar/src/recording.rs`). While the pointer rests on the indicator of a recording the worker can cut
   (`cleanStop` in the status), the bar keeps the time it came and the recording's elapsed text, says "Stop at M:SS · Trim this hover and click"
