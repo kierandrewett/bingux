@@ -14,7 +14,7 @@ use bingux_ui::surface::use_tokens;
 use super::{Cx, GAP, column, row};
 use crate::schema::{self, PHASES};
 use crate::state::Storage;
-use crate::wizard::{InstallState, Msg};
+use crate::wizard::{InstallState, Msg, Wizard};
 
 fn white(alpha: f32) -> Color {
     Color::WHITE.with_af32(alpha)
@@ -187,6 +187,15 @@ impl Component for Track {
     }
 }
 
+/// What the list says for `phase`; none for the shrink step of an install that does not shrink, which the list leaves out.
+fn step_words(w: &Wizard, phase: &str) -> Option<String> {
+    match phase {
+        "shrink" if w.state.storage != Storage::Alongside => None,
+        "shrink" => Some(format!("Shrinking {}", w.state.shrink_partition)),
+        _ => Some(schema::phase_label(phase).unwrap_or(phase).to_owned()),
+    }
+}
+
 /// One step of the list: done, active or pending.
 fn step(cx: &Cx, index: usize, phase: &str) -> Element {
     let w = &cx.w;
@@ -232,10 +241,7 @@ fn step(cx: &Cx, index: usize, phase: &str) -> Element {
                 .corner_radius(mark / 4.0)
                 .background(accent)
         }));
-    let words = match phase {
-        "shrink" => format!("Shrinking {}", w.state.shrink_partition),
-        _ => schema::phase_label(phase).unwrap_or(phase).to_owned(),
-    };
+    let words = step_words(w, phase).unwrap_or_else(|| phase.to_owned());
     let mut label = kiosk_text(words, cx.ui).size(19.0).tone(if mode == 2 {
         KioskTone::Muted
     } else {
@@ -324,11 +330,9 @@ pub fn progress(cx: &Cx) -> Element {
     }
     let mut steps = column(cx.sc(2.0)).width(Size::px(right));
     for (index, phase) in PHASES.iter().enumerate() {
-        // The shrink step belongs to an install alongside only.
-        if *phase == "shrink" && w.state.storage != Storage::Alongside {
-            continue;
+        if step_words(w, phase).is_some() {
+            steps = steps.child(step(cx, index, phase));
         }
-        steps = steps.child(step(cx, index, phase));
     }
     let mut body = column(cx.sc(18.0))
         .child(row(GAP * 2.0).child(status).child(steps))
@@ -477,4 +481,42 @@ pub fn error(cx: &Cx) -> Element {
         body = body.child(kiosk_log(install.log.clone(), cx.ui, cx.sc(260.0)));
     }
     kiosk_scroll(body, cx.ui).into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(w: &Wizard) -> Vec<String> {
+        PHASES
+            .iter()
+            .filter_map(|phase| step_words(w, phase))
+            .collect()
+    }
+
+    #[test]
+    fn the_shrink_step_is_listed_for_an_install_alongside_only_and_names_the_partition() {
+        let mut wizard = Wizard::new();
+        wizard.state.shrink_partition = "/dev/sda2".to_owned();
+        for storage in [Storage::Erase, Storage::FreeSpace, Storage::Manual] {
+            wizard.state.storage = storage;
+            let steps = listed(&wizard);
+            assert_eq!(steps.len(), PHASES.len() - 1, "{storage:?}: {steps:?}");
+            assert!(steps.iter().all(|words| !words.starts_with("Shrinking")));
+        }
+        wizard.state.storage = Storage::Alongside;
+        let steps = listed(&wizard);
+        assert_eq!(steps.len(), PHASES.len());
+        assert_eq!(steps[2], "Shrinking /dev/sda2", "after the system check");
+    }
+
+    #[test]
+    fn every_other_step_reads_its_label_and_an_unknown_phase_reads_as_itself() {
+        let wizard = Wizard::new();
+        assert_eq!(
+            step_words(&wizard, "copy").as_deref(),
+            schema::phase_label("copy")
+        );
+        assert_eq!(step_words(&wizard, "later").as_deref(), Some("later"));
+    }
 }
