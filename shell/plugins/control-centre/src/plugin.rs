@@ -217,6 +217,7 @@ impl Plugin {
         self.hub.data(|data| {
             data.shown = loaded.shown;
             data.order = loaded.order;
+            data.groups = loaded.groups;
             data.awake_available = work::awake_available();
         });
     }

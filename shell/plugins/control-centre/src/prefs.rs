@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::layout::Groups;
 use crate::model::Shown;
 
 /// What the preferences say.
@@ -15,6 +16,8 @@ pub struct Loaded {
     pub shown: Shown,
     /// `desktop.control_order`; empty for the default order.
     pub order: Vec<String>,
+    /// `desktop.control_layout`: the grouping of the overview (`ControlCentreOverview.qml:33-38`).
+    pub groups: Groups,
     /// `desktop.control_centre` is set, so a change is written there and not to the state file.
     pub configured: bool,
 }
@@ -55,6 +58,7 @@ pub fn load(dir: &Path) -> Loaded {
             .control_order
             .clone()
             .unwrap_or_default();
+        let groups = Groups::from_config(loaded.config.desktop.control_layout.as_ref());
         if let Some(chosen) = loaded.config.desktop.control_centre.clone() {
             return Loaded {
                 shown: Shown {
@@ -65,18 +69,21 @@ pub fn load(dir: &Path) -> Loaded {
                     awake: chosen.awake,
                 },
                 order,
+                groups,
                 configured: true,
             };
         }
         return Loaded {
             shown: from_file(dir),
             order,
+            groups,
             configured: false,
         };
     }
     Loaded {
         shown: from_file(dir),
         order: Vec::new(),
+        groups: Groups::default(),
         configured: false,
     }
 }

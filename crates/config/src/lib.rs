@@ -4,6 +4,7 @@
 //! this crate (or its `bingux-config` binary), so manual edits to
 //! `~/.config/bingux/bingux.toml` and graphical edits share the same rules.
 
+pub mod bar;
 pub mod legacy;
 pub mod schema;
 pub mod store;
@@ -12,6 +13,7 @@ pub mod wallpaper;
 
 use std::path::Path;
 
+pub use bar::{bar_order, bar_order_path, saved_bar_order};
 pub use schema::Config;
 pub use store::{
     Loaded, config_dir, config_path, defaults_document, defaults_tree, get_value, import_layout,
