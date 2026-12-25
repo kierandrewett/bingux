@@ -22,6 +22,9 @@ sandbox has no system bus (`/run` is empty), so a press would be refused; the te
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+from pathlib import Path
 
 import pytest
 from bxdesktop import Session
@@ -439,3 +442,82 @@ def test_the_control_centre_opens_from_the_bar_with_the_greeters_controls(start)
     closed = session.settled()
     assert closed.changed_fraction(opened, card, tolerance=12) > 0.05, "Escape closes it"
     session.log_report().assert_clean()
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def packaged_greeter_file(libraries, directory: Path) -> Path:
+    """`gnoblin/greeter.kdl` with the packaged plugin paths pointed at the built libraries."""
+    text = (ROOT / "gnoblin" / "greeter.kdl").read_text()
+    for packaged, key in (
+        ("libbingux_shell_top_bar.so", "bar"),
+        ("libbingux_shell_control_centre.so", "control_centre"),
+        ("libbingux_shell_greetd_greeter.so", "greeter"),
+    ):
+        text = text.replace(f"/usr/lib/bingux/plugins/{packaged}", str(libraries[key]))
+    path = directory / "greeter.kdl"
+    path.write_text(text)
+    return path
+
+
+def validate(plugin_stack, path: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(plugin_stack.gnoblin_prefix / "bin" / "gnoblinctl"), "config", "validate", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=plugin_stack.gnoblin_env,
+        check=False,
+    )
+
+
+def test_the_packaged_greeter_file_and_the_generated_include_validate(plugin_stack, libraries, tmp_path):
+    packaged = packaged_greeter_file(libraries, tmp_path)
+    result = validate(plugin_stack, packaged)
+    assert result.returncode == 0, result.stdout + result.stderr
+    # What `bingux-greeter-session` writes: an include of the packaged file, then a second wallpaper block of its own.
+    generated = tmp_path / "generated.kdl"
+    generated.write_text(f'include "{packaged}"\nwallpaper {{\n    colour "#202020"\n}}\n')
+    result = validate(plugin_stack, generated)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"(?m)^greetd-greeter \{", packaged.read_text())
+
+
+def test_the_greeter_starts_from_the_packaged_file_with_greetd_s_socket_from_the_environment(
+    request, plugin_stack, artifact_root, libraries
+):
+    """The plugin block of the packaged file names no socket: the compositor passes `$GREETD_SOCK` down, and the plugin finds greetd there."""
+    directory = artifact_root / "greeter-file"
+    directory.mkdir(parents=True, exist_ok=True)
+    packaged = packaged_greeter_file(libraries, directory)
+    label = f"greetd-greeter-{request.node.name}"
+    session = Session(
+        plugin_stack,
+        artifact_root / label,
+        name=label,
+        gpu=request.config.getoption("--gpu"),
+        desktop="plugins",
+        config=SessionConfig(renderer=request.config.getoption("--renderer"), drop_ins=(packaged,)),
+        services=(),
+        env={
+            "BINGUX_REDUCED_MOTION": "1",
+            "GREETD_SOCK": "/tmp/greetd.sock",
+            "PATH": f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin",
+        },
+        programs={"bingux-session": FAKE_SESSION, "fake-greetd": "#!/usr/bin/python3\n" + FAKE_GREETD},
+        before_compositor=(
+            "mkdir -p /tmp/greetd\n"
+            f"echo {PASSWORD} > /tmp/greetd/password\n"
+            "/tmp/bin/fake-greetd >/logs/greetd.log 2>&1 &\n"
+            "for _ in $(seq 1 100); do [ -S /tmp/greetd.sock ] && break; sleep 0.1; done\n"
+        ),
+    )
+    try:
+        session.start()
+        session.wait_until(
+            lambda: plugin_state(session, "greetd-greeter") == "running", 30, "the greeter plugin to run"
+        )
+        wait_heard(session, "create_session", 1, "greetd to hear a conversation through $GREETD_SOCK")
+    finally:
+        session.stop()
