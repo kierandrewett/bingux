@@ -160,6 +160,9 @@ These are the differences that are meant. The parity index names them, and each 
   wording is the owner's to confirm), and an unknown phase leaves earlier steps done.
 - The Wi-Fi password goes to `nmcli --ask` on its standard input. The result of the log save and of `bingux-live-switch` and
   `systemctl reboot` is shown. A refused Cancel is shown on the progress page.
+- Cancel goes away when the daemon's `commit` phase arrives (`install.py` says it just before `begin_commit()`, which takes the same
+  lock as a cancel request), not at `partition`. A Cancel already on the wire when the commit begins is refused
+  (`cancel_refused_after_commit`) and shown; one that lands before `begin_commit()` ends the install `cancelled` with the disk untouched.
 - `Europe/Amsterdam` is on the map: `zone1970.tab` folds it into Brussels, so `make-assets.py` adds it from `zone.tab`.
 - A probe without `capabilities` offers only `erase` (`ST:37-43`), where the README says it means all four modes. The real daemon
   always sends them.

@@ -176,10 +176,13 @@ row is never cut off with nothing to say there is more.
 
 ![Installer progress page](images/installer-progress.webp)
 
-The installer runs these phases in order: validate, preflight, partition, mount,
-copy, strip, configure, bootloader, finish. **Cancel** works only before the
-partition phase. From that point the page shows that the disk is being changed
-and cannot be cancelled.
+The installer runs these phases in order: validate, preflight, commit, shrink
+(only when installing alongside another system), partition, mount, copy, strip,
+configure, bootloader, finish. **Cancel** works only before the commit phase,
+which the service announces just before its first write to the disk. From that
+point the page shows that the disk is being changed and cannot be cancelled.
+A Cancel pressed in the instant the commit began is refused, and the page says
+so.
 
 ### Error
 
