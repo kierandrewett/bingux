@@ -66,8 +66,16 @@ top-bar {
 ```
 
 The environment variables `BINGUX_REDUCED_MOTION`, `BINGUX_SOFTWARE_RENDERING` and `BINGUX_CONTINUING` are read as the QML
-reads them. Custom layouts (`desktop.layout`), widget options, spacers, panel widgets and extension widgets are not ported:
-the layout is the default one.
+reads them.
+
+The right zone's order is read once, when the plugin starts, from the files the QML shell read (`StatusBar.qml:58-61`,
+`orderedControls` and `zoneFor` of `shell.qml:803-875`): `desktop.layout["top-right"]` of `bingux.toml` when a layout is saved
+(`layout::right_order`), else the `order` of `top-bar.ini` that a drag in the QML bar left. A control the saved layout does not put
+in `top-right` is not drawn there; the More button stays unless the layout puts it in another zone. A control the layout puts in
+`top-left`, `top-center` or `dock`, spacers (`spacer:N`, `spring:N`), decorations (`label:N`, `icon:N`), widget options,
+panel widgets and extension widgets are not ported, so such a control is left out of the bar rather than drawn in the wrong
+zone. A change of the file takes effect when the plugin restarts (the QML watched the file). Without a saved layout or order the
+layout is the default one.
 
 ## Data sources
 

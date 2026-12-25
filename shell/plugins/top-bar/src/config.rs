@@ -8,6 +8,7 @@
 //! }
 //! ```
 
+use crate::layout::{Control, RIGHT_ORDER};
 use bingux_shell_panes::monitor::{DEFAULT_MONITORS, Monitor};
 use gnoblin::config::Block;
 
@@ -22,6 +23,9 @@ pub struct Config {
     pub controls: Vec<String>,
     /// The monitors the pill shows, in `Monitor::ALL` order.
     pub monitors: Vec<Monitor>,
+    /// The controls of the right zone in the order the bar draws them: from `desktop.layout` (`top-right`), or the order saved in
+    /// `top-bar.ini` (`StatusBar.qml:58-61`, `shell.qml:866-875`); the default order until the plugin reads them.
+    pub right_order: Vec<Control>,
     /// `BINGUX_REDUCED_MOTION=1`.
     pub reduced_motion: bool,
     /// `BINGUX_SOFTWARE_RENDERING=1`: the flat palette; unset, the renderer decides.
@@ -37,6 +41,7 @@ impl Default for Config {
             metrics: true,
             controls: vec!["vpn".to_owned(), "dnd".to_owned()],
             monitors: DEFAULT_MONITORS.to_vec(),
+            right_order: RIGHT_ORDER.to_vec(),
             reduced_motion: false,
             flat: None,
             continuing: false,

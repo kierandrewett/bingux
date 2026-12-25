@@ -548,7 +548,12 @@ impl Parts {
 }
 
 /// The controls that moved into the More popup for a bar `width` px wide, with each one's width.
-pub fn overflowed(model: &Model, show_metrics: bool, width: f32) -> Vec<(Control, f32)> {
+pub fn overflowed(
+    model: &Model,
+    show_metrics: bool,
+    order: &[Control],
+    width: f32,
+) -> Vec<(Control, f32)> {
     let parts = Parts::read(model);
     let w = parts.widths(show_metrics);
     let clock_state = model.clock.peek().clone();
@@ -556,6 +561,7 @@ pub fn overflowed(model: &Model, show_metrics: bool, width: f32) -> Vec<(Control
     let plan = layout::plan(
         &w,
         layout::controls_budget(f64::from(width), f64::from(clock_w)),
+        order,
     );
     plan.overflow
         .into_iter()
@@ -582,7 +588,8 @@ impl Component for OverflowList {
         let tokens = use_tokens();
         let model = self.ctx.model();
         let parts = Parts::read(&model);
-        let items = overflowed(&model, self.ctx.config().metrics, self.width);
+        let config = self.ctx.config();
+        let items = overflowed(&model, config.metrics, &config.right_order, self.width);
         rect()
             .tw(&tokens, &[flex_col(), gap(space::BAR_GAP), p(S2)])
             .children(
@@ -614,6 +621,7 @@ impl Component for Bar {
         let plan = layout::plan(
             &w,
             layout::controls_budget(f64::from(self.width), f64::from(clock_w)),
+            &self.ctx.config().right_order,
         );
         let right: Vec<bingux_ui::embed::view::Element> = plan
             .shown

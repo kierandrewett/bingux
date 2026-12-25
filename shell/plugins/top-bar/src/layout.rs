@@ -3,6 +3,8 @@
 //! Pure functions of numbers, so the rules of `shell.qml` (the overflow budget, `overflowItems`) and of `ShellPopup.qml`
 //! (placement, clamping, the safe areas) are tested without a compositor or a font.
 
+use std::collections::BTreeMap;
+
 use bingux_shell_host::Rect;
 
 /// The bar's height, `Theme.barHeight`.
@@ -14,7 +16,7 @@ pub const GAP: f64 = 8.0;
 /// A control that is only an icon: `Theme.barEdgeHitWidth` (the search button, More and the bell without a badge).
 pub const EDGE_WIDTH: f64 = 48.0;
 
-/// The right zone's controls, in the order the bar draws them.
+/// The right zone's controls, in the order the bar draws them by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Control {
     /// The recording indicator.
@@ -33,6 +35,84 @@ pub enum Control {
     Controls,
     /// The notification bell or badge.
     Notifications,
+}
+
+impl Control {
+    /// The name `desktop.layout` and `top-bar.ini` give the control (`shell.qml` `controlNames`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Control::Capture => "capture",
+            Control::Tray => "tray",
+            Control::Privacy => "privacy",
+            Control::Metrics => "metrics",
+            Control::Keyboard => "keyboard",
+            Control::Overflow => "overflow",
+            Control::Controls => "controls",
+            Control::Notifications => "notifications",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        RIGHT_ORDER
+            .iter()
+            .copied()
+            .find(|control| control.name() == name.trim())
+    }
+}
+
+/// The zones of `desktop.layout` in the order `orderedControls` reads them (`shell.qml:866-868`).
+const ZONES: [&str; 4] = ["top-left", "top-center", "top-right", "dock"];
+
+/// The controls of the right zone and their order (`StatusBar.qml:58-61`; `orderedControls`, `zoneFor` and `chosen` of
+/// `shell.qml:803-875`).
+///
+/// With a saved `desktop.layout` the names of its zones are read in the order top-left, top-center, top-right, dock; a control
+/// is in the right zone when the layout puts it in `top-right`, so one it names nowhere or in another zone is not drawn there.
+/// The More button is in the right zone unless the layout puts it elsewhere, after the controls the layout names when it is not
+/// named. With no layout the order is the `order` of `top-bar.ini` (`saved_order`, names joined by commas) and every control
+/// follows, the ones it does not name in the default order after.
+pub fn right_order(
+    layout: Option<&BTreeMap<String, Vec<String>>>,
+    saved_order: &str,
+) -> Vec<Control> {
+    let names: Vec<&str> = match layout {
+        Some(layout) => ZONES
+            .iter()
+            .filter_map(|zone| layout.get(*zone))
+            .flatten()
+            .map(String::as_str)
+            .collect(),
+        None => saved_order.split(',').collect(),
+    };
+    let mut ordered: Vec<Control> = Vec::new();
+    for name in names {
+        if let Some(control) = Control::from_name(name)
+            && !ordered.contains(&control)
+        {
+            ordered.push(control);
+        }
+    }
+    for control in RIGHT_ORDER {
+        if !ordered.contains(&control) {
+            ordered.push(control);
+        }
+    }
+    let Some(layout) = layout else {
+        return ordered;
+    };
+    let zone_of = |control: Control| {
+        layout
+            .iter()
+            .find(|(_, members)| members.iter().any(|member| member == control.name()))
+            .map(|(zone, _)| zone.as_str())
+    };
+    ordered
+        .into_iter()
+        .filter(|control| match (control, zone_of(*control)) {
+            (Control::Overflow, None) => true,
+            (_, zone) => zone == Some("top-right"),
+        })
+        .collect()
 }
 
 /// The default order of the right zone (`DesktopLayout.js:120-128`).
@@ -92,8 +172,8 @@ pub struct Plan {
 /// Decides what overflows (`shell.qml` `overflowItems`): when the zone's controls and the gaps between them do not fit the
 /// budget, the tray and then the metrics pill go into the More popup, one at a time, until the rest and the More button fit.
 /// The recording and privacy indicators, the keyboard selector, the controls pill and the bell never move.
-pub fn plan(widths: &Widths, budget: f64) -> Plan {
-    let present: Vec<Control> = RIGHT_ORDER
+pub fn plan(widths: &Widths, budget: f64, order: &[Control]) -> Plan {
+    let present: Vec<Control> = order
         .iter()
         .copied()
         .filter(|control| widths.of(*control).is_some())
@@ -109,14 +189,14 @@ pub fn plan(widths: &Widths, budget: f64) -> Plan {
             if needed + EDGE_WIDTH + CONTROL_GAP <= budget {
                 break;
             }
-            let Some(width) = widths.of(control) else {
+            let Some(width) = widths.of(control).filter(|_| order.contains(&control)) else {
                 continue;
             };
             hidden.push(control);
             needed -= width + CONTROL_GAP;
         }
     }
-    let shown = RIGHT_ORDER
+    let shown = order
         .iter()
         .copied()
         .filter(|control| match control {
@@ -124,7 +204,7 @@ pub fn plan(widths: &Widths, budget: f64) -> Plan {
             other => widths.of(*other).is_some() && !hidden.contains(other),
         })
         .collect();
-    let overflow = RIGHT_ORDER
+    let overflow = order
         .iter()
         .copied()
         .filter(|control| hidden.contains(control))
@@ -208,7 +288,7 @@ mod tests {
 
     #[test]
     fn everything_fits_on_a_wide_bar() {
-        let plan = plan(&widths(), controls_budget(1920.0, 149.0));
+        let plan = plan(&widths(), controls_budget(1920.0, 149.0), &RIGHT_ORDER);
         assert!(plan.overflow.is_empty());
         assert_eq!(
             plan.shown,
@@ -225,7 +305,7 @@ mod tests {
     #[test]
     fn the_tray_goes_first_then_the_metrics() {
         // All five need 96+140+51+112+48 and four gaps (8): 455. One short of it, the tray goes.
-        let narrow = plan(&widths(), 454.0);
+        let narrow = plan(&widths(), 454.0, &RIGHT_ORDER);
         assert_eq!(narrow.overflow, [Control::Tray]);
         assert_eq!(
             narrow.shown,
@@ -238,7 +318,7 @@ mod tests {
             ]
         );
         // Without the tray the rest is 357 and the More button needs 50: 407. One short of it, the metrics go too.
-        let narrower = plan(&widths(), 406.0);
+        let narrower = plan(&widths(), 406.0, &RIGHT_ORDER);
         assert_eq!(narrower.overflow, [Control::Tray, Control::Metrics]);
         assert_eq!(
             narrower.shown,
@@ -253,7 +333,7 @@ mod tests {
 
     #[test]
     fn the_notification_bell_the_cluster_and_the_keyboard_never_overflow() {
-        let plan = plan(&widths(), 0.0);
+        let plan = plan(&widths(), 0.0, &RIGHT_ORDER);
         assert_eq!(plan.overflow, [Control::Tray, Control::Metrics]);
         assert!(plan.shown.contains(&Control::Keyboard));
         assert!(plan.shown.contains(&Control::Controls));
@@ -264,8 +344,102 @@ mod tests {
     fn a_control_that_is_absent_is_not_hidden() {
         let mut absent = widths();
         absent.tray = None;
-        let plan = plan(&absent, 300.0);
+        let plan = plan(&absent, 300.0, &RIGHT_ORDER);
         assert_eq!(plan.overflow, [Control::Metrics]);
+    }
+
+    fn layout(zones: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        zones
+            .iter()
+            .map(|(zone, names)| {
+                (
+                    (*zone).to_owned(),
+                    names.iter().map(|name| (*name).to_owned()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn with_no_layout_and_no_saved_order_the_order_is_the_default() {
+        assert_eq!(right_order(None, ""), RIGHT_ORDER);
+    }
+
+    #[test]
+    fn the_saved_order_comes_first_and_the_rest_follow_in_the_default_order() {
+        assert_eq!(
+            right_order(None, "notifications, bogus,tray,notifications"),
+            [
+                Control::Notifications,
+                Control::Tray,
+                Control::Capture,
+                Control::Privacy,
+                Control::Metrics,
+                Control::Keyboard,
+                Control::Overflow,
+                Control::Controls,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_layouts_top_right_gives_the_order_and_what_it_leaves_out_is_not_drawn() {
+        let saved = layout(&[
+            ("top-left", &["search"]),
+            ("top-center", &["clock"]),
+            ("top-right", &["notifications", "controls", "tray"]),
+            ("dock", &[]),
+        ]);
+        assert_eq!(
+            right_order(Some(&saved), ""),
+            [
+                Control::Notifications,
+                Control::Controls,
+                Control::Tray,
+                // Named nowhere, More stays in the right zone and comes after what the layout names.
+                Control::Overflow,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_control_the_layout_puts_in_another_zone_is_not_in_the_right_zone() {
+        let saved = layout(&[
+            ("top-left", &["search", "metrics", "overflow"]),
+            ("top-center", &["clock"]),
+            ("top-right", &["controls", "notifications"]),
+        ]);
+        assert_eq!(
+            right_order(Some(&saved), ""),
+            [Control::Controls, Control::Notifications]
+        );
+    }
+
+    #[test]
+    fn a_saved_order_in_the_ini_is_ignored_once_a_layout_is_saved() {
+        let saved = layout(&[("top-right", &["controls", "notifications"])]);
+        assert_eq!(
+            right_order(Some(&saved), "notifications,controls"),
+            [Control::Controls, Control::Notifications, Control::Overflow]
+        );
+    }
+
+    #[test]
+    fn a_control_left_out_of_the_order_neither_overflows_nor_counts() {
+        let order = [Control::Controls, Control::Notifications, Control::Overflow];
+        let plan = plan(&widths(), 0.0, &order);
+        assert!(plan.overflow.is_empty());
+        assert_eq!(plan.shown, [Control::Controls, Control::Notifications]);
+    }
+
+    #[test]
+    fn the_right_zone_is_drawn_in_the_order_given() {
+        let order = [Control::Notifications, Control::Controls, Control::Keyboard];
+        let plan = plan(&widths(), 1000.0, &order);
+        assert_eq!(
+            plan.shown,
+            [Control::Notifications, Control::Controls, Control::Keyboard]
+        );
     }
 
     #[test]

@@ -555,6 +555,44 @@ def test_no_keyboard_layout_selector_is_drawn_while_the_compositor_lists_no_layo
     session.log_report().assert_clean()
 
 
+# ---- the saved layout --------------------------------------------------------------------------------------------------------
+
+BELL_FIRST = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search"]\ntop-center = ["clock"]\ntop-right = ["notifications", "controls"]\ndock = []\nsidebar = []\n'
+)
+
+
+def lit_beside(session: Session, hovered: str, other_x: int) -> float:
+    """How light the strip at `other_x` from the right edge is while the pointer rests on `hovered`'s middle."""
+    x, y = centre(session, hovered)
+    session.move(x, y)
+    time.sleep(0.8)
+    shot = session.capture()
+    right = width_of(session) - other_x
+    return float(shot.region((right - 6, 6, right + 6, 9)).mean())
+
+
+def test_a_saved_layout_orders_the_right_zone_and_leaves_out_what_it_does_not_name(start):
+    """`StatusBar.qml:58-61`, `shell.qml:866-875`: the right zone follows `desktop.layout["top-right"]`. With the bell named before
+    the Control Centre cluster, the cluster is at the right edge (hovering the default bell's spot lights a pill that reaches 60 px
+    in), and the readout, which the layout does not name, is not drawn."""
+    default = start("-default")
+    quiet = idle(default)
+    assert quiet.distinct_colours(control_box(default, "metrics", 10)) > 3, "the default bar draws the readout"
+    base = float(quiet.region((width_of(default) - 66, 6, width_of(default) - 54, 9)).mean())
+    assert lit_beside(default, "bell", 60) < base + 3, (
+        "by default the bell's pill is 48 px wide and does not reach 60 px in"
+    )
+    saved = start("-saved", files={".config/bingux/bingux.toml": BELL_FIRST})
+    shot = idle(saved)
+    saved.screenshot("saved-layout")
+    assert shot.distinct_colours(control_box(saved, "metrics", 10)) <= 3, "the readout is not named, so it is not drawn"
+    base = float(shot.region((width_of(saved) - 66, 6, width_of(saved) - 54, 9)).mean())
+    assert lit_beside(saved, "bell", 60) > base + 3, "the cluster is at the right edge now: its pill reaches 60 px in"
+    saved.log_report().assert_clean()
+
+
 # ---- the tray ---------------------------------------------------------------------------------------------------------------
 
 ORANGE = (255, 122, 0)

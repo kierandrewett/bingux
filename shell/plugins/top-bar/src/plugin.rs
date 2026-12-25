@@ -322,7 +322,12 @@ impl Plugin {
         let width = self.bar_width.get();
         let card = match panel {
             "overflow" => {
-                let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
+                let items = crate::ui::bar::overflowed(
+                    &ctx.model(),
+                    ctx.config().metrics,
+                    &ctx.config().right_order,
+                    width,
+                );
                 if items.is_empty() {
                     return true;
                 }
@@ -667,6 +672,22 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
     }
 }
 
+/// The right zone's controls in the order `bingux.toml` (`desktop.layout`) or, with no layout saved, `top-bar.ini` gives them
+/// (`StatusBar.qml:58-61`); the default order when neither can be read.
+fn saved_right_order(host: &Host) -> Vec<layout::Control> {
+    let layout = match bingux_config::load() {
+        Ok(loaded) => loaded.config.desktop.layout,
+        Err(error) => {
+            host.say(
+                LogLevel::Warn,
+                &format!("top-bar: the bar's layout could not be read from bingux.toml: {error}"),
+            );
+            None
+        }
+    };
+    crate::layout::right_order(layout.as_ref(), &bingux_config::saved_bar_order())
+}
+
 /// Runs the plugin until the compositor stops it.
 ///
 /// # Errors
@@ -683,6 +704,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     if let Some(path) = &monitors_file {
         config.monitors = bingux_shell_panes::preferences::load(path);
     }
+    config.right_order = saved_right_order(&host);
     for problem in problems {
         host.say(LogLevel::Warn, &format!("top-bar: {problem}"));
     }
