@@ -292,19 +292,19 @@ impl Backend for Live {
             );
         }
         let name = app.name.clone();
+        let poster = self.poster;
         let started = self
             .host
             .command("gio")
             .args(["launch", &app.path.to_string_lossy()])
             .on_exit(move |host, exit| {
                 if exit.code != Some(0) {
+                    let why = exit.stderr.trim();
                     host.say(
                         LogLevel::Warn,
-                        &format!(
-                            "notifications: {name} could not be started: {}",
-                            exit.stderr.trim()
-                        ),
+                        &format!("notifications: {name} could not be started: {why}"),
                     );
+                    tell_of_failure(poster, &name, why);
                 }
             })
             .stderr(gnoblin::process::Stream::Capture)
@@ -313,6 +313,38 @@ impl Backend for Live {
             self.warn(&format!("{} could not be started: {error}", app.name));
         }
         started.is_ok()
+    }
+}
+
+/// What `launch-application.py --notify-errors` says of a launch that failed (`report_failure`, `:92-110`): "Could not open
+/// <name>", the reason (at most 1000 characters) as the body, from "Bingux", with the error icon and the server's own timeout.
+/// The QML's notice has no button; the failure badge and the retry are on the dock's tile.
+pub fn failure_notice(name: &str, message: &str) -> bingux_ui::platform::notify::Notification {
+    bingux_ui::platform::notify::Notification::new(format!("Could not open {name}"))
+        .body(message.chars().take(1000).collect::<String>())
+        .app_name("Bingux")
+        .icon("dialog-error")
+}
+
+/// Posts [`failure_notice`] on the bus from a thread of its own: a call to the bus waits for the answer, and the plugin thread
+/// never waits.
+fn tell_of_failure(poster: Poster, name: &str, message: &str) {
+    let notice = failure_notice(name, message);
+    let spawned = std::thread::Builder::new()
+        .name("notifications-failed-launch".to_owned())
+        .spawn(move || {
+            if let Err(error) = bingux_ui::platform::notify::send(&notice) {
+                poster.log_at(
+                    LogLevel::Warn,
+                    &format!("notifications: the failed launch was not announced: {error}"),
+                );
+            }
+        });
+    if let Err(error) = spawned {
+        poster.log_at(
+            LogLevel::Warn,
+            &format!("notifications: the failed launch could not be announced: {error}"),
+        );
     }
 }
 
@@ -605,10 +637,22 @@ pub mod dnd {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_is_missing, dnd};
+    use super::{agent_is_missing, dnd, failure_notice};
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_failed_launch_says_could_not_open_with_the_reason_cut_at_a_thousand_characters() {
+        // `launch-application.py:92-110`.
+        let long = "é".repeat(1500);
+        let notice = failure_notice("Files", &long);
+        let expected = bingux_ui::platform::notify::Notification::new("Could not open Files")
+            .body("é".repeat(1000))
+            .app_name("Bingux")
+            .icon("dialog-error");
+        assert_eq!(notice, expected);
+    }
 
     /// A stand-in for `gsettings` in `dir` that waits a second, then writes its arguments to `done`.
     ///

@@ -272,6 +272,8 @@ impl Component for CardStack {
         let tokens = use_tokens();
         let mut height = use_state(|| 0.0_f32);
         let mut travel = use_state(|| 0.0_f32);
+        // How tall the card under the head is by itself, once it has been drawn (`naturalHeight`).
+        let mut natural = use_state(|| 0.0_f32);
         let advance = reveal_of(travel());
         let reach = stack_depth(self.behind) * STACK_DOWN;
         let mut stack = rect()
@@ -286,10 +288,18 @@ impl Component for CardStack {
                 depth_opacity(depth) + (depth_opacity(depth - 1) - depth_opacity(depth)) * advance;
             let width = CARD_WIDTH - 2.0 * inset;
             let revealed = (depth == 1).then(|| self.next.clone()).flatten();
+            // The card under a group of two grows (or shrinks) from the head's height to its own as it is uncovered
+            // (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
+            // The list's layout keeps the head's height: only the drawing changes.
+            let tall = if depth == 1 && self.count == 2 && natural() > 0.0 {
+                height() + (natural() - height()) * advance
+            } else {
+                height()
+            };
             let back = outlined_frame(
                 rect()
                     .width(Size::px(width))
-                    .height(Size::px(height()))
+                    .height(Size::px(tall))
                     .tw(&tokens, &[fill(DeskPaint::Popup.color(&tokens))]),
                 Desk::NOTIFICATION_RADIUS,
                 DeskPaint::Outline.color(&tokens),
@@ -297,7 +307,7 @@ impl Component for CardStack {
             );
             let mut layer = rect()
                 .width(Size::px(width))
-                .height(Size::px(height()))
+                .height(Size::px(tall))
                 .tw(&tokens, &[clip()])
                 .child(back);
             if let Some(next) = revealed
@@ -314,6 +324,9 @@ impl Component for CardStack {
                     rect()
                         .position(Position::new_absolute().top(0.0).left(0.0))
                         .opacity(advance)
+                        .on_sized(move |event: Event<SizedEventData>| {
+                            natural.set_if_modified(event.area.height())
+                        })
                         .child(next.width(width).group(toggle)),
                 );
             }
