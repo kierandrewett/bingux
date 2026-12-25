@@ -15,7 +15,9 @@ use gnoblin::{Gnoblin, Host, LogLevel};
 use crate::commands::Commands;
 use crate::content::{BackdropContent, CardContent, card_look, place};
 use crate::core::Core;
+use crate::greeter::Msg;
 use crate::link::Link;
+use crate::ui::Bus;
 
 /// What the block of the plugin says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,12 +182,29 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         });
     // greetd starts the person's session once the greeter ends: the greeter's session is the compositor, so it logs out.
     let end_host = host.clone();
-    let end = move || {
-        if let Err(error) = end_host.call_verb(session::CLASS, session::function::LOGOUT, &[]) {
-            end_host.say(
+    let end = move |bus: &Bus| {
+        let refused = bus.clone();
+        let refused_host = end_host.clone();
+        let failed = move |why: String| {
+            refused_host.say(
                 LogLevel::Warn,
-                &format!("greetd-greeter: the greeter's session did not end: {error}"),
+                &format!("greetd-greeter: the greeter's session did not end: {why}"),
             );
+            refused.push(Msg::HandoverFailed);
+        };
+        let answered = failed.clone();
+        let call = end_host.call_verb_with(
+            session::CLASS,
+            session::function::LOGOUT,
+            &[],
+            move |answer| {
+                if let Some(error) = answer.error {
+                    answered(error);
+                }
+            },
+        );
+        if let Err(error) = call {
+            failed(error.to_string());
         }
     };
     let mut greeter = Core::new(link, commands, metrics, end);

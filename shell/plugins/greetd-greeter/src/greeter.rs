@@ -101,6 +101,8 @@ pub enum Msg {
     Link(link::Event),
     /// A program finished.
     Done(Done),
+    /// The compositor refused to end the greeter's session after greetd took the person's.
+    HandoverFailed,
 }
 
 /// The picture behind the card and whether it is the blurred copy already.
@@ -295,7 +297,13 @@ impl Greeter {
             }
             Msg::Retry => effects.extend(self.auth.start()),
             Msg::Link(link::Event::Reply(reply)) => effects.extend(self.auth.on_reply(reply)),
-            Msg::Link(link::Event::Lost(_)) => self.auth.lost(),
+            Msg::Link(link::Event::Lost(reason)) => {
+                self.auth.lost();
+                effects.push(Effect::Warn(format!(
+                    "the connection to greetd is lost: {reason}"
+                )));
+            }
+            Msg::HandoverFailed => self.auth.handover_failed(),
             Msg::Done(done) => self.done(done, &mut effects),
         }
         self.auth.session = self.selected_session().cloned();
@@ -317,7 +325,15 @@ impl Greeter {
                 self.catalog.users = users;
                 self.catalog.arrived()
             }
+            Done::Failed(text) => {
+                effects.push(Effect::Warn(text));
+                false
+            }
             Done::Sessions(sessions) => {
+                if sessions.is_empty() {
+                    effects.push(Effect::Warn("no session is installed to start".to_owned()));
+                    self.auth.fail("No session is installed.");
+                }
                 self.catalog.sessions = sessions;
                 self.catalog.arrived()
             }
@@ -727,5 +743,36 @@ mod tests {
         greeter.update(Msg::Link(link::Event::Lost("gone".to_owned())));
         assert!(greeter.auth.status_is_error);
         assert!(!greeter.can_submit());
+    }
+
+    #[test]
+    fn the_reason_a_connection_was_lost_goes_to_the_journal() {
+        let (mut greeter, _) = loaded("ada", "gnoblin");
+        let effects = greeter.update(Msg::Link(link::Event::Lost(
+            "greetd closed the connection".to_owned(),
+        )));
+        assert!(effects.iter().any(
+            |effect| matches!(effect, Effect::Warn(text) if text.contains("greetd closed the connection"))
+        ));
+    }
+
+    #[test]
+    fn a_refused_handover_leaves_the_spinner_and_says_so() {
+        let (mut greeter, _) = loaded("ada", "gnoblin");
+        greeter.update(Msg::Link(link::Event::Reply(Reply::AuthMessage {
+            kind: MessageKind::Secret,
+            text: "Password: ".to_owned(),
+        })));
+        greeter.update(Msg::Response("right".to_owned()));
+        greeter.update(Msg::Submit);
+        greeter.update(Msg::Link(link::Event::Reply(Reply::Success)));
+        assert!(greeter.auth.finishing());
+        greeter.update(Msg::HandoverFailed);
+        assert!(!greeter.auth.finishing());
+        assert!(greeter.auth.status_is_error);
+        assert_eq!(
+            greeter.auth.status,
+            "Could not start the session. Try again."
+        );
     }
 }

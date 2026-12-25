@@ -32,6 +32,8 @@ pub enum Done {
     Remembered,
     /// The exit motion is over.
     Exited,
+    /// A program could not run or exited badly: what to say to the journal.
+    Failed(String),
 }
 
 struct Run {
@@ -48,18 +50,29 @@ pub struct Commands {
     report: Box<dyn Fn(&str)>,
 }
 
-/// What the program printed on its standard output, when it ran and exited well.
-fn output(program: &str, args: &[&str]) -> Option<String> {
+/// What the program printed on its standard output, or why it could not be read: the program did not start, exited badly (with the
+/// first line of what it wrote to its standard error), or the output was not text.
+fn output(program: &str, args: &[&str]) -> Result<String, String> {
+    let name = format!("{program} {}", args.first().copied().unwrap_or_default());
     let result = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
-        .ok()?;
-    result
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&result.stdout).into_owned())
+        .map_err(|error| format!("{name} could not start: {error}"))?;
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let line = stderr.lines().next().unwrap_or_default().trim();
+        return Err(format!("{name} {}: {line}", result.status));
+    }
+    Ok(String::from_utf8_lossy(&result.stdout).into_owned())
+}
+
+/// The text of `output`, or nothing and the failure as a [`Done::Failed`] to go with the default.
+fn read(program: &str, args: &[&str], done: &mut Vec<Done>) -> String {
+    output(program, args).unwrap_or_else(|failure| {
+        done.push(Done::Failed(failure));
+        String::new()
+    })
 }
 
 impl Commands {
@@ -89,7 +102,18 @@ impl Commands {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn spawn(&mut self, name: &str, body: impl FnOnce(&Stop) -> Option<Done> + Send + 'static) {
+    fn spawn(&mut self, name: &str, body: impl FnOnce(&Stop) -> Vec<Done> + Send + 'static) {
+        self.spawn_or(name, Vec::new(), body);
+    }
+
+    /// Runs `body` on a worker. When the worker cannot start, `instead` is what the caller would have been told, so that nothing waits
+    /// for an answer that cannot come.
+    fn spawn_or(
+        &mut self,
+        name: &str,
+        instead: Vec<Done>,
+        body: impl FnOnce(&Stop) -> Vec<Done> + Send + 'static,
+    ) {
         self.runs.retain(|run| !run.done.load(Ordering::Acquire));
         let queue = Arc::clone(&self.queue);
         let waker = self.waker.clone();
@@ -99,11 +123,12 @@ impl Commands {
             name,
             || {},
             move |stop| {
-                if let Some(answer) = body(stop) {
+                let answers = body(stop);
+                if !answers.is_empty() {
                     queue
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .push(answer);
+                        .extend(answers);
                     waker.wake();
                 }
                 finished.store(true, Ordering::Release);
@@ -114,7 +139,16 @@ impl Commands {
                 done,
                 _worker: worker,
             }),
-            Err(error) => (self.report)(&format!("a worker for {name} could not start: {error}")),
+            Err(error) => {
+                (self.report)(&format!("a worker for {name} could not start: {error}"));
+                if !instead.is_empty() {
+                    self.queue
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(instead);
+                    self.waker.wake();
+                }
+            }
         }
     }
 
@@ -124,29 +158,35 @@ impl Commands {
         self.spawn("greeter-users", {
             let program = program.clone();
             move |_| {
-                let text = output(&program, &["users"]).unwrap_or_default();
+                let mut done = Vec::new();
+                let text = read(&program, &["users"], &mut done);
                 let mut users: Vec<User> = parse(&text, "users", Vec::new());
                 for user in &mut users {
                     // The blurred copy is looked for here, where a stat may wait.
                     user.twin = !user.wallpaper.is_empty()
                         && twin_of(Path::new(&user.wallpaper)).is_some_and(|twin| twin.is_file());
                 }
-                Some(Done::Users(users))
+                done.push(Done::Users(users));
+                done
             }
         });
         self.spawn("greeter-sessions", {
             let program = program.clone();
             move |_| {
-                let text = output(&program, &["sessions"]).unwrap_or_default();
-                Some(Done::Sessions(parse(&text, "sessions", Vec::new())))
+                let mut done = Vec::new();
+                let text = read(&program, &["sessions"], &mut done);
+                done.push(Done::Sessions(parse(&text, "sessions", Vec::new())));
+                done
             }
         });
         self.spawn("greeter-recall", move |_| {
-            let text = output(&program, &["recall"]).unwrap_or_default();
-            Some(Done::Recalled {
+            let mut done = Vec::new();
+            let text = read(&program, &["recall"], &mut done);
+            done.push(Done::Recalled {
                 user: parse(&text, "user", String::new()),
                 session: parse(&text, "session", String::new()),
-            })
+            });
+            done
         });
     }
 
@@ -154,29 +194,37 @@ impl Commands {
     pub fn biometrics(&mut self, user: String) {
         let program = self.session_program.clone();
         self.spawn("greeter-biometrics", move |_| {
-            let text = output(&program, &["biometrics", &user, "greetd"]).unwrap_or_default();
+            let mut done = Vec::new();
+            let text = read(&program, &["biometrics", &user, "greetd"], &mut done);
             let found: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-            Some(Done::Biometrics {
+            done.push(Done::Biometrics {
                 fingerprint: found["fingerprint"].as_bool() == Some(true),
                 face: found["face"].as_bool() == Some(true),
                 user,
-            })
+            });
+            done
         });
     }
 
     /// Writes the choice a login made, so that the next greeter starts on it.
     pub fn remember(&mut self, user: String, session: String) {
         let program = self.session_program.clone();
-        self.spawn("greeter-remember", move |_| {
-            let _ = output(&program, &["remember", &user, &session]);
-            Some(Done::Remembered)
+        self.spawn_or("greeter-remember", vec![Done::Remembered], move |_| {
+            let mut done = Vec::new();
+            read(&program, &["remember", &user, &session], &mut done);
+            done.push(Done::Remembered);
+            done
         });
     }
 
     /// Tells [`Done::Exited`] after `delay`.
     pub fn exit_after(&mut self, delay: Duration) {
-        self.spawn("greeter-exit", move |stop| {
-            (!stop.sleep(delay)).then_some(Done::Exited)
+        self.spawn_or("greeter-exit", vec![Done::Exited], move |stop| {
+            if stop.sleep(delay) {
+                Vec::new()
+            } else {
+                vec![Done::Exited]
+            }
         });
     }
 }

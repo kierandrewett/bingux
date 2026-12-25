@@ -26,6 +26,7 @@ use bingux_shell_greetd_greeter::core::Core;
 use bingux_shell_greetd_greeter::greeter::Msg;
 use bingux_shell_greetd_greeter::link::Link;
 use bingux_shell_greetd_greeter::plugin::install;
+use bingux_shell_greetd_greeter::ui::Bus;
 use bingux_shell_host::{LateWaker, Nid, OutputInfo, Stage};
 use serde_json::{Value, json};
 use support::Rig;
@@ -236,7 +237,7 @@ fn fixture(with_greetd: bool) -> Fixture {
         link,
         commands,
         metrics,
-        move || {
+        move |_bus: &Bus| {
             end.set(true);
         },
     )));

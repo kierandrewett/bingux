@@ -115,7 +115,11 @@ fn response(cx: &Cx) -> Element {
 /// "Try again" and the session link (`GreeterScreen.qml:324-343`).
 fn links(cx: &Cx) -> Element {
     let g = &cx.g;
-    let retry = g.ready() && !g.auth.active() && !g.auth.response_required && !g.auth.finishing();
+    let retry = g.ready()
+        && g.auth.available()
+        && !g.auth.active()
+        && !g.auth.response_required
+        && !g.auth.finishing();
     let sessions = g.catalog.sessions.len() > 1;
     centred(GAP)
         .maybe_child(retry.then(|| session_link("Try again", cx.send(Msg::Retry)).into_element()))

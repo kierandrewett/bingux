@@ -365,6 +365,18 @@ impl Auth {
         effects
     }
 
+    /// Shows `text` as an error that no conversation caused.
+    pub fn fail(&mut self, text: &str) {
+        self.set_status(text, true);
+    }
+
+    /// greetd took the session, but the greeter's own could not be ended: the screen leaves its spinner and says so.
+    pub fn handover_failed(&mut self) {
+        self.response_required = false;
+        self.set_inactive();
+        self.set_status("Could not start the session. Try again.", true);
+    }
+
     /// greetd cannot be spoken to any more: the connection broke, or it was never made.
     pub fn lost(&mut self) {
         self.available = false;

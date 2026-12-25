@@ -31,16 +31,17 @@ pub struct Core {
     flat: bool,
     reduced: bool,
     /// Ends the greeter's own session once greetd took the person's.
-    end: Box<dyn FnMut()>,
+    end: Box<dyn FnMut(&Bus)>,
 }
 
 impl Core {
-    /// A core over `link` and `commands`, drawn at `metrics`. `end` runs when greetd has accepted the session to start.
+    /// A core over `link` and `commands`, drawn at `metrics`. `end` runs when greetd has accepted the session to start; it gets the bus so that a refusal that comes later can be sent back as
+    /// [`Msg::HandoverFailed`].
     pub fn new(
         link: Link,
         commands: Commands,
         metrics: KioskMetrics,
-        end: impl FnMut() + 'static,
+        end: impl FnMut(&Bus) + 'static,
     ) -> Self {
         let greeter = Greeter::new(link.configured());
         let view = Shared::new(View {
@@ -106,7 +107,7 @@ impl Core {
                 // Reduced motion (a flat renderer is one) plays no exit: nothing waits for a motion that does not play.
                 Effect::ExitTimer if self.reduced => inbox.push_back(Msg::Done(Done::Exited)),
                 Effect::ExitTimer => self.commands.exit_after(EXIT_MOTION),
-                Effect::EndSession => (self.end)(),
+                Effect::EndSession => (self.end)(&self.bus),
                 Effect::Warn(text) => self.commands.say(&text),
             }
         }
