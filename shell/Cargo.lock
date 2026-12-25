@@ -630,8 +630,8 @@ version = "0.1.0"
 dependencies = [
  "bingux-shell-host",
  "bingux-shell-panes",
- "bingux-statusd-client",
  "bingux-sni",
+ "bingux-statusd-client",
  "bingux-system",
  "bingux-ui",
  "gnoblin",
@@ -700,7 +700,6 @@ name = "bingux-statusd-client"
 version = "0.1.0"
 dependencies = [
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
