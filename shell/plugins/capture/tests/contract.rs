@@ -431,6 +431,7 @@ fn tab_past_the_toolbars_last_button_reaches_the_close_button_and_tab_from_it_co
     for _ in 0..40 {
         tap(&s.rig, toolbar, "Tab");
         s.rig.advance(Duration::from_millis(40));
+        eprintln!("tab: focus {:?}", s.rig.stage().focus());
         if s.rig.stage().focus() == Some(close) {
             reached = true;
             break;

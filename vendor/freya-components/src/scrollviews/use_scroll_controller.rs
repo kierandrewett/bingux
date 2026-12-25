@@ -283,8 +283,17 @@ struct Ease {
     elapsed: f32,
 }
 
+/// Where an ease from `from` to `to` is `elapsed` seconds into a `seconds` long out-cubic run (what `ScrollController::ease_in`
+/// plays). Public so the ui crate's tests, which can build this crate with the patches it needs, check the curve.
+pub fn eased(from: f32, to: f32, elapsed: f32, seconds: f32) -> f32 {
+    if seconds <= 0.0 {
+        return to;
+    }
+    from + (to - from) * out_cubic(elapsed / seconds)
+}
+
 /// Out cubic: `1 - (1 - t)^3` (`Easing.OutCubic`).
-pub(crate) fn out_cubic(t: f32) -> f32 {
+pub fn out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }

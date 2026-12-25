@@ -2934,3 +2934,17 @@ mod dialog_keys {
         );
     }
 }
+
+/// `NotificationStack.qml:400-401`: the history's wheel is `Easing.OutCubic` over 110 ms. The curve of the vendored scroll
+/// controller's ease mode, at a few times of a 160 px notch.
+#[test]
+fn the_scroll_ease_runs_out_cubic_over_110_ms() {
+    use freya_components::scrollviews::eased;
+    let at = |ms: f32| eased(0.0, 160.0, ms / 1000.0, 0.110);
+    assert_eq!(at(0.0), 0.0);
+    assert!((at(27.5) - 160.0 * 0.578_125).abs() < 0.01, "{}", at(27.5));
+    assert!((at(55.0) - 160.0 * 0.875).abs() < 0.01, "{}", at(55.0));
+    assert!((at(82.5) - 160.0 * 0.984_375).abs() < 0.01, "{}", at(82.5));
+    assert_eq!(at(110.0), 160.0);
+    assert_eq!(at(400.0), 160.0, "it does not run past its target");
+}

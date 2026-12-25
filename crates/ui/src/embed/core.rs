@@ -1335,8 +1335,8 @@ impl Core {
     }
 
     fn commit_accessibility(&mut self) {
-        // A wrap is noted while this root's own focus request is processed, and only then: it is this root's.
-        let _ = freya_core::bingux_input::take_focus_wrap();
+        // A wrap was noted by this root's own turn (a focus move past the last or first node, or a popup trap sending the focus
+        // round): every root takes it in the pass that made it, so it is this root's.
         let update = self.accessibility.process_updates(
             &mut self.tree.borrow_mut(),
             &self.events_sender,
