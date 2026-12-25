@@ -13,6 +13,7 @@
 
 use freya::prelude::*;
 
+use super::accent::icon_accent;
 use super::paint;
 use super::{ChromeDraw, popup_card};
 use crate::app_icon::app_icon;
@@ -455,7 +456,15 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
                     .max_lines(1),
             )
     });
+    // The badge is in the colour of the application's icon and carries the ink that reads on it (`AppIcon.qml:124-125`,
+    // `color: root.accentColor`, `foreground: root.accentForeground`); the desktop's accent stands in until the icon is read.
     let audio = card.audio.then(|| {
+        super::prefetch_icon_accent(&card.icon);
+        let colours = icon_accent(
+            &card.icon,
+            DeskPaint::Elevated.color(tokens),
+            Paint::Accent.color(tokens),
+        );
         rect()
             .position(
                 Position::new_absolute()
@@ -464,7 +473,7 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             )
             .tw(
                 tokens,
-                &[center(), rounded(Radius::Pill), bg(Paint::Accent)],
+                &[center(), rounded(Radius::Pill), fill(colours.color)],
             )
             // ui-lint: allow(a badge is 12 px)
             .width(Size::px(BADGE))
@@ -472,7 +481,7 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             .child(icon(
                 Icon::AudioVolumeHigh,
                 IconSize::Mark,
-                DeskPaint::Background.color(tokens),
+                colours.foreground,
             ))
     });
     rect()

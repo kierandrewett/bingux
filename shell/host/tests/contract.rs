@@ -1663,6 +1663,25 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
 }
 
 #[test]
+fn a_popup_that_asks_for_it_closes_on_the_press_outside_and_one_that_does_not_waits_for_the_release()
+ {
+    // `ShellPopup.qml:177-181`: `onPressed: root.visible = false`.
+    let mut popups = with_popup(|| PopupSpec {
+        dismiss_on_press: true,
+        ..plain_popup()
+    });
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(rig, catcher, "press", 900.0, 500.0, 0x110);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "the press closed it");
+}
+
+#[test]
 fn a_grab_is_held_while_the_popup_is_open_and_released_when_it_closes() {
     let mut popups = with_popup(|| PopupSpec {
         grab: true,

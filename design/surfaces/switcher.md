@@ -57,9 +57,8 @@ when another plugin's panel opens (`bingux_shell_host::panels::listen`; `design/
 
 - The pictures are live `view` nodes of the windows, not PNG captures requested one at a time: they are current, sharp at the output's scale, and need no cache, so `previewPump`, `warmPreview` and the 30 s cache have no counterpart.
 - The window order is Gnoblin's focus history, not `order.json`: the compositor keeps it for the whole session, so the plugin has nothing to persist.
-- A press outside the strip closes it on the release, not the press (the host's catcher acts on the release).
 - Every key but Tab and the modifiers is taken while the strip is open, as a modal session did; a key whose press was taken has its release taken too.
-- The audio badge is in the theme accent, not the colour taken from the icon, and the icon pixels under a badge are not cut out.
+- The icon pixels under a badge are not cut out (`AppIcon.qml:67-100` masks them).
 - The application's name and icon come from a lookup by id, then by case and by the last part of the id, then by an entry whose id or name matches; the QML's `heuristicLookup` also reads `StartupWMClass`.
 - A window that reports no size (its first buffer is not there yet) has the application's icon on its card and no `view` node; the plugin lays the strip out again when a window's width or height changes, so the picture comes as soon as the window has a size. The QML's PNG captures had no such wait.
 
@@ -67,6 +66,10 @@ when another plugin's panel opens (`bingux_shell_host::panels::listen`; `design/
 
 The sound badge and the notification count on a card's icon are the QML's (`AppIcon.qml:29-34`, `MediaMatch.js`), from
 `shell/plugins/switcher/src/badges.rs`:
+
+The sound badge is in the colour of the application's icon with the ink that reads on it (`AppIcon.qml:124-125`: `accentColor` and
+`accentForeground` of `IconAccent`), as the dock's is (`bingux_ui::desktop::icon_accent`); the desktop's accent shows until the icon has
+been read. A press outside the strip closes it on the press, as `ShellPopup.qml:177-181` does (`PopupSpec::dismiss_on_press`).
 
 - Sound: the lists of `bingux-audio-meter` (`BINGUX_AUDIO_METER` names another program), which prints one JSON array of the
   playing streams per line. One meter serves the session: the dock reads the same lists, and whichever of the two plugins starts

@@ -327,6 +327,10 @@ pub struct PopupSpec {
     pub clip: Option<Rect>,
     /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
     pub views: Vec<WindowView>,
+    /// Whether an outside click closes it on the press rather than the release, as `ShellPopup.qml:177-181` does
+    /// (`onPressed: root.visible = false`). The release is what the host waits for by default, so the click does not reach a
+    /// window under the catcher; a popup that sets this leaves that to the compositor's grab.
+    pub dismiss_on_press: bool,
 }
 
 impl PopupSpec {
@@ -353,6 +357,7 @@ impl PopupSpec {
             input: true,
             views: Vec::new(),
             clip: None,
+            dismiss_on_press: false,
         }
     }
 }
@@ -1433,7 +1438,12 @@ impl<S: Stage> Shell<S> {
                     .values()
                     .any(|layer| layer.catcher == event.node)
                 {
-                    if event.kind == "release" {
+                    let on_press = event.kind == "press"
+                        && self
+                            .popups
+                            .iter()
+                            .any(|p| p.is_open() && p.spec.dismiss_on_press);
+                    if event.kind == "release" || on_press {
                         self.dismiss_all(now);
                     }
                     return;
