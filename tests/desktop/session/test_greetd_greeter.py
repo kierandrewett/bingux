@@ -78,6 +78,7 @@ server.bind(SOCKET)
 server.listen(4)
 while True:
     connection, _ = server.accept()
+    told = False
     with connection:
         while True:
             request = read(connection)
@@ -89,7 +90,14 @@ while True:
             with open(LOG, "a") as log:
                 log.write(json.dumps(entry) + "\n")
             kind = request.get("type")
-            if kind == "create_session":
+            if kind == "create_session" and request.get("username") == "rex":
+                # An account whose stack tells something first (an error message) and only then asks.
+                told = True
+                send(connection, {"type": "auth_message", "auth_message_type": "error", "auth_message": "Your password expires soon."})
+            elif kind == "create_session":
+                send(connection, {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "})
+            elif kind == "post_auth_message_response" and told:
+                told = False
                 send(connection, {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "})
             elif kind == "post_auth_message_response":
                 with open("/tmp/greetd/password") as file:
@@ -136,7 +144,7 @@ def start(request, plugin_stack, artifact_root, libraries):
     """A function that starts a greeter session; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(name: str = "") -> Session:
+    def start(name: str = "", motion: bool = False) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(
@@ -160,7 +168,7 @@ def start(request, plugin_stack, artifact_root, libraries):
             config=config,
             services=(),
             env={
-                "BINGUX_REDUCED_MOTION": "1",
+                **({} if motion else {"BINGUX_REDUCED_MOTION": "1"}),
                 "PATH": f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin",
             },
             programs={"bingux-session": FAKE_SESSION, "fake-greetd": "#!/usr/bin/python3\n" + FAKE_GREETD},
@@ -196,6 +204,17 @@ def heard(session: Session) -> list[dict]:
     if not log.exists():
         return []
     return [json.loads(line) for line in log.read_text().splitlines() if line]
+
+
+def compositor_gone(session: Session) -> bool:
+    """Whether the compositor has ended: the sandbox is over or its control socket no longer answers."""
+    if not session.alive:
+        return True
+    try:
+        plugin_state(session, "greetd-greeter")
+    except Exception:
+        return True
+    return False
 
 
 def heard_kinds(session: Session) -> list[str]:
@@ -282,23 +301,31 @@ def test_the_card_sits_under_the_bar_and_the_remembered_account_is_asked_for_its
 def test_a_wrong_password_is_refused_and_the_right_one_starts_the_session_after_the_choice_is_written(start):
     session = start()
     wait_heard(session, "create_session", 1, "the conversation to begin")
-    ready = session.settled()
+    session.settled()
     session.type(WRONG)
     session.key("Return", settle=0.5)
     session.wait_until(
-        lambda: any(r.get("response") == WRONG for r in heard(session) if r["type"] == "post_auth_message_response"),
-        30,
-        "greetd to hear the wrong password",
+        lambda: "cancel_session" in heard_kinds(session), 30, "greetd to hear the cancel after the refusal"
     )
-    refused = session.settled()
     session.screenshot("refused")
-    box = card_box(session)
-    assert refused.changed_fraction(ready, box) > 0.003, "the card says the password was refused"
+    assert heard_kinds(session) == ["create_session", "post_auth_message_response", "cancel_session"], heard(session)
+    assert [r.get("response") for r in heard(session) if r["type"] == "post_auth_message_response"] == [WRONG]
     assert "start_session" not in heard_kinds(session)
-    # The refusal leaves the prompt open: the next answer goes to a new conversation, and the right one is accepted.
-    session.type(PASSWORD)
+    # The refusal leaves the prompt open: the next answer goes to a new conversation, and the right one is accepted. The letters
+    # and Return go in without a turn between them.
+    session.type(PASSWORD, settle=0)
     session.key("Return", settle=0.5)
     session.wait_until(lambda: "start_session" in heard_kinds(session), 40, "greetd to be asked to start the session")
+    assert heard_kinds(session) == [
+        "create_session",
+        "post_auth_message_response",
+        "cancel_session",
+        "create_session",
+        "post_auth_message_response",
+        "start_session",
+    ], heard(session)
+    answers = [r.get("response") for r in heard(session) if r["type"] == "post_auth_message_response"]
+    assert answers == [WRONG, PASSWORD], "the second answer is the right password alone, not added to the first"
     started = next(r for r in heard(session) if r["type"] == "start_session")
     assert started["cmd"] == ["/bin/true"], started
     assert "XDG_CURRENT_DESKTOP=Gnoblin" in started["env"], started
@@ -306,7 +333,42 @@ def test_a_wrong_password_is_refused_and_the_right_one_starts_the_session_after_
     assert started["remembered_first"], "the choice was written before the session started"
     remembered = (session.root / "tmp" / "greetd" / "remembered").read_text().split()
     assert remembered == ["luna", "gnoblin"], remembered
-    assert PASSWORD not in session.tail("greetd") and PASSWORD not in session.tail("gnoblin", 400)
+    # The greeter's own session ends once greetd took the person's, which is what lets greetd start it.
+    session.wait_until(lambda: compositor_gone(session), 30, "the greeter's session to end after start_session")
+    assert_no_secret_in_logs(session)
+
+
+def assert_no_secret_in_logs(session: Session) -> None:
+    """Neither password is in the compositor's log or greetd's, read whole; a log that is not there fails the check."""
+    compositor = session.log_path("gnoblin.log")
+    assert compositor.exists(), f"{compositor} is missing: the check would read nothing"
+    assert compositor.read_text(errors="replace").strip(), "gnoblin.log is empty: the check would read nothing"
+    assert session.log_path("greetd.log").exists(), "greetd.log is missing"
+    for name in ("gnoblin.log", "greetd.log"):
+        text = session.log_path(name).read_text(errors="replace")
+        assert PASSWORD not in text and WRONG not in text, f"a typed password is in {name}"
+
+
+def test_the_exit_motion_is_a_pause_before_the_session_starts(start):
+    session = start(motion=True)
+    wait_heard(session, "create_session", 1, "the conversation to begin")
+    session.settled()
+    session.type(PASSWORD)
+    session.key("Return", settle=0.2)
+    session.wait_until(lambda: "start_session" in heard_kinds(session), 40, "greetd to be asked to start the session")
+    session.wait_until(lambda: compositor_gone(session), 30, "the greeter's session to end")
+
+
+def test_escape_on_the_login_page_leaves_the_keyboard_in_the_field(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "the conversation to begin")
+    session.settled()
+    session.key("Escape", settle=0.3)
+    session.type(PASSWORD, settle=0)
+    session.key("Return", settle=0.5)
+    session.wait_until(
+        lambda: "start_session" in heard_kinds(session), 40, "the password typed after Escape to be accepted"
+    )
 
 
 def test_switch_user_lists_the_accounts_and_choosing_one_begins_its_conversation(start):
@@ -325,6 +387,21 @@ def test_switch_user_lists_the_accounts_and_choosing_one_begins_its_conversation
     back = session.settled()
     session.screenshot("other-account")
     assert back.changed_fraction(accounts, box) > 0.05, "the card returns to the login page"
+
+
+def test_an_account_whose_stack_tells_before_it_asks_is_answered_in_order(start):
+    session = start()
+    wait_heard(session, "create_session", 1, "the remembered account's conversation")
+    session.click(*secondary_spot(session), settle=0.6)
+    session.click(*list_row(session, 1), settle=0.6)
+    wait_heard(session, "create_session", 2, "rex's conversation")
+    # The message is answered with no response, then the password question comes.
+    session.wait_until(
+        lambda: heard_kinds(session)[-2:] == ["create_session", "post_auth_message_response"],
+        30,
+        "the message to be answered",
+    )
+    assert "response" not in heard(session)[-1], "an error message is answered with no text"
 
 
 def test_escape_goes_back_from_the_account_list_and_keeps_the_conversation(start):
