@@ -170,7 +170,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         *tools_slot.borrow_mut() = Some(Rc::clone(&tools));
         if let Err(error) = motion::Motion::install(&g) {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("window-tools: the window motion could not be installed: {error}"),
             );

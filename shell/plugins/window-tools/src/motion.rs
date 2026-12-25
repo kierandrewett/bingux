@@ -26,6 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use gnoblin::stdlib::ClientState;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::tree::{Node, NodeId, Timing};
@@ -212,7 +213,7 @@ impl Motion {
     }
 
     fn warn(&self, what: &str, error: &dyn std::fmt::Display) {
-        self.g.host().log_at(
+        self.g.host().say(
             LogLevel::Warn,
             &format!("window-tools: the window motion {what}: {error}"),
         );
