@@ -14,6 +14,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bingux_shell_host::{LateWaker, Stop, Worker};
+use zeroize::Zeroize;
 
 use crate::greetd::{Reply, Request, read_reply};
 
@@ -207,7 +208,11 @@ fn write_loop(rx: &Receiver<Out>, queue: &Mutex<Vec<Event>>, waker: &LateWaker) 
     let mut stream: Option<UnixStream> = None;
     let mut backlog: Vec<Request> = Vec::new();
     let write = |stream: &mut UnixStream, request: &Request| -> bool {
-        stream.write_all(&request.encode()).is_ok() && stream.flush().is_ok()
+        let mut frame = request.encode();
+        let written = stream.write_all(&frame).is_ok() && stream.flush().is_ok();
+        // The frame holds what a person typed.
+        frame.zeroize();
+        written
     };
     while let Ok(told) = rx.recv() {
         match told {
@@ -239,5 +244,103 @@ fn write_loop(rx: &Receiver<Out>, queue: &Mutex<Vec<Event>>, waker: &LateWaker) 
                 None => backlog.push(request),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Takes events until `count` came, or panics after a minute (a worker that is starved is slow, not wrong).
+    fn events(link: &Link, count: usize) -> Vec<Event> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut found = Vec::new();
+        while found.len() < count {
+            found.extend(link.take());
+            assert!(Instant::now() < deadline, "only {found:?} came");
+            thread::sleep(Duration::from_millis(2));
+        }
+        found
+    }
+
+    fn frame_of(stream: &mut UnixStream) -> serde_json::Value {
+        let mut header = [0_u8; 4];
+        stream.read_exact(&mut header).expect("a header");
+        let mut body = vec![0_u8; u32::from_ne_bytes(header) as usize];
+        stream.read_exact(&mut body).expect("a body");
+        serde_json::from_slice(&body).expect("JSON")
+    }
+
+    fn reply_frame(text: &str) -> Vec<u8> {
+        let mut frame = u32::try_from(text.len()).unwrap().to_ne_bytes().to_vec();
+        frame.extend_from_slice(text.as_bytes());
+        frame
+    }
+
+    fn listening() -> (tempfile::TempDir, UnixListener, PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("greetd.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        (directory, listener, path)
+    }
+
+    #[test]
+    fn requests_sent_before_the_connection_goes_out_in_order_once_it_is_made() {
+        let (_directory, listener, path) = listening();
+        let link = Link::open(Some(path), LateWaker::new());
+        link.send(Request::CreateSession {
+            username: "ada".to_owned(),
+        });
+        link.send(Request::CancelSession);
+        let (mut server, _) = listener.accept().unwrap();
+        assert_eq!(frame_of(&mut server)["type"], "create_session");
+        assert_eq!(frame_of(&mut server)["type"], "cancel_session");
+    }
+
+    #[test]
+    fn a_reply_is_queued_and_the_end_of_the_stream_is_a_loss_that_says_so() {
+        let (_directory, listener, path) = listening();
+        let link = Link::open(Some(path), LateWaker::new());
+        let (mut server, _) = listener.accept().unwrap();
+        server
+            .write_all(&reply_frame(r#"{"type":"success"}"#))
+            .unwrap();
+        drop(server);
+        let found = events(&link, 2);
+        assert_eq!(found[0], Event::Reply(Reply::Success));
+        assert_eq!(
+            found[1],
+            Event::Lost("greetd closed the connection".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_socket_nobody_listens_on_is_a_loss_that_names_the_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("none.sock");
+        let link = Link::open(Some(path.clone()), LateWaker::new());
+        let found = events(&link, 1);
+        assert!(
+            matches!(&found[0], Event::Lost(text) if text.contains(&path.display().to_string())),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn dropping_the_link_ends_a_read_that_waits() {
+        let (_directory, listener, path) = listening();
+        let link = Link::open(Some(path), LateWaker::new());
+        let (mut server, _) = listener.accept().unwrap();
+        // The reader is blocked in `read` now; dropping the link must not hang, and the server then sees the end.
+        thread::sleep(Duration::from_millis(50));
+        drop(link);
+        let mut rest = Vec::new();
+        server.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty());
     }
 }

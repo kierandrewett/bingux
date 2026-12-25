@@ -228,3 +228,110 @@ impl Commands {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::thread;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// A program in a temporary directory that runs `script`.
+    fn program(script: &str) -> (tempfile::TempDir, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bingux-session");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let name = path.display().to_string();
+        (directory, name)
+    }
+
+    fn collect(commands: &Commands, count: usize) -> Vec<Done> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut found = Vec::new();
+        while found.len() < count {
+            found.extend(commands.take());
+            assert!(Instant::now() < deadline, "only {found:?} came");
+            thread::sleep(Duration::from_millis(2));
+        }
+        found
+    }
+
+    #[test]
+    fn the_three_reads_answer_with_what_the_program_prints() {
+        let (_directory, name) = program(
+            r#"case "$1" in
+    users) echo '{"users":[{"name":"ada","displayName":"Ada"}]}' ;;
+    sessions) echo '{"sessions":[{"id":"gnoblin","name":"Gnoblin","command":["x"],"desktopNames":"Gnoblin"}]}' ;;
+    recall) echo '{"user":"ada","session":"gnoblin"}' ;;
+esac"#,
+        );
+        let mut commands = Commands::new(name, LateWaker::new());
+        commands.load();
+        let found = collect(&commands, 3);
+        assert!(
+            found
+                .iter()
+                .any(|done| matches!(done, Done::Users(users) if users.len() == 1))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|done| matches!(done, Done::Sessions(sessions) if sessions.len() == 1))
+        );
+        assert!(found.iter().any(|done| matches!(
+            done,
+            Done::Recalled { user, session } if user == "ada" && session == "gnoblin"
+        )));
+        assert!(!found.iter().any(|done| matches!(done, Done::Failed(_))));
+    }
+
+    #[test]
+    fn a_program_that_exits_badly_is_reported_with_its_first_line_of_complaint_and_the_read_is_empty()
+     {
+        let (_directory, name) = program("echo 'no such account database' >&2; exit 3");
+        let mut commands = Commands::new(name, LateWaker::new());
+        commands.load();
+        let found = collect(&commands, 6);
+        let failures: Vec<_> = found
+            .iter()
+            .filter_map(|done| match done {
+                Done::Failed(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failures.len(), 3, "one report per program run: {found:?}");
+        assert!(
+            failures
+                .iter()
+                .all(|text| text.contains("no such account database")),
+            "{failures:?}"
+        );
+        assert!(found.contains(&Done::Sessions(Vec::new())));
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_reported() {
+        let mut commands =
+            Commands::new("/nonexistent/bingux-session".to_owned(), LateWaker::new());
+        commands.remember("ada".to_owned(), "gnoblin".to_owned());
+        let found = collect(&commands, 2);
+        assert!(
+            found
+                .iter()
+                .any(|done| matches!(done, Done::Failed(text) if text.contains("could not start")))
+        );
+        assert!(
+            found.contains(&Done::Remembered),
+            "the login goes on without the choice written"
+        );
+    }
+
+    #[test]
+    fn the_exit_timer_tells_exited_after_its_delay() {
+        let mut commands = Commands::new("unused".to_owned(), LateWaker::new());
+        commands.exit_after(Duration::from_millis(10));
+        assert_eq!(collect(&commands, 1), [Done::Exited]);
+    }
+}

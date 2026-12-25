@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bingux_shell_greetd_greeter::auth::State;
 use bingux_shell_greetd_greeter::commands::Commands;
@@ -272,11 +272,14 @@ impl Fixture {
         self.rig.node("bingux-greeter DP-1")
     }
 
-    /// Takes turns until `done` holds or four seconds pass.
+    /// Takes turns until `done` holds. What it waits on is the state of the plugin, which the stand-in greetd and the stand-in program
+    /// change as they answer; the minute is only the bound of a test that would never end, so a machine that is slow to schedule
+    /// the stand-ins makes the test slow, not wrong.
     fn until(&mut self, what: &str, mut done: impl FnMut(&Core) -> bool) {
-        for _ in 0..160 {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
             self.rig.advance(Duration::from_millis(25));
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(2));
             if done(&self.core.borrow()) {
                 return;
             }

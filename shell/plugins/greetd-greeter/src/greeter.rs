@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use bingux_ui::desktop::KioskChrome;
+use zeroize::Zeroize;
 
 use crate::auth::{Auth, Effect};
 use crate::catalog::{Catalog, Session, User, twin_of};
@@ -133,6 +134,13 @@ pub struct Greeter {
     pub response_reset: u32,
     /// The same for the username field.
     pub username_reset: u32,
+}
+
+impl Drop for Greeter {
+    /// Every copy of the greeter (one is made for each view) wipes the typed text when it goes.
+    fn drop(&mut self) {
+        self.response.zeroize();
+    }
 }
 
 impl Greeter {
@@ -269,7 +277,10 @@ impl Greeter {
         let prompts_before = self.auth.prompts;
         let mut effects = Vec::new();
         match msg {
-            Msg::Response(text) => self.response = text,
+            Msg::Response(text) => {
+                self.response.zeroize();
+                self.response = text;
+            }
             Msg::Username(text) => self.username = text,
             Msg::Submit | Msg::Primary => self.submit_response(&mut effects),
             Msg::SubmitUsername => {
@@ -312,7 +323,7 @@ impl Greeter {
         }
         if self.auth.prompts != prompts_before {
             // A question was put: the field is empty and has the keyboard (`onResponseRequested`).
-            self.response.clear();
+            self.response.zeroize();
             self.response_reset += 1;
             self.focus_prompt();
         }

@@ -8,6 +8,7 @@ use std::fmt;
 use std::io::{self, Read};
 
 use serde_json::{Value, json};
+use zeroize::Zeroize;
 
 /// The most a frame may hold. greetd's own limit is 1 MiB; a reply longer than that is not greetd's.
 pub const MAX_FRAME: usize = 1 << 20;
@@ -48,6 +49,18 @@ impl fmt::Debug for Request {
     }
 }
 
+impl Drop for Request {
+    /// What a person typed does not stay in freed memory.
+    fn drop(&mut self) {
+        if let Request::PostAuthMessageResponse {
+            response: Some(response),
+        } = self
+        {
+            response.zeroize();
+        }
+    }
+}
+
 impl Request {
     /// The request as greetd reads it.
     pub fn to_json(&self) -> Value {
@@ -69,8 +82,22 @@ impl Request {
     }
 
     /// The frame to write: the length, then the JSON.
+    ///
+    /// An answer is written into the frame directly, with no `Value` or `String` of it on the way; the caller wipes the frame once it is
+    /// written (the frame holds the text).
     pub fn encode(&self) -> Vec<u8> {
-        let body = self.to_json().to_string().into_bytes();
+        let body = match self {
+            Request::PostAuthMessageResponse {
+                response: Some(response),
+            } => {
+                let mut body = br#"{"type":"post_auth_message_response","response":"#.to_vec();
+                // Writing to a `Vec` cannot fail.
+                let _ = serde_json::to_writer(&mut body, response);
+                body.push(b'}');
+                body
+            }
+            _ => self.to_json().to_string().into_bytes(),
+        };
         // A request is a few hundred bytes: a username, a password, a command line.
         let length = u32::try_from(body.len()).unwrap_or(u32::MAX);
         let mut frame = Vec::with_capacity(4 + body.len());
@@ -343,5 +370,20 @@ mod tests {
         assert!(read_reply(&mut io::Cursor::new(vec![1, 0])).is_err());
         let huge = ((MAX_FRAME + 1) as u32).to_ne_bytes().to_vec();
         assert!(read_reply(&mut io::Cursor::new(huge)).is_err());
+    }
+
+    #[test]
+    fn an_answer_is_encoded_straight_into_the_frame_as_the_same_json() {
+        for answer in ["plain", "with \"quotes\" and \\ and \n", "ünïcode ✓"] {
+            let request = Request::PostAuthMessageResponse {
+                response: Some(answer.to_owned()),
+            };
+            let frame = request.encode();
+            let length = u32::from_ne_bytes(frame[..4].try_into().unwrap()) as usize;
+            assert_eq!(length, frame.len() - 4);
+            let body: Value = serde_json::from_slice(&frame[4..]).unwrap();
+            assert_eq!(body, request.to_json());
+            assert_eq!(body["response"], answer);
+        }
     }
 }

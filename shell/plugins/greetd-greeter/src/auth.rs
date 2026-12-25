@@ -8,6 +8,8 @@
 
 use std::collections::VecDeque;
 
+use zeroize::Zeroize;
+
 use crate::catalog::Session;
 use crate::greetd::{ErrorKind, MessageKind, Reply, Request};
 
@@ -108,7 +110,21 @@ impl std::fmt::Debug for Auth {
     }
 }
 
+impl Drop for Auth {
+    fn drop(&mut self) {
+        self.forget_held_answer();
+    }
+}
+
 impl Auth {
+    /// Wipes and drops the answer held for the next conversation.
+    fn forget_held_answer(&mut self) {
+        if let Some(held) = &mut self.pending_response {
+            held.zeroize();
+        }
+        self.pending_response = None;
+    }
+
     /// A conversation with greetd, which is `available` when a socket was asked for.
     pub fn new(available: bool) -> Self {
         Self {
@@ -204,7 +220,7 @@ impl Auth {
     /// Cancels the conversation at greetd and leaves it inactive (`setActive(false)`): every answer still to come for what was asked
     /// before is dropped. A held answer never outlives the conversation it was for.
     fn cancel_session(&mut self, effects: &mut Vec<Effect>) {
-        self.pending_response = None;
+        self.forget_held_answer();
         self.response_visible = false;
         if self.state == State::Inactive {
             return;
@@ -250,7 +266,7 @@ impl Auth {
         }
         self.response_required = false;
         self.response_visible = false;
-        self.pending_response = None;
+        self.forget_held_answer();
         self.prompt.clear();
         effects.push(Effect::Biometrics(self.user.clone()));
         self.create_session(&mut effects);
@@ -289,7 +305,7 @@ impl Auth {
         if matches!(self.state, State::Authenticating | State::ReadyToLaunch) {
             self.cancel_session(&mut effects);
         }
-        self.pending_response = None;
+        self.forget_held_answer();
         self.response_required = false;
         self.response_visible = false;
         self.prompt.clear();
@@ -380,7 +396,7 @@ impl Auth {
     /// greetd cannot be spoken to any more: the connection broke, or it was never made.
     pub fn lost(&mut self) {
         self.available = false;
-        self.pending_response = None;
+        self.forget_held_answer();
         self.response_visible = false;
         self.response_required = false;
         self.set_inactive();
@@ -469,7 +485,7 @@ impl Auth {
         }
         if required {
             // A visible question is put to the person: the answer held for a password is not for it.
-            self.pending_response = None;
+            self.forget_held_answer();
         }
         self.response_required = required;
         if required {
@@ -485,7 +501,7 @@ impl Auth {
     /// The conversation ended on a refusal (`onAuthFailure`). The password prompt stays open, masked whatever the last message was;
     /// the next answer opens a new conversation.
     fn auth_failure(&mut self, message: &str) {
-        self.pending_response = None;
+        self.forget_held_answer();
         let text =
             if message.is_empty() || message == OLD_FAILURE || message.starts_with(PAM_REFUSAL) {
                 "Authentication failed"
