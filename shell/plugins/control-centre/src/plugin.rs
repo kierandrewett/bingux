@@ -147,6 +147,8 @@ pub struct Plugin {
     ctx: RefCell<Option<Ctx>>,
     /// The session manager's part: whether it hosts the session, the requests asked of it and the monitor that follows them.
     hosting: RefCell<hosted::Hosting>,
+    /// The look at `bingux.toml` and the state file that makes the card follow a change made while it runs.
+    prefs_watch: RefCell<Option<bingux_config::Watch>>,
 }
 
 #[derive(Default)]
@@ -193,6 +195,7 @@ impl Plugin {
             sources: RefCell::default(),
             ctx: RefCell::default(),
             hosting: RefCell::new(hosted::Hosting::from_env()),
+            prefs_watch: RefCell::default(),
         });
         plugin.show_manager();
         *plugin.me.borrow_mut() = Rc::downgrade(&plugin);
@@ -222,11 +225,52 @@ impl Plugin {
         });
     }
 
+    /// Reads the preferences again when `bingux.toml` or the state file changed (`BinguxPreferences.qml:259-266`): a thread of the
+    /// `bingux-config` watch looks at the files and wakes the shell; the file is read here, on the plugin thread, in the turn the
+    /// wake asks for.
+    fn follow_prefs<S: bingux_shell_host::Stage>(
+        self: &Rc<Self>,
+        shell: &mut bingux_shell_host::Shell<S>,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::channel::<()>();
+        let late = bingux_shell_host::LateWaker::new();
+        shell.bind(&late);
+        let paths = vec![
+            bingux_config::config_path(),
+            self.state_dir.join("controls.json"),
+        ];
+        let watch = bingux_config::watch(paths, Duration::from_millis(500), move || {
+            let _ = sender.send(());
+            late.wake();
+        });
+        *self.prefs_watch.borrow_mut() = Some(watch);
+        let me = Rc::downgrade(self);
+        shell.on_wake(move || {
+            if receiver.try_iter().count() > 0
+                && let Some(plugin) = me.upgrade()
+            {
+                plugin.reload_prefs();
+            }
+        });
+    }
+
+    /// [`read_prefs`](Self::read_prefs) for a change made while the card runs: what is read from the system stays.
+    pub fn reload_prefs(&self) {
+        let loaded = prefs::load(&self.state_dir);
+        self.prefs_configured.set(loaded.configured);
+        self.hub.data(|data| {
+            data.shown = loaded.shown;
+            data.order = loaded.order;
+            data.groups = loaded.groups;
+        });
+    }
+
     pub fn install<S: bingux_shell_host::Stage>(
         self: &Rc<Self>,
         shell: &mut bingux_shell_host::Shell<S>,
     ) {
         *self.handle.borrow_mut() = Some(shell.handle());
+        self.follow_prefs(shell);
         let caps = Caps::read(shell.stage());
         self.flat.set(!caps.program);
         self.hub.attach(shell.waker());
