@@ -23,6 +23,8 @@ use crate::theme::Tokens;
 const LIST_INSET: f32 = 16.0;
 /// How far the list's bottom edge fades while more of it is below (`NotificationStack.qml:357`: 64 px).
 const BOTTOM_FADE: f32 = 64.0;
+/// The smoothing time of the list's wheel glide, in seconds.
+const WHEEL_SMOOTHING: f32 = 0.023;
 /// The width of a card in an expanded group: the card's width less the group backdrop's padding on both sides.
 const GROUP_CARD_WIDTH: f32 = CARD_WIDTH - 2.0 * GROUP_PAD;
 
@@ -360,7 +362,10 @@ impl Component for NotificationHistory {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let mut content_height = use_state(|| 0.0_f32);
-        let controller = use_hook(|| ScrollController::new(0, 0));
+        let mut controller = use_hook(|| ScrollController::new(0, 0));
+        // The QML's wheel moves the list in 110 ms (`NotificationStack.qml:400-401`); a critically damped glide with this
+        // time is within 95 % of its target by then.
+        controller.smooth_in(WHEEL_SMOOTHING);
         let make = |key: &str, data: &CardData| {
             let (activate, action) = (self.on_activate.clone(), self.on_action.clone());
             let (card_key, action_key) = (key.to_owned(), key.to_owned());

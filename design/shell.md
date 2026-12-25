@@ -329,6 +329,15 @@ Behaviours of the QML that no plugin or client has and no page above or in `desi
 
 Ported since: the layout snapshot and one-time import (`control-centre` `import.rs`, which owns it because it writes `control_layout`; the dock answers `dock::layout` and the sidebar `sidebar::status` for their parts; `controls::layout-snapshot`, `binguxctl ipc shell layoutSnapshot`); the separate horizontal wheel on a table (tests in `crates/ui/src/desktop/tests.rs`, and `hscroll` in the session's virtual pointer); `shell windowMenu` (`window-tools::menu`, `binguxctl windows menu ID X Y`, `binguxctl ipc shell windowMenu PAYLOAD`; the QML handler called a `showRequest` that no file defined, so the payload fields are those of `WindowMenu.openNativeRequest`). The session manager's requests are in `control-centre` `bsm.rs`.
 
+## Gnoblin gaps
+
+What a surface needs and Gnoblin does not give, with the evidence, kept here so a Gnoblin change can be matched to the surface that waits for it.
+
+- **A scroll's unit.** `Input::Scroll` (`shell/host/src/content.rs`) has `x`, `y`, `dx`, `dy` and no unit: the compositor's `scroll`
+  node event (`shell/host/src/input.rs`) carries the axis value only, so a wheel notch (15 per notch) cannot be told from a
+  touchpad's pixels. The host treats every value as notches (`embed.rs`, `SCROLL_PER_NOTCH`), so the notification history scrolls
+  a touchpad by the wheel's 160 px step where the QML takes `pixelDelta` as it is (`NotificationStack.qml:400-410`).
+
 ## Testing
 
 - Components: every `bingux_ui::desktop` component has `embed` tests (render at 1x and 2x, both schemes, scripted

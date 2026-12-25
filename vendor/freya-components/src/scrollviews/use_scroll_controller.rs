@@ -131,6 +131,8 @@ pub struct ScrollController {
     pub(crate) damp: State<SmoothDamp>,
     pub(crate) drag: State<Drag>,
     pub(crate) task: State<Option<TaskHandle>>,
+    /// Bingux patch: the smoothing time of a wheel scroll of this view, in place of the platform's.
+    smooth: State<Option<f32>>,
 }
 
 impl From<ScrollController> for (i32, i32) {
@@ -152,7 +154,14 @@ impl ScrollController {
             damp: State::create(SmoothDamp::new()),
             drag: State::create(Drag::default()),
             task: State::create(None),
+            smooth: State::create(None),
         }
+    }
+
+    /// Bingux patch: this view's wheel scrolls glide with the smoothing time `seconds` (a quick view such as the notification
+    /// history's, which the QML moves in 110 ms) instead of the platform's.
+    pub fn smooth_in(&mut self, seconds: f32) {
+        self.smooth.set_if_modified(Some(seconds));
     }
 
     /// Updates the content and viewport bounds used to clamp scroll positions.
@@ -385,7 +394,9 @@ impl ScrollController {
 
     /// Chases the controller position from `current`, keeping the current velocity.
     pub fn animate_from(&mut self, current: Point2D) {
-        self.start(current, None, TargetPlatform::get().scroll_smoothing_time());
+        let time =
+            (*self.smooth.peek()).unwrap_or_else(|| TargetPlatform::get().scroll_smoothing_time());
+        self.start(current, None, time);
     }
 
     /// Like [`Self::animate_from`] but launched at `velocity` and slower to stop.
