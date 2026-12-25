@@ -4113,6 +4113,59 @@ fn a_page_wider_than_the_viewport_pans_sideways() {
     shot.show("pan");
 }
 
+/// A database table of six columns, 840 px of grid in a viewport of about 500: the columns are 140 px each at least.
+fn pane_database_wide() -> Element {
+    pane(
+        PaneBody::Database(DbView {
+            columns: ["id", "name", "email", "city", "country", "phone"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: vec![
+                ["1", "Ada", "ada@example.com", "London", "UK", "555-0100"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ],
+            ..db_view()
+        }),
+        false,
+    )
+}
+
+/// `HorizontalWheelScroll.qml:11` over the search preview (`SearchPreview.qml` page pan, `PreviewDatabase.qml` grid): a notch of a
+/// mouse's sideways line wheel moves the content `angleDelta.x / 120 * 136` px, at scale 1 and at scale 2, and a notch back
+/// returns it. The page is the 1400 px one with its message 708 px along; the grid has six 140 px columns.
+#[test]
+fn one_notch_of_a_sideways_line_wheel_pans_a_preview_page_and_a_database_grid_136_px() {
+    for (what, build, probe) in [
+        ("page", pane_wide as fn() -> Element, "FAR RIGHT"),
+        ("grid", pane_database_wide, "phone"),
+    ] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render(
+                "search-preview-notch",
+                build,
+                PANE_SIZE,
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let at = (f64::from(M + 250.0), f64::from(M + 250.0));
+            let start = left_of(&mut shot, probe);
+            line_wheel_at(&mut shot, at, -1.0, 1);
+            let moved = start - left_of(&mut shot, probe);
+            assert!(
+                (moved - 136.0).abs() < 1.0,
+                "a notch pans the {what} 136 px at scale {scale}: {moved}"
+            );
+            line_wheel_at(&mut shot, at, 1.0, 1);
+            assert!(
+                (left_of(&mut shot, probe) - start).abs() < 1.0,
+                "a notch back returns the {what} at scale {scale}"
+            );
+        }
+    }
+}
+
 fn db_view() -> DbView {
     DbView {
         tables: vec!["users".to_owned(), "orders".to_owned()],
@@ -6879,6 +6932,11 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
 /// Turns a mouse's sideways line wheel by `notches` over the table, as a window's event reaches the tree: a notch is the global
 /// wheel step in logical pixels (`bingux_input::wheel_step`, as `EmbedCore::scroll` makes it), the source is `Line`.
 fn line_wheel(shot: &mut Shot, notches: f64, times: usize) {
+    line_wheel_at(shot, WHEEL_AT, notches, times);
+}
+
+/// [`line_wheel`] with the pointer at `at`, in logical pixels.
+fn line_wheel_at(shot: &mut Shot, at: (f64, f64), notches: f64, times: usize) {
     use freya_core::events::data::WheelSource;
     use freya_core::integration::*;
     for _ in 0..times {
@@ -6886,7 +6944,7 @@ fn line_wheel(shot: &mut Shot, notches: f64, times: usize) {
         shot.shot.runner().send_event(PlatformEvent::Wheel {
             name: WheelEventName::Wheel,
             scroll: (notches * step, 0.0).into(),
-            cursor: WHEEL_AT.into(),
+            cursor: at.into(),
             source: WheelSource::Line,
         });
         shot.shot.settle(Duration::from_millis(100));
