@@ -408,15 +408,17 @@ impl SessionAction {
         }
     }
 
-    /// The argument of `gnoblinctl session`. Switch User has none: a session without the session manager does not offer it.
-    pub fn verb(self) -> &'static str {
-        match self {
-            Self::Suspend => "suspend",
-            Self::Logout => "logout",
-            Self::Reboot => "reboot",
-            Self::Poweroff => "poweroff",
-            Self::SwitchUser => "switch-user",
-        }
+    /// The method of the compositor's `gnoblin.session` that does it. Switch User has none: a session without the session manager
+    /// does not offer it.
+    pub fn method(self) -> Option<&'static str> {
+        use gnoblin::tree::schema::gnoblin::session::function;
+        Some(match self {
+            Self::Suspend => function::SUSPEND,
+            Self::Logout => function::LOGOUT,
+            Self::Reboot => function::REBOOT,
+            Self::Poweroff => function::POWEROFF,
+            Self::SwitchUser => return None,
+        })
     }
 
     /// What the session manager is asked.
@@ -446,7 +448,7 @@ impl SessionAction {
 /// Who carries out the page's actions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Manager {
-    /// The card fades the screen itself and asks `gnoblinctl session`.
+    /// The card fades the screen itself and asks the compositor's `gnoblin.session`.
     #[default]
     Standalone,
     /// The session manager decides, authorises and animates; the card asks and follows its outcome (`BsmMode.integrated`).
