@@ -1053,10 +1053,7 @@ mod tests {
     #[test]
     fn what_is_not_the_bars_is_not_drawn_in_it() {
         let saved = arranged(&[
-            (
-                "top-left",
-                &["search", "workspaces", "control-lock", "terminal"],
-            ),
+            ("top-left", &["search", "control-lock", "terminal"]),
             ("top-center", &["clock"]),
             ("top-right", &["extension:a/b", "controls"]),
             ("sidebar", &["metrics"]),
