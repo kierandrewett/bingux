@@ -1509,13 +1509,15 @@ pub type SessionCall = Rc<dyn Fn(&'static str, Box<dyn FnOnce(bool)>) -> bool>;
 /// The call of a running plugin: `gnoblin.session`'s method on the compositor, answered on the plugin thread. With no host there is
 /// no compositor to ask, and no request goes out.
 fn host_session_call(host: Option<Host>) -> SessionCall {
-    Rc::new(move |method: &'static str, answered: Box<dyn FnOnce(bool)>| {
-        let Some(host) = &host else { return false };
-        host.call_verb_with(session::CLASS, method, &[], move |answer| {
-            answered(answer.error.is_none());
-        })
-        .is_ok()
-    })
+    Rc::new(
+        move |method: &'static str, answered: Box<dyn FnOnce(bool)>| {
+            let Some(host) = &host else { return false };
+            host.call_verb_with(session::CLASS, method, &[], move |answer| {
+                answered(answer.error.is_none());
+            })
+            .is_ok()
+        },
+    )
 }
 
 thread_local! {

@@ -312,7 +312,9 @@ fn an_accepted_session_request_keeps_the_screen_black_until_the_session_ends() {
     let asked = fake_session(&plugin, Some(true));
     Actions::session_run(plugin.as_ref(), SessionAction::Reboot);
     let seen = Rc::clone(&asked);
-    assert!(run_clock(&mut rig, &plugin, move || !seen.borrow().is_empty()));
+    assert!(run_clock(&mut rig, &plugin, move || !seen
+        .borrow()
+        .is_empty()));
     plugin.deliver();
     rig.turn();
     let view = hub.model.view.peek();
@@ -331,7 +333,10 @@ fn a_refused_session_request_brings_the_screen_back_and_says_so() {
     }));
     assert_eq!(*asked.borrow(), ["suspend"]);
     let view = hub.model.view.peek();
-    assert_eq!(view.session.error, "Could not complete this request. Try again.");
+    assert_eq!(
+        view.session.error,
+        "Could not complete this request. Try again."
+    );
     assert!(!view.session.busy);
 }
 
