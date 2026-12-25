@@ -201,13 +201,8 @@ impl Commands {
         self.spawn(
             "installer-join",
             move || {
-                // `--ask` makes nmcli read the password from its stdin: on the command line any process could read it.
-                let mut args = vec!["--wait", "30"];
-                if password.is_some() {
-                    args.push("--ask");
-                }
-                args.extend(["device", "wifi", "connect", ssid.as_str()]);
-                let input = password.map(|password| format!("{password}\n"));
+                let (args, input) = join_command(&ssid, password.as_deref());
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 Some(Done::Joined {
                     ok: run(&nmcli, &args, input.as_deref()).is_some(),
                     error: None,
@@ -271,6 +266,21 @@ impl Commands {
     }
 }
 
+/// The arguments of `nmcli` for joining `ssid`, and what goes to its stdin. `--ask` makes nmcli read the password from its stdin: on
+/// the command line any process could read it.
+fn join_command(ssid: &str, password: Option<&str>) -> (Vec<String>, Option<String>) {
+    let mut args = vec!["--wait".to_owned(), "30".to_owned()];
+    if password.is_some() {
+        args.push("--ask".to_owned());
+    }
+    args.extend(
+        ["device", "wifi", "connect", ssid]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    (args, password.map(|password| format!("{password}\n")))
+}
+
 /// Writes `text` to `path`; the error's words when that did not work.
 fn write_log(path: &str, text: &str) -> Option<String> {
     std::fs::File::create(path)
@@ -297,6 +307,29 @@ mod tests {
         let bad = dir.path().join("no-such-directory").join("bad.log");
         let why = write_log(bad.to_str().unwrap(), "line one\n").expect("the write fails");
         assert!(why.contains("No such file"), "{why}");
+    }
+
+    #[test]
+    fn a_secured_join_asks_nmcli_for_the_password_on_stdin_and_never_puts_it_in_the_arguments() {
+        let (args, input) = join_command("HomeNet", Some("hunter2 hunter2"));
+        assert_eq!(
+            args,
+            [
+                "--wait", "30", "--ask", "device", "wifi", "connect", "HomeNet"
+            ]
+        );
+        assert_eq!(input.as_deref(), Some("hunter2 hunter2\n"));
+        assert!(args.iter().all(|arg| !arg.contains("hunter2")));
+    }
+
+    #[test]
+    fn an_open_join_has_no_ask_and_no_input() {
+        let (args, input) = join_command("OpenAir", None);
+        assert_eq!(
+            args,
+            ["--wait", "30", "device", "wifi", "connect", "OpenAir"]
+        );
+        assert_eq!(input, None);
     }
 
     #[test]
