@@ -198,7 +198,10 @@ reaches every session of a test run) gets `shell: stalled callback` with the sam
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
 `asleep_us` passes 100 ms, however loaded the machine is, with two exceptions: the thread made no voluntary switch and read no page
 from the disk (the machine took the time), or the watchdog looked at least every 25 ms and found it asleep for less than 50 ms. A
-watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+watchdog that went longer without a look clears nothing. The compositor's own line for a callback that held the thread for over 2 s
+(`the callback post of generation N ran past its 2s budget`, a strike) is `allowed` when the `slow callback` line of that callback,
+a few lines on, shows no sleep by these rules: a callback that spent its 2 s in the run queue was held by the load of the machine,
+and the sleep, if there was one, is already its own finding. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
 `PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so

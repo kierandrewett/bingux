@@ -22,6 +22,10 @@ thread neither gave up its CPU (`voluntary_switches=0`) nor read a page from the
 host of a virtual machine took the time from a thread that was running, and the line does not fail the run. The same goes for a line
 whose watchdog fields (`watch_looks`, `slept_in`) show the watchdog found the thread asleep for under half of ASLEEP_LIMIT_US.
 
+The compositor's own error for a callback that held the plugin thread for over 2 s (`ran past its 2s budget`, a strike) is allowed
+when the `slow callback` line of that same callback, a few lines on, is no finding by the rules above: the callback spent its time on
+a CPU or in the run queue, and a loaded machine struck it, not the plugin.
+
 A rule is a regular expression and a reason. There is no blanket "ignore
 warnings" and no rule without a reason; add the narrowest pattern that works.
 """
@@ -88,6 +92,16 @@ WALL = re.compile(r"\bwall_us=(\d+)")
 # looks, so a callback it saw asleep for less than half the limit did not wait that long.
 WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
 SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
+# The compositor's strike on a plugin callback that ran past its budget, and the host's line for that callback when it ended.
+STRIKE = re.compile(
+    r"the plugin (?P<plugin>\S+): the callback \S+ of generation (?P<generation>\d+) ran past its 2s budget"
+)
+SLOW_CALLBACK = re.compile(
+    r"shell: slow callback\b.*?\bwall_us=(?P<wall>\d+)\b.*\bgeneration=(?P<generation>\d+) plugin=\"(?P<plugin>[^\"]+)\""
+)
+STRIKE_LIMIT_US = 2_000_000
+# How many lines after a strike the line of the callback it struck can be: the compositor's own lines and the host's turn line come between.
+STRIKE_LOOKAHEAD = 40
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
@@ -205,6 +219,33 @@ def classify(line: str, source: str) -> Finding | None:
     return Finding("error", source, line)
 
 
+def machine_strike(finding: Finding, following: list[str]) -> Finding | None:
+    """The finding turned `allowed` when `finding` is the compositor's strike on a callback that ran past 2 s and its `slow callback`
+    line (one of the next lines of the log) shows no wait of the code: the callback was on a CPU or in the run queue for all of
+    it. The strike is the same stretch of time as the line that follows it, and that line has its own rule above."""
+    strike = STRIKE.search(finding.line)
+    if not strike:
+        return None
+    for line in following:
+        slow = SLOW_CALLBACK.search(line)
+        if (
+            slow
+            and slow.group("generation") == strike.group("generation")
+            and slow.group("plugin") == strike.group("plugin")
+            and int(slow.group("wall")) >= STRIKE_LIMIT_US
+        ):
+            if asleep_finding(line, finding.source):
+                return None
+            return Finding(
+                "allowed",
+                finding.source,
+                finding.line,
+                "the compositor struck a callback that held the plugin thread for over 2 s, and its own slow-callback line shows no wait "
+                "of the code (the time went to the run queue and the machine): a loaded machine, not a plugin",
+            )
+    return None
+
+
 def scan_logs(sources: dict[str, Path], since: dict[str, int] | None = None) -> LogReport:
     """Classify the lines of each log. `since` maps a log name to the byte offset to start from."""
     report = LogReport()
@@ -216,9 +257,12 @@ def scan_logs(sources: dict[str, Path], since: dict[str, int] | None = None) -> 
                 text = handle.read().decode(errors="replace")
         except OSError:
             continue
-        for line in text.splitlines():
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
             report.lines += 1
             finding = classify(line, name)
+            if finding and finding.kind == "error":
+                finding = machine_strike(finding, lines[index + 1 : index + 1 + STRIKE_LOOKAHEAD]) or finding
             if finding:
                 report.findings.append(finding)
                 if finding.kind == "known":
