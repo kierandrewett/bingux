@@ -6518,7 +6518,7 @@ fn the_lock_bars_monitor_pill_stacks_cpu_over_ram_and_comes_before_the_layout_se
     let mut shot = render_bare(
         "lock-bar-monitors",
         lock_bar_with_monitors,
-        (640.0, 320.0),
+        (1280.0, 320.0),
         Scheme::PreferDark,
     );
     let tree = shot.tree();
