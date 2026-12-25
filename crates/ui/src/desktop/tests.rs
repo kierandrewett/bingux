@@ -6839,6 +6839,51 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
     }
 }
 
+/// Turns a mouse's sideways line wheel by `notches` over the table, as a window's event reaches the tree: a notch is the global
+/// wheel step in logical pixels (`bingux_input::wheel_step`, as `EmbedCore::scroll` makes it), the source is `Line`.
+fn line_wheel(shot: &mut Shot, notches: f64, times: usize) {
+    use freya_core::events::data::WheelSource;
+    use freya_core::integration::*;
+    for _ in 0..times {
+        let step = freya_core::bingux_input::wheel_step();
+        shot.shot.runner().send_event(PlatformEvent::Wheel {
+            name: WheelEventName::Wheel,
+            scroll: (notches * step, 0.0).into(),
+            cursor: WHEEL_AT.into(),
+            source: WheelSource::Line,
+        });
+        shot.shot.settle(Duration::from_millis(100));
+    }
+}
+
+/// `HorizontalWheelScroll.qml:11`: a notch of a mouse's sideways line wheel moves the table `angleDelta.x / 120 * 136` px, at scale
+/// 1 and at scale 2, where a touchpad's pixel delta is used as it is (the test above moves 50 px for a delta of 50).
+#[test]
+fn one_notch_of_a_sideways_line_wheel_moves_a_wide_table_136_px() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "table-notch",
+            wide_table,
+            (600.0, 240.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let start = left_of(&mut shot, "Alpha");
+        line_wheel(&mut shot, -1.0, 1);
+        let moved = start - left_of(&mut shot, "Alpha");
+        assert!(
+            (moved - 136.0).abs() < 1.0,
+            "a notch moves the table 136 px at scale {scale}: {moved}"
+        );
+        line_wheel(&mut shot, 1.0, 1);
+        assert!(
+            (left_of(&mut shot, "Alpha") - start).abs() < 1.0,
+            "a notch back returns it"
+        );
+    }
+}
+
 /// `HorizontalWheelScroll.qml:12-15`: a table that fits has no sideways travel, so the wheel moves nothing.
 #[test]
 fn the_horizontal_wheel_moves_nothing_when_the_columns_fit() {

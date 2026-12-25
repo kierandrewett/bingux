@@ -441,6 +441,7 @@ fn grid(view: &DbView, zoom: f32, viewport_width: f32, tokens: &crate::theme::To
             .into_element()
     };
     ScrollView::new()
+        .line_step_x(super::SIDEWAYS_NOTCH)
         .expanded()
         .child(
             rect()
@@ -704,6 +705,7 @@ impl Component for PreviewPane {
                 let content_width = (widest + 16.0).max(viewport.0.max(viewport_width + 16.0));
                 ScrollView::new_controlled(scroll)
                     .expanded()
+                    .line_step_x(super::SIDEWAYS_NOTCH)
                     .on_sized(move |event: Event<SizedEventData>| {
                         port.set_if_modified((event.area.width(), event.area.height()));
                     })
