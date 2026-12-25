@@ -401,7 +401,11 @@ Ported since: the layout snapshot and one-time import (`control-centre` `import.
   plugin's surface spec says which it uses. Showing the bar and dock on every output is a separate feature, not part
   of the port.
 - A card that floats over the desktop (a toast) is a free card of the host: its own node, with no click catcher under it,
-  moved and animated by id. A menu is a popup with a catcher.
+  moved and animated by id. A menu is a popup with a catcher. The catcher takes input only while a card of its output is
+  open: while every card of it fades out, a click goes through to what is under it, so the click after an outside click
+  that closed a menu already reaches the desktop or a window. The groups the catcher and the cards sit in cover the output
+  and take no pointer themselves (`input` off), so the compositor's hit test passes over them to the nodes inside and under
+  them.
 - A pointer press that starts a drag keeps the pointer for the node that took it, so the drag goes on outside the node
   (`Handle::grab_pointer` for a surface's node, `Handle::grab_popup_pointer` for a popup's, `Handle::release_pointer` to give
   it back): the content hears the motion and the release in its own coordinates, which then lie outside it. One grab at a
@@ -565,6 +569,18 @@ callback` (warn) for any plugin callback that held the thread that long, split i
       just before logout is in its file) and the Do Not Disturb write of the notifications plugin (a `gsettings` child that a detached
       thread has not yet started). A hook that finds nothing queued returns at once; a reload runs the same hook, which then waits
       only as long as the write that is under way.
+
+**Logging from the plugin thread.** Gnoblin's console log writes each line from the thread that logs it, to the compositor's
+standard error, which under the guardian is a pipe the guardian reads and passes on (the journal, a file). A line waits while that
+pipe is full, so `Host::log_at` on the plugin thread holds every plugin for as long as the reader is slow (`write(2)` asleep in
+`anon_pipe_write`, seen by the stall watchdog's `slept in callback` line). A plugin therefore logs with `bingux_shell_host::Say`
+(`say(level, text)`, `note(text)`): the line goes into a bounded queue (`log.rs`, 512 lines) and a thread of the plugin writes it
+with `Poster::log_at`, which is callable from any thread. A full queue drops the line and says how many it dropped once the log
+takes lines again; the generation's shutdown gives the queue 200 ms to empty. A thread that may wait (a worker) keeps its
+`Poster`. `shell/clippy.toml` refuses `Host::log_at`, `Host::log`, `Gnoblin::log_at`, `Gnoblin::log`, `eprintln!`, `eprint!` and
+`dbg!` in this workspace (`lock`, `greeter` and `tools/` are programs of their own and are exempt), and `bingux_ui::embed` keeps
+what it has to say for `take_notes`, which the host's turn logs. The compositor's own fix (a queue in front of its console log, as
+its log file has) is Gnoblin's; this is what a plugin does until then.
 
 **Panics.** Gnoblin catches a Rust panic in a plugin callback, logs it and delivers the next event (plugins build with
 `panic = "unwind"`; `abort` does not compile). The shell's turn is such a callback, so a panic in a render leaves the plugin

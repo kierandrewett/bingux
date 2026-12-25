@@ -213,6 +213,13 @@ ALLOWED: list[tuple[str, str, str, str]] = [
     ),
     (
         "*",
+        r"^crates/ui/src/embed/core\.rs$",
+        r"^\[embed\] ",
+        "a line of the embed layer's log, kept for the host to write to its own log (take_notes); a developer reads it in "
+        "the session log, it is never shown on screen",
+    ),
+    (
+        "*",
         r"^apps/taxonomy/src/demos/",
         r".*",
         "specimen content of the taxonomy: sample labels, rows and sentences that show how a component lays out "

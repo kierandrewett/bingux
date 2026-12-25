@@ -3,6 +3,7 @@
 
 use std::rc::{Rc, Weak};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::{Button, Input};
 use bingux_ui::embed::{TitlebarClick, WindowRequest};
 use gnoblin::stdlib::prelude::*;
@@ -36,7 +37,7 @@ impl FrameSink {
         let turns = Rc::clone(&shared.borrow().turns);
         if let Err(error) = turns.run(what, || body(&shared)) {
             self.host
-                .log(&format!("window-frames: {what} failed: {error}"));
+                .note(&format!("window-frames: {what} failed: {error}"));
         }
     }
 }
@@ -330,6 +331,6 @@ fn close(shared: &Shared, host: &Host, id: NodeId) -> gnoblin::Result<()> {
             })?;
             Ok(())
         })?;
-    host.log(&format!("window-frames: closing window {}", id.0));
+    host.note(&format!("window-frames: closing window {}", id.0));
     Ok(())
 }

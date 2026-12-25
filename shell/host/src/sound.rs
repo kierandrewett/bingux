@@ -30,6 +30,7 @@ use std::time::Duration;
 use gnoblin::{Host, LogLevel, Poster, Subscription, Val};
 use serde_json::Value;
 
+use crate::log::Say;
 use crate::worker::{Stop, Worker};
 
 /// The export that answers the meter's last list.
@@ -142,7 +143,7 @@ impl Sound {
                 Ok(())
             }) {
                 Ok(subscription) => inner.listening.borrow_mut().push(subscription),
-                Err(error) => host.log_at(
+                Err(error) => host.say(
                     LogLevel::Warn,
                     &format!("sound: the event {event} cannot be heard: {error}"),
                 ),
@@ -194,7 +195,7 @@ impl Inner {
         let worker = match start_meter(self.host.poster(), self.update) {
             Ok(worker) => worker,
             Err(error) => {
-                self.host.log_at(
+                self.host.say(
                     LogLevel::Warn,
                     &format!("sound: the audio meter cannot start: {error}"),
                 );
@@ -207,7 +208,7 @@ impl Inner {
             Ok(subscription) => Some(subscription),
             Err(error) => {
                 // A core without exports cannot share the meter: this plugin shows its own and nothing else can ask.
-                self.host.log_at(
+                self.host.say(
                     LogLevel::Info,
                     &format!("sound: the meter is not shared ({why}; {error})"),
                 );

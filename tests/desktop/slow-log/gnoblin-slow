@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The `gnoblin` of a prefix made by `../slow-log-prefix.sh`: the real one (`gnoblin.real`) with its output going to `slow-reader.py`.
+here=$(cd "$(dirname "$0")" && pwd)
+exec 2> >(exec python3 "$here/slow-reader.py")
+exec 1>&2
+exec -a gnoblin "$here/gnoblin.real" "$@"

@@ -15,6 +15,7 @@ use gnoblin::tree::{
 };
 use gnoblin::{CoreError, ErrorKind, Gnoblin, Host, LogLevel, Subscription};
 
+use crate::log::Say;
 use crate::stage::{
     Event, Fx, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Result, Stage,
     StageError, Timed, Val,
@@ -491,7 +492,7 @@ impl Stage for GnoblinStage {
                     .collect();
                 if self.write_effects(node, &plain).is_ok() {
                     self.programs_refused = true;
-                    self.host.log_at(
+                    self.host.say(
                         gnoblin::LogLevel::Warn,
                         "shell: the compositor refused the backdrop blur; cards draw without it from now on",
                     );
@@ -654,6 +655,6 @@ impl Stage for GnoblinStage {
             Level::Info => LogLevel::Info,
             Level::Warn => LogLevel::Warn,
         };
-        self.host.log_at(level, message);
+        self.host.say(level, message);
     }
 }

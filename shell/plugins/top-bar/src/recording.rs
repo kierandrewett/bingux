@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bingux_shell_host::Say;
 use bingux_ui::embed::view::WritableUtils;
 use gnoblin::services::Val;
 use gnoblin::{Host, LogLevel};
@@ -137,7 +138,7 @@ pub fn start(host: &Host, hub: &Hub) -> gnoblin::Result<()> {
 pub fn stop(host: &Host, hovered_at: Option<i64>) {
     let at = hovered_at.map_or_else(String::new, |ms| ms.to_string());
     if let Err(error) = host.call_export(STOP_EXPORT, &[Val::Text(at)]) {
-        host.log_at(
+        host.say(
             LogLevel::Info,
             &format!("top-bar: the capture could not be stopped: {error}"),
         );

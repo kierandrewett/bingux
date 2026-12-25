@@ -691,6 +691,9 @@ dependencies = [
  "bingux-shell-host",
  "bingux-ui",
  "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
  "serde_json",
 ]
 
