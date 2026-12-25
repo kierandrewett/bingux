@@ -35,6 +35,7 @@
 //! }
 //! ```
 
+pub mod attach;
 pub mod bar;
 pub mod config;
 pub mod frame;
@@ -46,6 +47,7 @@ pub mod turns;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::{GnoblinStage, Shell};
 use gnoblin::stdlib::ObjectsStdExt;
 use gnoblin::tree::{Node, NodeId};
@@ -83,7 +85,7 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
     }
     let log = host.clone();
     let turns = Rc::new(Turns::from_env(Box::new(move |warn, line| {
-        log.log_at(if warn { LogLevel::Warn } else { LogLevel::Info }, line);
+        log.say(if warn { LogLevel::Warn } else { LogLevel::Info }, line);
     })));
     let shared: Shared = Rc::new(std::cell::RefCell::new(Frames {
         g: g.clone(),
@@ -92,6 +94,7 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
         frames: HashMap::new(),
         reach: settings.resize_reach,
         turns,
+        attach: attach::Attach::default(),
     }));
     // The compositor asks clients for server-side decorations only while a plugin says it draws them. Each generation keeps a
     // marker node in the tree while it runs: a reload starts the new generation before the old one retires, so the old one
@@ -112,7 +115,10 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
     }
     {
         let shared = Rc::clone(&shared);
-        host.on_node_destroyed("window", move |_, node| forget(&shared, node.id()))?;
+        host.on_node_destroyed("window", move |host, node| {
+            forget(&shared, node.id());
+            attach::gone(&shared, host, node.id());
+        })?;
     }
     for property in FOLLOWED {
         let shared = Rc::clone(&shared);
@@ -154,7 +160,7 @@ fn reconfigure(shared: &Shared, g: &Gnoblin, block: &gnoblin::config::Block) {
     };
     for id in ids {
         if let Err(error) = sync(shared, g.host(), id) {
-            g.log(&format!(
+            g.note(&format!(
                 "window-frames: a frame's handles were not moved: {error}"
             ));
         }
@@ -186,6 +192,7 @@ fn retire(shared: &Shared, host: &Host, marker: &Node) {
             })
         });
     let _ = marker.destroy();
+    attach::retire(shared);
     let ids: Vec<NodeId> = shared.borrow().frames.keys().copied().collect();
     for id in ids {
         forget(shared, id);

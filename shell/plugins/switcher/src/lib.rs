@@ -32,6 +32,7 @@ use std::rc::{Rc, Weak};
 
 use gnoblin::{Gnoblin, LogLevel, Val};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::panels;
 use bingux_shell_host::sound::Sound;
 
@@ -105,7 +106,7 @@ fn watch_prefs(
                     chords.set_enabled(prefs.enabled);
                 }
             }
-            Err(why) => g.host().log_at(
+            Err(why) => g.host().say(
                 LogLevel::Warn,
                 &format!(
                     "switcher: keeping the previous settings, {} is invalid: {why}",
@@ -133,6 +134,7 @@ fn watch_prefs(
 pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let host = g.host().clone();
     let poster = host.poster();
+    let lookup_host = host.clone();
     let g = g.clone();
     let setup = g.clone();
     bingux_shell_host::on_shutdown(|| {
@@ -146,6 +148,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let handle = shell.handle();
         let waker = shell.waker();
         let apps = Rc::new(Apps::start(
+            &lookup_host,
             move |run| {
                 let _ = poster.post(move |_| run());
             },
@@ -200,13 +203,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 installed.set_enabled(switcher.prefs().enabled);
                 CHORDS.with(|chords| *chords.borrow_mut() = Some(Rc::new(installed)));
             }
-            Err(error) => g.host().log_at(
+            Err(error) => g.host().say(
                 LogLevel::Warn,
                 &format!("switcher: the chords could not be installed: {error}"),
             ),
         }
         if let Err(error) = listen(&g, &switcher) {
-            g.host().log_at(
+            g.host().say(
                 LogLevel::Warn,
                 &format!("switcher: it could not listen to the compositor: {error}"),
             );

@@ -24,6 +24,10 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gnoblin::{Host, LogLevel};
+
+use crate::log::Say;
+
 /// Where the bridge listens, relative to `$XDG_RUNTIME_DIR`.
 const SOCKET: &str = "bsm/ready.sock";
 /// The first wait before another attempt to connect, and the longest.
@@ -132,6 +136,11 @@ fn json(text: &str) -> String {
     out
 }
 
+/// Whether `text` is a generation the bridge accepts: a decimal number of 1 to 20 digits.
+fn is_generation(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 20 && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 enum Command {
     Launched(Vec<String>),
     Surface(String, String, bool),
@@ -146,21 +155,33 @@ pub struct Ready {
 }
 
 impl Ready {
-    /// The report of `component` (`wallpaper` or `desktop`) as the process's environment says: see [`Ready::hosted`].
-    pub fn from_env(component: &str) -> Option<Self> {
+    /// The report of `component` (`wallpaper` or `desktop`) as the process's environment says: see [`Ready::hosted`]. A session
+    /// that bsm hosts with a malformed generation is said once in the log, because the bridge would ignore every line.
+    pub fn from_env(host: &Host, component: &str) -> Option<Self> {
         let var = |name: &str| std::env::var(name).ok();
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let session = var("BSM_SESSION_ID");
+        let generation = var("BSM_GENERATION");
+        if session
+            .as_deref()
+            .is_some_and(|session| !session.is_empty())
+            && !is_generation(generation.as_deref().unwrap_or_default())
+        {
+            host.say(
+                LogLevel::Warn,
+                "[bsm] BSM_GENERATION is missing or not a decimal number; readiness is not reported",
+            );
+        }
         Self::hosted(
-            var("BSM_SESSION_ID").as_deref(),
-            var("BSM_GENERATION").as_deref(),
+            session.as_deref(),
+            generation.as_deref(),
             runtime.as_deref(),
             component,
         )
     }
 
     /// The report of `component` when bsm hosts the session: `session` (`BSM_SESSION_ID`) is set and not empty, and
-    /// `generation` (`BSM_GENERATION`) is a decimal number of 1 to 20 digits. Otherwise `None` and nothing is reported; a
-    /// malformed generation is said once on stderr, because the bridge would ignore every line.
+    /// `generation` (`BSM_GENERATION`) is a decimal number of 1 to 20 digits. Otherwise `None` and nothing is reported.
     pub fn hosted(
         session: Option<&str>,
         generation: Option<&str>,
@@ -171,13 +192,7 @@ impl Ready {
             return None;
         }
         let generation = generation.unwrap_or_default();
-        if generation.is_empty()
-            || generation.len() > 20
-            || !generation.bytes().all(|b| b.is_ascii_digit())
-        {
-            eprintln!(
-                "[bsm] BSM_GENERATION is missing or not a decimal number; readiness is not reported"
-            );
+        if !is_generation(generation) {
             return None;
         }
         Self::connect(&runtime?.join(SOCKET), generation, component).ok()
@@ -306,6 +321,9 @@ impl Link {
     }
 
     /// One try at the bridge. A new connection has been told nothing.
+    ///
+    /// This runs on the report's own thread, which writes to standard error: a pipe that is full holds the report, not the plugin thread.
+    #[allow(clippy::disallowed_macros)]
     fn attempt(
         &self,
         delay: Duration,

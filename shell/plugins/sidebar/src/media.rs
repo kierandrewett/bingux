@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use bingux_shell_host::LateWaker;
+use bingux_shell_host::Say;
 use bingux_shell_panes::ui::state_message::{StateMessage, Tone};
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::*;
@@ -131,7 +132,7 @@ impl Media {
     pub fn start(g: &Gnoblin, wake: LateWaker) -> Rc<Self> {
         let service = bind(g)
             .map_err(|error| {
-                g.host().log_at(
+                g.host().say(
                     LogLevel::Warn,
                     &format!("sidebar: the media players could not be read: {error}"),
                 );

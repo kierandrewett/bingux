@@ -41,6 +41,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::dock_edge::{self, Edge};
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Handle, Margin, Shell, Size, SurfaceId, SurfaceSpec,
@@ -201,7 +202,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     bingux_shell_host::start(g, move |shell| {
         osd.install(shell);
         if let Err(error) = bingux_shell_host::inset::follow(&followed, shell.handle(), |_, _| {}) {
-            followed.host().log_at(
+            followed.host().say(
                 LogLevel::Warn,
                 &format!("osd: the sidebar's insets are not followed: {error}"),
             );
@@ -215,7 +216,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     match service::start(g, publish) {
         // The feed lives as long as the plugin: the listeners end with it.
         Ok(feed) => std::mem::forget(feed),
-        Err(error) => host.log_at(
+        Err(error) => host.say(
             LogLevel::Warn,
             &format!(
                 "osd: the audio service is not available, so volume changes show no card: {error}"

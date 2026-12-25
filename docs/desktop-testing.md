@@ -84,6 +84,15 @@ holds its PID, `session.leftover_report` describes it, and the session fixtures 
 fails the test with that report. `session/test_teardown.py` stops clients in each of these ways and checks both
 outcomes.
 
+Every process the harness starts dies with its test (`bxdesktop/procguard.py`). A process is started with `procguard.popen`, which
+puts it in its own process group, asks the kernel to kill it when the test process dies (`prctl(PR_SET_PDEATHSIG)` in the child, so
+a pytest killed by `SIGKILL` or a timeout takes its loaders and helpers with it) and lists it for an exit hook; the code that started
+it ends it in a `finally` with `procguard.terminate` or `terminate_all`, which signal the whole group (a stopped program is woken
+first, one that ignores `SIGTERM` is killed after a grace). The kernel's signal follows the thread that started the child and is not
+inherited by a child's own children, so a shell loop that runs `dd` writes `procguard.DIE_WITH_PARENT_PREFIX` before it. The load
+generators (`load.ColdBusyMachine`, `load.CpuLoad`) end with their `with` block, with a block that raised, and with a start that
+failed half way. `fast/test_procguard.py` kills a stand-in for the test process and checks that nothing it started is left.
+
 ## How Gnoblin runs
 
 `gnoblin --config FILE` starts the session, and `GNOBLIN_BACKEND=headless` gives it virtual outputs with no window and no
@@ -111,9 +120,19 @@ wrote into a scratch config directory, with the plugin libraries from the scratc
 (the header of the file says how to run it: `BINGUX_INSTALLED_PREFIX`, `BINGUX_INSTALLED_CONFIG`, `BINGUX_TEST_PREFIX`, and `-m needs_installed_prefix`, since the default run leaves it out). It is the
 test of the file a machine runs, as the other session tests are of one plugin each.
 
-Input is `wtype` for keys (`zwp_virtual_keyboard_v1`) and a virtual pointer (`zwlr_virtual_pointer_v1`,
+Input is a virtual keyboard (`zwp_virtual_keyboard_v1`: `wtype` for chords, and `tests/lib/virtual-keyboard.c`, one process kept
+running, for held keys and for typed text) and a virtual pointer (`zwlr_virtual_pointer_v1`,
 `tests/lib/virtual-pointer.c`, which has only the left button and the wheel). Both are clients of the session's socket,
 so no host device is involved. The compositor's own socket is the `wayland-N` the harness finds in the runtime directory.
+
+Two kinds of program repeat a held key. A client that follows `wl_keyboard.repeat_info` (Gnoblin says 200 ms of delay and then 40 a
+second) repeats it itself: the compositor sends one press and one release. The shell host repeats on a clock of its own, after
+500 ms, whatever the compositor says. `wtype` sends a key's press, waits for the compositor, and then sends the release, so on a
+machine with more runnable processes than CPUs the key is down for as long as that wait and either kind of program repeats it: the
+text a test typed arrives with letters doubled. `Session.type` therefore sends each key as one tap (the press and the release
+written together, `wlinput.strokes`), and every session writes `input { keyboard { repeat false } }` (`SessionConfig.key_repeat`,
+off by default), which makes the compositor say `repeat_info(0, 200)`. A test of the repeat itself passes
+`SessionConfig(key_repeat=True)` (`session/test_typing.py`). `Session.key` still sends a chord through `wtype`.
 
 ## The shell session test
 
@@ -182,7 +201,9 @@ from the disk (the machine took the time), or the watchdog looked at least every
 watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
-`PATH`.
+`PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so
+a test can have an application that the bus starts when a message goes to its name; its `Exec` runs with the bus's environment, which
+has no `WAYLAND_DISPLAY` until the test calls `UpdateActivationEnvironment` as a login does.
 
 - `tests/desktop/shell-turns.py` starts the wallpaper, OSD, notifications, switcher and window tools in one session and drives each
   surface through phases, then reports for each phase and plugin the CPU time of a turn (median, 90th percentile, worst), the
@@ -562,6 +583,26 @@ run lists it, and an entry that stops matching is reported as stale. There is no
 To see what the compositor and the plugins do in a failing test, run the suite with `GNOBLIN_LOG=debug` (a level for every component, or
 `component:level` pairs: Gnoblin's `docs/guides/logging.md`): the variable reaches every session of the run, like `RUST_BACKTRACE` and
 `BINGUX_SHELL_TIMING`, and the session's `logs/gnoblin.log` then holds the debug lines.
+
+### A slow log
+
+The harness runs `gnoblin` with its standard output and error going straight to `logs/gnoblin.log`, a file, and no program of the
+harness reads either, so the test never waits for its own log. Gnoblin does: the guardian starts the compositor with its standard
+error as a pipe that a thread of the guardian reads and writes on to its own standard error, and the compositor's console log writes
+each line, from the thread that logs it, to that pipe. When the reader is slow (a loaded machine, a journal that is busy) and the pipe
+is full, the write sleeps in `anon_pipe_write`: on the plugin thread that holds every plugin, and the watchdog's `slept in callback`
+line names it. A plugin avoids it by logging through `bingux_shell_host::Say` (`design/shell.md`, "Logging from the plugin thread").
+
+To check that no plugin waits for the log, make a prefix whose guardian writes through a slow reader and run a session file against it:
+
+```sh
+tests/desktop/slow-log-prefix.sh "$GNOBLIN_PREFIX" /tmp/gnoblin-slow 40000
+GNOBLIN_PREFIX=/tmp/gnoblin-slow BINGUX_SHELL_TIMING=watch tests/desktop/shell-session.sh --renderer gles
+grep -rh 'slept in callback' "$BINGUX_TEST_ARTIFACTS" | grep -c anon_pipe_write
+```
+
+The reader takes 40000 bytes a second and shrinks the pipes to one page, so a session fills them. The count is 0 for a plugin that
+never writes to the log on the plugin thread; every other line of the log is unaffected.
 
 ## Coverage
 

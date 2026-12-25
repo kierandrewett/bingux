@@ -14,6 +14,7 @@
 //!   every surface shows its first frame.
 //! - [`Content`]: the seam to a renderer. The bingux-ui embed root implements it; [`Placeholder`] is a stand-in.
 //! - [`follow`] (`embed`): the surfaces take the desktop's colour scheme and accent as they change, with no restart.
+//! - [`Say`]: `log_at` for the plugin thread, a line that never waits for the log (the console log is a write to a pipe).
 //! - [`start`]: the entry point of a native plugin, with [`on_shutdown`] and [`Worker`] for what must end with its generation; [`GnoblinStage`] is the [`Stage`] it runs on, and the tests run the same
 //!   [`Shell`] on Gnoblin's test compositor.
 //!
@@ -34,6 +35,7 @@ pub mod input;
 pub mod inset;
 pub mod install;
 pub mod late_waker;
+pub mod log;
 mod look;
 pub mod notifications;
 pub mod outputs;
@@ -56,6 +58,7 @@ pub use curve::Curve;
 pub use gnoblin_stage::GnoblinStage;
 pub use inset::Insets;
 pub use late_waker::LateWaker;
+pub use log::Say;
 pub use look::{Border, Caps, Look, Shadow};
 pub use outputs::{OutputCache, on_change as on_outputs_change, outputs};
 pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};

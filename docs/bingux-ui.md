@@ -6595,9 +6595,11 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
 - **What the layout came to.** `components(name)` gives where the components with a `ComponentName::component` name are laid out
   (logical pixels of the root, with their accessible labels), so a host reads the room a header and its hairline took from the layout
   and states no height of its own: the `window-frames` plugin reads `ClientState.inset` from where its `Screen`'s content began.
-- **State the host reads.** `cursor()` is a CSS cursor name (`"pointer"`, `"text"`) and whether to
+- **State the host reads:** `cursor()` is a CSS cursor name (`"pointer"`, `"text"`) and whether to
   show it; `wants_keyboard()` is true while a text field has the focus or a menu, dialog or
-  popup is open, for a host that gives the keyboard to a bar only then.
+  popup is open, for a host that gives the keyboard to a bar only then; `menus_open()` is true
+  from a menu's or dialog's request until it starts to close (not while its card fades out), for
+  an opener whose next press toggles its menu.
 - **Appearance.** `Appearance` is the accent (a name), scheme, reduced motion and the corner
   radius of the host's surfaces (`Radius::Window`, for the whole process). `set_appearance`
   repaints the root and the popups it opened; a popup's own root has no tokens, it reads its

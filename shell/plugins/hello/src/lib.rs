@@ -28,13 +28,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::Say;
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups};
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Caps, Content, Cursor, Curve, Damage, Edge, Frame, Input,
     Look, PopupMotion, Rgba, Shadow, Size, SurfaceSpec, Waker,
 };
 use bingux_ui::embed::Appearance;
-use gnoblin::{Gnoblin, LogLevel, Poster, Val};
+use gnoblin::{Gnoblin, Host, LogLevel, Val};
 
 /// The bar's height in logical pixels.
 const BAR_HEIGHT: u32 = 32;
@@ -104,7 +105,7 @@ thread_local! {
 struct Probed {
     inner: Box<dyn Content>,
     label: &'static str,
-    poster: Poster,
+    host: Host,
     pixels: (u32, u32),
 }
 
@@ -143,7 +144,7 @@ impl Content for Probed {
                 })
             });
             let (width, height) = self.pixels;
-            self.poster.log_at(
+            self.host.say(
                 LogLevel::Info,
                 &format!(
                     "hello-probe: write {} {width}x{height} damage_rects={} render_us={} layout_us={} paint_us={} compare_us={}",
@@ -184,11 +185,11 @@ impl Content for Probed {
     }
 }
 
-fn probed(inner: Box<dyn Content>, label: &'static str, poster: Poster) -> Box<dyn Content> {
+fn probed(inner: Box<dyn Content>, label: &'static str, host: Host) -> Box<dyn Content> {
     Box::new(Probed {
         inner,
         label,
-        poster,
+        host,
         pixels: (0, 0),
     })
 }
@@ -257,11 +258,12 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
         PANIC_NEXT.set(true);
         Ok(Val::Bool(true))
     })?;
-    let poster = g.host().poster();
+    let host = g.host().clone();
     if probe {
         for output in g.host().outputs()? {
             output.set("frame_events", true)?;
         }
+        let log = host.clone();
         g.host()
             .on_class_property_changed("screen", "frame_sequence", move |_, screen, _| {
                 let Some(written) = WRITTEN.with(|written| written.borrow_mut().take()) else {
@@ -269,7 +271,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
                 };
                 let waited: Duration = written.at.elapsed();
                 let drew = screen.get_f64("frame_last_draw_ms").unwrap_or(f64::NAN);
-                poster.log_at(
+                log.say(
                     LogLevel::Info,
                     &format!(
                         "hello-probe: shown {} after_write_us={} compositor_draw_ms={drew}",
@@ -301,7 +303,8 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
                     close: None,
                 }),
             );
-            popups.set_wrap(move |content| probed(content, "popup", poster));
+            let popup_host = host.clone();
+            popups.set_wrap(move |content| probed(content, "popup", popup_host.clone()));
             let mut content = EmbedContent::new(
                 move || bar::Bar { items, wide },
                 (attach.output.width as f32, bar_height as f32),
@@ -313,7 +316,7 @@ fn main(g: &Gnoblin) -> gnoblin::Result<()> {
                 .root_mut()
                 .set_popup_backend(Rc::new(popups.clone()));
             content.tidy(&popups);
-            probed(Box::new(content), "bar", poster)
+            probed(Box::new(content), "bar", host.clone())
         });
         shell.add_surface(spec, factory);
     })

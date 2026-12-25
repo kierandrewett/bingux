@@ -611,6 +611,15 @@ pub(crate) fn shield(
         .on_wheel(|event: Event<WheelEventData>| event.stop_propagation())
 }
 
+/// The layer a panel that is closing draws in place of its [`shield`]: the same place and size, so the fading card keeps
+/// where it is, and no handlers. A panel that has started to close takes no input: the next press, wheel turn or hover goes to
+/// what is under it at once, not after the fade.
+pub(crate) fn passive_shield(tokens: &Tokens) -> Rect {
+    rect()
+        .position(Position::new_global().top(0.0).left(0.0))
+        .tw(tokens, &[w_screen(), h_screen()])
+}
+
 /// What a panel is. The same panel is a floating menu on every size, or a
 /// choice that is anchored on a desktop and a sheet on a phone.
 #[derive(Clone, Copy, PartialEq, Debug)]

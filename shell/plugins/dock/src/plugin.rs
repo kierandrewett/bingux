@@ -18,7 +18,7 @@ use bingux_shell_host::ready::Ready;
 use bingux_shell_host::sound::Sound;
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
-    Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Shell, Size, SurfaceId, SurfaceSpec,
+    Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Say, Shell, Size, SurfaceId, SurfaceSpec,
     Waker, Worker,
 };
 use bingux_ui::desktop::{
@@ -98,7 +98,7 @@ fn laps_log(host: &Host, what: &str) {
                 .filter(|(_, spent)| *spent >= 100)
                 .map(|(name, spent)| format!("{name}={spent}"))
                 .collect();
-            host.log_at(
+            host.say(
                 LogLevel::Info,
                 &format!("dock-laps {what} total_us={total} {}", parts.join(" ")),
             );
@@ -1573,7 +1573,7 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
         },
     ) {
         Ok(worker) => workers.push(worker),
-        Err(error) => host.log_at(
+        Err(error) => host.say(
             LogLevel::Warn,
             &format!("dock: the preferences cannot be watched: {error}"),
         ),
@@ -1605,7 +1605,7 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
         },
     ) {
         Ok(worker) => workers.push(worker),
-        Err(error) => host.log_at(
+        Err(error) => host.say(
             LogLevel::Warn,
             &format!("dock: the applications cannot be watched: {error}"),
         ),
@@ -1703,7 +1703,7 @@ fn watch_windows(host: &Host, live: &Rc<Live>) {
     for subscription in subscriptions {
         match subscription {
             Ok(subscription) => std::mem::forget(subscription),
-            Err(error) => host.log_at(
+            Err(error) => host.say(
                 LogLevel::Warn,
                 &format!("dock: the windows could not be watched: {error}"),
             ),
@@ -1713,7 +1713,7 @@ fn watch_windows(host: &Host, live: &Rc<Live>) {
         let again = again.clone();
         match host.on_window_property_changed(property, move |_, _, _| again()) {
             Ok(subscription) => std::mem::forget(subscription),
-            Err(error) => host.log_at(
+            Err(error) => host.say(
                 LogLevel::Warn,
                 &format!("dock: {property} could not be watched: {error}"),
             ),
@@ -1755,7 +1755,7 @@ impl EntrySteps {
             .filter(|(_, spent)| *spent >= 100)
             .map(|(name, spent)| format!("{name}={spent}"))
             .collect();
-        host.log_at(
+        host.say(
             LogLevel::Info,
             &format!("dock-laps entry {}", parts.join(" ")),
         );
@@ -1846,7 +1846,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let prefs = match read_prefs() {
         Ok(prefs) => prefs,
         Err(error) => {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("dock: the preferences could not be read: {error}"),
             );
@@ -1854,7 +1854,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         }
     };
     if !prefs.enabled {
-        host.log_at(
+        host.say(
             LogLevel::Info,
             "dock: desktop.dock is off; the dock is hidden until it is turned on",
         );
@@ -1862,7 +1862,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     steps.lap("prefs");
     let live = Rc::new(Live::new(g));
     steps.lap("live");
-    let plugin = Plugin::new(&host, live.clone(), prefs, Ready::from_env(ROLE));
+    let plugin = Plugin::new(&host, live.clone(), prefs, Ready::from_env(&host, ROLE));
     steps.lap("plugin");
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
     // The edge is answered from the start (hidden until the first data is in), so a reader never takes the dock for absent.
@@ -1876,7 +1876,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             plugin.media_changed();
         }
     }) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("dock: the media players could not be watched: {error}"),
         );
@@ -1918,7 +1918,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 plugin.insets_changed(connector);
             })
         {
-            followed.host().log_at(
+            followed.host().say(
                 LogLevel::Warn,
                 &format!("dock: the sidebar's insets are not followed: {error}"),
             );

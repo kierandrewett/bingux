@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::dock_edge::{self, Edge};
 use bingux_shell_host::panels;
 use bingux_shell_host::{Content, Handle, LateWaker, OutputInfo, Shell, Stage};
@@ -167,7 +168,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let events_g = g.clone();
     let emit: Emit = Rc::new(move |name, args| {
         if let Err(error) = events_g.emit_event(name, &args) {
-            events_g.host().log_at(
+            events_g.host().say(
                 LogLevel::Warn,
                 &format!("search: `{name}` was not sent: {error}"),
             );
@@ -244,7 +245,7 @@ fn install_tap(g: &Gnoblin, early: Arc<Early>) {
         verdict
     });
     if let Err(error) = installed {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("search: the Super tap cannot be read, so it opens nothing: {error}"),
         );

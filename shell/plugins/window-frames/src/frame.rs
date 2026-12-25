@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::stage::Val as StageVal;
 use bingux_shell_host::{Handle as HostHandle, MountId, MountSpec, Nid};
 use bingux_ui::embed::Appearance;
@@ -13,6 +14,7 @@ use gnoblin::stdlib::{ClientState, FrameInset};
 use gnoblin::tree::{Node, NodeId, Value, Window};
 use gnoblin::{Client, Gnoblin, Host, Subscription};
 
+use crate::attach::{self, Attach};
 use crate::bar::Bar;
 use crate::gesture::{Bar as Gesture, Closing};
 use crate::input::{self, FrameSink};
@@ -23,7 +25,7 @@ use crate::turns::Turns;
 pub const FRAMELESS_TAG: &str = "frameless";
 
 /// The window properties a frame follows.
-pub const FOLLOWED: [&str; 10] = [
+pub const FOLLOWED: [&str; 14] = [
     "title",
     "focused",
     "fullscreen",
@@ -34,6 +36,11 @@ pub const FOLLOWED: [&str; 10] = [
     "decoration",
     "minimised",
     "tags",
+    // What attaches a modal dialog to its parent and keeps it there (`attach`).
+    "x",
+    "y",
+    "kind",
+    "parent_window",
 ];
 
 /// One window's frame.
@@ -71,6 +78,8 @@ pub struct Frames {
     /// How far the handles reach outside a window, from the block of `config.kdl`.
     pub reach: f64,
     pub turns: Rc<Turns>,
+    /// The modal dialogs attached to their parents, and the dims over those.
+    pub attach: Attach,
 }
 
 pub type Shared = Rc<RefCell<Frames>>;
@@ -106,20 +115,29 @@ pub fn sync(shared: &Shared, host: &Host, id: NodeId) -> gnoblin::Result<()> {
     turns.run("sync", || {
         let Ok(window) = host.window(id) else {
             forget(shared, id);
+            attach::gone(shared, host, id);
             return Ok(());
         };
-        if !window.is_alive() || window.decoration()? != "server" || frameless(&window) {
+        // A modal dialog is part of its parent's window: it is placed on it, and has no frame of its own.
+        let parent = attach::parent_of(host, &window)?;
+        attach::track(shared, host, id, parent.as_ref())?;
+        if !window.is_alive()
+            || window.decoration()? != "server"
+            || frameless(&window)
+            || parent.is_some()
+        {
             if shared.borrow().frames.contains_key(&id) {
                 forget(shared, id);
                 write_inset(shared, id, 0.0)?;
             }
-            return Ok(());
+            return attach::follow(shared, host, id);
         }
         if !shared.borrow().frames.contains_key(&id) {
             let frame = build(shared, host, &window)?;
             shared.borrow_mut().frames.insert(id, frame);
         }
-        place(shared, host, &window)
+        place(shared, host, &window)?;
+        attach::follow(shared, host, id)
     })
 }
 
@@ -152,7 +170,7 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
             node.set(Some(made));
             for (key, value) in pending.borrow_mut().drain(..) {
                 if let Err(error) = write(&host.node(NodeId(made.0)), key, &value) {
-                    host.log(&format!(
+                    host.note(&format!(
                         "window-frames: the bar's {key} was not written: {error}"
                     ));
                 }
@@ -353,8 +371,41 @@ pub fn status(shared: &Shared, host: &Host) -> String {
             })
         })
         .collect();
+    // Every window the compositor has, framed or not: who draws its frame as the compositor negotiated it, what kind of window it
+    // is, and whether this plugin attached it to a parent (and dimmed the parent). A test reads here which windows got a frame and
+    // why the others did not.
+    let all: Vec<_> = host
+        .windows()
+        .unwrap_or_default()
+        .iter()
+        .map(|window| {
+            let text = |key: &str| window.get_text(key).ok();
+            serde_json::json!({
+                "window": window.id().0,
+                "app_id": text("app_id"),
+                "title": text("title"),
+                "decoration": window.decoration().ok(),
+                "decoration_wanted": window.decoration_wanted().ok(),
+                "kind": window.kind().ok(),
+                "parent": window
+                    .parent_window()
+                    .ok()
+                    .flatten()
+                    .and_then(|parent| parent.get_text("app_id").ok()),
+                "xwayland": window.get_bool("xwayland").ok(),
+                "framed": frames.frames.contains_key(&window.id()),
+                "attached": frames.attach.parent_of(window.id()).is_some(),
+                "dimmed": frames.attach.dimmed(window.id()),
+                "x": number(window, "x"),
+                "y": number(window, "y"),
+                "width": number(window, "width"),
+                "height": number(window, "height"),
+            })
+        })
+        .collect();
     serde_json::json!({
         "frames": windows,
+        "windows": all,
         "cursor": crate::seat(host).and_then(|seat| seat.get_text("cursor_shape").ok()).unwrap_or_default(),
     })
     .to_string()

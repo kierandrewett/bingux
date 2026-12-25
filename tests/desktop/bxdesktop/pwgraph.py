@@ -20,6 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import procguard
+
 RATE = 48000
 SPEAKER = "test_out"
 MICROPHONE = "test_mic"
@@ -158,9 +160,7 @@ class PrivateGraph:
 
     def _spawn(self, argv: list[str], log: str, env: dict[str, str] | None = None) -> subprocess.Popen:
         sink = (self.root / log).open("w")
-        return subprocess.Popen(
-            argv, env=env or self.env, stdout=sink, stderr=subprocess.STDOUT, start_new_session=True
-        )
+        return procguard.popen(argv, env=env or self.env, stdout=sink, stderr=subprocess.STDOUT)
 
     def run(self, argv: list[str], env: dict[str, str] | None = None, **kwargs) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -168,14 +168,8 @@ class PrivateGraph:
         )
 
     def stop(self) -> None:
-        for proc in reversed(self.procs):
-            proc.terminate()
-        for proc in self.procs:
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        self.procs.clear()
+        procs, self.procs = self.procs, []
+        procguard.terminate_all(reversed(procs))
 
     # --- sound -------------------------------------------------------------------------------------------------
 
@@ -183,18 +177,23 @@ class PrivateGraph:
         argv = ["pw-record", "--rate", str(RATE), "--channels", "2", "--format", "f32"]
         if sink:
             argv += ["-P", "{ stream.capture.sink=true }"]
-        return subprocess.Popen(
-            argv + ["--target", target, str(path)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        return procguard.popen(
+            argv + ["--target", target, str(path)],
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            own_group=False,
         )
 
     def play(self, path: Path, target: str) -> subprocess.Popen:
         if target == MICROPHONE:
             # A virtual microphone is not a sink a player can pick: feed its input ports by hand.
-            proc = subprocess.Popen(
+            proc = procguard.popen(
                 ["pw-cat", "--playback", "-P", "{ node.autoconnect=false node.name=tonesource }", str(path)],
                 env=self.env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                own_group=False,
             )
             for _ in range(100):
                 if "tonesource:output_FL" in self.run(["pw-link", "-o"]).stdout:
@@ -203,11 +202,12 @@ class PrivateGraph:
             for side in ("FL", "FR"):
                 self.run(["pw-link", f"tonesource:output_{side}", f"{MICROPHONE}:input_{side}"])
             return proc
-        return subprocess.Popen(
+        return procguard.popen(
             ["pw-cat", "--playback", "--target", target, str(path)],
             env=self.env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            own_group=False,
         )
 
     def capture(
@@ -269,12 +269,8 @@ class Engine:
     def start(self, plugins: list[dict]) -> None:
         self.write_preset(plugins, reload=False)
         log = (self.graph.root / "engine.log").open("w")
-        self.proc = subprocess.Popen(
-            [str(self.binary), "run", self.direction],
-            env=self.env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
+        self.proc = procguard.popen(
+            [str(self.binary), "run", self.direction], env=self.env, stdout=log, stderr=subprocess.STDOUT
         )
         sink = "bingux_effects_output" if self.direction == "output" else "bingux_effects_input"
         for _ in range(200):
@@ -286,11 +282,7 @@ class Engine:
 
     def stop(self) -> None:
         if self.proc is not None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
+            procguard.terminate(self.proc, grace=10.0)
             self.proc = None
 
 

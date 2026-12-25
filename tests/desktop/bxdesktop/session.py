@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -36,7 +37,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import imaging, wlinput
+from . import imaging, procguard, wlinput
 from .kdl import Block, SessionConfig, shipped_switches
 from .logs import LogReport, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
@@ -283,6 +284,9 @@ class Session:
     # Programs to put first on the session's PATH (its `/tmp/bin`), by name, as the text of a shell script: a program a test slows
     # down, or replaces with one that records its calls.
     programs: dict[str, str] = field(default_factory=dict)
+    # Service files for the session bus (`dev.example.App.service`: the file name, the text), which the bus starts a program from
+    # when a message goes to its name: an application that is D-Bus activatable. Their `Exec` runs with the bus's environment.
+    dbus_services: dict[str, str] = field(default_factory=dict)
 
     root: Path = field(init=False)
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
@@ -476,6 +480,10 @@ class Session:
             program = self.root / "tmp" / "bin" / name
             program.write_text(script)
             program.chmod(0o755)
+        extra_services = self.root / "tmp" / "dbus-services"
+        extra_services.mkdir()
+        for name, text in self.dbus_services.items():
+            (extra_services / name).write_text(text)
         services = self.root / "dbus-services"
         services.mkdir()
         host_services = Path("/usr/share/dbus-1/services")
@@ -525,7 +533,7 @@ class Session:
             "<busconfig>\n  <type>session</type>\n  <keep_umask/>\n"
             f"  <listen>unix:path={self.runtime}/bus</listen>\n"
             "  <auth>EXTERNAL</auth>\n"
-            f"  <servicedir>{services}</servicedir>\n{extra}"
+            f"  <servicedir>{services}</servicedir>\n  <servicedir>/tmp/dbus-services</servicedir>\n{extra}"
             '  <policy context="default">\n    <allow send_destination="*" eavesdrop="true"/>\n'
             '    <allow eavesdrop="true"/>\n    <allow own="*"/>\n  </policy>\n'
             '  <limit name="max_incoming_unix_fds">250000000</limit>\n'
@@ -591,13 +599,12 @@ class Session:
         )
         argv = bwrap_argv(spec, str(stack.tools["bwrap"]))
         (self.artefacts / "bwrap-command.txt").write_text(" \\\n  ".join(argv) + "\n")
-        self._bwrap = subprocess.Popen(
+        self._bwrap = procguard.popen(
             argv,
             stdin=subprocess.DEVNULL,
             stdout=(self.artefacts / "bwrap.log").open("wb"),
             stderr=subprocess.STDOUT,
             pass_fds=(status_write,),
-            start_new_session=True,
             env={"PATH": "/usr/bin:/bin"},
         )
         os.close(status_write)
@@ -670,24 +677,26 @@ class Session:
 
         def start() -> subprocess.Popen:
             _, _, width, height = self.size  # read when the pointer starts, so a changed layout is followed
-            return subprocess.Popen(
+            return procguard.popen(
                 self._nsenter(["/tmp/" + pointer_program.name, str(width), str(height)]),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=(self.artefacts / "virtual-pointer.log").open("ab"),
                 env=self.client_env(),
                 text=True,
+                own_group=False,
             )
 
         self._pointer = wlinput.VirtualPointer(start)
         self._keyboard = wlinput.VirtualPointer(
-            lambda: subprocess.Popen(
+            lambda: procguard.popen(
                 self._nsenter(["/tmp/" + keyboard_program.name]),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=(self.artefacts / "virtual-keyboard.log").open("ab"),
                 env=self.client_env(),
                 text=True,
+                own_group=False,
             )
         )
         self._keyboard.send("tap Shift_L")  # the keyboard is new to the seat, as the pointer's first motion is
@@ -865,13 +874,12 @@ class Session:
         log = self.artefacts / f"{label}-{len(self._spawned)}.log"
         full = self.client_env()
         full.update(env or {})
-        process = subprocess.Popen(
+        process = procguard.popen(
             self._nsenter(argv),
             env=full,
             stdin=subprocess.DEVNULL,
             stdout=log.open("wb"),
             stderr=subprocess.STDOUT,
-            start_new_session=True,
         )
         client = Client(self, argv, process, log)
         self._spawned.append(client)
@@ -917,6 +925,15 @@ class Session:
 
     def windows(self) -> list[dict]:
         return self._objects("window")
+
+    def x11_display(self) -> str:
+        """The X display of the session's Xwayland (`:0`), as Gnoblin logged it when it started the X server. A client started with
+        `DISPLAY` set to it and `GDK_BACKEND=x11` (or Qt's `-platform xcb`) is an X11 window of the session."""
+        log = self.log_path("gnoblin.log").read_text(errors="replace")
+        numbers = re.findall(r"display_number=(\d+)", log)
+        if not numbers:
+            raise SessionError("Gnoblin logged no X display: is Xwayland installed?")
+        return f":{numbers[-1]}"
 
     def layers(self) -> list[dict]:
         """Layer-shell surfaces. This Gnoblin has no `layer` object in `gnoblinctl` (docs/desktop-testing.md, "Gnoblin gaps")."""
@@ -1015,7 +1032,26 @@ class Session:
         time.sleep(settle)
 
     def type(self, text: str, settle: float = 0.15) -> None:
-        self.run(["wtype", "--", text])
+        """Type `text`, one key at a time, each key's press and release sent together.
+
+        A program that repeats a held key by its own clock (the shell host does, after 500 ms) starts to repeat a key whose release
+        arrives late, and the process that sends the release is as late as the machine is busy. `wtype` sends a key and waits for the
+        compositor before it sends the release, so on a busy machine it holds the key down for as long as that wait. The keyboard of
+        `tests/lib/virtual-keyboard.c` writes a tap as one message: nothing can come between the press and the release. Text with a
+        character that has no key on the US layout is typed by `wtype`.
+        """
+        keys = wlinput.strokes(text)
+        if keys is None or self._keyboard is None:
+            self.run(["wtype", "--", text])
+        else:
+            shifted = False
+            for keysym, shift in keys:
+                if shift != shifted:
+                    self._keyboard.send(f"{'down' if shift else 'up'} Shift_L")
+                    shifted = shift
+                self._keyboard.send(f"tap {keysym}")
+            if shifted:
+                self._keyboard.send("up Shift_L")
         time.sleep(settle)
 
     def move(self, x: int, y: int, settle: float = 0.1) -> None:
@@ -1111,19 +1147,24 @@ class Session:
 
     # -- pictures ------------------------------------------------------------
 
-    def capture(self, stem: str = "grim-out", level: int | None = None) -> imaging.Screenshot:
+    def capture(self, stem: str = "grim-out", level: int | None = None, cursor: bool = False) -> imaging.Screenshot:
         """Capture the whole stage with grim and return it without keeping the file. Use this when polling.
 
         Captures that run at the same time (a test that samples a motion with several threads) each need a `stem` of their own.
         A `level` from 0 to 9 sets grim's PNG compression: a low one is quicker to write, which is what a test that has to catch a
-        motion wants.
+        motion wants. With `cursor` the pointer's picture is in the capture (grim's `-c`), as the compositor draws it.
         """
         # grim runs in the sandbox, which cannot see the artefact directory: it writes into the
         # session's /tmp (root/tmp on the host).
         staged = self.root / "tmp" / f"{stem}.png"
         for attempt in range(3):
             staged.unlink(missing_ok=True)
-            argv = ["grim", *([] if level is None else ["-l", str(level)]), f"/tmp/{stem}.png"]
+            argv = [
+                "grim",
+                *(["-c"] if cursor else []),
+                *([] if level is None else ["-l", str(level)]),
+                f"/tmp/{stem}.png",
+            ]
             done = self.run(argv, check=False, timeout=30)
             if done.returncode != 0 or not staged.exists():
                 raise SessionError(f"grim failed: {done.stderr.strip()}")

@@ -55,6 +55,7 @@ pub mod worker;
 
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_shell_host::panels;
 use gnoblin::{Gnoblin, LogLevel, Val};
 
@@ -123,7 +124,7 @@ impl Outside for Events {
     }
 
     fn warn(&self, text: &str) {
-        self.host.log_at(LogLevel::Warn, text);
+        self.host.say(LogLevel::Warn, text);
     }
 }
 
@@ -195,7 +196,7 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
             &toplevels,
         ),
         Err(error) => {
-            g.host().log_at(
+            g.host().say(
                 LogLevel::Warn,
                 &format!("capture: the windows could not be listed: {error}"),
             );
@@ -392,7 +393,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         );
         core.refresh_capabilities();
         if let Err(error) = listen(&g, &core) {
-            host.log_at(
+            host.say(
                 LogLevel::Warn,
                 &format!("capture: it could not listen to the compositor: {error}"),
             );
