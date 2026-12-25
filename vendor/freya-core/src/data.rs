@@ -84,6 +84,10 @@ pub struct EdgeFade {
     pub bottom: f32,
     /// How much of the bottom edge is faded, from `0.0` to `1.0`.
     pub bottom_strength: f32,
+    /// Bingux patch: how far above the element's bottom edge the ramp's end is, in logical pixels (negative: below it). A
+    /// card that is one of a column cut off at a viewport draws its share of the column's fade: the ramp ends at the viewport's
+    /// edge, not at the card's own. `0.0` is the element's own edge.
+    pub bottom_shift: f32,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

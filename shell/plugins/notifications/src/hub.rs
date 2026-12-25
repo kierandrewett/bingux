@@ -22,6 +22,7 @@ use bingux_ui::style::Desk;
 use bingux_ui::theme::Tokens;
 
 use crate::model::{Change, Entry, Incoming, Model};
+use crate::view::{COLUMN_FADE, column_fade};
 use crate::view::{
     Cmd, HistoryView, Measured, Sink, ToastView, Wheel, card_data, history_root, toast_root,
 };
@@ -109,6 +110,8 @@ struct Toast {
     y: Option<f64>,
     leaving: bool,
     offset: f32,
+    /// Its share of the column's bottom fade, as its view has it.
+    fade: Option<(f32, f32)>,
 }
 
 struct History {
@@ -553,6 +556,11 @@ impl Hub {
             elapsed: entry.elapsed(now),
             offset,
             flat: core.look.flat,
+            fade: core
+                .toasts
+                .iter()
+                .find(|toast| toast.key == entry.key)
+                .and_then(|toast| toast.fade),
         }
     }
 
@@ -638,6 +646,7 @@ impl Hub {
                 y: None,
                 leaving: false,
                 offset: 0.0,
+                fade: None,
             },
         );
         // The new card is cut to the whole room until the next layout narrows every card to the column.
@@ -866,12 +875,44 @@ impl Hub {
                 }
             }
         }
+        Self::refresh_fades(&mut core, &out);
         let clip = Self::clip_rect(&core, &out);
         if core.clip != Some(clip) {
             core.clip = Some(clip);
             for toast in &core.toasts {
                 handle.set_popup_clip(toast.popup, clip);
             }
+        }
+    }
+
+    /// Gives each card its share of the column's bottom fade while the column goes on below the viewport. `flat` (the software
+    /// renderer) draws none, as the QML's `layer.enabled` does.
+    fn refresh_fades(core: &mut Core, out: &Rect) {
+        let remaining = Self::max_scroll(core, out) - BOTTOM_INSET - core.scroll;
+        let strength = if core.look.flat {
+            0.0
+        } else {
+            (remaining / COLUMN_FADE).clamp(0.0, 1.0)
+        };
+        let viewport_bottom = TOP + Self::room(out);
+        let places: Vec<(String, f64, f64)> = core
+            .toasts
+            .iter()
+            .filter(|t| !t.leaving)
+            .map(|t| (t.key.clone(), TOP + t.pos - core.scroll, t.height))
+            .collect();
+        for (key, top, height) in places {
+            let fade = column_fade(top, height, viewport_bottom, strength);
+            let Some(index) = core.toasts.iter().position(|t| t.key == key) else {
+                continue;
+            };
+            if core.toasts[index].fade == fade {
+                continue;
+            }
+            core.toasts[index].fade = fade;
+            let mut view = core.toasts[index].view.get();
+            view.fade = fade;
+            core.toasts[index].view.set(view);
         }
     }
 

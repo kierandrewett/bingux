@@ -16,6 +16,25 @@ use bingux_ui::embed::view::*;
 
 use crate::model::{Entry, large_image};
 
+/// How far the column's bottom edge fades while more of it is below (`NotificationStack.qml:357`: 64 px).
+pub const COLUMN_FADE: f64 = 64.0;
+
+/// A card's share of the column's bottom fade: `(shift, strength)` for the card whose top is `top` and whose height is `height`
+/// in a viewport that ends at `viewport_bottom` (all on the output), when `strength` (`0.0` to `1.0`) of the edge fades.
+/// A card that ends above the ramp, which spans the viewport's last [`COLUMN_FADE`] px, has none.
+pub fn column_fade(
+    top: f64,
+    height: f64,
+    viewport_bottom: f64,
+    strength: f64,
+) -> Option<(f32, f32)> {
+    let bottom = top + height;
+    if strength <= 0.0 || bottom <= viewport_bottom - COLUMN_FADE || top >= viewport_bottom {
+        return None;
+    }
+    Some(((bottom - viewport_bottom) as f32, strength.min(1.0) as f32))
+}
+
 /// What a card asks of the hub.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
@@ -70,6 +89,9 @@ pub struct ToastView {
     pub elapsed: Option<f32>,
     pub offset: f32,
     pub flat: bool,
+    /// This card's share of the column's bottom fade (`NotificationStack.qml:346-377`): how far the viewport's bottom edge is above
+    /// the card's own (negative: below it) and how much of the edge fades, `0.0` to `1.0`. `None` when the card is clear of it.
+    pub fade: Option<(f32, f32)>,
 }
 
 /// What the history centre shows.
@@ -133,6 +155,13 @@ pub fn toast_root(
                 .on_sized(move |event: Event<SizedEventData>| {
                     height.set(event.area.height());
                 })
+                .edge_fade(v.fade.map(|(shift, strength)| EdgeFade {
+                    top: 0.0,
+                    top_strength: 0.0,
+                    bottom: COLUMN_FADE as f32,
+                    bottom_strength: strength,
+                    bottom_shift: shift,
+                }))
                 .child(card),
         )
     }
@@ -278,5 +307,39 @@ impl Content for Measured {
 
     fn wants_keyboard(&self) -> bool {
         self.inner.wants_keyboard()
+    }
+}
+
+#[cfg(test)]
+mod fade_tests {
+    use super::*;
+
+    /// Two stacked 100 px cards in a viewport that ends at 400, with the column going on below: the card whose bottom is 20 px past
+    /// the viewport's edge draws the whole ramp's end below its own picture, and the one above it, ending at 280, is clear.
+    #[test]
+    fn each_card_of_a_column_draws_its_share_of_the_columns_fade() {
+        let upper = column_fade(180.0, 100.0, 400.0, 1.0);
+        let lower = column_fade(290.0, 100.0, 400.0, 1.0);
+        assert_eq!(
+            upper, None,
+            "ends at 280, above the ramp that begins at 336"
+        );
+        assert_eq!(
+            lower,
+            Some((-10.0, 1.0)),
+            "ends at 390: the viewport's edge is 10 px below its own"
+        );
+        let straddling = column_fade(350.0, 100.0, 400.0, 0.5);
+        assert_eq!(
+            straddling,
+            Some((50.0, 0.5)),
+            "cut by the viewport 50 px up"
+        );
+    }
+
+    #[test]
+    fn a_column_with_nothing_below_does_not_fade_and_a_card_past_the_edge_is_not_drawn() {
+        assert_eq!(column_fade(350.0, 100.0, 400.0, 0.0), None);
+        assert_eq!(column_fade(400.0, 100.0, 400.0, 1.0), None);
     }
 }

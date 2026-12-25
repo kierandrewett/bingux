@@ -529,6 +529,7 @@ impl Component for NotificationHistory {
                             top_strength: 0.0,
                             bottom: BOTTOM_FADE,
                             bottom_strength: strength,
+                            bottom_shift: 0.0,
                         });
                     rect()
                         .width(Size::px(CARD_WIDTH))
