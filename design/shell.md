@@ -459,7 +459,7 @@ repository; a gap is removed from this list in the change that uses what closes 
 - **The maximise motion's curve, and fullscreen** (`design/surfaces/window-tools.md`, "Window motion"). `window-state { maximize-motion }`
   is a switch: the motion is 250 ms on ease-out cubic and takes no setting, and a window that goes fullscreen or comes back from it
   jumps. The QML shell's session played the same 250 ms on ease-out-quad for a maximise, an unmaximise, a fullscreen and its end.
-  Gnoblin issue: ISSUE_LINK.
+  Gnoblin issue: https://github.com/kierandrewett/gnoblin/issues/915.
 
 ## Native plugins
 
