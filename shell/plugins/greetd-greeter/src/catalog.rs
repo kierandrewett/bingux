@@ -43,7 +43,9 @@ pub const BLURRED_TWIN: &str = "wallpaper-blur";
 
 /// The blurred copy that sits beside `wallpaper`.
 pub fn twin_of(wallpaper: &Path) -> Option<PathBuf> {
-    wallpaper.parent().map(|directory| directory.join(BLURRED_TWIN))
+    wallpaper
+        .parent()
+        .map(|directory| directory.join(BLURRED_TWIN))
 }
 
 /// A `wayland-sessions` entry (`bingux-session sessions`).
@@ -146,10 +148,19 @@ mod tests {
 
     #[test]
     fn text_that_is_not_what_was_asked_for_is_the_fallback() {
-        assert_eq!(parse::<Vec<User>>("not json", "users", Vec::new()), Vec::new());
+        assert_eq!(
+            parse::<Vec<User>>("not json", "users", Vec::new()),
+            Vec::new()
+        );
         assert_eq!(parse::<Vec<User>>("{}", "users", Vec::new()), Vec::new());
-        assert_eq!(parse::<String>(r#"{"user":null}"#, "user", String::new()), "");
-        assert_eq!(parse::<String>(r#"{"user":"ada"}"#, "user", String::new()), "ada");
+        assert_eq!(
+            parse::<String>(r#"{"user":null}"#, "user", String::new()),
+            ""
+        );
+        assert_eq!(
+            parse::<String>(r#"{"user":"ada"}"#, "user", String::new()),
+            "ada"
+        );
     }
 
     #[test]

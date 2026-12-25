@@ -56,7 +56,9 @@ impl Request {
                 json!({"type": "create_session", "username": username})
             }
             Request::PostAuthMessageResponse { response } => match response {
-                Some(response) => json!({"type": "post_auth_message_response", "response": response}),
+                Some(response) => {
+                    json!({"type": "post_auth_message_response", "response": response})
+                }
                 None => json!({"type": "post_auth_message_response"}),
             },
             Request::StartSession { cmd, env } => {
@@ -322,8 +324,14 @@ mod tests {
         let mut bytes = frame(&json!({"type": "success"}));
         bytes.extend(frame(&json!({"type": "success"})));
         let mut reader = io::Cursor::new(bytes);
-        assert_eq!(read_reply(&mut reader).expect("a read"), Some(Reply::Success));
-        assert_eq!(read_reply(&mut reader).expect("a read"), Some(Reply::Success));
+        assert_eq!(
+            read_reply(&mut reader).expect("a read"),
+            Some(Reply::Success)
+        );
+        assert_eq!(
+            read_reply(&mut reader).expect("a read"),
+            Some(Reply::Success)
+        );
         assert_eq!(read_reply(&mut reader).expect("a read"), None);
     }
 

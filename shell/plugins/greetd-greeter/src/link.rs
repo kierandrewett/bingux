@@ -75,12 +75,24 @@ impl Link {
             "greetd-read",
             // A read that waits ends when the socket is shut down under it.
             move || {
-                if let Some(stream) = shutting.lock().unwrap_or_else(PoisonError::into_inner).take()
+                if let Some(stream) = shutting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
                 {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
             },
-            move |stop| read_loop(&socket, &reader_queue, &reader_waker, &reader_tx, &reader_held, stop),
+            move |stop| {
+                read_loop(
+                    &socket,
+                    &reader_queue,
+                    &reader_waker,
+                    &reader_tx,
+                    &reader_held,
+                    stop,
+                )
+            },
         );
 
         let (writer_queue, writer_waker) = (Arc::clone(&queue), waker);
@@ -142,14 +154,21 @@ fn read_loop(
                 push(
                     queue,
                     waker,
-                    Event::Lost(format!("greetd is not reachable at {}: {error}", socket.display())),
+                    Event::Lost(format!(
+                        "greetd is not reachable at {}: {error}",
+                        socket.display()
+                    )),
                 );
             }
             return;
         }
     };
     let (Ok(for_writer), Ok(for_shutdown)) = (stream.try_clone(), stream.try_clone()) else {
-        push(queue, waker, Event::Lost("the socket could not be shared".to_owned()));
+        push(
+            queue,
+            waker,
+            Event::Lost("the socket could not be shared".to_owned()),
+        );
         return;
     };
     *held.lock().unwrap_or_else(PoisonError::into_inner) = Some(for_shutdown);
@@ -162,13 +181,21 @@ fn read_loop(
             Ok(Some(reply)) => push(queue, waker, Event::Reply(reply)),
             Ok(None) => {
                 if !stop.is_set() {
-                    push(queue, waker, Event::Lost("greetd closed the connection".to_owned()));
+                    push(
+                        queue,
+                        waker,
+                        Event::Lost("greetd closed the connection".to_owned()),
+                    );
                 }
                 return;
             }
             Err(error) => {
                 if !stop.is_set() {
-                    push(queue, waker, Event::Lost(format!("greetd's connection failed: {error}")));
+                    push(
+                        queue,
+                        waker,
+                        Event::Lost(format!("greetd's connection failed: {error}")),
+                    );
                 }
                 return;
             }
@@ -188,7 +215,11 @@ fn write_loop(rx: &Receiver<Out>, queue: &Mutex<Vec<Event>>, waker: &LateWaker) 
             Out::Stream(mut connected) => {
                 for request in backlog.drain(..) {
                     if !write(&mut connected, &request) {
-                        push(queue, waker, Event::Lost("greetd did not take a request".to_owned()));
+                        push(
+                            queue,
+                            waker,
+                            Event::Lost("greetd did not take a request".to_owned()),
+                        );
                         return;
                     }
                 }
@@ -197,7 +228,11 @@ fn write_loop(rx: &Receiver<Out>, queue: &Mutex<Vec<Event>>, waker: &LateWaker) 
             Out::Request(request) => match stream.as_mut() {
                 Some(connected) => {
                     if !write(connected, &request) {
-                        push(queue, waker, Event::Lost("greetd did not take a request".to_owned()));
+                        push(
+                            queue,
+                            waker,
+                            Event::Lost("greetd did not take a request".to_owned()),
+                        );
                         return;
                     }
                 }

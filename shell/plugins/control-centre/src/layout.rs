@@ -201,11 +201,7 @@ mod tests {
         data.vpns.push(Vpn::plain("x", "x", "", false, true));
         assert_eq!(
             names(&data),
-            vec![
-                ("network", 0, 0, 1),
-                ("dnd", 1, 0, 2),
-                ("power", 2, 0, 2)
-            ]
+            vec![("network", 0, 0, 1), ("dnd", 1, 0, 2), ("power", 2, 0, 2)]
         );
     }
 }

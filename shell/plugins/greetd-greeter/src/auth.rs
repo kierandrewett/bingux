@@ -56,7 +56,10 @@ enum Expect {
 enum Handover {
     /// No login is on its way.
     Idle,
-    Waiting { exited: bool, remembered: bool },
+    Waiting {
+        exited: bool,
+        remembered: bool,
+    },
     /// `start_session` was sent.
     Sent,
 }
@@ -420,10 +423,7 @@ impl Auth {
         } else {
             self.set_status(text, kind == MessageKind::Error);
             // A message that asks nothing is read and answered at once.
-            self.send(
-                Request::PostAuthMessageResponse { response: None },
-                effects,
-            );
+            self.send(Request::PostAuthMessageResponse { response: None }, effects);
         }
     }
 
@@ -534,7 +534,10 @@ mod tests {
             ]
         );
         assert_eq!(auth.state(), State::Authenticating);
-        assert!(auth.start().is_empty(), "a second start while it is open does nothing");
+        assert!(
+            auth.start().is_empty(),
+            "a second start while it is open does nothing"
+        );
     }
 
     #[test]
@@ -553,7 +556,10 @@ mod tests {
     fn a_secret_message_asks_and_the_answer_goes_to_greetd() {
         let mut auth = ready();
         auth.start();
-        assert!(auth.on_reply(message(MessageKind::Secret, "Password: ")).is_empty());
+        assert!(
+            auth.on_reply(message(MessageKind::Secret, "Password: "))
+                .is_empty()
+        );
         assert!(auth.response_required && !auth.response_visible);
         assert_eq!(auth.prompt, "Password");
         assert_eq!(auth.prompts, 1);
@@ -586,7 +592,10 @@ mod tests {
         ));
         assert_eq!(auth.status, "The account is locked due to 3 failed logins.");
         assert!(auth.status_is_error && !auth.response_required);
-        assert_eq!(sent(&effects), [Request::PostAuthMessageResponse { response: None }]);
+        assert_eq!(
+            sent(&effects),
+            [Request::PostAuthMessageResponse { response: None }]
+        );
         let effects = auth.on_reply(message(MessageKind::Info, "A code was sent"));
         assert_eq!(auth.status, "A code was sent");
         assert!(!auth.status_is_error);
@@ -626,7 +635,8 @@ mod tests {
     }
 
     #[test]
-    fn the_next_answer_after_a_refusal_opens_a_new_conversation_and_is_held_for_its_first_question() {
+    fn the_next_answer_after_a_refusal_opens_a_new_conversation_and_is_held_for_its_first_question()
+    {
         let mut auth = ready();
         auth.start();
         auth.on_reply(message(MessageKind::Secret, "Password: "));
@@ -667,10 +677,20 @@ mod tests {
         auth.set_user("bob");
         auth.start();
         // greetd answers in order: the first conversation's question, the cancel, the second's question.
-        assert!(auth.on_reply(message(MessageKind::Secret, "Password: ")).is_empty());
-        assert!(!auth.response_required, "the first conversation's question is dropped");
+        assert!(
+            auth.on_reply(message(MessageKind::Secret, "Password: "))
+                .is_empty()
+        );
+        assert!(
+            !auth.response_required,
+            "the first conversation's question is dropped"
+        );
         assert!(auth.on_reply(Reply::Success).is_empty());
-        assert_eq!(auth.state(), State::Authenticating, "the cancel's answer is not a login");
+        assert_eq!(
+            auth.state(),
+            State::Authenticating,
+            "the cancel's answer is not a login"
+        );
         auth.on_reply(message(MessageKind::Secret, "Password: "));
         assert!(auth.response_required);
     }

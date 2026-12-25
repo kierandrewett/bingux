@@ -1509,13 +1509,15 @@ pub type SessionCall = Rc<dyn Fn(&'static str, Box<dyn FnOnce(bool)>) -> bool>;
 /// The call of a running plugin: `gnoblin.session`'s method on the compositor, answered on the plugin thread. With no host there is
 /// no compositor to ask, and no request goes out.
 fn host_session_call(host: Option<Host>) -> SessionCall {
-    Rc::new(move |method: &'static str, answered: Box<dyn FnOnce(bool)>| {
-        let Some(host) = &host else { return false };
-        host.call_verb_with(session::CLASS, method, &[], move |answer| {
-            answered(answer.error.is_none());
-        })
-        .is_ok()
-    })
+    Rc::new(
+        move |method: &'static str, answered: Box<dyn FnOnce(bool)>| {
+            let Some(host) = &host else { return false };
+            host.call_verb_with(session::CLASS, method, &[], move |answer| {
+                answered(answer.error.is_none());
+            })
+            .is_ok()
+        },
+    )
 }
 
 thread_local! {
@@ -1576,7 +1578,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         Some("locked" | "greeter" | "kiosk") => hub.data(|data| data.restricted = true),
         Some(other) => host.say(
             LogLevel::Warn,
-            &format!("control-centre: `context` is one of desktop, locked, greeter, kiosk, not `{other}`"),
+            &format!(
+                "control-centre: `context` is one of desktop, locked, greeter, kiosk, not `{other}`"
+            ),
         ),
     }
     // The session manager's monitor is attached before any request can be made (`BsmDesktop.qml`).

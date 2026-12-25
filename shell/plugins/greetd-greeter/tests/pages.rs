@@ -94,7 +94,10 @@ fn the_card_is_420_by_360_and_4_percent_below_the_middle() {
         assert_eq!(metrics.frame(), (420.0, 360.0));
         let (x, y) = metrics.origin();
         assert_eq!(x, ((display.0 - 420.0) / 2.0).round());
-        assert_eq!(y, ((display.1 - 360.0) / 2.0 + (display.1 * 0.04).round()).round());
+        assert_eq!(
+            y,
+            ((display.1 - 360.0) / 2.0 + (display.1 * 0.04).round()).round()
+        );
     }
 }
 
@@ -104,12 +107,24 @@ fn the_login_page_has_a_72_px_avatar_and_a_36_px_pill_field_as_wide_as_the_body(
         let (tree, metrics) = card_of(greeter(Page::Login), DISPLAY, scale);
         let avatars = tree.components("SessionAvatar");
         assert_eq!(avatars.len(), 1, "one avatar: {avatars:?}");
-        assert!((avatars[0].rect.width - 72.0).abs() < 0.5, "{:?}", avatars[0].rect);
+        assert!(
+            (avatars[0].rect.width - 72.0).abs() < 0.5,
+            "{:?}",
+            avatars[0].rect
+        );
         let fields = tree.components("KioskField");
         assert_eq!(fields.len(), 1, "the password field: {fields:?}");
-        assert!((fields[0].rect.height - 36.0).abs() < 0.5, "{:?}", fields[0].rect);
+        assert!(
+            (fields[0].rect.height - 36.0).abs() < 0.5,
+            "{:?}",
+            fields[0].rect
+        );
         // The body is the card less its padding: 420 - 40.
-        assert!((fields[0].rect.width - 380.0).abs() < 0.5, "{:?}", fields[0].rect);
+        assert!(
+            (fields[0].rect.width - 380.0).abs() < 0.5,
+            "{:?}",
+            fields[0].rect
+        );
         let (frame_width, _) = metrics.frame();
         assert_eq!(frame_width, 420.0);
         assert!(
@@ -140,13 +155,20 @@ fn the_other_user_form_puts_the_username_field_first_and_the_status_under_the_pa
     let (tree, _) = card_of(greeter, DISPLAY, 1.0);
     let fields = tree.components("KioskField");
     assert_eq!(fields.len(), 2, "username and password: {fields:?}");
-    assert!((fields[0].rect.width - 240.0).abs() < 0.5, "{:?}", fields[0].rect);
+    assert!(
+        (fields[0].rect.width - 240.0).abs() < 0.5,
+        "{:?}",
+        fields[0].rect
+    );
     let text = tree.components("KioskText");
     assert!(
         text[0].rect.y >= fields[1].rect.y + fields[1].rect.height - 0.5,
         "the status is under the password field: {text:?}"
     );
-    assert!(tree.components("SessionAvatar").is_empty(), "no avatar for 'Other…'");
+    assert!(
+        tree.components("SessionAvatar").is_empty(),
+        "no avatar for 'Other…'"
+    );
 }
 
 #[test]

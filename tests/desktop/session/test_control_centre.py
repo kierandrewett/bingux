@@ -534,7 +534,10 @@ def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_i
     box, confirm = confirm_restart(session)
     log = session.log_path("gnoblin.log")
     session.wait_until(
-        lambda: 'verb="reboot"' in log.read_text(errors="replace") and "power verb refused" in log.read_text(errors="replace"),
+        lambda: (
+            'verb="reboot"' in log.read_text(errors="replace")
+            and "power verb refused" in log.read_text(errors="replace")
+        ),
         20,
         "the compositor to refuse the reboot verb",
     )

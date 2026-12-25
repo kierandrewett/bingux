@@ -31,14 +31,14 @@ sequenceDiagram
 The image's `bingux` package places these files (`make install OS_IMAGE=1`; paths for
 the default prefix):
 
-| File                                             | Purpose                                                                                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `bin/bingux-greeter-session`                     | greetd command: exports the session type, gives the greeter account a writable `HOME` and runs Gnoblin                   |
-| `share/bingux/greeter/gnoblin.kdl`               | Gnoblin greeter session file: autostarts statusd, loads the bar, the Control Centre and the greeter plugin               |
-| `lib/bingux/plugins/libbingux_shell_greetd_greeter.so` | the greeter plugin                                                                                                 |
-| `share/bingux/greeter/greetd.toml`               | greetd configuration example                                                                                             |
-| `share/polkit-1/rules.d/50-bingux-greeter.rules` | lets the greeter account restart and shut down                                                                           |
-| `lib/tmpfiles.d/bingux-greeter.conf`             | creates `/var/lib/bingux/greeter` for wallpaper snapshots and `/var/lib/bingux/greeter-home`, the greeter account's home |
+| File                                                   | Purpose                                                                                                                  |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `bin/bingux-greeter-session`                           | greetd command: exports the session type, gives the greeter account a writable `HOME` and runs Gnoblin                   |
+| `share/bingux/greeter/gnoblin.kdl`                     | Gnoblin greeter session file: autostarts statusd, loads the bar, the Control Centre and the greeter plugin               |
+| `lib/bingux/plugins/libbingux_shell_greetd_greeter.so` | the greeter plugin                                                                                                       |
+| `share/bingux/greeter/greetd.toml`                     | greetd configuration example                                                                                             |
+| `share/polkit-1/rules.d/50-bingux-greeter.rules`       | lets the greeter account restart and shut down                                                                           |
+| `lib/tmpfiles.d/bingux-greeter.conf`                   | creates `/var/lib/bingux/greeter` for wallpaper snapshots and `/var/lib/bingux/greeter-home`, the greeter account's home |
 
 Point greetd at the session command in `/etc/greetd/config.toml`:
 

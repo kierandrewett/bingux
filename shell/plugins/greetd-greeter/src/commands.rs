@@ -18,7 +18,10 @@ use crate::catalog::{Session, User, parse, twin_of};
 pub enum Done {
     Users(Vec<User>),
     Sessions(Vec<Session>),
-    Recalled { user: String, session: String },
+    Recalled {
+        user: String,
+        session: String,
+    },
     /// The biometric methods `user` has (`bingux-session biometrics USER greetd`).
     Biometrics {
         user: String,

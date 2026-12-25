@@ -174,9 +174,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     );
     let link = Link::open(config.socket.clone(), late.clone());
     let report_host = host.clone();
-    let commands = Commands::new(config.session_program.clone(), late.clone()).reporting(move |text| {
-        report_host.say(LogLevel::Warn, &format!("greetd-greeter: {text}"));
-    });
+    let commands =
+        Commands::new(config.session_program.clone(), late.clone()).reporting(move |text| {
+            report_host.say(LogLevel::Warn, &format!("greetd-greeter: {text}"));
+        });
     // greetd starts the person's session once the greeter ends: the greeter's session is the compositor, so it logs out.
     let end_host = host.clone();
     let end = move || {

@@ -80,11 +80,9 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
             move |()| session.page(Some(Page::Session), false),
         ))
         .maybe_child((!data.restricted).then(|| {
-            desk_icon_button(
-                "network-wireless-encrypted-symbolic",
-                "Lock",
-                move |()| lock.lock(),
-            )
+            desk_icon_button("network-wireless-encrypted-symbolic", "Lock", move |()| {
+                lock.lock()
+            })
         }))
         .into_element()
 }

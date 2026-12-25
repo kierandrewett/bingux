@@ -171,11 +171,8 @@ struct BackdropRoot {
 
 impl Component for BackdropRoot {
     fn render(&self) -> impl IntoElement {
-        let metrics = KioskMetrics::compact(
-            (self.size.0 as f32, self.size.1 as f32),
-            0.0,
-            BODY_HEIGHT,
-        );
+        let metrics =
+            KioskMetrics::compact((self.size.0 as f32, self.size.1 as f32), 0.0, BODY_HEIGHT);
         kiosk_backdrop(metrics)
             .picture(self.backdrop.picture.clone())
             .pre_blurred(self.backdrop.pre_blurred)

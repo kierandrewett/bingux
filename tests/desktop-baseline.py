@@ -207,7 +207,9 @@ def capture_desktop():
     }
     base.pop("DISPLAY", None)
     base.pop("WAYLAND_DISPLAY", None)
-    sway = subprocess.Popen(["sway", "-c", str(sway_config)], env=base, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sway = subprocess.Popen(
+        ["sway", "-c", str(sway_config)], env=base, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
     client = None
     try:
         if not wait_for(lambda: any(not p.name.endswith(".lock") for p in runtime.glob("wayland-*"))):

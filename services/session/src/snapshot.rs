@@ -376,7 +376,8 @@ mod tests {
 
     #[test]
     fn handover_image_names_the_twin_the_greeter_shows() {
-        let root = std::env::temp_dir().join(format!("bingux-session-handover-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("bingux-session-handover-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let plain = root.join("wallpaper");
         fs::write(&plain, b"plain").unwrap();
@@ -384,7 +385,10 @@ mod tests {
         let twin = root.join(BLURRED_WALLPAPER_FILE);
         fs::write(&twin, b"blur").unwrap();
         assert_eq!(handover_image(&root), twin.display().to_string());
-        assert_eq!(greeter_image(&plain.display().to_string()), handover_image(&root));
+        assert_eq!(
+            greeter_image(&plain.display().to_string()),
+            handover_image(&root)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
