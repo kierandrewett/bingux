@@ -447,20 +447,24 @@ def test_a_pin_in_the_environment_wins_over_the_desktops_settings(start):
 
 def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
     session = start()
-    blank = session.settled().pixels.copy()
-    shot, box = card_box(session, blank, "display-brightness-symbolic", "")
-    x0, y0, x1, y1 = box
-    # The cards share a bottom edge: a card with a bar is 100 tall and a status card 80, so the row where a bar's track would run
-    # (20 px above the inner bottom edge) is inside the status card, on its empty background below the icon row.
-    track = shot.pixels[y1 - 1 - 20, x0 + 1 + 20 : x0 + 1 + 340, :3].astype(int)
-    assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
+    session.settled()
+    show(session, "display-brightness-symbolic", "")
+    time.sleep(0.5)
+    shot = session.capture()
     session.screenshot("status")
+    # The cards share one bottom edge, BOTTOM_GAP above the output's: a card with a bar is 100 tall and a status card 80. The
+    # geometry is read from that, not from a search of the screen, whose box depends on how far the card's fade-in has got.
+    _, _, width, height = session.size
+    bottom, left = height - BOTTOM_GAP, (width - CARD[0]) // 2
+    # Where a bar's track would run (8 px tall, 12 to 20 px above the bottom edge) the status card is empty background.
+    track = shot.pixels[bottom - 16, left + 20 : left + 340, :3].astype(int)
+    assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
     time.sleep(2.0)
     show(session, "audio-volume-muted-symbolic", "Speakers", 0.0, 1.0)
     time.sleep(0.5)
     muted = session.capture()
-    mx0, my0, _, _ = changed_box(blank, muted.pixels)
-    tile = muted.pixels[my0 + 1 + 28 : my0 + 1 + 52, mx0 + 1 + 28 : mx0 + 1 + 52, :3].astype(int)
+    top = bottom - CARD[1]
+    tile = muted.pixels[top + 28 : top + 52, left + 28 : left + 52, :3].astype(int)
     assert tile.max() > 140 and not (tile[..., 2] - tile[..., 0] > 60).any(), "the muted icon is grey, not the accent"
     session.screenshot("muted")
 
