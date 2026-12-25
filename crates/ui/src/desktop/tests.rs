@@ -3620,7 +3620,7 @@ fn an_icon_casts_a_soft_shadow_of_its_shape_under_it() {
             scheme,
             flat,
         );
-        let mut shadowed = render(
+        let mut shadowed = render_whole(
             "icon-shadow",
             icon_square_shadowed,
             (104.0, 104.0),
@@ -3665,7 +3665,7 @@ fn a_cut_out_of_an_icon_shows_what_is_behind_it() {
             scheme,
             flat,
         );
-        let mut cut = render(
+        let mut cut = render_whole(
             "icon-cut",
             icon_square_cut,
             (104.0, 104.0),

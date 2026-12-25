@@ -2813,10 +2813,15 @@ fn file_icon() -> &'static str {
 /// A 56 px icon from a file on a plain ground, with or without the effects the dock gives its icons: the shadow, the clear ring of a
 /// badge cut out of its corner, and a grey part way to full.
 fn file_icon_root(effects: bool, scheme: Scheme, scale: f64) -> EmbedRoot {
+    icon_root(file_icon(), effects, scheme, scale)
+}
+
+/// [`file_icon_root`] for the icon called `name`.
+fn icon_root(name: &'static str, effects: bool, scheme: Scheme, scale: f64) -> EmbedRoot {
     EmbedRoot::new(
         move || {
             let tokens = use_tokens();
-            let mut icon = crate::app_icon::app_icon(file_icon(), IconSize::App).edge(56.0);
+            let mut icon = crate::app_icon::app_icon(name, IconSize::App).edge(56.0);
             if effects {
                 icon = icon
                     .silhouette_shadow(crate::desktop::ICON_SHADOW)
@@ -2987,6 +2992,46 @@ fn an_icon_with_its_effects_baked_into_its_picture_is_the_live_effect_drawn_once
                 shown > 300,
                 "{scheme:?} x{scale}: the effects show in the baked frame: {shown} pixels are more than 10 levels from the plain icon's; {}",
                 seen()
+            );
+        }
+    }
+}
+
+/// The tile of an icon the theme has not got is drawn from one picture of the tile and its glyph when it has effects, so they are
+/// baked into it like a file icon's and not drawn live in every frame: a bake lands, the shadow and the cut-out show in the frame,
+/// and the frame stays within a few levels of the live one (the picture's tile and glyph are anti-aliased by another rasteriser).
+#[test]
+fn the_tile_of_an_icon_the_theme_has_not_got_has_its_effects_baked_into_its_picture() {
+    const NAME: &str = "no-such-icon-for-the-baked-tile";
+    crate::app_icon::resolve(NAME, 112);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let landed = bakes_landed();
+            let live = {
+                let _live = LiveOnly::on();
+                frame_when_whole(&mut icon_root(NAME, true, scheme, scale))
+            };
+            assert_eq!(
+                bakes_landed(),
+                landed,
+                "{scheme:?} x{scale}: the live frame has no baked picture in it"
+            );
+            let baked = frame_when_whole(&mut icon_root(NAME, true, scheme, scale));
+            assert!(
+                bakes_landed() > landed,
+                "{scheme:?} x{scale}: the effects of the generic tile were baked into a picture"
+            );
+            let plain = frame_when_whole(&mut icon_root(NAME, false, scheme, scale));
+            let (worst, differing) = difference(&live, &baked, 8);
+            assert!(
+                worst <= 40 && differing < 400,
+                "{scheme:?} x{scale}: the baked tile is the live one to within the rasterisers' edges: up to {worst} levels from it, \
+                 {differing} pixels more than 8 from it"
+            );
+            let (_, shown) = difference(&plain, &baked, 10);
+            assert!(
+                shown > 300,
+                "{scheme:?} x{scale}: the effects show in the baked frame: {shown} pixels are more than 10 levels from the plain tile's"
             );
         }
     }

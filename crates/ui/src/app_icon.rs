@@ -303,6 +303,47 @@ fn find(name: &str, size: u32) -> Option<IconFile> {
 type Cache = Mutex<HashMap<(String, u32), Option<IconFile>>>;
 static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
 
+/// The tile an icon the theme lacks is drawn as: `fill` rounded by `radius`, with the generic application glyph, `glyph` px square
+/// and in `ink`, in its middle. The SVG is made once per combination: the key is what the picture is cached under.
+fn generic_tile(size: f32, radius: f32, fill: Color, glyph: f32, ink: Color) -> (String, Bytes) {
+    static TILES: LazyLock<Mutex<HashMap<String, Bytes>>> = LazyLock::new(Default::default);
+    let hex = |colour: Color| format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b());
+    let opacity = |colour: Color| f32::from(colour.a()) / 255.0;
+    let key = format!(
+        "generic-tile:{size}:{radius}:{}:{}:{glyph}:{}:{}",
+        hex(fill),
+        fill.a(),
+        hex(ink),
+        ink.a()
+    );
+    let Ok(mut tiles) = TILES.lock() else {
+        return (key, Bytes::new());
+    };
+    let bytes = tiles
+        .entry(key.clone())
+        .or_insert_with(|| {
+            // The glyph is 16 units square; its own file is a single `svg` element of paths, whose content is placed as it is.
+            let file = String::from_utf8_lossy(Icon::Application.bytes()).into_owned();
+            let inner = file
+                .find('>')
+                .zip(file.rfind("</svg>"))
+                .map_or("", |(open, close)| &file[open + 1..close]);
+            let offset = (size - glyph) / 2.0;
+            Bytes::from(format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\">\
+                 <rect width=\"{size}\" height=\"{size}\" rx=\"{radius}\" ry=\"{radius}\" fill=\"{}\" fill-opacity=\"{}\"/>\
+                 <g transform=\"translate({offset} {offset}) scale({})\" fill=\"{}\" fill-opacity=\"{}\">{inner}</g></svg>",
+                hex(fill),
+                opacity(fill),
+                glyph / 16.0,
+                hex(ink),
+                opacity(ink),
+            ))
+        })
+        .clone();
+    (key, bytes)
+}
+
 /// The cached lookup for icon `name` at `size`, without scanning: `None`
 /// when it has not been looked up yet. Cheap enough for render.
 fn cached(name: &str, size: u32) -> Option<Option<IconFile>> {
@@ -481,9 +522,9 @@ impl AppIcon {
             .silhouette_shadow(self.shadow)
     }
 
-    /// The icon alone, and whether it has its effects already: an icon from a file has them, in its picture. The tile of a slot
-    /// still looking its icon up, the tile of an icon the theme has not got and a bundled glyph have none yet:
-    /// [`Component::render`] draws them in a layer of their own.
+    /// The icon alone, and whether it has its effects already: an icon from a file has them, in its picture, and so has the tile of
+    /// an icon the theme has not got when there are effects to draw (it is one picture of the tile and its glyph). The tile of a
+    /// slot still looking its icon up and a bundled glyph have none yet: [`Component::render`] draws them in a layer of their own.
     fn drawn(&self) -> (Element, bool) {
         let tokens = use_tokens();
         let size = self.edge.unwrap_or_else(|| self.size.px());
@@ -554,6 +595,34 @@ impl AppIcon {
                     .into_element(),
                 false,
             ),
+            // No icon in the theme, and effects to draw: the same tile and glyph as one picture, so that its effects are baked
+            // into it on a worker like those of an icon from a file. Drawn live, the shadow is a blur over a layer in every
+            // frame (about 12 ms for a dock icon), and a dock of such tiles is a slow turn of the plugin thread whenever it paints.
+            Some(None) if self.effects() => {
+                let (radius, glyph) = if self.size == IconSize::AppLarge {
+                    (Radius::Card, IconSize::Hero)
+                } else {
+                    (Radius::Control, IconSize::Control)
+                };
+                let ink = Paint::Muted.color(&tokens);
+                let (key, svg) = generic_tile(
+                    size,
+                    radius.px(),
+                    Paint::Control.color(&tokens),
+                    glyph.px(),
+                    ink,
+                );
+                (
+                    self.with_effects(crate::icons::off_thread(
+                        SvgViewer::new((key, svg))
+                            .width(Size::px(size))
+                            .height(Size::px(size)),
+                        ink,
+                    ))
+                    .into_element(),
+                    true,
+                )
+            }
             // No icon in the theme: a plain tile with the generic glyph.
             Some(None) => (
                 rect()

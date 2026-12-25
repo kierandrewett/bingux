@@ -4038,8 +4038,9 @@ load)` loads a `Resource<T>` in the background: it is `Loading`, then
   then on (`freya_components::baked`). The picture is cached like the raster is, under a key of the raster (the icon, its size and
   its colour scheme), the effects and the scale, and `EmbedRoot::is_whole` waits for it. Until it lands the icon is drawn without
   its shadow, and a cut-out part way through fading is drawn live (the picture baked for it is the one for the cut-out at rest,
-  made while it fades). The tile of an icon the theme has not got and a bundled glyph are not pictures from a file, and have their
-  effects drawn live. This holds for any picture viewer given those effects, not for the icon alone.
+  made while it fades). The tile of an icon the theme has not got is made as one SVG picture (the tile and its generic glyph) when it has effects,
+  so that it is baked like a file's; a bundled glyph and the tile of a slot still looking its icon up are not pictures of their own,
+  and have their effects drawn live. This holds for any picture viewer given those effects, not for the icon alone.
 - **A subpage** is a route (`.route("network/wifi")` in the app's
   [route table](#navigation)), opened with `router.push(&location)`. The header
   shows a Back button and the route's title; Alt+Left, Escape over a menu and
