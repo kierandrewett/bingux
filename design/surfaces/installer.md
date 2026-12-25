@@ -68,6 +68,18 @@ The `bingux_ui::desktop` components `KioskMetrics`, `kiosk_card`, `kiosk_page_st
 the installer in them; the legacy greeter's `GreeterScreen` will reuse them. The compact card (`KC:60-125`, for the greeter) is in
 the component too.
 
+**Line heights of the header.** The title's `lineHeight: 1.05` and the lead's `1.25` (`KC:168`, `KC:178`) are proportional, so Qt
+takes each line as the face's natural line times the multiplier: the natural line is `ceil(ascent + descent)` of Adwaita Sans at
+that size (62 px at 51, 48 at 39, 32 at 26), not the size itself. The glyphs sit at the top of that pitch, the baseline one ascent
+under the line's top (`qquicktext.cpp`, `setLineGeometry`), so the title's first baseline is 49.4 px under the top of the
+header and the lead's 25.2 px under its own top, which is the title's 65.1 px and the gap of 21 lower. A header of one title line
+and one lead line is 126.1 px high (111.4 with the full body's 26 px title). `crates/ui/src/line_height.rs` has the rule, and
+`px_qml_paragraph` draws a paragraph that much higher than the paragraph engine's own baseline (`skia_lift`: 2.7 px for the title,
+6.8 for the lead). Before this, `kiosk.rs` took 1.05 and 1.25 times the type size as the line pitch: 11 and 7 px less than Qt's,
+so the lead sat 11 px high and every full body page started 17 px high (the time zone map 187 px under the card's top; it is 204
+now). The first reference captures (2026-12-20) drew Noto Sans, whose lines are 1.36 times the size, and showed these as
+differences of 10, 20 and 27 px; the second set is in Adwaita Sans.
+
 ## Tokens
 
 All of them are `bingux_ui` desktop tokens: the card is `DeskPaint::Popup` (opaque in the flat palette), nested cards

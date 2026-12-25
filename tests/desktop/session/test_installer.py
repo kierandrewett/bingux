@@ -41,8 +41,9 @@ SOCKET = f"/run/user/{os.getuid()}/bingux-installer.sock"
 SIZE = (1920, 1080)
 # The card at 1920 by 1080 with a 32 px bar (design/surfaces/installer.md, "Geometry"): 1710 by 962, centred and 16 px lower.
 CARD = (105, 75, 1815, 1037)
-TITLE_AREA = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 280)
-# The title line of a page with a header: the time zone map starts 187 px under the card's top, and a box that takes in its edge is
+# The Welcome page's title (34 px at the card's scale) starts 227 px under the card's top, and its letters reach 287 px under it.
+TITLE_AREA = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 310)
+# The title line of a page with a header: the time zone map starts 204 px under the card's top, and a box that takes in its edge is
 # read as one big picture, in which the title is not found.
 TITLE_LINE = (CARD[0] + 40, CARD[1] + 30, CARD[0] + 900, CARD[1] + 170)
 # The consent row's words, less the first one: Tesseract reads a capital I alone as a bar or an l, so "I understand" never matches.
@@ -50,12 +51,13 @@ CONSENT = "understand that everything"
 GIB = 1024**3
 # The time zone map at 1920 by 1080 (design/surfaces/installer.md, "Geometry"): the page is the card's inner width (1594 px) and the
 # map takes what the 450 px list column and the 30 px gap leave, 1114 px, at the aspect of 360 by 145 degrees (449 px high), 58 px in
-# from the card's left edge and 187 px under its top.
-MAP = (CARD[0] + 58, CARD[1] + 187, 1114, 449)
+# from the card's left edge and 204 px under its top: the padding of 58, the header (a title of one line of 48 px times 1.05, the gap
+# of 21 and a lead of one line of 32 px times 1.25, 111.4 px, `KioskMetrics::header`) and the gap of 35 under it.
+MAP = (CARD[0] + 58, CARD[1] + 204, 1114, 449)
 # What the partitions page's rows put where, at the same size (the pictures of the default layout): the "Remove" button of the root
 # partition's row and the action of the EFI system partition's row, in the card's own pixels.
-REMOVE_ROOT = (1533, 595)
-EFI_ACTION = (439, 436)
+REMOVE_ROOT = (1533, 612)
+EFI_ACTION = (439, 453)
 
 NMCLI = r"""#!/usr/bin/env python3
 import os

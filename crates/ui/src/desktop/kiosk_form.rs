@@ -20,11 +20,12 @@ use crate::controls::press::use_press;
 use crate::motion::use_tween_with;
 use crate::style::desktop::{
     CLEAR, DESK_TEXT, DeskMotion, clipped, filled_round, inner_ring, outlined_frame, px_inherit,
-    px_label, px_paragraph, white,
+    px_label, px_paragraph, px_qml_paragraph, white,
 };
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
 use crate::theme::Tokens;
+use crate::typography::Leading;
 
 fn scaled(px: f32, ui: f32) -> f32 {
     (px * ui).round()
@@ -71,7 +72,6 @@ pub fn kiosk_text(text: impl Into<String>, ui: f32) -> KioskText {
         fit: false,
         centre: false,
         mono: false,
-        leading: 1.21,
     }
 }
 
@@ -87,7 +87,6 @@ pub struct KioskText {
     fit: bool,
     centre: bool,
     mono: bool,
-    leading: f32,
 }
 
 impl KioskText {
@@ -129,12 +128,6 @@ impl KioskText {
         self.mono = true;
         self
     }
-
-    /// The line height as a multiple of the size.
-    pub fn leading(mut self, leading: f32) -> Self {
-        self.leading = leading;
-        self
-    }
 }
 
 impl Component for KioskText {
@@ -158,8 +151,14 @@ impl Component for KioskText {
                 label.width(Size::fill()).into_element()
             }
         } else {
-            let paragraph =
-                px_paragraph(style, &tokens, self.text.clone(), px, self.leading, colour);
+            let paragraph = px_paragraph(
+                style,
+                &tokens,
+                self.text.clone(),
+                px,
+                Leading::NATURAL,
+                colour,
+            );
             let paragraph = if self.centre {
                 paragraph.text_align(TextAlign::Center)
             } else {
@@ -235,13 +234,14 @@ impl Component for KioskNotice {
                 &tokens,
                 self.title.clone(),
                 scaled(18.0, ui),
-                1.21,
+                Leading::NATURAL,
                 colour,
             )
             .width(Size::fill())
         });
+        // `ShellNotice.qml:74`: the body has `lineHeight: 1.2`.
         let body = (!self.body.is_empty()).then(|| {
-            px_paragraph(
+            px_qml_paragraph(
                 DESK_TEXT,
                 &tokens,
                 self.body.clone(),
@@ -249,7 +249,6 @@ impl Component for KioskNotice {
                 1.2,
                 DeskPaint::Text.color(&tokens),
             )
-            .width(Size::fill())
         });
         let text = rect()
             .width(Size::flex(1.0))
@@ -699,7 +698,7 @@ impl Component for KioskSwitchRow {
                         &tokens,
                         self.label.clone(),
                         scaled(18.0, ui),
-                        1.21,
+                        Leading::NATURAL,
                         ink,
                     )
                     .width(Size::fill()),
@@ -717,7 +716,7 @@ impl Component for KioskSwitchRow {
                     &tokens,
                     self.note.clone(),
                     scaled(15.0, ui),
-                    1.21,
+                    Leading::NATURAL,
                     DeskPaint::Muted.color(&tokens),
                 )
                 .width(Size::fill())
@@ -929,7 +928,7 @@ impl Component for KioskField {
                 &tokens,
                 self.message.clone(),
                 scaled(15.0, ui),
-                1.21,
+                Leading::NATURAL,
                 if self.invalid {
                     DeskPaint::Danger.color(&tokens)
                 } else {

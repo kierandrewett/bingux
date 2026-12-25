@@ -7,8 +7,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::kiosk::{LEAD_LINE_HEIGHT, TITLE_LINE_HEIGHT};
 use super::*;
 use crate::component::ComponentName;
+use crate::line_height::{natural_ascent, natural_line, skia_lift};
 use crate::style::desktop::DeskMotion;
 
 /// The size of the display of a specimen: a laptop's.
@@ -96,6 +98,11 @@ fn the_wide_card_has_the_geometry_of_the_qml() {
     assert_eq!(big.pad(), 58.0);
     assert_eq!(big.footer(), 66.0);
     assert_eq!(big.origin(), (105.0, 75.0));
+    // The header: the title's natural line (62 px at 51 px, 48 at 39) times 1.05, the gap of 21, the lead's (32 at 26 px) times 1.25.
+    assert!((big.header(false, 0) - 65.1).abs() < 1e-3);
+    assert!((big.header(false, 1) - 126.1).abs() < 1e-3);
+    assert!((big.header(false, 3) - 206.1).abs() < 1e-3);
+    assert!((big.header(true, 1) - 111.4).abs() < 1e-3);
     // 1280 by 800: 90% of the width wins, and the scale is 1.08.
     let small = KioskMetrics::wide(DISPLAY, BAR);
     assert_eq!(small.frame(), (1152.0, 648.0));
@@ -189,12 +196,91 @@ fn the_wide_card_puts_its_parts_where_the_qml_does() {
             "the back button is round(40 x 1.08) square at the top left: {back:?}"
         );
         let title = area_of(&tree, None, Some("Welcome to Bingux"));
-        let expected_top = y + pad + (metrics.inner().1 * 0.2).round();
+        // Qt's text top is at 20% of the inner height; the paragraph is drawn `skia_lift` higher (`px_qml_paragraph`).
+        let lift = skia_lift(
+            (34.0 * metrics.ui_scale()).round(),
+            TITLE_LINE_HEIGHT,
+            false,
+        );
+        let expected_top = y + pad + (metrics.inner().1 * 0.2).round() - lift;
         assert!(
             (title.min_y() - expected_top).abs() < 1.5 && (title.min_x() - (x + pad)).abs() < 0.5,
             "the title starts at 20% of the inner height: {title:?} against {expected_top}"
         );
         shot.show("wide");
+    }
+}
+
+fn capitals_card() -> Element {
+    card_for(
+        KioskChrome {
+            title: "HHHH".to_owned(),
+            lead: "HHHH HHHH".to_owned(),
+            ..chrome(false)
+        },
+        true,
+    )
+}
+
+/// `KioskCard.qml:152-180`: the title (`lineHeight: 1.05`) and the lead (`1.25`) are Qt `Text`s, which put a line's baseline one
+/// ascent under the line's top, and the lead's top under the title's line (the natural line times 1.05) and the gap. Read from
+/// the pixels: the bottom of the capitals of a title and a lead of one line each is the baseline.
+#[test]
+fn the_title_and_the_lead_stand_on_the_baselines_qt_gives_them() {
+    let metrics = KioskMetrics::wide(DISPLAY, BAR);
+    let (x, y) = metrics.origin();
+    let pad = metrics.pad();
+    let ui = metrics.ui_scale();
+    let title_px = (34.0 * ui).round();
+    let lead_px = (17.0 * ui).round();
+    let gap = (14.0 * ui).round();
+    let title_top = y + pad + (metrics.inner().1 * 0.2).round();
+    let lead_top = title_top + natural_line(title_px, false) * TITLE_LINE_HEIGHT + gap;
+    let (left, right) = (x + pad, x + pad + metrics.left_width());
+    for (scheme, flat, scale) in [
+        (Scheme::PreferDark, true, 1.0),
+        (Scheme::PreferDark, false, 1.0),
+        (Scheme::PreferDark, true, 2.0),
+    ] {
+        let mut shot = render_lock_bare(
+            "kiosk-baselines",
+            capitals_card,
+            DISPLAY,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let mut baseline = |paint: DeskPaint, top: f32, bottom: f32| {
+            shot.bounds(paint.color(&tokens), 10, (left, top, right, bottom))
+                .expect("the capitals have ink")
+                .3
+        };
+        let title = baseline(DeskPaint::Text, title_top - 8.0, title_top + 44.0);
+        let lead = baseline(DeskPaint::Muted, lead_top - 8.0, lead_top + 30.0);
+        let wanted = title_top + natural_ascent(title_px, false);
+        assert!(
+            (title - wanted).abs() < 1.5,
+            "{scale}x, flat {flat}: the title stands on {title}, Qt's baseline is {wanted}"
+        );
+        let wanted = lead_top + natural_ascent(lead_px, false);
+        assert!(
+            (lead - wanted).abs() < 1.5,
+            "{scale}x, flat {flat}: the lead stands on {lead}, Qt's baseline is {wanted}"
+        );
+        // The header of one title line and one lead line is as tall as `header` says, which is what the Time zone page sizes
+        // itself by before the card has laid it out: from the top of the title's text to the bottom of the lead's.
+        let tree = shot.tree();
+        let title_box = area_of(&tree, None, Some("HHHH"));
+        let lead_box = area_of(&tree, None, Some("HHHH HHHH"));
+        let lifted = |px: f32, multiple: f32| skia_lift(px, multiple, false);
+        let header = (lead_box.max_y() + lifted(lead_px, LEAD_LINE_HEIGHT))
+            - (title_box.min_y() + lifted(title_px, TITLE_LINE_HEIGHT));
+        assert!(
+            (header - metrics.header(false, 1)).abs() < 1.0,
+            "{scale}x, flat {flat}: the header is {header} high, `header` says {}",
+            metrics.header(false, 1)
+        );
     }
 }
 
@@ -215,8 +301,14 @@ fn a_full_body_card_runs_its_title_across_the_top_past_the_back_button() {
     let pad = metrics.pad();
     let title = area_of(&tree, None, Some("Welcome to Bingux"));
     let indent = (44.0 * metrics.ui_scale()).round();
+    let lift = skia_lift(
+        (26.0 * metrics.ui_scale()).round(),
+        TITLE_LINE_HEIGHT,
+        false,
+    );
     assert!(
-        (title.min_x() - (x + pad + indent)).abs() < 0.5 && (title.min_y() - (y + pad)).abs() < 1.5,
+        (title.min_x() - (x + pad + indent)).abs() < 0.5
+            && (title.min_y() - (y + pad - lift)).abs() < 1.5,
         "the title is at the top, indented: {title:?}"
     );
     shot.show("full");

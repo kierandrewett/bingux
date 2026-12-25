@@ -24,9 +24,10 @@ use freya::prelude::*;
 
 use super::{ButtonTone, ChromeDraw, desk_button};
 use crate::component::ComponentName;
+use crate::line_height::natural_line;
 use crate::motion::use_tween_eased;
 use crate::style::desktop::{
-    DESK_TEXT, DeskMotion, clipped, filled_round, outlined_frame, px_label, px_paragraph,
+    DESK_TEXT, DeskMotion, clipped, filled_round, outlined_frame, px_label, px_qml_paragraph,
     qt_darker, white,
 };
 use crate::style::*;
@@ -37,6 +38,9 @@ use crate::theme::Tokens;
 const LEFT_RATIO: f32 = 0.34;
 /// How far a page slides while it fades (`KioskPage.qml:19-29`).
 pub const PAGE_SLIDE: f32 = 16.0;
+/// The title's and the lead's `lineHeight` (`KioskCard.qml:168`, `:178`): proportional, a multiple of the face's natural line.
+pub(super) const TITLE_LINE_HEIGHT: f32 = 1.05;
+pub(super) const LEAD_LINE_HEIGHT: f32 = 1.25;
 /// The widest the compact card is (`KioskCard.qml:46`).
 const COMPACT_WIDTH: f32 = 420.0;
 /// The room the compact card keeps at each side of the screen (`Theme.paddingLarge`, twice).
@@ -186,6 +190,34 @@ impl KioskMetrics {
                 (inner_height - self.footer() - pad * 0.6).max(0.0),
             )
         }
+    }
+
+    /// The title's size: 34 px, 26 px over a full body, times the scale, rounded (`KioskCard.qml:166`).
+    fn title_px(&self, body_full: bool) -> f32 {
+        ((if body_full { 26.0 } else { 34.0 }) * self.ui_scale()).round()
+    }
+
+    /// The lead's size: 17 px times the scale, rounded (`KioskCard.qml:177`).
+    fn lead_px(&self) -> f32 {
+        (17.0 * self.ui_scale()).round()
+    }
+
+    /// The gap between the title and the lead: 14 px times the scale, rounded (`KioskCard.qml:157`).
+    fn header_gap(&self) -> f32 {
+        (14.0 * self.ui_scale()).round()
+    }
+
+    /// The height of the wide card's header, a title of one line over `lead_lines` lines of lead (none: no lead). Each line
+    /// of a Qt `Text` is the face's natural line times its `lineHeight`, and the column puts the gap between the two
+    /// (`KioskCard.qml:152-180`, [`crate::line_height`]). What a page that sizes itself before the card has laid it out passes
+    /// to [`body`](Self::body) when `body_full`.
+    pub fn header(&self, body_full: bool, lead_lines: usize) -> f32 {
+        let title = natural_line(self.title_px(body_full), false) * TITLE_LINE_HEIGHT;
+        if lead_lines == 0 {
+            return title;
+        }
+        let lead = natural_line(self.lead_px(), false) * LEAD_LINE_HEIGHT;
+        title + self.header_gap() + lead * lead_lines as f32
     }
 }
 
@@ -355,34 +387,36 @@ impl KioskCard {
         let footer = metrics.footer();
         let text = DeskPaint::Text.color(tokens);
         let muted = DeskPaint::Muted.color(tokens);
-        let title_px = ((if chrome.body_full { 26.0 } else { 34.0 }) * ui).round();
-        let lead_px = (17.0 * ui).round();
-        let gap = (14.0 * ui).round();
+        let title_px = metrics.title_px(chrome.body_full);
+        let lead_px = metrics.lead_px();
+        let gap = metrics.header_gap();
 
         let header_width = if chrome.body_full {
             inner_width - (44.0 * ui).round()
         } else {
             left - pad * 0.5
         };
+        // `KioskCard.qml:159-179`: the title has `lineHeight: 1.05`, the lead `1.25`, each a multiple of the face's natural line.
         let header = rect()
             .width(Size::px(header_width))
-            .child(px_paragraph(
+            .child(px_qml_paragraph(
                 DESK_TEXT.semibold(),
                 tokens,
                 chrome.title.clone(),
                 title_px,
-                1.05,
+                TITLE_LINE_HEIGHT,
                 text,
             ))
             .maybe_child((!chrome.lead.is_empty()).then(|| {
                 rect()
+                    .width(Size::fill())
                     .tw(tokens, &[pt(Space::new(gap, gap))])
-                    .child(px_paragraph(
+                    .child(px_qml_paragraph(
                         DESK_TEXT,
                         tokens,
                         chrome.lead.clone(),
                         lead_px,
-                        1.25,
+                        LEAD_LINE_HEIGHT,
                         muted,
                     ))
             }));

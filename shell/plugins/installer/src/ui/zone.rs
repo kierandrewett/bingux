@@ -28,9 +28,8 @@ struct ZonePage {
 
 pub fn timezone(cx: &Cx) -> Element {
     let ui = cx.ui;
-    // A title of 26 px at line height 1.05, 14 px of gap and a one-line lead of 17 px at 1.25.
-    let header =
-        (26.0 * ui).round() * 1.05 + (14.0 * ui).round() + ((17.0 * ui).round() * 1.25).ceil();
+    // A title of one line over a one-line lead: the card measures its header by Qt's rule (`KioskMetrics::header`).
+    let header = cx.metrics.header(true, 1);
     ZonePage {
         timezone: cx.w.state.timezone.clone(),
         query: cx.w.zone_query.clone(),

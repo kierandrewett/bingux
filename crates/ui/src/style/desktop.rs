@@ -1131,19 +1131,46 @@ pub(crate) fn px_label(
     style.label_filled(tokens, text, colour).font_size(px)
 }
 
-/// [`px_label`] that wraps, at line height `leading`.
+/// [`px_label`] that wraps, with lines `leading` apart: [`Leading::NATURAL`](crate::typography::Leading::NATURAL) for a QML
+/// `Text` that sets no `lineHeight`, `Leading::Natural(m)` for `lineHeight: m` (module [`crate::line_height`] has Qt's rule).
 pub(crate) fn px_paragraph(
     style: crate::typography::TextStyle,
     tokens: &Tokens,
     text: impl Into<String>,
     px: f32,
-    leading: f32,
+    leading: crate::typography::Leading,
     colour: Color,
 ) -> Paragraph {
     style
         .paragraph_filled(tokens, text, colour)
         .font_size(px)
-        .line_height(leading)
+        .line_height(leading.multiple(px, style.mono))
+}
+
+/// [`px_paragraph`] for a QML `Text` with a `lineHeight` of `multiple` above 1, drawn where Qt draws it: Qt keeps the
+/// extra of each line under the glyphs, the paragraph engine puts part of it over them, so the paragraph sits higher by
+/// [`skia_lift`](crate::line_height::skia_lift) and has the same box (the pitch times the lines). Its width is the
+/// room it is given.
+pub(crate) fn px_qml_paragraph(
+    style: crate::typography::TextStyle,
+    tokens: &Tokens,
+    text: impl Into<String>,
+    px: f32,
+    multiple: f32,
+    colour: Color,
+) -> Rect {
+    let lift = crate::line_height::skia_lift(px, multiple, style.mono);
+    rect()
+        .width(Size::fill())
+        .offset_y(-lift)
+        .child(px_paragraph(
+            style,
+            tokens,
+            text,
+            px,
+            crate::typography::Leading::Natural(multiple),
+            colour,
+        ))
 }
 
 /// `rect` whose text, inherited by what it holds (a text input), is `px` logical pixels.

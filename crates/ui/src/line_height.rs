@@ -18,6 +18,11 @@
 //! 4. A QML `Text` advances each line by that height times `lineHeight` when the line height mode is proportional, the
 //!    default (`QQuickTextPrivate::setLineGeometry`, `qquicktext.cpp:1291`; `QQuickTextLine::setHeight`, `qquicktext.cpp:711`).
 //!    So a proportional `lineHeight` multiplies the whole-pixel natural height and is not rounded again.
+//! 5. The glyphs sit at the top of that pitch: the line is placed at the running height (`line.setPosition(.., height)`) and
+//!    its baseline is the ascent below that, so what a `lineHeight` above 1 adds is under the text, line by line. The text
+//!    engine of the port (a Skia paragraph with a `height`, which has no half leading) spreads the same pitch over the ascent
+//!    and the descent in their proportion, so its baseline is lower than Qt's by [`skia_lift`]: a paragraph is drawn that
+//!    much higher to stand where the QML text stands, and its box, which is the pitch times the lines in both, stays.
 //!
 //! A QML `Text` in Adwaita Sans (hhea and OS/2 typographic: ascent 1984, descent 494 over 2048 units) measures 16, 17 and
 //! 19 px per line at 13, 14 and 15 px, and 22, 25 and 30 at 18, 20 and 24 px: this rule. A font size times
@@ -150,6 +155,17 @@ impl FaceLines {
         let sum = self.fixed(self.ascent, px) + self.fixed(self.descent, px);
         ((sum + 63) & !63) as f32 / 64.0
     }
+
+    /// How far below Qt's baseline a Skia paragraph puts the first one when it is given `multiple` times the natural line
+    /// (module documentation, rule 5): Skia scales the face's ascent, as the face states it, by the pitch over the face's
+    /// ascent and descent; Qt keeps the ascent as it is.
+    fn lift(self, px: f32, multiple: f32) -> f32 {
+        let per_unit = f64::from(px) / f64::from(self.units_per_em);
+        let ascent = f64::from(self.ascent) * per_unit;
+        let sum = ascent + f64::from(self.descent) * per_unit;
+        let pitch = f64::from(self.natural_line(px)) * f64::from(multiple);
+        (ascent * pitch / sum - f64::from(self.ascent(px))) as f32
+    }
 }
 
 /// The face's lines for the sans (`mono` false: the interface font) or the monospace family, read once.
@@ -188,6 +204,18 @@ pub(crate) fn natural_line(px: f32, mono: bool) -> f32 {
 /// top of a natural line there (module documentation).
 pub(crate) fn natural_ascent(px: f32, mono: bool) -> f32 {
     face(mono).map_or_else(|| px * LAST_RESORT_ASCENT_PER_EM, |lines| lines.ascent(px))
+}
+
+/// How many px lower than a QML `Text` of `px` px with a proportional `lineHeight` of `multiple` (1.0 when the QML sets none) a
+/// Skia paragraph of the same pitch draws its text: the paragraph is moved up by this much (module documentation, rule 5).
+pub(crate) fn skia_lift(px: f32, multiple: f32, mono: bool) -> f32 {
+    face(mono).map_or_else(
+        || {
+            let line = px * LAST_RESORT_LINE_PER_EM;
+            px * LAST_RESORT_ASCENT_PER_EM * (line.ceil() * multiple / line - 1.0)
+        },
+        |lines| lines.lift(px, multiple),
+    )
 }
 
 #[cfg(test)]
@@ -360,5 +388,26 @@ mod tests {
         // The ascent is the face's 1984 over 2048 units of the size, to 64ths: 116.25 px at 120 px, 19.375 at 20 px.
         assert_eq!(natural_ascent(120.0, false), 116.25);
         assert_eq!(natural_ascent(20.0, false), 19.375);
+    }
+
+    #[test]
+    fn a_paragraph_is_lifted_by_what_skia_puts_above_the_text_that_qt_puts_below() {
+        let lines = adwaita_sans();
+        // The installer card's title (34 px at the scale 1.5 is 51 px, `lineHeight: 1.05`): the natural line is 62 px, the pitch
+        // 65.1 px, Skia's baseline 49.406 * 65.1 / 61.708 = 52.122 px down against Qt's 49.406: 2.716 px.
+        assert!((lines.lift(51.0, 1.05) - 2.7158).abs() < 0.001);
+        // Its lead (17 px at 1.5 is 26 px, `lineHeight: 1.25`): the natural line is 32 px, the pitch 40 px, Skia's baseline
+        // 25.1875 * 40 / 31.459 = 32.026 px against Qt's 25.1875: 6.838 px.
+        assert!((lines.lift(26.0, 1.25) - 6.8383).abs() < 0.001);
+        // A line with no `lineHeight` is only as far off as the pixel its natural line is rounded up by.
+        assert!(lines.lift(26.0, 1.0) > 0.0 && lines.lift(26.0, 1.0) < 0.5);
+        // More pitch, more lift; none for the face's own pitch to the pixel.
+        assert!(lines.lift(26.0, 1.5) > lines.lift(26.0, 1.25));
+        let exact = FaceLines {
+            units_per_em: 1000,
+            ascent: 500,
+            descent: 500,
+        };
+        assert_eq!(exact.lift(12.0, 1.0), 0.0);
     }
 }
