@@ -512,6 +512,7 @@ enum Request {
         id: PopupId,
         visible: bool,
     },
+    FocusPopup(PopupId),
     PopupAnimate {
         id: PopupId,
         motion: Motion,
@@ -838,6 +839,13 @@ impl Handle {
         });
     }
 
+    /// Moves the keyboard to the popup `id`, another popup of the same plugin (a toolbar's Tab reaches its close card). It keeps
+    /// the keyboard while it is open, even if it does not take the keyboard of its own accord; the topmost popup that does
+    /// has it again when it closes. Does nothing for a popup that is gone.
+    pub fn focus_popup(&self, id: PopupId) {
+        self.push(Request::FocusPopup(id));
+    }
+
     /// Shows or hides a popup: a hidden popup is neither drawn nor hit, and keeps its content and its place (the node's
     /// `visible`). Does nothing for a popup that is gone.
     pub fn set_popup_visible(&self, id: PopupId, visible: bool) {
@@ -1054,6 +1062,9 @@ struct Focus {
     wanting: Vec<Nid>,
     /// The token of the next [`Stage::when_answered`].
     next_token: u64,
+    /// The popup a plugin asked to hold the keyboard ([`Handle::focus_popup`]): while it is open it is the one that has it,
+    /// whether or not it takes the keyboard of its own accord.
+    preferred: Option<Nid>,
 }
 
 /// How many times the host writes a popup's keyboard focus again when the compositor answered the write without holding it.
@@ -1128,6 +1139,7 @@ impl<S: Stage> Shell<S> {
                 pointer: None,
                 wanting: Vec::new(),
                 next_token: 0,
+                preferred: None,
             },
             deadlines: Vec::new(),
             incarnations: BTreeMap::new(),
@@ -2352,6 +2364,17 @@ impl<S: Stage> Shell<S> {
                 } => self.popup_number(id, property, value),
                 Request::PopupClip { id, rect } => self.popup_clip(id, rect),
                 Request::PopupVisible { id, visible } => self.popup_visible(id, visible),
+                Request::FocusPopup(id) => {
+                    let node = self
+                        .popups
+                        .iter()
+                        .find(|p| p.id == id && p.is_open())
+                        .map(|p| p.node);
+                    if node.is_some() {
+                        self.focus.preferred = node;
+                        self.refocus();
+                    }
+                }
                 Request::PopupZoom { id, zoom } => {
                     let node = self
                         .popups
@@ -3407,12 +3430,18 @@ impl<S: Stage> Shell<S> {
     /// Gives the keyboard and the grab to the topmost popup that wants them, and gives them back when none does. The focus
     /// goes back only if it is still the popup's: a user who clicked a window meanwhile keeps that window.
     fn refocus(&mut self) {
-        let popup_top = self
-            .popups
-            .iter()
-            .rev()
-            .find(|p| p.is_open() && p.spec.keyboard)
-            .map(|p| p.node);
+        let preferred = self
+            .focus
+            .preferred
+            .filter(|node| self.popups.iter().any(|p| p.node == *node && p.is_open()));
+        self.focus.preferred = preferred;
+        let popup_top = preferred.or_else(|| {
+            self.popups
+                .iter()
+                .rev()
+                .find(|p| p.is_open() && p.spec.keyboard)
+                .map(|p| p.node)
+        });
         // A surface whose content wants the keyboard (a text field has the focus) has it when no popup does.
         let top = popup_top.or_else(|| {
             self.panes

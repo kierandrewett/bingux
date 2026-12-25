@@ -1442,6 +1442,32 @@ impl Popups {
 }
 
 #[test]
+fn the_keyboard_moves_to_another_popup_of_the_plugin_on_request_and_back_when_it_closes() {
+    // A toolbar's Tab reaches its close card: the card takes no keyboard of its own accord.
+    let mut popups = with_popup(plain_popup);
+    let (_, first) = popups.open();
+    let mut spec = plain_popup();
+    spec.keyboard = false;
+    let other = popups
+        .rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&popups.seen)));
+    popups.rig.turn();
+    let second = popups.rig.shell.popup_node(other).expect("the card's node");
+    assert_eq!(popups.rig.stage().focus(), Some(first), "the first has it");
+
+    popups.rig.shell.handle().focus_popup(other);
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().focus(), Some(second), "the card has it");
+
+    popups.rig.shell.handle().close_popup(other);
+    popups.rig.turn();
+    assert_ne!(popups.rig.stage().focus(), Some(second));
+    assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
 fn the_content_of_a_popup_can_keep_the_pointer_and_give_it_back() {
     let mut popups = with_popup(plain_popup);
     let (id, node) = popups.open();
