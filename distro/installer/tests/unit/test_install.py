@@ -176,3 +176,78 @@ def test_plan_shrink_refuses_ntfs_when_ntfsresize_is_missing(monkeypatch) -> Non
         _plan_shrink(plan, disk, table)
     assert exc.value.code == "missing_tool"
     assert "ntfsresize" in str(exc.value)
+
+
+def _install_up_to_the_first_write(monkeypatch, on_event=None):  # noqa: ANN001, ANN202
+    """Runs `run_install` for an erase install with every step before the first write stubbed, and the first write failing.
+
+    Returns the events, the error that ended it and the number of events heard when the point of no return was reached.
+    """
+    from types import SimpleNamespace
+
+    from bingux_installer import install, storage
+
+    disk = SimpleNamespace(path="/dev/vda", size_bytes=64 * 1024**3, is_live_medium=False, other_os=[], partitions=[])
+    monkeypatch.setattr(install, "validate_plan", lambda raw, **kwargs: _base_plan())
+    monkeypatch.setattr(probe, "detect_firmware", lambda: "uefi")
+    monkeypatch.setattr(probe, "list_block_devices", lambda runner: {})
+    monkeypatch.setattr(probe, "live_source_device", lambda runner: None)
+    monkeypatch.setattr(probe, "probe_disks", lambda runner, **kwargs: [disk])
+    monkeypatch.setattr(probe, "missing_tools", lambda firmware: [])
+    monkeypatch.setattr(payload, "preflight", lambda sfs: None)
+
+    def first_write(**kwargs):  # noqa: ANN003, ANN202
+        raise InstallerError("storage_failed", "stopped at the first write")
+
+    monkeypatch.setattr(storage, "commit_layout", first_write)
+    env = Env(runner=NoRunner())
+    events: list[dict] = []
+    committed_after: list[int] = []
+    begin_commit = env.state.begin_commit
+
+    def watched_begin_commit() -> None:
+        committed_after.append(len(events))
+        begin_commit()
+
+    monkeypatch.setattr(env.state, "begin_commit", watched_begin_commit)
+
+    def emit(event: dict) -> None:
+        events.append(event)
+        if on_event is not None:
+            on_event(event, env)
+
+    with pytest.raises(InstallerError) as exc:
+        run_install({}, emit=emit, env=env)
+    return events, exc.value, committed_after
+
+
+def test_the_commit_phase_is_told_once_just_before_the_point_of_no_return(monkeypatch) -> None:  # noqa: ANN001
+    events, error, committed_after = _install_up_to_the_first_write(monkeypatch)
+    phases = [event["phase"] for event in events if event["event"] == "progress"]
+    assert phases == ["validate", "preflight", "commit", "partition"]
+    assert committed_after == [3], "begin_commit follows the commit event and nothing else"
+    assert error.code == "storage_failed"
+
+
+def test_a_cancel_that_lands_after_the_commit_event_still_stops_the_install_before_any_write(monkeypatch) -> None:  # noqa: ANN001
+    def cancel_when_told(event: dict, env: Env) -> None:
+        if event.get("phase") == "commit":
+            env.state.request_cancel()
+
+    events, error, _ = _install_up_to_the_first_write(monkeypatch, cancel_when_told)
+    assert error.code == "cancelled"
+    assert [event["phase"] for event in events if event["event"] == "progress"] == ["validate", "preflight", "commit"]
+
+
+def test_a_cancel_after_the_partition_phase_began_is_refused(monkeypatch) -> None:  # noqa: ANN001
+    refused: list[str] = []
+
+    def cancel_when_writing(event: dict, env: Env) -> None:
+        if event.get("phase") == "partition":
+            with pytest.raises(InstallerError) as exc:
+                env.state.request_cancel()
+            refused.append(exc.value.code)
+
+    _, error, _ = _install_up_to_the_first_write(monkeypatch, cancel_when_writing)
+    assert refused == ["cancel_refused_after_commit"]
+    assert error.code == "storage_failed"
