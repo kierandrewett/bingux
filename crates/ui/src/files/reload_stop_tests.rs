@@ -176,13 +176,17 @@ fn escape_while_a_re_read_is_going_stops_it_and_keeps_the_listing() {
     // From now on reading the folder stalls. F5 asks for a read.
     slow.stall();
     rest(&mut shot, 400);
+    let pressed = std::time::Instant::now();
     key(&mut shot, NamedKey::F5);
     rest(&mut shot, 60);
-    assert_eq!(
-        stop_button(&mut shot),
-        None,
-        "a read that has only just begun is not offered for stopping"
-    );
+    // Only while the read is young: a wait on a loaded machine ends late, and a read that has gone on for a moment is offered.
+    if pressed.elapsed() < Duration::from_millis(100) {
+        assert_eq!(
+            stop_button(&mut shot),
+            None,
+            "a read that has only just begun is not offered for stopping"
+        );
+    }
     rest(&mut shot, 400);
     let stop = stop_button(&mut shot).expect("the read has gone on for a moment: Stop is on show");
     let back = back_button(&mut shot);

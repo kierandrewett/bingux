@@ -454,6 +454,16 @@ fn pull_down(
 #[test]
 fn a_dragged_row_lifts_follows_the_pointer_and_the_next_row_slides_up() {
     let (mut shot, log) = start(DESKTOP, false, 4);
+    // The rows are measured once they have stopped moving: a settle of 400 ms is too short for a loaded machine.
+    let mut before = f32::NAN;
+    for _ in 0..200 {
+        shot.settle(Duration::from_millis(100));
+        let now = label(&mut shot, "Sound").min_y();
+        if now == before {
+            break;
+        }
+        before = now;
+    }
     steady(&mut shot);
     let home = label(&mut shot, "Sound").min_y();
     let next = label(&mut shot, "Network").min_y();

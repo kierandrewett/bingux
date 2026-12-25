@@ -1264,7 +1264,11 @@ fn opening_and_saving_register_the_file_in_the_shared_list_and_the_menu_offers_i
     let path = session.file("a.txt", "A");
     session.open(&path);
     let docs = session.docs();
-    session.wait_until("the menu has it", |_| docs.recent_menu().len() == 1);
+    // With nothing registered the menu is one disabled row saying so: wait for an enabled one.
+    session.wait_until("the menu has it", |_| {
+        let menu = docs.recent_menu();
+        menu.len() == 1 && menu[0].enabled
+    });
     let xbel = std::fs::read_to_string(session.dir.join("sandbox/recently-used.xbel")).unwrap();
     assert!(
         xbel.contains("a.txt") && xbel.contains("name=\"Test App\""),
