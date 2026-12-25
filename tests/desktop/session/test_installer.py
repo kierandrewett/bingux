@@ -83,7 +83,19 @@ CAPABILITIES = {
     "encryption": {"uefi": True, "bios": True},
     "dual_boot": False,
 }
-PHASES = ["validate", "preflight", "partition", "mount", "copy", "strip", "configure", "bootloader", "finish"]
+PHASES = [
+    "validate",
+    "preflight",
+    "commit",
+    "shrink",
+    "partition",
+    "mount",
+    "copy",
+    "strip",
+    "configure",
+    "bootloader",
+    "finish",
+]
 
 
 def disk(path, model, size, free, table="gpt", other_os=(), removable=False, live=False, partitions=()):
@@ -155,7 +167,10 @@ class Daemon:
 
     An install ends by the computer name the plan carries: `fails` is a `storage_failed` error after the partition phase, `hold`
     waits in the first phase until a cancel (and then ends `cancelled`), `paused` stops in the copy phase at 42 % until `release`,
-    and anything else runs through the phases to a result.
+    `commit` stops in the commit phase (the point of no return, told before the first write) until `release`, `late` waits in the
+    first phase for a cancel that it refuses as the real one does once the commit has begun, and then stops in the commit phase,
+    and anything else runs through the phases to a result. The `shrink` phase runs when the plan carries a shrink, as the daemon's
+    does. A cancel is honoured until the commit phase and refused from then on (`cancel_refused_after_commit`).
     """
 
     def __init__(self, path: Path, pace: float = 0.05) -> None:
@@ -167,8 +182,11 @@ class Daemon:
         self.pace = pace
         self.heard: list[dict] = []
         self.cancelled = threading.Event()
+        self.cancel_asked = threading.Event()
+        self.committed = threading.Event()
         self.release = threading.Event()
         self.stopping = False
+        self.late = False
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self) -> None:
@@ -207,6 +225,16 @@ class Daemon:
                         }
                     )
                 case "cancel":
+                    self.cancel_asked.set()
+                    if self.committed.is_set() or self.late:
+                        say(
+                            {
+                                "event": "error",
+                                "code": "cancel_refused_after_commit",
+                                "message": "the disk is already being modified; cancel is refused",
+                            }
+                        )
+                        return
                     self.cancelled.set()
                     say({"event": "result", "ok": True, "data": {"cancel_requested": True}})
                 case "install":
@@ -225,7 +253,9 @@ class Daemon:
         plan = request["plan"]
         hostname = plan["hostname"]
         for phase in PHASES:
-            if self.cancelled.is_set() and phase in ("validate", "preflight"):
+            if phase == "shrink" and not plan.get("shrink"):
+                continue
+            if self.cancelled.is_set() and phase in ("validate", "preflight", "commit"):
                 say(
                     {"event": "error", "code": "cancelled", "message": "install cancelled before the disk was modified"}
                 )
@@ -247,6 +277,14 @@ class Daemon:
             else:
                 say({"event": "progress", "phase": phase, "percent": None, "message": f"{phase}: working"})
                 say({"event": "log", "message": f"[{phase}] ok"})
+                if hostname == "late" and phase == "validate":
+                    # The person pressed Cancel while the card still offered it; the daemon had begun the commit by then.
+                    self.late = True
+                    self._wait(self.cancel_asked)
+                if phase == "commit":
+                    self.committed.set()
+                    if hostname in ("commit", "late") and not self._wait(self.release):
+                        return
                 if hostname == "hold" and phase == "validate":
                     self._wait(threading.Event())
                     say(
@@ -610,6 +648,39 @@ def test_cancel_during_the_install_reaches_the_daemon_and_ends_cancelled(start):
     session.wait_until(lambda: daemon.of("cancel"), 10, "the cancel to reach the daemon")
     on_page(session, "Installation cancelled", timeout=20)
     session.screenshot("cancelled")
+
+
+def test_cancel_is_gone_from_the_commit_phase_on(start):
+    session, daemon = start()
+    to_summary(session, "commit")
+    switch_consent_on(session)
+    session.key("Return")
+    on_page(session, "Installing Bingux", timeout=20)
+    session.wait_until(daemon.committed.is_set, 20, "the daemon to reach the commit phase")
+    wait_for_text(session, "The disk is being changed", timeout=20)
+    session.wait_until(
+        lambda: session.capture().find_text("Cancel", box=CARD) is None, 20, "Cancel to leave the card", interval=0.4
+    )
+    session.screenshot("progress-committed")
+    assert not daemon.of("cancel")
+    daemon.release.set()
+    on_page(session, "Bingux is installed", timeout=40)
+
+
+def test_a_cancel_that_arrives_after_the_commit_began_shows_the_refusal(start):
+    session, daemon = start()
+    to_summary(session, "late")
+    switch_consent_on(session)
+    session.key("Return")
+    on_page(session, "Installing Bingux", timeout=20)
+    press_text(session, "Cancel")
+    session.wait_until(lambda: daemon.of("cancel"), 10, "the cancel to reach the daemon")
+    wait_for_text(session, "Cancel was not accepted", timeout=20)
+    wait_for_text(session, "the disk is already being modified", timeout=20)
+    session.screenshot("cancel-refused")
+    assert not daemon.cancelled.is_set()
+    daemon.release.set()
+    on_page(session, "Bingux is installed", timeout=40)
 
 
 def test_partition_by_hand_adds_the_partitions_page_after_the_disk(start):
