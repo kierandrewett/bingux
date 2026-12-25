@@ -786,12 +786,27 @@ def test_a_click_on_a_folder_tile_opens_its_card_over_it_and_a_click_on_an_app_s
     # An app of the card: a click starts it (it has no window) and the card goes.
     session.click(*card.cell(1), settle=0.3)
     session.wait_until(lambda: apps_windows(session, "beta"), 30, "beta's window")
-    # The card's place is under beta's window for its top part, so only what the window does not cover is compared with the
-    # empty stage: below the window's foot the card is the only thing there.
+    # The card's place is under beta's window for part of it, and where the compositor puts a new window varies: only what the
+    # window does not cover is compared with the empty stage. Below the window's foot is the part the card is the only thing in; when
+    # the window comes down too far for that, the largest band of the card's place the window leaves (above, left or right of it).
     properties = window_properties(session, "beta")
-    foot = int(properties["y"]) + int(properties["height"]) + 8
-    below = (card.left + 10, max(card.top + 10, foot), card.left + card.width - 10, card.bottom - 10)
-    assert below[3] - below[1] > 40, f"the window leaves too little of the card's place to look at: {below}"
+    left, top = int(properties["x"]), int(properties["y"])
+    right, foot = left + int(properties["width"]), top + int(properties["height"])
+    place = (card.left + 10, card.top + 10, card.left + card.width - 10, card.bottom - 10)
+    bands = [
+        (place[0], max(place[1], foot + 8), place[2], place[3]),
+        (place[0], place[1], place[2], min(place[3], top - 8)),
+        (place[0], place[1], min(place[2], left - 8), place[3]),
+        (max(place[0], right + 8), place[1], place[2], place[3]),
+    ]
+
+    def room(band: tuple[int, int, int, int]) -> int:
+        return max(0, band[2] - band[0]) * max(0, band[3] - band[1])
+
+    below = bands[0] if bands[0][3] - bands[0][1] > 40 else max(bands, key=room)
+    assert below[3] - below[1] > 40 and below[2] - below[0] > 40, (
+        f"the window ({left}, {top}, {right}, {foot}) leaves too little of the card's place to look at: {below}"
+    )
     try:
         session.wait_until(
             lambda: session.capture().changed_fraction(idle, below, tolerance=6) < 0.02, 15, "the card to close"
