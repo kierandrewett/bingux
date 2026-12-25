@@ -21,6 +21,7 @@ use crate::calendar_state::View;
 use crate::model::{Hub, Model, ServicesView};
 use crate::ui::{CalendarCommand, MetricsCommand, ServicesCommand, metrics};
 use crate::{calendar, metrics as feed, process_action, services};
+use bingux_statusd_client::feed::socket_path;
 
 /// How long the confirmation of a finished service action stays up.
 pub const STATUS_SHOWN: Duration = Duration::from_secs(4);
@@ -83,7 +84,7 @@ impl Desk {
             process_actions: process_action::start(wake),
             applications: crate::applications::start(wake),
             metrics: feed::start(
-                feed::socket_path(std::env::var("XDG_RUNTIME_DIR").ok().as_deref()),
+                socket_path(std::env::var("XDG_RUNTIME_DIR").ok().as_deref()),
                 wake,
             ),
             last_sampled: Cell::new(None),
@@ -111,8 +112,7 @@ impl Desk {
     pub fn tick(&self, now_ms: i64) {
         let mut state = self.hub.model.metrics;
         let mut next = state.peek().clone();
-        if next.sample.is_some() {
-            next.chart_time = now_ms;
+        if next.advance(now_ms) {
             state.set(next);
             self.hub.wake();
         }
@@ -151,24 +151,9 @@ impl Desk {
         for message in self.metrics.drain() {
             let mut state = self.hub.model.metrics;
             let mut next = state.peek().clone();
-            match message {
-                feed::Message::Down => next.available = false,
-                feed::Message::Record(record) => {
-                    let fresh =
-                        record.sampled_at.is_none() || record.sampled_at != self.last_sampled.get();
-                    if fresh {
-                        self.last_sampled.set(record.sampled_at);
-                        let point = feed::point_of(&record.sample, now_ms);
-                        next.history = feed::append(&next.history, point);
-                        next.sample = Some(record.sample.clone());
-                    }
-                    next.available = true;
-                    next.chart_time = now_ms;
-                    if record.hardware.is_some() {
-                        next.hardware = record.hardware.clone();
-                    }
-                }
-            }
+            let mut last_sampled = self.last_sampled.get();
+            next.apply(message, &mut last_sampled, now_ms);
+            self.last_sampled.set(last_sampled);
             if next != *state.peek() {
                 state.set(next);
             }
@@ -398,7 +383,7 @@ impl Desk {
                     monitors.retain(|shown| *shown != monitor);
                 }
                 if let Some(path) = &self.monitors_file
-                    && let Err(error) = crate::preferences::save(path, &monitors)
+                    && let Err(error) = bingux_statusd_client::preferences::save(path, &monitors)
                 {
                     fail(format!(
                         "the monitor choices could not be saved to {}: {error}",

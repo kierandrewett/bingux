@@ -164,6 +164,7 @@ impl Lock {
                 bar: BarView {
                     date: String::new(),
                     time: String::new(),
+                    metrics: None,
                     keyboard: None,
                     indicators: Vec::new(),
                 },
@@ -232,6 +233,7 @@ impl Lock {
         BarView {
             date: face.date,
             time: face.time,
+            metrics: None,
             keyboard: self.layouts.as_ref().map(|layouts| {
                 layouts.view(
                     self.layout_busy,

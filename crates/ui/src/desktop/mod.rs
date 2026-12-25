@@ -50,6 +50,7 @@ mod notification_history;
 mod notification_list;
 mod osd;
 mod popup;
+mod readouts;
 mod rich_text;
 mod row;
 mod scope;
@@ -142,6 +143,7 @@ pub use notification_list::{
 };
 pub use osd::{OsdCard, OsdIdle, OsdReading, osd_card, osd_idle};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
+pub use readouts::{MetricReadout, MetricScale, metric_readout_width, metric_readouts};
 pub use row::{ControlRow, ListSection, RowShape, control_row, list_section};
 pub use scope::{DesktopScope, FlatDesktopScope, Stage, desktop_scope, flat_desktop_scope, stage};
 pub use search_input::{

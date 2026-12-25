@@ -10,8 +10,8 @@ use bingux_ui::typography::TextStyle;
 
 use crate::layout::{EDGE_WIDTH, Widths};
 use crate::model::{Capture, Indicators, Keyboard, Privacy, TrayItem};
-use bingux_shell_panes::monitor::Monitor;
-use bingux_shell_panes::readout;
+use bingux_statusd_client::monitor::Monitor;
+use bingux_statusd_client::readout;
 
 /// The side padding of the clock, the metrics and the controls pill: `Theme.barPrimaryPadding`.
 pub const PRIMARY_PAD: f32 = 16.0;
@@ -32,15 +32,6 @@ pub fn bar_style() -> TextStyle {
     }
 }
 
-/// The 12 px semibold text of a readout.
-pub fn small_style() -> TextStyle {
-    TextStyle {
-        size: TextSize::Dense,
-        tabular: true,
-        ..DESK_TEXT_STRONG
-    }
-}
-
 /// The clock pill: the date, 8 px, the time, and 16 px at each end.
 pub fn clock(date: &str, time: &str) -> f32 {
     text_width(date, bar_style()) + ITEM_GAP + text_width(time, bar_style()) + 2.0 * PRIMARY_PAD
@@ -48,10 +39,7 @@ pub fn clock(date: &str, time: &str) -> f32 {
 
 /// One readout: caption, 4, the reserved value, 6 and the 42 px graph.
 pub fn readout(monitor: Monitor) -> f32 {
-    let style = small_style();
-    let caption = text_width(readout::caption(monitor), style);
-    let value = text_width(readout::reserved(monitor), style);
-    (caption + 4.0 + value + 6.0 + 42.0).ceil()
+    bingux_ui::desktop::metric_readout_width(readout::caption(monitor), readout::reserved(monitor))
 }
 
 /// The metrics pill: its readouts two to a column, 14 px between columns, and 16 px at each end.
