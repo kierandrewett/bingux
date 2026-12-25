@@ -299,6 +299,7 @@ pub enum Panel {
     Notifications,
     Controls,
     Tray(usize),
+    Workspaces,
 }
 
 /// A menu the bar has been asked to open, and the control it hangs from.
@@ -335,6 +336,8 @@ pub struct Model {
     pub notifications: State<(i64, u64)>,
     /// The popups that are open.
     pub open: State<Vec<Panel>>,
+    /// The workspaces, for the workspace button.
+    pub workspaces: State<Vec<WorkspaceRow>>,
     /// What stands in each zone, which a change of `bingux.toml` or `top-bar.ini` replaces while the bar runs.
     pub arrangement: State<crate::layout::Arrangement>,
     /// The bar is on its way in: the offset of the slide, 32 to 0 (`enterOffset`), ignored under reduced motion.
@@ -363,9 +366,38 @@ impl Model {
             capture: State::create_global(Capture::default()),
             notifications: State::create_global((0, 0)),
             open: State::create_global(Vec::new()),
+            workspaces: State::create_global(Vec::new()),
             arrangement: State::create_global(config.arrangement.clone()),
             entered: State::create_global(config.continuing),
         }
+    }
+}
+
+/// A workspace as the workspace button lists it (`WorkspaceState.workspaces`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceRow {
+    /// The compositor's id, which switching asks for.
+    pub id: String,
+    /// Its place in the list, counted from 1.
+    pub number: u32,
+    pub name: String,
+    /// It is the one an output shows.
+    pub active: bool,
+}
+
+impl WorkspaceRow {
+    /// What the list names it: "2  Mail" (`WorkspaceWidget.qml:99`).
+    pub fn row_label(&self) -> String {
+        format!("{}  {}", self.number, self.name)
+    }
+}
+
+/// What the workspace button says (`buttonLabel`, `WorkspaceWidget.qml:42`): the active workspace's number and name, or why none.
+pub fn workspace_label(rows: &[WorkspaceRow]) -> String {
+    match rows.iter().find(|row| row.active) {
+        Some(row) => format!("{} \u{b7} {}", row.number, row.name),
+        None if rows.is_empty() => "No workspaces".to_owned(),
+        None => "Workspaces unavailable".to_owned(),
     }
 }
 
@@ -394,6 +426,27 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(number: u32, name: &str, active: bool) -> WorkspaceRow {
+        WorkspaceRow {
+            id: name.to_lowercase(),
+            number,
+            name: name.to_owned(),
+            active,
+        }
+    }
+
+    #[test]
+    fn the_workspace_button_says_the_active_ones_number_and_name_or_why_none() {
+        let rows = [row(1, "Code", false), row(2, "Web", true)];
+        assert_eq!(workspace_label(&rows), "2 \u{b7} Web");
+        assert_eq!(rows[0].row_label(), "1  Code");
+        assert_eq!(workspace_label(&[]), "No workspaces");
+        assert_eq!(
+            workspace_label(&[row(1, "Code", false)]),
+            "Workspaces unavailable"
+        );
+    }
 
     #[test]
     fn the_privacy_status_names_the_devices_in_use_and_who_records() {

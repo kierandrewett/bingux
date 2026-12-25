@@ -84,15 +84,26 @@ order; any other is laid out as three rows (`leftControls` at the left edge, `ce
   px at least; a zone with a spring is as wide as `zoneBudget` says) and the decorations `label:N` (`widget_options.label`, "Label")
   and `icon:N` (`widget_options.icon`, "starred-symbolic"), 6 px in from each side;
 - the overflow rule of a custom layout (`overflowItems`, `shell.qml:952-985`): the zone that lacks room moves its tray, then its
-  metrics, then its last controls into More. Only controls move; the QML could also move a decoration or the clock, and More's list
-  draws controls only.
+  metrics, then its last items into More: a control, the search button, the clock, the workspace button or a decoration (not a
+  spacer or a spring), and More's list draws whichever moved (`Bar::item`);
+- the workspace button (`workspaces`, `WorkspaceWidget.qml`): the grid icon and "N \u00b7 Name" of the active workspace ("No
+  workspaces" with none), 8 px in from each side and 32 px at least, tooltip "Workspace N: Name"; a press opens a 240 px list of "N  Name"
+  rows with the grid icon and the active one lit, and a row switches to it (`Workspaces::show_by_id`) and closes the list. A layout
+  that names `workspaces` is a custom one even when the rest is native (the QML's `nativeTopBarLayout` stays native there; the right
+  zone is the same row either way). The widget is in no default layout, as in the QML (`chosen`, `shell.qml:803`);
+- the display modes (`DesktopLayout.presentation`, `layout::faces`): the mode is the widget's own `display` in `widget_options`
+  unless it is absent or `inherit`, else its zone's `containers[zone].display`, else `native`; `icons` shows the icon, `text` the
+  text, anything else both, and a set `label` or `icon` makes the widget custom in any mode. It applies to the search button, the clock,
+  the metrics pill, the Control Centre pill, the bell and the tray (each tray item shows its own icon and name unless a person set
+  them), as the QML's `appearance` calls do; the recording indicator, the privacy marks, the keyboard selector and More have no
+  presentation in the QML and none here.
 
 Not drawn, because the surface they belong to is not the bar: the `dock` and `sidebar` zones (the dock and the sidebar are plugins of
 their own and take their layout from their own keys), the `control-centre` zone and the `control-*` and `controls-*` widgets
 (`ControlCentreOverview` places them in the card, see `design/surfaces/control-centre.md`), the sidebar's panel widgets
-(`terminal`, `notes`, ...), `extension:` widgets (extensions are not ported by decision) and `workspaces` (the workspace widget is
-not ported). A name of that kind in a bar zone is left out. The `display` modes of `desktop.containers` and `widget_options`
-(icons only, text only) are not ported: every item shows as its native look.
+(`terminal`, `notes`, ...) and `extension:` widgets. Extensions are out of scope by decision: "QML shell extensions are not ported;
+Gnoblin plugins take their place" (`design/shell.md`, "Native plugins", and the `Extension*.qml` rows of its audit table). A name of
+that kind in a bar zone is left out.
 
 ## Data sources
 

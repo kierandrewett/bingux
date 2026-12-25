@@ -629,6 +629,50 @@ def test_a_custom_layout_draws_a_spacer_and_a_label_in_the_left_zone_and_keeps_t
     session.log_report().assert_clean()
 
 
+WORKSPACES = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search"]\ntop-center = ["clock"]\ntop-right = ["workspaces", "controls", "notifications"]\n'
+    "dock = []\nsidebar = []\n"
+)
+
+
+def test_the_workspace_button_names_the_active_workspace_and_lists_the_workspaces(start):
+    """`WorkspaceWidget.qml`: the grid icon and "N · Name" of the active workspace in a button left of the Control Centre cluster;
+    a press opens the list of workspaces under it, and Escape closes it."""
+    session = start("-workspaces", files={".config/bingux/bingux.toml": WORKSPACES})
+    shot = idle(session)
+    session.screenshot("workspace-button")
+    # The cluster is 112 px wide at 52 px from the right edge, the bell 48: the button ends 2 px left of them.
+    right = width_of(session) - (48 + 2 + 112 + 2)
+    assert shot.distinct_colours((right - 60, 8, right - 4, 24)) > 3, "the workspace button draws its label"
+    before = idle(session)
+    session.click(right - 40, BAR_HEIGHT // 2)
+    shown = popup_shot(session, before)
+    session.screenshot("workspace-list")
+    assert shown.changed_fraction(before, below_bar(session)) > 0.002, "the list is under the bar"
+    session.key("Escape")
+    gone(session, before)
+    session.log_report().assert_clean()
+
+
+DISPLAY = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search"]\ntop-center = ["clock"]\ntop-right = ["controls", "notifications"]\n'
+    'dock = []\nsidebar = []\n\n[desktop.widget_options.controls]\ndisplay = "text"\n'
+)
+
+
+def test_a_display_mode_replaces_a_controls_native_look_with_its_text(start):
+    """`DesktopLayout.presentation`: `display = "text"` shows "Control centre" in the cluster's place, so the pill is wider than
+    the native 112 px and the bell moves with it."""
+    session = start("-display", files={".config/bingux/bingux.toml": DISPLAY})
+    shot = idle(session)
+    session.screenshot("display-text")
+    bell_left = width_of(session) - 48
+    assert shot.distinct_colours((bell_left - 140, 8, bell_left - 10, 24)) > 3, "the label is drawn left of the bell"
+    session.log_report().assert_clean()
+
+
 # ---- the tray ---------------------------------------------------------------------------------------------------------------
 
 ORANGE = (255, 122, 0)

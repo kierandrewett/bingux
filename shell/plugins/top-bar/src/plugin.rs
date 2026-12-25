@@ -60,6 +60,8 @@ pub struct Plugin {
     shape: RefCell<Option<Shared<Shape>>>,
     /// The look at `bingux.toml` and `top-bar.ini`, which ends with the plugin.
     layout_watch: RefCell<Option<bingux_config::Watch>>,
+    /// The compositor, for switching workspaces.
+    gnoblin: RefCell<Option<Gnoblin>>,
     tray: crate::tray::Handle,
 }
 
@@ -104,6 +106,7 @@ impl Plugin {
             bar_width: std::cell::Cell::default(),
             shape: RefCell::default(),
             layout_watch: RefCell::default(),
+            gnoblin: RefCell::default(),
             tray: crate::tray::start(wake),
             areas: RefCell::default(),
             output: RefCell::default(),
@@ -385,6 +388,19 @@ impl Plugin {
                 );
                 return true;
             }
+            "workspaces" => {
+                let rows = self.hub.model.workspaces.peek().clone();
+                if rows.is_empty() {
+                    // `onVisibleChanged: if (visible && !WorkspaceState.available) visible = false`.
+                    return true;
+                }
+                self.show_menu(
+                    Slot::Workspaces,
+                    Panel::Workspaces,
+                    MenuKind::Workspaces(rows),
+                );
+                return true;
+            }
             "calendar" => {
                 let now = now_ms();
                 let mut view = View::opened(now, self.hub.model.calendar.peek().source);
@@ -459,6 +475,7 @@ impl Actions for Plugin {
             Slot::Clock => self.request("calendar", &Slot::Clock),
             Slot::Keyboard => self.request("keyboard", &Slot::Keyboard),
             Slot::More => self.request("overflow", &Slot::More),
+            Slot::Workspaces => self.request("workspaces", &Slot::Workspaces),
             _ => {}
         }
     }
@@ -543,6 +560,22 @@ impl Actions for Plugin {
         );
     }
 
+    fn select_workspace(&self, id: &str) {
+        let Some(g) = self.gnoblin.borrow().clone() else {
+            return;
+        };
+        use gnoblin::stdlib::prelude::*;
+        if let Err(error) = g
+            .workspaces()
+            .and_then(|workspaces| workspaces.show_by_id(id))
+        {
+            self.host.say(
+                LogLevel::Warn,
+                &format!("top-bar: workspace {id} could not be shown: {error}"),
+            );
+        }
+    }
+
     fn tray_scroll(&self, key: &str, delta: f64) {
         self.tray.send(crate::tray::Command::Scroll {
             key: key.to_owned(),
@@ -618,6 +651,7 @@ fn panel_name(panel: Panel) -> &'static str {
         Panel::Notifications => "notifications",
         Panel::Controls => "controls",
         Panel::Tray(_) => "tray",
+        Panel::Workspaces => "workspaces",
     }
 }
 
@@ -643,7 +677,7 @@ fn place_output(popups: &Popups) -> Option<Rect> {
 fn is_own(name: &str) -> bool {
     matches!(
         name,
-        "calendar" | "metrics" | "keyboard" | "overflow" | "tray"
+        "calendar" | "metrics" | "keyboard" | "overflow" | "tray" | "workspaces"
     )
 }
 
@@ -689,13 +723,20 @@ pub fn read_arrangement() -> Result<crate::layout::Arrangement, String> {
                     label: options.label,
                     icon: options.icon,
                     width: options.width,
+                    display: options.display,
                 },
             )
         })
         .collect();
+    let containers = desktop
+        .containers
+        .into_iter()
+        .map(|(zone, container)| (zone, container.display))
+        .collect();
     Ok(layout::arrange(
         desktop.layout.as_ref(),
         &options,
+        &containers,
         &bingux_config::saved_bar_order(),
     ))
 }
@@ -721,7 +762,12 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             LogLevel::Warn,
             &format!("top-bar: the bar's layout could not be read from bingux.toml: {error}"),
         );
-        layout::arrange(None, &Default::default(), &bingux_config::saved_bar_order())
+        layout::arrange(
+            None,
+            &Default::default(),
+            &Default::default(),
+            &bingux_config::saved_bar_order(),
+        )
     });
     for problem in problems {
         host.say(LogLevel::Warn, &format!("top-bar: {problem}"));
@@ -747,6 +793,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let hub = Hub::new(model, wake.clone());
     let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file, &wake);
     *plugin.layout_watch.borrow_mut() = Some(layout_watch);
+    *plugin.gnoblin.borrow_mut() = Some(g.clone());
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
@@ -1045,6 +1092,7 @@ fn panel_named(name: &str) -> Option<Panel> {
         "overflow" => Some(Panel::Overflow),
         "notifications" => Some(Panel::Notifications),
         "controls" => Some(Panel::Controls),
+        "workspaces" => Some(Panel::Workspaces),
         _ => None,
     }
 }

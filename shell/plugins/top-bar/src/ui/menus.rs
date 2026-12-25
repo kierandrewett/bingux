@@ -88,6 +88,8 @@ pub enum MenuKind {
     },
     /// The keyboard layouts, with the failure line when the last selection failed.
     Keyboard(Keyboard),
+    /// The workspaces, for the workspace button.
+    Workspaces(Vec<crate::model::WorkspaceRow>),
 }
 
 /// The menu a request asks for.
@@ -98,6 +100,7 @@ fn build(kind: &MenuKind, ctx: &Ctx) -> bingux_ui::desktop::DeskMenu {
             desk_menu(rows).name("Tray menu")
         }
         MenuKind::Keyboard(keyboard) => keyboard_menu(keyboard, ctx.actions()),
+        MenuKind::Workspaces(rows) => workspaces_menu(rows, ctx.actions()),
     }
 }
 
@@ -175,6 +178,36 @@ pub fn keyboard_menu(
         .name("Keyboard layout");
     match keyboard.current {
         Some(current) => menu.choice(current + 1),
+        None => menu,
+    }
+}
+
+/// How wide the workspace list is (`popupWidth: 240`, `WorkspaceWidget.qml:67`).
+pub const WORKSPACE_MENU_WIDTH: f32 = 240.0;
+
+/// The workspace list (`WorkspaceWidget.qml:66-107`): a row "N  Name" with the grid icon for each workspace, the active one lit,
+/// and the choice switches to it and closes the list.
+pub fn workspaces_menu(
+    rows: &[crate::model::WorkspaceRow],
+    actions: &Rc<dyn Actions>,
+) -> bingux_ui::desktop::DeskMenu {
+    let items = rows
+        .iter()
+        .map(|row| {
+            let (actions, id) = (Rc::clone(actions), row.id.clone());
+            desk_menu_item(row.row_label().replace('&', "&&"), move |()| {
+                actions.select_workspace(&id);
+            })
+            .icon("view-grid-symbolic")
+            .selected(row.active)
+        })
+        .collect();
+    let menu = desk_menu(items)
+        .compact()
+        .fixed_width(WORKSPACE_MENU_WIDTH)
+        .name("Workspaces");
+    match rows.iter().position(|row| row.active) {
+        Some(active) => menu.choice(active),
         None => menu,
     }
 }
