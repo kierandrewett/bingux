@@ -139,7 +139,9 @@ fn converse(mut stream: UnixStream, heard: Heard, remembered: PathBuf) {
                 write_frame(
                     &mut stream,
                     &match failure {
-                        Some(text) => json!({"type": "error", "error_type": "auth_error", "description": text}),
+                        Some(text) => {
+                            json!({"type": "error", "error_type": "auth_error", "description": text})
+                        }
                         None => json!({"type": "success"}),
                     },
                 );
@@ -230,9 +232,14 @@ fn fixture(with_greetd: bool) -> Fixture {
     let end = Rc::clone(&ended);
     let link = Link::open(Some(socket), late.clone());
     let commands = Commands::new(program.display().to_string(), late.clone());
-    let core = Rc::new(RefCell::new(Core::new(link, commands, metrics, move || {
-        end.set(true);
-    })));
+    let core = Rc::new(RefCell::new(Core::new(
+        link,
+        commands,
+        metrics,
+        move || {
+            end.set(true);
+        },
+    )));
     core.borrow_mut().wake_on_messages(late.clone());
     rig.shell.bind(&late);
     install(&mut rig.shell, &core, &output());
@@ -299,6 +306,19 @@ impl Fixture {
         let node = self.card();
         self.rig.comp.key(node.0, key, "", true);
         self.rig.comp.key(node.0, key, "", false);
+        self.rig.advance(Duration::from_millis(30));
+    }
+
+    /// The keys of `text` and Return as the compositor delivers them in one go: no turn of the plugin runs between them.
+    fn type_in_one_frame(&mut self, text: &str) {
+        let node = self.card();
+        for character in text.chars() {
+            let key = character.to_string();
+            self.rig.comp.key(node.0, &key, &key, true);
+            self.rig.comp.key(node.0, &key, &key, false);
+        }
+        self.rig.comp.key(node.0, "Return", "", true);
+        self.rig.comp.key(node.0, "Return", "", false);
         self.rig.advance(Duration::from_millis(30));
     }
 
@@ -396,6 +416,37 @@ fn a_second_try_after_a_refusal_opens_a_new_conversation_and_signs_in() {
     assert_eq!(fixture.heard.of("start_session").len(), 1);
 }
 
+/// A person who types the whole answer and Return within one frame, or a frame that takes as long as the machine is busy, hands the
+/// plugin the letters and Return in one turn: the greeter takes the answer at Return and the field's text is back to what it was
+/// before the first letter. The field must still show what the greeter says (nothing), so that the next answer starts empty.
+#[test]
+fn an_answer_typed_with_its_return_in_one_frame_leaves_the_field_empty_for_the_next_try() {
+    let mut fixture = fixture(true);
+    fixture.asked();
+    fixture.type_in_one_frame("wrongguess");
+    fixture.until("the refusal", |core| core.greeter().auth.status_is_error);
+    fixture.settle();
+    fixture.type_in_one_frame(PASSWORD);
+    let heard = fixture.heard.clone();
+    fixture.until("the second conversation", move |_| {
+        heard.of("create_session").len() == 2
+    });
+    fixture.until("the session started", |core| {
+        core.greeter().auth.state() == State::Launched
+    });
+    let answers: Vec<Value> = fixture
+        .heard
+        .of("post_auth_message_response")
+        .iter()
+        .map(|request| request["response"].clone())
+        .collect();
+    assert_eq!(
+        answers,
+        [json!("wrongguess"), json!(PASSWORD)],
+        "the second answer is what was typed for it, not added to the first"
+    );
+}
+
 #[test]
 fn the_right_password_remembers_the_choice_then_starts_the_session_and_ends_the_greeters_own() {
     let mut fixture = fixture(true);
@@ -429,7 +480,10 @@ fn the_right_password_remembers_the_choice_then_starts_the_session_and_ends_the_
         "the choice is written before the session is asked for"
     );
     assert!(fixture.ended.get(), "the greeter's own session ends");
-    assert_eq!(fixture.core.borrow().greeter().auth.status, "Starting Gnoblin…");
+    assert_eq!(
+        fixture.core.borrow().greeter().auth.status,
+        "Starting Gnoblin…"
+    );
 }
 
 #[test]
@@ -441,7 +495,10 @@ fn another_account_has_its_own_conversation_and_a_second_question_shows_the_answ
         core.greeter().selected_user == "ada" && core.greeter().can_submit()
     });
     let kinds = fixture.heard.kinds();
-    assert_eq!(&kinds[..3], ["create_session", "cancel_session", "create_session"]);
+    assert_eq!(
+        &kinds[..3],
+        ["create_session", "cancel_session", "create_session"]
+    );
     fixture.send([Msg::Response(PASSWORD.to_owned()), Msg::Submit]);
     fixture.until("the code is asked", |core| {
         core.greeter().auth.prompt == "One-time code"

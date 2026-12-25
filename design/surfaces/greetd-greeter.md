@@ -16,13 +16,13 @@ plugins that would answer the same keys or draw over the card (`overview`, `laun
 
 ## Session file
 
-| Block              | Holds                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `wallpaper`        | The colour under the card until the account's picture is drawn. `bingux-greeter-session` generates a file that includes the packaged one and names the remembered account's picture |
-| `autostart`        | `bingux-statusd`, which publishes the keyboard layouts the bar shows                                                       |
-| `top-bar`          | `context "greeter"`: clock, network, volume, Bluetooth and the controls pill live; search and the bell dimmed; no tray      |
-| `control-centre`   | `context "greeter"`: volume and microphone, battery, Power options, network, Do Not Disturb, power mode                    |
-| `greetd-greeter`   | `socket` (greetd's, default `$GREETD_SOCK`) and `session-program` (default `bingux-session`)                               |
+| Block            | Holds                                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wallpaper`      | The colour under the card until the account's picture is drawn. `bingux-greeter-session` generates a file that includes the packaged one and names the remembered account's picture |
+| `autostart`      | `bingux-statusd`, which publishes the keyboard layouts the bar shows                                                                                                                |
+| `top-bar`        | `context "greeter"`: clock, network, volume, Bluetooth and the controls pill live; search and the bell dimmed; no tray                                                              |
+| `control-centre` | `context "greeter"`: volume and microphone, battery, Power options, network, Do Not Disturb, power mode                                                                             |
+| `greetd-greeter` | `socket` (greetd's, default `$GREETD_SOCK`) and `session-program` (default `bingux-session`)                                                                                        |
 
 ## Surfaces
 
@@ -33,14 +33,20 @@ plugins that would answer the same keys or draw over the card (`overview`, `laun
 
 ## Pages of the card
 
-| Page     | Shows                                                                           |
-| -------- | ------------------------------------------------------------------------------- |
-| Login    | the account (picture and name), its prompt, the session link, "Switch user"      |
-| Accounts | the accounts and "Other…"                                                       |
-| Sessions | the `wayland-sessions` entries                                                  |
+| Page     | Shows                                                                       |
+| -------- | --------------------------------------------------------------------------- |
+| Login    | the account (picture and name), its prompt, the session link, "Switch user" |
+| Accounts | the accounts and "Other…"                                                   |
+| Sessions | the `wayland-sessions` entries                                              |
 
 Pages slide as a `KioskPageStack` does; Escape and the back control return to the page that opened this one. A refused password
 shakes the field and shows greetd's message (greetd's `pam_authenticate failed` is shown as "Authentication failed").
+
+The password field's text is the person's while they type and the greeter's when it takes or empties it. Each change of the field is
+reported to the greeter (`Msg::Response`); each time the greeter itself empties it (the answer taken at Return, the field cleared for
+a new question) it counts the change in `response_reset`, and the field shows the greeter's text again for each new count. Typing
+and Return that reach the plugin in one turn leave the greeter's text as empty as it was, so without the count the field would keep
+the dots of a refused password and the next answer would be added to them.
 
 ## Conversation with greetd
 
@@ -64,4 +70,5 @@ block's `session-program`, so a test names a stand-in.
 - `tests/contract.rs`: the plugin over a stand-in greetd on a real socket.
 - `tests/pages.rs`: each page drawn on both renderers.
 - `tests/desktop/session/test_greetd_greeter.py`: the whole session under `gnoblin --config` with a stand-in greetd, real pointer and
-  keyboard input, on both renderers.
+  keyboard input, on both renderers. A session starts a test only once the card's title and the bar's clock are on screen: a shell
+  root draws nothing until the font warm-up ends (seconds on a loaded machine), and a baseline taken before that is a black frame.

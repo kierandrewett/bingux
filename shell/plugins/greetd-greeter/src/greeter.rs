@@ -126,6 +126,11 @@ pub struct Greeter {
     pub focus_prompt: u32,
     /// Each new count takes the keyboard to the username field.
     pub focus_username: u32,
+    /// Each new count is a change of the password field's text that the greeter made (the answer taken at Return, the field emptied
+    /// for a new question), as opposed to the typing's own: the field shows `response` again whatever the typing left in it.
+    pub response_reset: u32,
+    /// The same for the username field.
+    pub username_reset: u32,
 }
 
 impl Greeter {
@@ -142,6 +147,8 @@ impl Greeter {
             username: String::new(),
             focus_prompt: 0,
             focus_username: 0,
+            response_reset: 0,
+            username_reset: 0,
         }
     }
 
@@ -293,6 +300,7 @@ impl Greeter {
         if self.auth.prompts != prompts_before {
             // A question was put: the field is empty and has the keyboard (`onResponseRequested`).
             self.response.clear();
+            self.response_reset += 1;
             self.focus_prompt();
         }
         effects
@@ -340,6 +348,7 @@ impl Greeter {
             return;
         }
         let text = std::mem::take(&mut self.response);
+        self.response_reset += 1;
         effects.extend(self.auth.respond(text));
     }
 
@@ -394,6 +403,7 @@ impl Greeter {
         self.custom_user = true;
         self.selected_user.clear();
         self.username.clear();
+        self.username_reset += 1;
         self.pages.back();
         self.focus_username += 1;
     }
@@ -455,8 +465,15 @@ mod tests {
         let (greeter, effects) = loaded("ada", "sway");
         assert_eq!(greeter.selected_user, "ada");
         assert_eq!(greeter.session_index, 1);
-        assert_eq!(greeter.selected_session().map(|s| s.id.as_str()), Some("sway"));
-        assert_eq!(created(&effects), ["ada"], "one conversation, for the remembered account");
+        assert_eq!(
+            greeter.selected_session().map(|s| s.id.as_str()),
+            Some("sway")
+        );
+        assert_eq!(
+            created(&effects),
+            ["ada"],
+            "one conversation, for the remembered account"
+        );
         assert!(greeter.ready());
     }
 
@@ -479,7 +496,9 @@ mod tests {
     fn with_no_accounts_the_other_user_form_is_what_there_is() {
         let mut greeter = Greeter::new(true);
         greeter.update(Msg::Done(Done::Users(Vec::new())));
-        greeter.update(Msg::Done(Done::Sessions(vec![session("gnoblin", "Gnoblin")])));
+        greeter.update(Msg::Done(Done::Sessions(vec![session(
+            "gnoblin", "Gnoblin",
+        )])));
         greeter.update(Msg::Done(Done::Recalled {
             user: String::new(),
             session: String::new(),
@@ -493,7 +512,11 @@ mod tests {
         let effects = greeter.update(Msg::SubmitUsername);
         assert_eq!(created(&effects), ["ada"], "the name is trimmed");
         assert!(!greeter.custom_user);
-        assert_eq!(greeter.chrome().title, "ada", "no display name: the account's");
+        assert_eq!(
+            greeter.chrome().title,
+            "ada",
+            "no display name: the account's"
+        );
     }
 
     #[test]
@@ -528,7 +551,14 @@ mod tests {
                 response: Some("hunter2".to_owned())
             })]
         );
-        assert!(greeter.response.is_empty(), "the field is cleared as it is sent");
+        assert!(
+            greeter.response.is_empty(),
+            "the field is cleared as it is sent"
+        );
+        assert_eq!(
+            greeter.response_reset, 2,
+            "and the field is told: once for the question that emptied it, once for the answer taken"
+        );
     }
 
     #[test]
@@ -585,7 +615,10 @@ mod tests {
         assert_eq!(greeter.pages.current, Page::Login);
         assert!(greeter.focus_username >= 1);
         assert!(!greeter.ready());
-        assert!(greeter.chrome().secondary_visible, "back to the list is a switch away");
+        assert!(
+            greeter.chrome().secondary_visible,
+            "back to the list is a switch away"
+        );
     }
 
     #[test]
@@ -596,7 +629,10 @@ mod tests {
         greeter.update(Msg::ChooseSession(1));
         assert_eq!(greeter.session_index, 1);
         assert_eq!(greeter.pages.current, Page::Login);
-        assert_eq!(greeter.auth.session.as_ref().map(|s| s.id.as_str()), Some("sway"));
+        assert_eq!(
+            greeter.auth.session.as_ref().map(|s| s.id.as_str()),
+            Some("sway")
+        );
     }
 
     #[test]
@@ -616,11 +652,15 @@ mod tests {
     fn a_session_index_past_the_list_reads_the_last_session() {
         let (mut greeter, _) = loaded("ada", "gnoblin");
         greeter.session_index = 9;
-        assert_eq!(greeter.selected_session().map(|s| s.id.as_str()), Some("sway"));
+        assert_eq!(
+            greeter.selected_session().map(|s| s.id.as_str()),
+            Some("sway")
+        );
     }
 
     #[test]
-    fn the_wallpaper_is_the_chosen_accounts_else_the_remembered_ones_and_prefers_the_blurred_copy() {
+    fn the_wallpaper_is_the_chosen_accounts_else_the_remembered_ones_and_prefers_the_blurred_copy()
+    {
         let mut greeter = Greeter::new(true);
         let mut luna = user("luna", "Luna");
         luna.wallpaper = "/snap/luna/wallpaper".to_owned();
@@ -661,13 +701,19 @@ mod tests {
             fingerprint: true,
             face: false,
         }));
-        assert_eq!(greeter.auth.status_text(), "Fingerprint or enter your password");
+        assert_eq!(
+            greeter.auth.status_text(),
+            "Fingerprint or enter your password"
+        );
         greeter.update(Msg::Done(Done::Biometrics {
             user: "luna".to_owned(),
             fingerprint: false,
             face: true,
         }));
-        assert_eq!(greeter.auth.status_text(), "Fingerprint or enter your password");
+        assert_eq!(
+            greeter.auth.status_text(),
+            "Fingerprint or enter your password"
+        );
     }
 
     #[test]

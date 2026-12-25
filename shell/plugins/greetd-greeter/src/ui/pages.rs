@@ -83,6 +83,7 @@ fn username(cx: &Cx) -> Element {
                     .padding(12.0)
                     .enabled(!g.auth.finishing())
                     .focus_request(g.focus_username)
+                    .reset(g.username_reset)
                     .on_submit(cx.send(Msg::SubmitUsername)),
             ),
         )
@@ -99,6 +100,7 @@ fn response(cx: &Cx) -> Element {
         .padding(12.0)
         .enabled(g.can_submit())
         .refused(g.auth.refusals)
+        .reset(g.response_reset)
         .on_submit(cx.send(Msg::Submit));
     if !g.auth.response_visible {
         field = field.password();
@@ -119,7 +121,8 @@ fn links(cx: &Cx) -> Element {
         .maybe_child(retry.then(|| session_link("Try again", cx.send(Msg::Retry)).into_element()))
         .maybe_child(sessions.then(|| {
             session_link(
-                g.selected_session().map_or("Session", |session| session.shown()),
+                g.selected_session()
+                    .map_or("Session", |session| session.shown()),
                 cx.send(Msg::OpenSessions),
             )
             .icon("emblem-system-symbolic")
@@ -135,12 +138,16 @@ pub fn login(cx: &Cx) -> Element {
     let g = &cx.g;
     let mut page = column(GAP);
     if g.custom_user {
-        page = page.child(username(cx)).child(response(cx)).child(status_line(cx));
+        page = page
+            .child(username(cx))
+            .child(response(cx))
+            .child(status_line(cx));
     } else {
         page = page
-            .child(
-                centred(GAP).child(session_avatar(g.account_display_name(), g.account_picture())),
-            )
+            .child(centred(GAP).child(session_avatar(
+                g.account_display_name(),
+                g.account_picture(),
+            )))
             .child(status_line(cx))
             .child(response(cx));
     }
@@ -167,14 +174,18 @@ pub fn accounts(cx: &Cx) -> Element {
         .users
         .iter()
         .map(|user| {
-            kiosk_option(user.shown(), 1.0, cx.send(Msg::ChooseUser(user.name.clone())))
-                .row_height(ROW)
-                .label_px(13.0)
-                .inset(6.0)
-                .avatar(user.shown(), user.picture())
-                .selected(user.name == g.selected_user && !g.custom_user)
-                .enabled(enabled)
-                .into_element()
+            kiosk_option(
+                user.shown(),
+                1.0,
+                cx.send(Msg::ChooseUser(user.name.clone())),
+            )
+            .row_height(ROW)
+            .label_px(13.0)
+            .inset(6.0)
+            .avatar(user.shown(), user.picture())
+            .selected(user.name == g.selected_user && !g.custom_user)
+            .enabled(enabled)
+            .into_element()
         })
         .collect();
     rows.push(
