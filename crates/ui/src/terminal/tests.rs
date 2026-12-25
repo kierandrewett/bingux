@@ -846,3 +846,73 @@ fn the_view_works_in_an_embed_root_on_a_plugin_thread() {
     });
     handle.join().expect("the embed root thread ran to the end");
 }
+
+/// A terminal whose program writes between two bands of one picture is painted from one screen.
+///
+/// A picture of a large terminal is painted in bands over several frames, and a program writes whenever it likes. Ways this
+/// goes wrong, and what the test looks at for each:
+/// 1. A band draws the session's live screen: the first band shows the screen as it was, the rest as it is, and the picture
+///    is a mixture that no frame of the tree describes. The root compares the finished picture with a whole paint and panics
+///    in a test when they differ, so the render call that finishes the picture fails with that message.
+/// 2. The paint that checks the picture reads the live screen and the bands the snapshot (or the other way round): the same
+///    panic, from the other side.
+/// 3. The picture is never finished, because the screen keeps changing under it: the loop of render calls ends without a
+///    shown picture, and the test fails on that.
+#[test]
+fn output_between_two_bands_of_one_picture_is_drawn_from_the_screen_the_frame_was_made_with() {
+    use crate::embed::{Appearance, EmbedRoot};
+    let size = (400.0, 300.0);
+    let (session, _seen) = loopback("$ ", true);
+    let app_session = session.clone();
+    let mut root = EmbedRoot::new(
+        move || {
+            rect()
+                .width(Size::px(size.0))
+                .height(Size::px(size.1))
+                .child(terminal(app_session.clone()).label("Terminal"))
+                .into_element()
+        },
+        size,
+        1.0,
+        Appearance::default(),
+    );
+    root.set_paint_slice(Some(Duration::ZERO));
+    let mut pixels = vec![0u8; root.pixel_buffer_len()];
+    let turn = |root: &mut EmbedRoot, pixels: &mut Vec<u8>| {
+        std::thread::sleep(Duration::from_millis(20));
+        root.tick(Instant::now());
+        root.render(pixels)
+    };
+    // The first picture, and the grid sized to the room.
+    for _ in 0..80 {
+        turn(&mut root, &mut pixels);
+        if !root.painting() && session.screen_text() == "$" {
+            break;
+        }
+    }
+    wait_for("the prompt", || session.screen_text() == "$");
+    // A picture of all of it again: the whole tree, in bands.
+    root.invalidate();
+    root.tick(Instant::now());
+    assert!(
+        root.render(&mut pixels).is_empty() && root.painting(),
+        "the first band is painted and the picture is not shown yet"
+    );
+    // The program writes between the first band and the rest. The root is not ticked, so the tree is the one the first band
+    // was painted from.
+    session.write(b"hello");
+    wait_for("the echo", || session.screen_text().contains("hello"));
+    let mut shown = false;
+    for _ in 0..40 {
+        if !root.render(&mut pixels).is_empty() {
+            shown = true;
+            break;
+        }
+    }
+    assert!(shown, "the picture was shown whole");
+    // The next turns have the new screen in them, and each picture is compared with a whole paint again.
+    for _ in 0..40 {
+        turn(&mut root, &mut pixels);
+    }
+    assert!(!root.painting(), "the root settled");
+}
