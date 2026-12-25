@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use bingux_shell_host::{
-    Anchor, Attach, Band, Content, LateWaker, Look, Nid, OutputInfo, Outputs, Rgba, Shell, Size,
-    Stage, SurfaceSpec,
+    Anchor, Attach, Band, Content, LateWaker, Look, Nid, OutputInfo, Outputs, Rgba, Say, Shell,
+    Size, Stage, SurfaceSpec,
 };
 use gnoblin::config::Block;
-use gnoblin::{Gnoblin, Host, LogLevel};
+use gnoblin::{Gnoblin, Host};
 
 use crate::client::Client;
 use crate::content::{CardContent, Nothing, card_look, place};
@@ -198,15 +198,15 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     card.wake_on_messages(late.clone());
     let core = Rc::new(RefCell::new(card));
     let kept = Rc::clone(&core);
-    g.host().log_at(
-        LogLevel::Info,
-        &format!("installer: the daemon is at {}", config.socket.display()),
-    );
+    let socket = config.socket.clone();
     bingux_shell_host::start(g, move |shell| {
         shell.bind(&late);
         install(shell, &kept, &config, &output);
         kept.borrow_mut().start();
     })?;
+    // After the start, which makes the queue that a line of the plugin thread goes into (`Say`): a line written from here to the
+    // compositor's log would wait for the log's reader.
+    g.note(&format!("installer: the daemon is at {}", socket.display()));
     // The plugin's state lives in the closure above and in the card's content; the shell holds them until the generation retires.
     drop(core);
     Ok(())

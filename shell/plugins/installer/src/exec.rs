@@ -98,7 +98,14 @@ impl Commands {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn spawn(&mut self, name: &str, body: impl FnOnce() -> Option<Done> + Send + 'static) {
+    /// Runs `body` on a worker. A worker that cannot start answers with `failed`, as the program does when it cannot run, so
+    /// the page that waits for the answer goes on.
+    fn spawn(
+        &mut self,
+        name: &str,
+        body: impl FnOnce() -> Option<Done> + Send + 'static,
+        failed: impl FnOnce(&std::io::Error) -> Done,
+    ) {
         self.runs.retain(|run| !run.done.load(Ordering::Acquire));
         let queue = Arc::clone(&self.queue);
         let waker = self.waker.clone();
@@ -123,52 +130,71 @@ impl Commands {
                 done,
                 _worker: worker,
             }),
-            Err(error) => eprintln!("installer: a worker for {name} could not start: {error}"),
+            Err(error) => {
+                self.queue
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(failed(&error));
+                self.waker.wake();
+            }
         }
     }
 
     /// Lists the wired devices and the Wi-Fi networks (`nmcli`, with a rescan when it likes).
     pub fn scan(&mut self) {
         let nmcli = self.programs.nmcli.clone();
-        self.spawn("installer-scan", move || {
-            let devices = run(
-                &nmcli,
-                &["--terse", "--fields", "DEVICE,TYPE,STATE", "device"],
-                None,
-            );
-            let wifi = run(
-                &nmcli,
-                &[
-                    "--terse",
-                    "--escape",
-                    "no",
-                    "--fields",
-                    "IN-USE,SIGNAL,SECURITY,SSID",
-                    "device",
-                    "wifi",
-                    "list",
-                    "--rescan",
-                    "auto",
-                ],
-                None,
-            );
-            Some(Done::Scanned(Scanned { devices, wifi }))
-        });
+        self.spawn(
+            "installer-scan",
+            move || {
+                let devices = run(
+                    &nmcli,
+                    &["--terse", "--fields", "DEVICE,TYPE,STATE", "device"],
+                    None,
+                );
+                let wifi = run(
+                    &nmcli,
+                    &[
+                        "--terse",
+                        "--escape",
+                        "no",
+                        "--fields",
+                        "IN-USE,SIGNAL,SECURITY,SSID",
+                        "device",
+                        "wifi",
+                        "list",
+                        "--rescan",
+                        "auto",
+                    ],
+                    None,
+                );
+                Some(Done::Scanned(Scanned { devices, wifi }))
+            },
+            |_| {
+                Done::Scanned(Scanned {
+                    devices: None,
+                    wifi: None,
+                })
+            },
+        );
     }
 
     /// Joins a network, waiting up to 30 s for it.
     pub fn join(&mut self, ssid: String, password: Option<String>) {
         let nmcli = self.programs.nmcli.clone();
-        self.spawn("installer-join", move || {
-            // `--ask` makes nmcli read the password from its stdin: on the command line any process could read it.
-            let mut args = vec!["--wait", "30"];
-            if password.is_some() {
-                args.push("--ask");
-            }
-            args.extend(["device", "wifi", "connect", ssid.as_str()]);
-            let input = password.map(|password| format!("{password}\n"));
-            Some(Done::Joined(run(&nmcli, &args, input.as_deref()).is_some()))
-        });
+        self.spawn(
+            "installer-join",
+            move || {
+                // `--ask` makes nmcli read the password from its stdin: on the command line any process could read it.
+                let mut args = vec!["--wait", "30"];
+                if password.is_some() {
+                    args.push("--ask");
+                }
+                args.extend(["device", "wifi", "connect", ssid.as_str()]);
+                let input = password.map(|password| format!("{password}\n"));
+                Some(Done::Joined(run(&nmcli, &args, input.as_deref()).is_some()))
+            },
+            |_| Done::Joined(false),
+        );
     }
 
     /// Starts a program on a worker and reports how it ended.
@@ -177,33 +203,48 @@ impl Commands {
             Program::LiveSwitch => self.programs.live_switch.clone(),
             Program::Reboot => self.programs.reboot.clone(),
         };
-        self.spawn("installer-start", move || {
-            let (name, args) = command.split_first()?;
-            let error = match Command::new(name)
-                .args(args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-            {
-                Ok(status) if status.success() => None,
-                Ok(status) => Some(format!("{name} {status}")),
-                Err(error) => Some(format!("{name} did not start: {error}")),
-            };
-            Some(Done::Started { program, error })
-        });
+        let named = command.first().cloned().unwrap_or_default();
+        self.spawn(
+            "installer-start",
+            move || {
+                let (name, args) = command.split_first()?;
+                let error = match Command::new(name)
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                {
+                    Ok(status) if status.success() => None,
+                    Ok(status) => Some(format!("{name} {status}")),
+                    Err(error) => Some(format!("{name} did not start: {error}")),
+                };
+                Some(Done::Started { program, error })
+            },
+            move |error| Done::Started {
+                program,
+                error: Some(format!("{named} did not start: {error}")),
+            },
+        );
     }
 
     /// Writes the log to a file in `/tmp` named for the time, and reports where it went or why it did not.
     pub fn save_log(&mut self, text: String) {
-        self.spawn("installer-save", move || {
-            let path = format!(
-                "/tmp/bingux-installer-{}.log",
-                jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
-            );
-            let error = write_log(&path, &text);
-            Some(Done::Saved { path, error })
-        });
+        self.spawn(
+            "installer-save",
+            move || {
+                let path = format!(
+                    "/tmp/bingux-installer-{}.log",
+                    jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+                );
+                let error = write_log(&path, &text);
+                Some(Done::Saved { path, error })
+            },
+            |error| Done::Saved {
+                path: "/tmp".to_owned(),
+                error: Some(format!("no thread for the write: {error}")),
+            },
+        );
     }
 }
 
