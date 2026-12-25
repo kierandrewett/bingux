@@ -6434,6 +6434,28 @@ fn lock_bar() -> Element {
     .into_element()
 }
 
+/// `StatusBar.qml:141-156`: the lock bar's clock pill is two `RollingNumber`s, so its digits are not one label: each run of
+/// digits is a number of its own that rolls where it changes.
+#[test]
+fn the_lock_bars_clock_pill_is_made_of_rolling_digits_not_of_one_label() {
+    let mut shot = render_bare(
+        "lock-bar-digits",
+        lock_bar,
+        (640.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    for whole in ["13:36", "Mon 21 Dec"] {
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|node| node.text.as_deref() == Some(whole)),
+            "{whole:?} is drawn as one label, so nothing rolls"
+        );
+    }
+}
+
 /// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,
 /// so that it keeps its width when the layout changes; a press opens a card 260 px wide, 8 px under it with the right edges
 /// together, with the heading and a row for each layout.
