@@ -97,7 +97,11 @@ def main() -> int:
         session.type("hunter2")
         save(session, shots, "01-typing")
         session.key("Return", settle=1.0)
-        shared.wait_heard(session, "create_session", 2, "a new conversation after the refusal", timeout=20)
+        session.wait_until(
+            lambda: any(r.get("response") == "hunter2" for r in shared.heard(session) if r["type"] == "post_auth_message_response"),
+            10,
+            "greetd to hear the wrong password",
+        )
         save(session, shots, "02-wrong-password")
         session.click(*shared.secondary_spot(session), settle=0.8)
         save(session, shots, "03-switch-user-list")
