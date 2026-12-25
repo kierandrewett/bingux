@@ -178,6 +178,11 @@ impl Greeter {
         self.auth.response_required && !self.auth.finishing()
     }
 
+    /// Whether the password field draws dots: always, except while a question whose answer is meant to be seen is open.
+    pub fn password_masked(&self) -> bool {
+        !self.auth.response_visible
+    }
+
     pub fn can_submit(&self) -> bool {
         self.ready() && self.prompt_open()
     }

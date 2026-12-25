@@ -382,7 +382,7 @@ fn a_wrong_password_shows_greetds_words_keeps_the_prompt_open_and_cancels_the_co
     {
         let core = fixture.core.borrow();
         let greeter = core.greeter();
-        assert_eq!(greeter.auth.status, "pam_authenticate: AUTH_ERR");
+        assert_eq!(greeter.auth.status, "Authentication failed");
         assert!(greeter.can_submit(), "the prompt is open for the next try");
         assert_eq!(greeter.auth.refusals, 1);
         assert!(greeter.response.is_empty(), "the field is cleared");

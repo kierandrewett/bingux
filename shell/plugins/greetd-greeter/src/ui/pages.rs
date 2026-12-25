@@ -102,7 +102,7 @@ fn response(cx: &Cx) -> Element {
         .refused(g.auth.refusals)
         .reset(g.response_reset)
         .on_submit(cx.send(Msg::Submit));
-    if !g.auth.response_visible {
+    if g.password_masked() {
         field = field.password();
     }
     // With a username field on the page that one takes the keyboard.

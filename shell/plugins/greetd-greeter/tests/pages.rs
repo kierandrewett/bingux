@@ -232,3 +232,20 @@ fn nothing_on_a_page_runs_under_the_footer() {
         }
     }
 }
+
+#[test]
+fn the_field_stays_masked_after_a_message_that_asks_nothing_and_after_the_refusal_that_follows() {
+    let mut greeter = greeter(Page::Login);
+    assert!(greeter.password_masked());
+    greeter.update(Msg::Link(Event::Reply(Reply::AuthMessage {
+        kind: MessageKind::Error,
+        text: "The account is locked due to 3 failed logins.".to_owned(),
+    })));
+    assert!(greeter.password_masked(), "an error message asks nothing");
+    greeter.update(Msg::Link(Event::Reply(Reply::Error {
+        kind: bingux_shell_greetd_greeter::greetd::ErrorKind::Auth,
+        description: "pam_authenticate: AUTH_ERR".to_owned(),
+    })));
+    assert!(greeter.auth.response_required);
+    assert!(greeter.password_masked(), "the retry prompt is masked");
+}

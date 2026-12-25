@@ -79,6 +79,11 @@ impl Commands {
         self
     }
 
+    /// Says `text` to the journal through the reporter, on the plugin thread.
+    pub fn say(&self, text: &str) {
+        (self.report)(text);
+    }
+
     /// What finished since the last call, in the order it did.
     pub fn take(&self) -> Vec<Done> {
         std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))

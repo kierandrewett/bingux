@@ -11,8 +11,11 @@ use std::collections::VecDeque;
 use crate::catalog::Session;
 use crate::greetd::{ErrorKind, MessageKind, Reply, Request};
 
-/// The text greetd gives when it refuses a password, which the QML does not show as it is.
+/// The text greetd gave in an older version for a refused password.
 const OLD_FAILURE: &str = "pam_authenticate failed";
+/// What greetd's worker reports for a refusal by the PAM stack (`pam_authenticate: AUTH_ERR`, `USER_UNKNOWN`, `MAXTRIES`): the
+/// description is the PAM error's own name, which a person is not shown.
+const PAM_REFUSAL: &str = "pam_authenticate:";
 /// The text greetd gives when a conversation is already open for the connection.
 const ALREADY_OPEN: &str = "a session is already being configured";
 
@@ -39,6 +42,8 @@ pub enum Effect {
     ExitTimer,
     /// greetd took the session: the greeter's own session ends, which lets greetd start the person's.
     EndSession,
+    /// Something went wrong that the journal should have (never a typed text).
+    Warn(String),
 }
 
 /// What an answer in the queue is for.
@@ -64,7 +69,7 @@ enum Handover {
     Sent,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Auth {
     available: bool,
     state: State,
@@ -86,6 +91,21 @@ pub struct Auth {
     pub prompts: u32,
     /// How many answers were refused since the start (the status turned to an error): a new count shakes the field.
     pub refusals: u32,
+}
+
+impl std::fmt::Debug for Auth {
+    /// The answer held for the next conversation is a password: it is not printed.
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Auth")
+            .field("state", &self.state)
+            .field("user", &self.user)
+            .field("response_required", &self.response_required)
+            .field("response_visible", &self.response_visible)
+            .field("prompt", &self.prompt)
+            .field("status", &self.status)
+            .field("holds_an_answer", &self.pending_response.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Auth {
@@ -182,8 +202,10 @@ impl Auth {
     }
 
     /// Cancels the conversation at greetd and leaves it inactive (`setActive(false)`): every answer still to come for what was asked
-    /// before is dropped.
+    /// before is dropped. A held answer never outlives the conversation it was for.
     fn cancel_session(&mut self, effects: &mut Vec<Effect>) {
+        self.pending_response = None;
+        self.response_visible = false;
         if self.state == State::Inactive {
             return;
         }
@@ -197,6 +219,7 @@ impl Auth {
 
     fn set_inactive(&mut self) {
         self.state = State::Inactive;
+        self.handover = Handover::Idle;
     }
 
     fn create_session(&mut self, effects: &mut Vec<Effect>) {
@@ -226,6 +249,8 @@ impl Auth {
             self.status.clear();
         }
         self.response_required = false;
+        self.response_visible = false;
+        self.pending_response = None;
         self.prompt.clear();
         effects.push(Effect::Biometrics(self.user.clone()));
         self.create_session(&mut effects);
@@ -261,11 +286,12 @@ impl Auth {
     /// Ends what is open and forgets what was said (`cancel`).
     pub fn cancel(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
-        if self.state == State::Authenticating {
+        if matches!(self.state, State::Authenticating | State::ReadyToLaunch) {
             self.cancel_session(&mut effects);
         }
         self.pending_response = None;
         self.response_required = false;
+        self.response_visible = false;
         self.prompt.clear();
         self.status.clear();
         self.status_is_error = false;
@@ -343,6 +369,7 @@ impl Auth {
     pub fn lost(&mut self) {
         self.available = false;
         self.pending_response = None;
+        self.response_visible = false;
         self.response_required = false;
         self.set_inactive();
         self.set_status(
@@ -392,21 +419,33 @@ impl Auth {
                 kind: ErrorKind::Other,
                 ..
             } => {
-                self.pending_response = None;
                 self.response_required = false;
                 self.set_status("Could not sign in. Try again.", true);
-                self.set_inactive();
+                // greetd refused something other than a password: release its conversation too.
+                self.cancel_session(&mut effects);
             }
             Reply::AuthMessage { kind, text } => self.auth_message(kind, text, &mut effects),
-            Reply::Unexpected => self.cancel_session(&mut effects),
+            Reply::Unexpected => {
+                effects.push(Effect::Warn(
+                    "greetd sent a reply that is not one of its own".to_owned(),
+                ));
+                self.response_required = false;
+                self.set_status("Could not sign in. Try again.", true);
+                self.cancel_session(&mut effects);
+            }
         }
         effects
     }
 
     fn auth_message(&mut self, kind: MessageKind, text: String, effects: &mut Vec<Effect>) {
-        self.response_visible = kind != MessageKind::Secret;
         let required = kind.asks();
-        if required && let Some(held) = self.pending_response.take() {
+        // Only a question decides whether the answer is shown: a message that asks nothing leaves the field as it was.
+        if required {
+            self.response_visible = kind == MessageKind::Visible;
+        }
+        if kind == MessageKind::Secret
+            && let Some(held) = self.pending_response.take()
+        {
             self.response_required = false;
             self.send(
                 Request::PostAuthMessageResponse {
@@ -415,6 +454,10 @@ impl Auth {
                 effects,
             );
             return;
+        }
+        if required {
+            // A visible question is put to the person: the answer held for a password is not for it.
+            self.pending_response = None;
         }
         self.response_required = required;
         if required {
@@ -427,17 +470,19 @@ impl Auth {
         }
     }
 
-    /// The conversation ended on a refusal (`onAuthFailure`). The password prompt stays open; the next answer opens a new
-    /// conversation.
+    /// The conversation ended on a refusal (`onAuthFailure`). The password prompt stays open, masked whatever the last message was;
+    /// the next answer opens a new conversation.
     fn auth_failure(&mut self, message: &str) {
         self.pending_response = None;
-        let text = if message.is_empty() || message == OLD_FAILURE {
-            "Authentication failed"
-        } else {
-            message
-        };
+        let text =
+            if message.is_empty() || message == OLD_FAILURE || message.starts_with(PAM_REFUSAL) {
+                "Authentication failed"
+            } else {
+                message
+            };
         self.set_status(text, true);
         self.prompt = "Password".to_owned();
+        self.response_visible = false;
         self.response_required = true;
         self.prompts += 1;
     }
@@ -612,7 +657,7 @@ mod tests {
             kind: ErrorKind::Auth,
             description: "pam_authenticate: AUTH_ERR".to_owned(),
         });
-        assert_eq!(auth.status, "pam_authenticate: AUTH_ERR");
+        assert_eq!(auth.status, "Authentication failed");
         assert!(auth.status_is_error);
         assert_eq!(auth.refusals, 1, "the field shakes");
         assert!(auth.response_required, "the prompt stays open");
@@ -842,5 +887,167 @@ mod tests {
         auth.set_status("", false);
         auth.set_status("c", true);
         assert_eq!(auth.refusals, 2);
+    }
+}
+
+#[cfg(test)]
+mod echo_and_held_answer_tests {
+    use super::*;
+
+    fn open() -> Auth {
+        let mut auth = Auth::new(true);
+        auth.set_user("ada");
+        auth.session = Some(Session {
+            id: "gnoblin".to_owned(),
+            name: "Gnoblin".to_owned(),
+            command: vec!["gnoblin-session".to_owned()],
+            desktop_names: "Gnoblin".to_owned(),
+        });
+        auth.start();
+        auth
+    }
+
+    fn ask(auth: &mut Auth, kind: MessageKind, text: &str) -> Vec<Effect> {
+        auth.on_reply(Reply::AuthMessage {
+            kind,
+            text: text.to_owned(),
+        })
+    }
+
+    fn refuse(auth: &mut Auth) -> Vec<Effect> {
+        auth.on_reply(Reply::Error {
+            kind: ErrorKind::Auth,
+            description: "pam_authenticate: AUTH_ERR".to_owned(),
+        })
+    }
+
+    #[test]
+    fn a_message_that_asks_nothing_does_not_show_the_next_answer_and_a_refusal_after_it_keeps_it_masked()
+     {
+        let mut auth = open();
+        ask(
+            &mut auth,
+            MessageKind::Error,
+            "The account is locked due to 3 failed logins.",
+        );
+        assert!(!auth.response_visible, "an error message asks nothing");
+        ask(&mut auth, MessageKind::Info, "Read this");
+        assert!(!auth.response_visible);
+        refuse(&mut auth);
+        assert!(
+            auth.response_required,
+            "the prompt is open for the next try"
+        );
+        assert!(
+            !auth.response_visible,
+            "the retry prompt is the masked password"
+        );
+    }
+
+    #[test]
+    fn a_visible_question_followed_by_a_refusal_leaves_the_retry_masked() {
+        let mut auth = open();
+        ask(&mut auth, MessageKind::Visible, "Code: ");
+        assert!(auth.response_visible);
+        refuse(&mut auth);
+        assert!(!auth.response_visible);
+        assert_eq!(auth.prompt, "Password");
+    }
+
+    #[test]
+    fn cancel_and_a_lost_connection_reset_the_echo() {
+        let mut auth = open();
+        ask(&mut auth, MessageKind::Visible, "Code: ");
+        auth.cancel();
+        assert!(!auth.response_visible);
+        let mut auth = open();
+        ask(&mut auth, MessageKind::Visible, "Code: ");
+        auth.lost();
+        assert!(!auth.response_visible);
+    }
+
+    #[test]
+    fn a_held_password_is_not_the_answer_to_a_visible_question() {
+        let mut auth = open();
+        ask(&mut auth, MessageKind::Secret, "Password: ");
+        auth.respond("wrong".to_owned());
+        refuse(&mut auth);
+        auth.respond("typed".to_owned());
+        auth.on_reply(Reply::Success); // the cancel's own answer
+        let effects = ask(&mut auth, MessageKind::Visible, "Code: ");
+        assert!(
+            !effects.iter().any(|effect| matches!(
+                effect,
+                Effect::Send(Request::PostAuthMessageResponse { .. })
+            )),
+            "nothing is posted to a visible question"
+        );
+        assert!(auth.response_required && auth.response_visible);
+        assert_eq!(auth.prompt, "Code");
+    }
+
+    #[test]
+    fn an_unexpected_reply_clears_the_held_answer_and_a_retry_does_not_replay_it() {
+        let mut auth = open();
+        ask(&mut auth, MessageKind::Secret, "Password: ");
+        auth.respond("wrong".to_owned());
+        refuse(&mut auth);
+        auth.respond("typed".to_owned());
+        let effects = auth.on_reply(Reply::Success); // the cancel's own answer
+        assert!(effects.is_empty());
+        let effects = auth.on_reply(Reply::Unexpected);
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Warn(_)))
+        );
+        assert!(auth.status_is_error && !auth.response_required);
+        assert_eq!(auth.state(), State::Inactive);
+        auth.start();
+        auth.on_reply(Reply::Success); // the cancel's own answer
+        let effects = ask(&mut auth, MessageKind::Secret, "Password: ");
+        assert!(effects.is_empty(), "the old password is not sent");
+        assert!(auth.response_required);
+    }
+
+    #[test]
+    fn a_refusal_text_that_is_a_pam_error_name_reads_authentication_failed_and_other_texts_stay() {
+        for text in [
+            "pam_authenticate: USER_UNKNOWN",
+            "pam_authenticate: MAXTRIES",
+        ] {
+            let mut auth = open();
+            auth.on_reply(Reply::Error {
+                kind: ErrorKind::Auth,
+                description: text.to_owned(),
+            });
+            assert_eq!(auth.status, "Authentication failed");
+        }
+        let mut auth = open();
+        auth.on_reply(Reply::Error {
+            kind: ErrorKind::Auth,
+            description: "pam_acct_mgmt: ACCT_EXPIRED".to_owned(),
+        });
+        assert_eq!(auth.status, "pam_acct_mgmt: ACCT_EXPIRED");
+    }
+
+    #[test]
+    fn an_error_that_is_not_a_refusal_cancels_the_conversation_at_greetd() {
+        let mut auth = open();
+        let effects = auth.on_reply(Reply::Error {
+            kind: ErrorKind::Other,
+            description: "no such user".to_owned(),
+        });
+        assert_eq!(effects, [Effect::Send(Request::CancelSession)]);
+    }
+
+    #[test]
+    fn debug_does_not_print_a_held_answer() {
+        let mut auth = open();
+        ask(&mut auth, MessageKind::Secret, "Password: ");
+        auth.respond("wrong".to_owned());
+        refuse(&mut auth);
+        auth.respond("hunter2".to_owned());
+        assert!(!format!("{auth:?}").contains("hunter2"));
     }
 }

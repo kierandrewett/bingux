@@ -107,6 +107,7 @@ impl Core {
                 Effect::ExitTimer if self.reduced => inbox.push_back(Msg::Done(Done::Exited)),
                 Effect::ExitTimer => self.commands.exit_after(EXIT_MOTION),
                 Effect::EndSession => (self.end)(),
+                Effect::Warn(text) => self.commands.say(&text),
             }
         }
     }
