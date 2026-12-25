@@ -35,6 +35,7 @@ CARDS = {
     "x-osd-unavailable-bare": ("action-unavailable-symbolic", "", None, None),
     "x-osd-keyboard-brightness": ("keyboard-brightness-symbolic", "", None, None),
     "x-osd-mic-muted": ("microphone-sensitivity-muted-symbolic", "", 0.0, 1.0),
+    "x-osd-status": ("touchpad-disabled-symbolic", "Touchpad", None, None),
     "x-osd-long-label": (
         "touchpad-disabled-symbolic",
         "A control whose name is far too long to fit on a card that is 360 pixels wide",
@@ -44,7 +45,9 @@ CARDS = {
 }
 
 
-def start(stack, out: Path, renderer: str, scale: float, name: str, scheme: str | None = None) -> Session:
+def start(
+    stack, out: Path, renderer: str, scale: float, name: str, scheme: str | None = None, mode: str = "1920x1080@60.000"
+) -> Session:
     binary = stack.shell_plugin("bingux-shell-osd")
     config = SessionConfig(renderer=renderer, plugins=(native_plugin("osd", binary),))
     env = {"BINGUX_COLOR_SCHEME": scheme} if scheme else {}
@@ -58,7 +61,7 @@ def start(stack, out: Path, renderer: str, scale: float, name: str, scheme: str 
         "the plugin",
     )
     output = session._objects("output")[0]["id"]
-    session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", f"scale={scale}")
+    session.gnoblinctl("output", "call", str(output), "apply", f"mode={mode}", f"scale={scale}")
     session.relayout()
     time.sleep(1.0)
     return session
@@ -110,22 +113,31 @@ def main() -> int:
     )
     parser.add_argument("--scales", default="1,1.25,1.5,2")
     parser.add_argument("--no-two-outputs", action="store_true")
+    parser.add_argument(
+        "--mode",
+        default="1920x1080@60.000",
+        help="the output's mode; a width under 392 narrows the card (`OsdCard.qml:71`: the output's width less 2 x 16)",
+    )
+    parser.add_argument(
+        "--only", default=None, help="comma-separated card names: only those, once each, and no bursts or second output"
+    )
     args = parser.parse_args()
     scales = tuple(float(value) for value in args.scales.split(","))
     stack = Stack.discover(desktop="plugins")
     root = args.out / args.renderer
     shutil.rmtree(root, ignore_errors=True)
 
+    only = tuple(args.only.split(",")) if args.only else ()
     for scale in scales:
-        session = start(stack, root, args.renderer, scale, f"scale-{scale:g}", args.scheme)
+        session = start(stack, root, args.renderer, scale, f"scale-{scale:g}", args.scheme, args.mode)
         directory = root / f"scale-{scale:g}"
         try:
-            for key in CARDS if scale == 1.0 else ("21-osd-volume-visible",):
+            for key in only or (CARDS if scale == 1.0 else ("21-osd-volume-visible",)):
                 show(session, key)
                 time.sleep(0.6)
                 save(session, directory, key)
                 time.sleep(2.2)
-            if scale == 1.0:
+            if scale == 1.0 and not only:
                 for key, name in (
                     ("21-osd-volume-visible", "anim-osd-volume-in"),
                     ("09-osd-brightness", "anim-osd-brightness-in"),
@@ -160,7 +172,7 @@ def main() -> int:
         finally:
             session.stop()
 
-    if args.no_two_outputs:
+    if args.no_two_outputs or only:
         return 0
     session = start(stack, root, args.renderer, 1.0, "two-outputs", args.scheme)
     try:
