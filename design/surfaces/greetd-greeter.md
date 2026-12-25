@@ -56,13 +56,13 @@ conversation as one value with no socket: every request has its place in a queue
 conversation is dropped, not taken for the start of the next one.
 
 Sign-in: `create_session` for the account, each `auth_message` becomes a prompt (`visible`, `secret`) or a line of text (`info`,
-`error`), the answer goes out as `post_auth_message_response`, `success` makes the session ready. When the exit motion (360 ms; none
+`error`), the answer goes out as `post_auth_message_response`, `success` makes the session ready. When the exit pause (360 ms, a wait with no motion; none
 under reduced motion or a flat renderer) is over and the choice is written, `start_session` goes out with the chosen session's
 command and environment. When greetd accepts it, the greeter's own session ends with the compositor's `gnoblin.session` `logout`,
 which lets greetd start the person's session.
 
 `bingux-session` (`users`, `sessions`, `recall`, `biometrics`, `remember`) runs on workers too (`commands.rs`); the program is the
-block's `session-program`, so a test names a stand-in.
+block's `session-program`, so a test names a stand-in. The old Lua session's `animation = "none"` for the greeter layer has no counterpart: the card and the backdrop draw their own first frame, and the compositor's map animation for plugin surfaces was not measured.
 
 ## Tests
 

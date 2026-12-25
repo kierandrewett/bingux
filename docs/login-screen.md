@@ -144,8 +144,8 @@ next start preselects it.
 
 ## Hand-over to the session
 
-Once greetd accepts the credentials the screen plays its exit over
-360 ms (none under reduced motion or on the software renderer): the controls fade and the wallpaper pushes in. Only then does the
+Once greetd accepts the credentials the screen holds still for
+360 ms (no wait under reduced motion or on the software renderer); the controls are disabled and the status reads "Starting ...", and nothing moves. Only then does the
 greeter send `start_session`, after `bingux-session remember` has returned. When greetd
 accepts it, the greeter asks its own compositor to log out, which ends the greeter session, and greetd starts Gnoblin for the user.
 
