@@ -21,6 +21,8 @@ use std::rc::Rc;
 use gnoblin::{Host, LogLevel, Subscription, Val};
 use serde_json::{Value, json};
 
+use crate::log::Say;
+
 /// The export that answers the dock's edge.
 pub const EXPORT: &str = "bingux.dock.edge";
 /// The event the dock emits after the answer changed, and when the dock goes.
@@ -144,7 +146,7 @@ impl Publisher {
 
     fn announce(&self) {
         if let Err(error) = self.host.emit_event(CHANGED, &[]) {
-            self.host.log_at(
+            self.host.say(
                 LogLevel::Warn,
                 &format!("dock: the edge of the dock could not be announced: {error}"),
             );
@@ -184,7 +186,7 @@ pub fn follow(host: &Host, reader: &'static str, answer: impl Fn(Edge) + 'static
         heard();
         Ok(())
     }) {
-        host.log_at(
+        host.say(
             LogLevel::Warn,
             &format!("{reader}: the dock's edge cannot be followed: {error}"),
         );

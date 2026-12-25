@@ -1031,7 +1031,7 @@ impl Plugin {
             Some(publisher) => publisher.set(edge),
             None => match Publisher::start(&self.host, edge) {
                 Ok(publisher) => *published = Some(publisher),
-                Err(error) => self.host.log_at(
+                Err(error) => self.host.say(
                     LogLevel::Warn,
                     &format!("dock: the edge of the dock cannot be published: {error}"),
                 ),
@@ -1646,7 +1646,7 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
         },
     ) {
         Ok(worker) => workers.push(worker),
-        Err(error) => host.log_at(
+        Err(error) => host.say(
             LogLevel::Warn,
             &format!("dock: the Steam games cannot be read: {error}"),
         ),
