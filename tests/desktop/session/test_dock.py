@@ -16,8 +16,10 @@ the QML shell".
 
 from __future__ import annotations
 
+import json
 import shutil
 import stat
+import subprocess
 import time
 import tomllib
 from pathlib import Path
@@ -100,6 +102,9 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         notifications: bool = False,
         notifications_first: bool = False,
         blocks: tuple[Block, ...] = (),
+        extra_files: dict[str, str] | None = None,
+        programs: dict[str, str] | None = None,
+        dbus_services: dict[str, str] | None = None,
     ) -> Session:
         plugins = [native_plugin("dock", dock_binary)]
         if notifications:
@@ -115,6 +120,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
                 plugins.append(native_plugin("bingux-notifications", binary))
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=tuple(plugins), blocks=blocks)
         files: dict[str, bytes | str] = {f".local/share/applications/{app}.desktop": desktop_entry(app) for app in apps}
+        files.update(extra_files or {})
         files[".config/bingux/bingux.toml"] = text if text is not None else preferences()
         label = f"dock-{request.node.name}{name}"
         session = Session(
@@ -130,6 +136,8 @@ def start(request, plugin_stack, artifact_root, dock_binary):
                 **(env or {}),
             },
             home_files=files,
+            programs=programs or {},
+            dbus_services=dbus_services or {},
         )
         sessions.append(session)
         session.start()
@@ -1344,3 +1352,183 @@ def test_the_dock_and_its_menu_follow_the_desktops_accent_and_scheme_with_no_res
     session.wait_until(lambda: hue_of(accent_of(session.capture(), box)) == "red", 30, "the open menu to turn red")
     session.screenshot("menu-red")
     session.log_report().assert_clean()
+
+
+# ---- an application the session bus starts ------------------------------------------------------------------------------------
+
+FAKE_ID = "dev.bingux.FakeActivatable"
+TOKEN = "dock-activation-test-token"
+
+# An application that is D-Bus activatable, like a file manager: the bus starts it when a message goes to its name, it takes
+# `STARTUP` seconds to be ready (a real one loads its libraries and settings), and it opens a window only when it is told to,
+# by `Activate` or by the `new-window` action. Told nothing, it ends when GApplication's wait for a first message is over (10 s).
+# What it was told is in its log, with the platform data that came with the message.
+FAKE_APP = """#!/usr/bin/python3
+import json
+import os
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio
+
+APP_ID = "dev.bingux.FakeActivatable"
+STARTUP = 2.0
+
+
+def note(**row):
+    with open("/tmp/fake-activatable.log", "a") as log:
+        log.write(json.dumps(row) + "\\n")
+
+
+class Application(Gio.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.IS_SERVICE)
+        self.told = {}
+        action = Gio.SimpleAction.new("new-window", None)
+        action.connect("activate", lambda *_: self.open("new-window"))
+        self.add_action(action)
+
+    def do_before_emit(self, platform_data):
+        self.told = platform_data.unpack()
+
+    def open(self, title):
+        note(event=title, platform=self.told)
+        env = dict(os.environ)
+        env.pop("XDG_ACTIVATION_TOKEN", None)
+        if self.told.get("activation-token"):
+            env["XDG_ACTIVATION_TOKEN"] = self.told["activation-token"]
+        subprocess.Popen(["foot", "-a", APP_ID, "-T", title, "sleep", "600"], env=env, start_new_session=True)
+        self.hold()
+
+    def do_activate(self):
+        self.open("activate")
+
+
+note(event="started")
+time.sleep(STARTUP)
+status = Application().run(sys.argv)
+note(event="ended", status=status)
+"""
+
+FAKE_SERVICE = f"[D-BUS Service]\nName={FAKE_ID}\nExec=/tmp/bin/fake-activatable\n"
+
+FAKE_ENTRY = (
+    "[Desktop Entry]\nType=Application\nName=Fake Files\nIcon=utilities-terminal\nStartupNotify=true\n"
+    "DBusActivatable=true\nExec=/tmp/bin/fake-activatable\nActions=new-window;\n"
+    "[Desktop Action new-window]\nName=New Window\nExec=/tmp/bin/fake-activatable --new-window\n"
+)
+
+# The real launch helper, with what it says kept in a file as well: the dock shows a launch failure as a notification, which a
+# session with no notification service drops, and a test that sees no window needs the reason.
+LAUNCH_HELPER = """#!/bin/sh
+out=$(/usr/bin/python3 {helper} "$@" 2>&1)
+code=$?
+printf '%s\\n' "$out" >>/tmp/launch-helper.log
+printf '%s\\n' "$out"
+exit $code
+"""
+
+
+def helper_log(session: Session) -> str:
+    path = session.root / "tmp" / "launch-helper.log"
+    return (
+        f"what the launch helper said: {path.read_text().strip()!r}"
+        if path.exists()
+        else "the launch helper said nothing"
+    )
+
+
+def helper_directory(stack) -> Path:
+    """The directory of `launch-application.py` in the checkout the session runs from."""
+    return stack.repo / "shell" / "bingux"
+
+
+def start_activatable(start, plugin_stack) -> Session:
+    """A session whose dock pins `FAKE_ID` and runs the real launch helper, as an installed dock does."""
+    helper = helper_directory(plugin_stack) / "launch-application.py"
+    session = start(
+        preferences(pinned=(FAKE_ID,)),
+        apps=(),
+        extra_files={f".local/share/applications/{FAKE_ID}.desktop": FAKE_ENTRY},
+        programs={"fake-activatable": FAKE_APP, "launch-helper": LAUNCH_HELPER.format(helper=helper)},
+        dbus_services={f"{FAKE_ID}.service": FAKE_SERVICE},
+        env={"BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-helper"},
+    )
+    # What the session's guardian does for a real login: a program the bus starts finds the compositor's socket.
+    session.run(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+         "--method", "org.freedesktop.DBus.UpdateActivationEnvironment", f"{{'WAYLAND_DISPLAY': '{session.display}'}}"]
+    )  # fmt: skip
+    return session
+
+
+def fake_log(session: Session) -> list[dict]:
+    path = session.root / "tmp" / "fake-activatable.log"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def wait_for_fake_window(session: Session, title: str | None = None) -> list[dict]:
+    """The windows of the fake application once there is one (with `title`, when given); what the application was told if none comes."""
+
+    def windows():
+        return [w for w in apps_windows(session, FAKE_ID) if title is None or title in (w.get("title") or "")]
+
+    try:
+        return session.wait_until(windows, 40, f"the window of {FAKE_ID}")
+    except TimeoutError as error:
+        raise TimeoutError(
+            f"{error}\nwhat the application was told: {fake_log(session)}\n{helper_log(session)}"
+        ) from None
+
+
+def run_helper(session: Session, *options: str) -> subprocess.CompletedProcess:
+    """The real launch helper, run by hand in the session (a launch of the host's manager would need a user manager)."""
+    helper = helper_directory(session.stack) / "launch-application.py"
+    return session.run(
+        ["/usr/bin/python3", str(helper), "--host-launch", *options, "--", f"{FAKE_ID}.desktop"], timeout=40
+    )
+
+
+def test_a_click_on_the_tile_of_an_app_the_bus_starts_opens_its_window(start, plugin_stack):
+    """The dock starts such an application with `launch-application.py`, which used to exit as soon as GIO had queued the
+    `Activate` call: the bus dropped the call with its sender while the application was still starting, and the application
+    started, was told nothing and ended. The helper now returns once the application has its name on the bus."""
+    session = start_activatable(start, plugin_stack)
+    geometry = Geometry(session, 1)
+    wait_dock(session, geometry)
+    session.click(geometry.tile_x(0), geometry.y)
+    windows = wait_for_fake_window(session)
+    session.screenshot("the-window-after-the-click")
+    assert len(windows) == 1, windows
+    told = [row["event"] for row in fake_log(session)]
+    # The dock passes no activation token (`design/surfaces/dock.md`), so what the compositor does with the new window is recorded,
+    # not asserted: whether it comes up focused is Gnoblin's policy for a window that opened on no token.
+    time.sleep(3.0)
+    after = next((w for w in session.windows() if w["id"] == windows[0]["id"]), {})
+    (session.artefacts / "focus-without-token.json").write_text(
+        json.dumps({"focused": after.get("focused"), "window": after, "told": fake_log(session)}, indent=1)
+    )
+    session.screenshot("the-window-three-seconds-after")
+    assert told == ["started", "activate"], f"the application was told: {told}"
+    # No log assertion: a callback of the dock that waits on the machine (the box under load) would fail this test for a launch.
+
+
+def test_the_helper_hands_an_activation_token_and_a_new_window_request_to_an_app_the_bus_starts(start, plugin_stack):
+    """The same wait for the action that opens a new window, and the platform data of the call carry the token the helper was
+    given. (The dock gives it none yet: `design/surfaces/dock.md`, "Differences from the QML shell".)"""
+    session = start_activatable(start, plugin_stack)
+    done = run_helper(session, f"--activation-token={TOKEN}", "--new-window")
+    assert done.returncode == 0, done.stdout + done.stderr
+    wait_for_fake_window(session, "new-window")
+    row = next(row for row in fake_log(session) if row["event"] == "new-window")
+    assert row["platform"].get("activation-token") == TOKEN, row
+    assert row["platform"].get("desktop-startup-id") == TOKEN, row
+    # With the application running, a plain launch asks it for a window too and returns at once.
+    done = run_helper(session, f"--activation-token={TOKEN}")
+    assert done.returncode == 0, done.stdout + done.stderr
+    session.wait_until(lambda: len(apps_windows(session, FAKE_ID)) == 2, 20, "the second window")
+    assert [row["event"] for row in fake_log(session)] == ["started", "new-window", "activate"]

@@ -35,6 +35,7 @@
 //! }
 //! ```
 
+pub mod attach;
 pub mod bar;
 pub mod config;
 pub mod frame;
@@ -93,6 +94,7 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
         frames: HashMap::new(),
         reach: settings.resize_reach,
         turns,
+        attach: attach::Attach::default(),
     }));
     // The compositor asks clients for server-side decorations only while a plugin says it draws them. Each generation keeps a
     // marker node in the tree while it runs: a reload starts the new generation before the old one retires, so the old one
@@ -113,7 +115,10 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
     }
     {
         let shared = Rc::clone(&shared);
-        host.on_node_destroyed("window", move |_, node| forget(&shared, node.id()))?;
+        host.on_node_destroyed("window", move |host, node| {
+            forget(&shared, node.id());
+            attach::gone(&shared, host, node.id());
+        })?;
     }
     for property in FOLLOWED {
         let shared = Rc::clone(&shared);
@@ -187,6 +192,7 @@ fn retire(shared: &Shared, host: &Host, marker: &Node) {
             })
         });
     let _ = marker.destroy();
+    attach::retire(shared);
     let ids: Vec<NodeId> = shared.borrow().frames.keys().copied().collect();
     for id in ids {
         forget(shared, id);
