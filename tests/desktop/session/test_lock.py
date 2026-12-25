@@ -425,6 +425,16 @@ def test_super_l_starts_the_lock_program_which_takes_the_lock(rig):
         60,
         "the shortcuts plugin to bind Super+L",
     )
+
+    def applied_again():
+        # The session reads its configuration again once it is ready and applies the whole plugin set; the seat claims of that
+        # second apply are its last step. A key pressed while it is under way reaches no shortcut (the lock run of 2026-12-25
+        # lost Super+L that way: no launcher ran, no CPU, no queue wait).
+        text = desktop.log_path("gnoblin.log").read_text(errors="replace")
+        _, again, after = text.partition("the configuration was read again")
+        return bool(again) and "seat claims were applied" in after
+
+    desktop.wait_until(applied_again, 60, "the plugin set to be applied again after the configuration was read again")
     desktop.key("Super_L", "l", settle=0.5)
     desktop.wait_until(lambda: rig.state() == "locked", 30, "Super+L to lock the session")
     desktop.wait_until(lambda: bool(desktop.frames()), 30, "the program Super+L started to attach a frame")
