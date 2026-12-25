@@ -421,7 +421,7 @@ on the box. They skip, naming what is missing, when Quickshell is not found. Kno
 
 ### Gnoblin gaps found
 
-Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); none is worked around except where said.
+Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 13); none is worked around except where said.
 
 1. A plugin crate cannot run its plugin in-process against `FakeCompositor`: `gnoblin-core-impl` says nothing outside its
    own tests may depend on it (`src/lib.rs`, `impl-sealed`), and the `gnoblin-fixture-launcher` scenarios are fixed. The
@@ -449,6 +449,10 @@ output, and this build serves no method on it`, although `--help` lists them. Th
 12. On llvmpipe the 8-pass blur program costs 88 ms a frame for a 400x600 node, and the compositor switches it off for that
     node after three frames over its 50 ms budget. The effect is correct and the renderer cannot afford it, so the blur is
     untestable without a GPU.
+13. The `presentation_time` of an `ext-image-copy-capture-v1` frame is the compositor's loop iteration count written as
+    milliseconds, not a time on `CLOCK_MONOTONIC` (`capture_image_copy.rs`, `complete_image_copy`; Gnoblin issue 918). A
+    test that records frames (`bxdesktop/frames.py`) can tell frames apart and order them, and brackets when each was
+    presented by its own request and ready times, which is as wide as one turn of the compositor's loop on a busy machine.
 
 ## What it needs
 
@@ -545,6 +549,7 @@ def test_a_terminal_gets_a_dock_icon(desktop):
 | Ask the shell           | `desktop.shell_json("shell", "panel", "search", "status")` (Quickshell IPC, `binguxctl list` names the targets)                          |
 | Keys and pointer        | `key("Alt_L", "Tab")`, `type("text")`, `click(x, y)`, `move`, `scroll`, `hover`, `wait_focused`                                          |
 | Look                    | `screenshot(name)` keeps a PNG, `capture()` does not; `Screenshot.changed_fraction`, `is_blank`, `distinct_colours`, `find_text`, `text` |
+| Every frame of a motion | `frame_recorder()`: `start()`, act, `stop()` returns each presented frame with a bracket of when (`bxdesktop/frames.py`)                 |
 | Wait                    | `wait_until(check, timeout, what)`, `settled(region)`; never `sleep` for a result                                                        |
 | Logs                    | `log_report(since=cursor).assert_clean()`; add expected lines to `bxdesktop/logs.py` with a reason                                       |
 
@@ -571,7 +576,13 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   is on show, or how soon it comes up, takes captures of its region back to back from a loop inside the session that stamps each
   with its start and end (`Watch` in `session/test_osd.py`), and reasons with the bounds those stamps give: it was on show at
   least from the end of the first capture that has it to the start of the last, and at most from the start of the capture before
-  to the end of the first without it.
+  to the end of the first without it. A motion of a few hundred milliseconds (a window going into the dock) is too short for
+  `grim` at all: `frame_recorder()` is a client in the session that asks the compositor for its latest frame again and again
+  (`tests/lib/frame-recorder.c`, ext-image-copy-capture-v1), keeps each frame that differs from the one before and brackets
+  when it was presented by its own request and ready times (the protocol's own timestamp is not a time, gap 13 below). It
+  sees every frame the compositor draws, which on a busy machine is one every 50 to 100 ms, so a test of a motion holds
+  every frame to the curve over its bracket and repeats the motion until enough frames fell inside it
+  (`session/test_window_motion.py`, `seen_in_time`).
 
 ## Log policy
 

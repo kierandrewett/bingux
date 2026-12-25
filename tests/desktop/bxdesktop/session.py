@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import imaging, procguard, wlinput
+from . import frames, imaging, procguard, wlinput
 from .kdl import Block, SessionConfig, shipped_switches
 from .logs import LogReport, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
@@ -298,6 +298,7 @@ class Session:
     _keyboard: wlinput.VirtualPointer | None = field(
         init=False, default=None
     )  # the same one-line protocol as the pointer
+    _recorder: frames.FrameRecorder | None = field(init=False, default=None)
     _killed: dict[int, str] = field(init=False, default_factory=dict)
     _shots: int = field(init=False, default=0)
     started_at: float = field(init=False, default=0.0)
@@ -708,6 +709,8 @@ class Session:
         self.size = self._layout()
         if self._pointer is not None:
             self._pointer.close()
+        if self._recorder is not None:
+            self._recorder.close()
 
     def note_killed(self, killed: dict[int, str]) -> None:
         """Remember processes the harness had to kill, so `stop` reports them as left behind."""
@@ -745,6 +748,9 @@ class Session:
         if self._keyboard is not None:
             self._keyboard.close()
             self._keyboard = None
+        if self._recorder is not None:
+            self._recorder.close()
+            self._recorder = None
         killed: dict[int, str] = dict(self._killed)
 
         def kill(pids) -> None:
@@ -1178,6 +1184,13 @@ class Session:
             staged.unlink()
             return shot
         raise SessionError("grim left no picture")  # unreachable: the last attempt returns or raises
+
+    def frame_recorder(self) -> frames.FrameRecorder:
+        """The session's frame recorder (`frames.py`): every frame the compositor presents between `start()` and `stop()`, each with
+        the compositor's time for it. Use it, not `capture`, for anything that happens faster than a screenshot is taken."""
+        if self._recorder is None:
+            self._recorder = frames.FrameRecorder(self)
+        return self._recorder
 
     def screenshot(self, name: str | None = None) -> imaging.Screenshot:
         """Capture the stage and keep it in the artefact directory as NNN-name.png."""
