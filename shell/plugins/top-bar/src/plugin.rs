@@ -389,17 +389,26 @@ impl Plugin {
                 return true;
             }
             "workspaces" => {
-                let rows = self.hub.model.workspaces.peek().clone();
-                if rows.is_empty() {
+                let count = self.hub.model.workspaces.peek().len();
+                if count == 0 {
                     // `onVisibleChanged: if (visible && !WorkspaceState.available) visible = false`.
                     return true;
                 }
-                self.show_menu(
-                    Slot::Workspaces,
-                    Panel::Workspaces,
-                    MenuKind::Workspaces(rows),
-                );
-                return true;
+                let list_ctx = ctx.clone();
+                Card {
+                    panel: Panel::Workspaces,
+                    name: "workspaces",
+                    anchor: global,
+                    size: crate::ui::menus::workspace_list_size(count),
+                    align: layout::Align::Right,
+                    root: Box::new(move || {
+                        popups::card(bingux_shell_panes::ui::calendar::padded(
+                            crate::ui::menus::workspace_list(&list_ctx),
+                        ))
+                    }),
+                    keyboard: true,
+                    on_escape: None,
+                }
             }
             "calendar" => {
                 let now = now_ms();

@@ -31,6 +31,8 @@ pub enum Control {
     Keyboard,
     /// The More button; it takes part only when something overflowed.
     Overflow,
+    /// The workspace button (`WorkspaceWidget.qml`); only a saved layout that names it has it.
+    Workspaces,
     /// The indicator cluster that opens Control Centre.
     Controls,
     /// The notification bell or badge.
@@ -47,6 +49,7 @@ impl Control {
             Control::Metrics => "metrics",
             Control::Keyboard => "keyboard",
             Control::Overflow => "overflow",
+            Control::Workspaces => "workspaces",
             Control::Controls => "controls",
             Control::Notifications => "notifications",
         }
@@ -56,6 +59,7 @@ impl Control {
         RIGHT_ORDER
             .iter()
             .copied()
+            .chain([Control::Workspaces])
             .find(|control| control.name() == name.trim())
     }
 }
@@ -98,6 +102,8 @@ pub fn right_order(
         }
     }
     let Some(layout) = layout else {
+        // Without a saved layout the workspace button is not chosen (`shell.qml:803`).
+        ordered.retain(|control| *control != Control::Workspaces);
         return ordered;
     };
     let zone_of = |control: Control| {
@@ -121,8 +127,6 @@ pub fn right_order(
 pub enum Item {
     Search,
     Clock,
-    /// The workspace button (`WorkspaceWidget.qml`): the active workspace's number and name, and a list of them.
-    Workspaces,
     Control(Control),
     /// `spacer:N`: a gap of this many px (`widgetOptions[id].width`, 20 by default, `BarSpace.qml:7`).
     Spacer(f64),
@@ -234,7 +238,6 @@ fn item_named(name: &str, options: &BTreeMap<String, Options>) -> Option<Item> {
     Some(match name {
         "search" => Item::Search,
         "clock" => Item::Clock,
-        "workspaces" => Item::Workspaces,
         _ if instance_of(name, "spacer") => Item::Spacer(
             option
                 .width
@@ -280,8 +283,7 @@ pub fn arrange(
     };
     let foreign = ["top-left", "top-center", "top-right"].iter().any(|z| {
         zone(z).iter().any(|id| {
-            id == "workspaces"
-                || id.starts_with("control-")
+            id.starts_with("control-")
                 || id.starts_with("controls-")
                 || id.starts_with("extension:")
                 || instance_of(id, "spacer")
@@ -353,7 +355,6 @@ fn faces(
             zone.iter().any(|item| match item {
                 Item::Search => name == "search",
                 Item::Clock => name == "clock",
-                Item::Workspaces => name == "workspaces",
                 Item::Control(control) => control.name() == name,
                 _ => false,
             })
@@ -409,7 +410,7 @@ pub fn filler_width(item: &Item, text_width: impl Fn(&str) -> f64) -> f64 {
         Item::Label(text) => text_width(text).min(220.0) + 12.0,
         Item::Icon(_) => 16.0 + 12.0,
         Item::Search => EDGE_WIDTH,
-        Item::Clock | Item::Workspaces | Item::Control(_) => 0.0,
+        Item::Clock | Item::Control(_) => 0.0,
     }
 }
 
@@ -554,6 +555,8 @@ pub struct Widths {
     pub privacy: Option<f64>,
     pub metrics: Option<f64>,
     pub keyboard: Option<f64>,
+    /// The workspace button; present when the layout names it.
+    pub workspaces: Option<f64>,
     pub controls: f64,
     pub notifications: f64,
 }
@@ -568,6 +571,7 @@ impl Widths {
             Control::Metrics => self.metrics,
             Control::Keyboard => self.keyboard,
             Control::Overflow => None,
+            Control::Workspaces => self.workspaces,
             Control::Controls => Some(self.controls),
             Control::Notifications => Some(self.notifications),
         }
@@ -694,6 +698,7 @@ mod tests {
             privacy: None,
             metrics: Some(140.0),
             keyboard: Some(51.0),
+            workspaces: None,
             controls: 112.0,
             notifications: 48.0,
         }
@@ -782,6 +787,11 @@ mod tests {
     #[test]
     fn with_no_layout_and_no_saved_order_the_order_is_the_default() {
         assert_eq!(right_order(None, ""), RIGHT_ORDER);
+    }
+
+    #[test]
+    fn the_workspace_button_is_not_chosen_without_a_layout() {
+        assert!(!right_order(None, "workspaces,tray").contains(&Control::Workspaces));
     }
 
     #[test]
@@ -971,20 +981,19 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_button_makes_the_layout_custom_and_is_drawn_where_it_is_put() {
+    fn a_workspace_button_keeps_the_layout_native_and_is_drawn_where_it_is_put() {
         let saved = arranged(&[
             ("top-left", &["search"]),
             ("top-center", &["clock"]),
             ("top-right", &["workspaces", "controls"]),
         ]);
-        assert!(!saved.native);
+        assert!(
+            saved.native,
+            "`nativeTopBarLayout` does not mind the workspace button"
+        );
         assert_eq!(
-            saved.right,
-            [
-                Item::Workspaces,
-                Item::Control(Control::Controls),
-                Item::Control(Control::Overflow)
-            ]
+            saved.right_controls(),
+            [Control::Workspaces, Control::Controls, Control::Overflow]
         );
         assert!(
             saved.faces.contains_key("workspaces"),

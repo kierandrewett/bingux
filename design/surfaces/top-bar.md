@@ -87,10 +87,12 @@ order; any other is laid out as three rows (`leftControls` at the left edge, `ce
   metrics, then its last items into More: a control, the search button, the clock, the workspace button or a decoration (not a
   spacer or a spring), and More's list draws whichever moved (`Bar::item`);
 - the workspace button (`workspaces`, `WorkspaceWidget.qml`): the grid icon and "N \u00b7 Name" of the active workspace ("No
-  workspaces" with none), 8 px in from each side and 32 px at least, tooltip "Workspace N: Name"; a press opens a 240 px list of "N  Name"
-  rows with the grid icon and the active one lit, and a row switches to it (`Workspaces::show_by_id`) and closes the list. A layout
-  that names `workspaces` is a custom one even when the rest is native (the QML's `nativeTopBarLayout` stays native there; the right
-  zone is the same row either way). The widget is in no default layout, as in the QML (`chosen`, `shell.qml:803`);
+  workspaces" with none), 8 px in from each side and 32 px at least, tooltip "Workspace N: Name"; a press opens the list as a card (`menus::workspace_list`): 240 px wide, the rows 36 px tall and 2 px apart
+  (`ActionButton.qml:30`, `WorkspaceWidget.qml:83`) in the popup's 16 px of padding, scrolling past 480 px, each a `desk_button` with
+  the grid icon and "N  Name" at the left, flat except the active workspace's (`flat: !modelData.active`, `:98-99`); a row shows that
+  workspace (`Workspaces::show_by_id`) and closes the list (`:100-104`). The card opens and closes with the popup motion of every
+  card of the bar. A layout that names `workspaces` stays native when the rest is native, as the QML's `nativeTopBarLayout` does
+  (`Control::Workspaces` in the right zone's order). The widget is in no default layout, as in the QML (`chosen`, `shell.qml:803`);
 - the display modes (`DesktopLayout.presentation`, `layout::faces`): the mode is the widget's own `display` in `widget_options`
   unless it is absent or `inherit`, else its zone's `containers[zone].display`, else `native`; `icons` shows the icon, `text` the
   text, anything else both, and a set `label` or `icon` makes the widget custom in any mode. It applies to the search button, the clock,

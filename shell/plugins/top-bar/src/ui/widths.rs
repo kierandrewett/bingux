@@ -166,6 +166,7 @@ pub fn right(
         keyboard: keyboard_state
             .available
             .then(|| f64::from(keyboard(keyboard_state))),
+        workspaces: None,
         controls: f64::from(controls(indicators)),
         notifications: f64::from(bell(count)),
     }

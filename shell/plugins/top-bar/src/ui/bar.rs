@@ -563,6 +563,7 @@ impl Bar {
                 keyboard_pill(ctx, &parts.keyboard, parts.open.contains(&Panel::Keyboard))
             }
             Control::Overflow => more(ctx, parts.open.contains(&Panel::Overflow)),
+            Control::Workspaces => workspaces_button(ctx, parts),
             Control::Controls => controls_pill(
                 ctx,
                 &parts.indicators,
@@ -667,6 +668,7 @@ impl Parts {
                 .map(|item| face_width(face, &item.name) + 2.0 * f64::from(widths::PRIMARY_PAD))
                 .sum();
         }
+        widths.workspaces = Some(f64::from(self.workspaces_width()));
         let clock_text = format!("{} {}", clock.date, clock.time);
         Sizes {
             widths,
@@ -676,7 +678,6 @@ impl Parts {
             ),
             search: padded("search", "Search")
                 .map_or(layout::EDGE_WIDTH as f32, |faced| faced as f32),
-            workspaces: self.workspaces_width(),
         }
     }
 
@@ -705,7 +706,6 @@ pub(crate) struct Sizes {
     pub widths: layout::Widths,
     pub clock: f32,
     pub search: f32,
-    pub workspaces: f32,
 }
 
 /// The width of an item of a zone now, `None` for a control that is not drawn.
@@ -715,7 +715,6 @@ fn item_width(item: &layout::Item, sizes: &Sizes) -> Option<f64> {
         Item::Control(control) => sizes.widths.of(*control),
         Item::Clock => Some(f64::from(sizes.clock)),
         Item::Search => Some(f64::from(sizes.search)),
-        Item::Workspaces => Some(f64::from(sizes.workspaces)),
         filler => Some(layout::filler_width(filler, |text| {
             f64::from(bingux_ui::controls::text_width(
                 text,
@@ -1008,7 +1007,6 @@ impl Bar {
             Item::Search => search(ctx, parts.faces.get("search")),
             Item::Clock => clock(ctx, clock_state, selected_clock, parts.faces.get("clock")),
             Item::Control(control) => Bar::control(ctx, *control, parts)?,
-            Item::Workspaces => workspaces_button(ctx, parts),
             Item::Spacer(width) => rect()
                 .width(Size::px(*width as f32))
                 .height(Size::px(1.0))
