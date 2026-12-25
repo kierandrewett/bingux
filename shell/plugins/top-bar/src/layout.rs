@@ -115,6 +115,316 @@ pub fn right_order(
         .collect()
 }
 
+/// One thing in a zone of the bar. The controls are the eight of the right zone; the search button and the clock move between
+/// zones with a layout; the spacers and decorations exist only in a saved layout (`DesktopLayout.js:19-50`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Search,
+    Clock,
+    Control(Control),
+    /// `spacer:N`: a gap of this many px (`widgetOptions[id].width`, 20 by default, `BarSpace.qml:7`).
+    Spacer(f64),
+    /// `spring:N`: a gap that takes the room the zone has left, 8 px at least (`BarSpace.qml:11`).
+    Spring,
+    /// `label:N`: this text (`widgetOptions[id].label`, "Label" by default).
+    Label(String),
+    /// `icon:N`: this symbolic icon (`widgetOptions[id].icon`, "starred-symbolic" by default).
+    Icon(String),
+}
+
+impl Item {
+    /// A spacing item or a decoration: it follows the zone it stands in and never moves into More.
+    pub fn is_filler(&self) -> bool {
+        !matches!(self, Item::Control(_) | Item::Search | Item::Clock)
+    }
+}
+
+/// Which items stand in which zone of the bar. `native` is the layout the bar has with nothing saved (the search button at the left,
+/// the clock in the middle, the controls at the right): it is laid out as the QML's `nativeTopBarLayout` is, the clock in the exact
+/// middle and the right zone in what the clock leaves. Any other layout puts each zone in a row of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrangement {
+    pub native: bool,
+    pub left: Vec<Item>,
+    pub center: Vec<Item>,
+    pub right: Vec<Item>,
+}
+
+impl Default for Arrangement {
+    fn default() -> Self {
+        Self::native(&RIGHT_ORDER)
+    }
+}
+
+impl Arrangement {
+    /// The native layout with the right zone's controls in `order`.
+    pub fn native(order: &[Control]) -> Self {
+        Self {
+            native: true,
+            left: vec![Item::Search],
+            center: vec![Item::Clock],
+            right: order.iter().copied().map(Item::Control).collect(),
+        }
+    }
+
+    /// The right zone's controls, in order.
+    pub fn right_controls(&self) -> Vec<Control> {
+        self.right
+            .iter()
+            .filter_map(|item| match item {
+                Item::Control(control) => Some(*control),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn zones(&self) -> [&Vec<Item>; 3] {
+        [&self.center, &self.left, &self.right]
+    }
+}
+
+/// The text a person set for a widget (`desktop.widget_options`): what a spacer, a label and an icon read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Options {
+    pub label: Option<String>,
+    pub icon: Option<String>,
+    pub width: Option<i64>,
+}
+
+/// Whether `name` is `kind` or `kind:N` with N a number of one to four digits not starting with 0 (`DesktopLayout.isSpacing` and
+/// `isDecoration`).
+fn instance_of(name: &str, kind: &str) -> bool {
+    let rest = match name.strip_prefix(kind) {
+        Some("") => return true,
+        Some(rest) => rest,
+        None => return false,
+    };
+    rest.strip_prefix(':').is_some_and(|digits| {
+        (1..=4).contains(&digits.len())
+            && !digits.starts_with('0')
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn item_named(name: &str, options: &BTreeMap<String, Options>) -> Option<Item> {
+    let option = options.get(name).cloned().unwrap_or_default();
+    Some(match name {
+        "search" => Item::Search,
+        "clock" => Item::Clock,
+        _ if instance_of(name, "spacer") => Item::Spacer(
+            option
+                .width
+                .filter(|width| *width > 0)
+                .map_or(20.0, |width| width as f64),
+        ),
+        _ if instance_of(name, "spring") => Item::Spring,
+        _ if instance_of(name, "label") => {
+            Item::Label(option.label.unwrap_or_else(|| "Label".to_owned()))
+        }
+        _ if instance_of(name, "icon") => {
+            Item::Icon(option.icon.unwrap_or_else(|| "starred-symbolic".to_owned()))
+        }
+        _ => Item::Control(Control::from_name(name)?),
+    })
+}
+
+/// The bar's zones from the saved layout (`desktop.layout`), the widget options and the saved order of `top-bar.ini`
+/// (`shell.qml:795-875`).
+///
+/// A layout whose left zone is the search button, whose middle is the clock and whose dock is empty, with no spacer, decoration
+/// or other item (a Control Centre widget, an extension) in the three zones, is the native one: only its right zone's order counts
+/// ([`right_order`]). Otherwise each zone is the names the layout puts in it, in order; a name that is not an item of the bar
+/// (`workspaces`, `control-*`, a panel of the sidebar, an extension) and every name of the `dock`, `sidebar` and `control-centre`
+/// zones is not drawn here, for those zones are other surfaces' (see `design/surfaces/top-bar.md`). The More button is in the
+/// right zone unless the layout puts it elsewhere.
+pub fn arrange(
+    layout: Option<&BTreeMap<String, Vec<String>>>,
+    options: &BTreeMap<String, Options>,
+    saved_order: &str,
+) -> Arrangement {
+    let Some(layout) = layout else {
+        return Arrangement::native(&right_order(None, saved_order));
+    };
+    let zone = |name: &str| layout.get(name).map_or(&[][..], Vec::as_slice);
+    let listed = |name: &str| -> bool {
+        ["top-left", "top-center", "top-right"]
+            .iter()
+            .any(|z| zone(z).iter().any(|item| item == name))
+    };
+    let foreign = ["top-left", "top-center", "top-right"].iter().any(|z| {
+        zone(z).iter().any(|id| {
+            id.starts_with("control-")
+                || id.starts_with("controls-")
+                || id.starts_with("extension:")
+                || instance_of(id, "spacer")
+                || instance_of(id, "spring")
+                || instance_of(id, "label")
+                || instance_of(id, "icon")
+        })
+    });
+    let native = zone("top-left") == ["search"]
+        && zone("top-center") == ["clock"]
+        && zone("dock").is_empty()
+        && !foreign;
+    if native {
+        return Arrangement::native(&right_order(Some(layout), saved_order));
+    }
+    let items = |name: &str| -> Vec<Item> {
+        let mut seen: Vec<Item> = Vec::new();
+        for id in zone(name) {
+            if let Some(item) = item_named(id, options)
+                && (item.is_filler() || !seen.contains(&item))
+            {
+                seen.push(item);
+            }
+        }
+        seen
+    };
+    let mut right = items("top-right");
+    if !listed("overflow") {
+        right.push(Item::Control(Control::Overflow));
+    }
+    Arrangement {
+        native: false,
+        left: items("top-left"),
+        center: items("top-center"),
+        right,
+    }
+}
+
+/// The width of an item that is not a control, from `measure`, which gives the px a text takes.
+pub fn filler_width(item: &Item, text_width: impl Fn(&str) -> f64) -> f64 {
+    match item {
+        Item::Spacer(width) => *width,
+        Item::Spring => SPRING_MIN,
+        // The face (the text, 220 px at most, or the 16 px icon) and `Theme.barControlPadding` (6) at each side
+        // (`DesktopDecoration.qml:12`).
+        Item::Label(text) => text_width(text).min(220.0) + 12.0,
+        Item::Icon(_) => 16.0 + 12.0,
+        Item::Search => EDGE_WIDTH,
+        Item::Clock | Item::Control(_) => 0.0,
+    }
+}
+
+/// The least a flexible gap is (`BarSpace.qml:11`).
+pub const SPRING_MIN: f64 = 8.0;
+
+/// What overflows of a custom layout (`overflowItems`, `shell.qml:952-985`): for the zone that has too little room, the tray, then the
+/// metrics, then the zone's controls from the last, go into More until the rest fits. `width_of` is an item's width, `None` for a
+/// control that is not drawn now. Only controls move: the search button, the clock, spacers and decorations stay.
+pub fn overflow_custom(
+    arrangement: &Arrangement,
+    bar_width: f64,
+    width_of: &dyn Fn(&Item) -> Option<f64>,
+) -> Vec<Control> {
+    let present = |items: &[Item]| -> Vec<Item> {
+        items
+            .iter()
+            .filter(|item| width_of(item).is_some())
+            .cloned()
+            .collect()
+    };
+    let (center, left, right) = (
+        present(&arrangement.center),
+        present(&arrangement.left),
+        present(&arrangement.right),
+    );
+    let demand = |items: &[Item]| -> f64 {
+        items
+            .iter()
+            .map(|item| width_of(item).unwrap_or(0.0))
+            .sum::<f64>()
+            + items.len().saturating_sub(1) as f64 * CONTROL_GAP
+    };
+    let spring = |items: &[Item]| items.contains(&Item::Spring);
+    let centre_budget = if !left.is_empty() || !right.is_empty() {
+        bar_width * 0.4
+    } else {
+        bar_width - 2.0 * GAP
+    };
+    let side_budget = if center.is_empty() {
+        bar_width / 2.0 - GAP
+    } else {
+        let taken = if spring(&center) {
+            centre_budget
+        } else {
+            centre_budget.min(demand(&center))
+        };
+        (bar_width - taken) / 2.0 - GAP
+    };
+    let groups: [(&Vec<Item>, f64); 3] = [
+        (&center, centre_budget),
+        (
+            &left,
+            if center.is_empty() && right.is_empty() {
+                bar_width - EDGE_WIDTH - 2.0 * GAP
+            } else {
+                side_budget
+            },
+        ),
+        (
+            &right,
+            (if center.is_empty() && left.is_empty() {
+                bar_width - GAP
+            } else {
+                side_budget
+            }) - EDGE_WIDTH
+                - CONTROL_GAP,
+        ),
+    ];
+    let mut hidden: Vec<Control> = Vec::new();
+    for (items, budget) in groups {
+        let mut shown = items.clone();
+        let order = [
+            Item::Control(Control::Tray),
+            Item::Control(Control::Metrics),
+        ]
+        .into_iter()
+        .chain(items.iter().rev().cloned());
+        for item in order {
+            if demand(&shown) <= budget {
+                break;
+            }
+            let Item::Control(control) = item else {
+                continue;
+            };
+            let Some(index) = shown.iter().position(|held| *held == item) else {
+                continue;
+            };
+            shown.remove(index);
+            hidden.push(control);
+        }
+    }
+    // In the order the zones list them.
+    let mut ordered: Vec<Control> = Vec::new();
+    for zone in arrangement.zones() {
+        ordered.extend(zone.iter().filter_map(|item| match item {
+            Item::Control(control) if hidden.contains(control) => Some(*control),
+            _ => None,
+        }));
+    }
+    ordered
+}
+
+/// The width of the zone `which` of a custom layout when it holds a spring (`zoneBudget`, `shell.qml:787`), else its content's.
+pub fn zone_budget(
+    centre_content: f64,
+    has_center_spring: bool,
+    bar_width: f64,
+    center: bool,
+) -> f64 {
+    let centre = if has_center_spring {
+        bar_width * 0.4
+    } else {
+        (bar_width * 0.4).min(centre_content)
+    };
+    if center {
+        centre
+    } else {
+        ((bar_width - centre) / 2.0 - GAP).max(0.0)
+    }
+}
+
 /// The default order of the right zone (`DesktopLayout.js:120-128`).
 pub const RIGHT_ORDER: [Control; 8] = [
     Control::Capture,
@@ -141,7 +451,8 @@ pub struct Widths {
 }
 
 impl Widths {
-    fn of(&self, control: Control) -> Option<f64> {
+    /// The width of `control`, `None` when it is not drawn now.
+    pub fn of(&self, control: Control) -> Option<f64> {
         match control {
             Control::Capture => self.capture,
             Control::Tray => self.tray,
@@ -440,6 +751,174 @@ mod tests {
             plan.shown,
             [Control::Notifications, Control::Controls, Control::Keyboard]
         );
+    }
+
+    fn names(zones: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        layout(zones)
+    }
+
+    fn arranged(zones: &[(&str, &[&str])]) -> Arrangement {
+        arrange(Some(&names(zones)), &BTreeMap::new(), "")
+    }
+
+    const NATIVE_ZONES: [(&str, &[&str]); 4] = [
+        ("top-left", &["search"]),
+        ("top-center", &["clock"]),
+        ("top-right", &["controls", "notifications"]),
+        ("dock", &[]),
+    ];
+
+    #[test]
+    fn the_default_layout_is_the_native_one() {
+        assert_eq!(arrange(None, &BTreeMap::new(), ""), Arrangement::default());
+        let saved = arranged(&NATIVE_ZONES);
+        assert!(saved.native);
+        assert_eq!(
+            saved.right_controls(),
+            [Control::Controls, Control::Notifications, Control::Overflow]
+        );
+    }
+
+    #[test]
+    fn a_spacer_a_decoration_or_a_moved_item_makes_the_layout_custom() {
+        let spacer = arranged(&[
+            ("top-left", &["search", "spacer:1"]),
+            ("top-center", &["clock"]),
+            ("top-right", &["controls"]),
+        ]);
+        assert!(!spacer.native);
+        assert_eq!(spacer.left, [Item::Search, Item::Spacer(20.0)]);
+        let moved = arranged(&[
+            ("top-left", &["search", "tray"]),
+            ("top-center", &["clock"]),
+            ("top-right", &["controls"]),
+        ]);
+        assert!(!moved.native, "the tray stands at the left");
+        assert_eq!(moved.left, [Item::Search, Item::Control(Control::Tray)]);
+        assert_eq!(
+            moved.right,
+            [
+                Item::Control(Control::Controls),
+                Item::Control(Control::Overflow)
+            ],
+            "the tray is not in the right zone and More is"
+        );
+        let docked = arranged(&[
+            ("top-left", &["search"]),
+            ("top-center", &["clock"]),
+            ("top-right", &["controls"]),
+            ("dock", &["metrics"]),
+        ]);
+        assert!(!docked.native);
+    }
+
+    #[test]
+    fn the_spacers_decorations_and_their_options_are_read() {
+        let mut options = BTreeMap::new();
+        options.insert(
+            "spacer:2".to_owned(),
+            Options {
+                width: Some(44),
+                ..Options::default()
+            },
+        );
+        options.insert(
+            "label:1".to_owned(),
+            Options {
+                label: Some("Work".to_owned()),
+                ..Options::default()
+            },
+        );
+        let saved = arrange(
+            Some(&names(&[
+                ("top-left", &["search", "label:1", "icon:1", "label:2"]),
+                ("top-center", &["spring:1", "clock", "spring:2"]),
+                (
+                    "top-right",
+                    &["spacer:2", "spacer:3", "spacer:0", "spacer:12345"],
+                ),
+            ])),
+            &options,
+            "",
+        );
+        assert_eq!(
+            saved.left,
+            [
+                Item::Search,
+                Item::Label("Work".to_owned()),
+                Item::Icon("starred-symbolic".to_owned()),
+                Item::Label("Label".to_owned())
+            ]
+        );
+        assert_eq!(saved.center, [Item::Spring, Item::Clock, Item::Spring]);
+        assert_eq!(
+            saved.right[..2],
+            [Item::Spacer(44.0), Item::Spacer(20.0)],
+            "a width from the options, else 20; ids that are not spacers are dropped"
+        );
+    }
+
+    #[test]
+    fn what_is_not_the_bars_is_not_drawn_in_it() {
+        let saved = arranged(&[
+            (
+                "top-left",
+                &["search", "workspaces", "control-lock", "terminal"],
+            ),
+            ("top-center", &["clock"]),
+            ("top-right", &["extension:a/b", "controls"]),
+            ("sidebar", &["metrics"]),
+        ]);
+        assert_eq!(saved.left, [Item::Search]);
+        assert_eq!(
+            saved.right,
+            [
+                Item::Control(Control::Controls),
+                Item::Control(Control::Overflow)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_custom_layout_that_fits_hides_nothing_and_a_narrow_one_moves_the_tray_then_the_metrics() {
+        let saved = arranged(&[
+            ("top-left", &["search", "spacer:1"]),
+            ("top-center", &["clock"]),
+            (
+                "top-right",
+                &["tray", "metrics", "controls", "notifications"],
+            ),
+        ]);
+        let width_of = |item: &Item| -> Option<f64> {
+            Some(match item {
+                Item::Search => 48.0,
+                Item::Clock => 150.0,
+                Item::Spacer(width) => *width,
+                Item::Control(Control::Tray) => 96.0,
+                Item::Control(Control::Metrics) => 140.0,
+                Item::Control(Control::Controls) => 112.0,
+                Item::Control(Control::Notifications) => 48.0,
+                _ => return None,
+            })
+        };
+        assert!(overflow_custom(&saved, 1920.0, &width_of).is_empty());
+        // The right zone needs 96 + 140 + 112 + 48 and three gaps: 402. At 700 px its room is
+        // (700 - 150) / 2 - 8 - 48 - 2 = 217: the tray goes (306 left), then the metrics (166).
+        assert_eq!(
+            overflow_custom(&saved, 700.0, &width_of),
+            [Control::Tray, Control::Metrics]
+        );
+    }
+
+    #[test]
+    fn a_zone_with_a_spring_is_as_wide_as_the_budget_and_a_zone_without_takes_its_content() {
+        assert_eq!(zone_budget(100.0, false, 1000.0, true), 100.0);
+        assert_eq!(zone_budget(900.0, false, 1000.0, true), 400.0);
+        assert_eq!(zone_budget(100.0, true, 1000.0, true), 400.0);
+        assert_eq!(zone_budget(100.0, false, 1000.0, false), 442.0);
+        assert_eq!(filler_width(&Item::Spring, |_| 0.0), 8.0);
+        assert_eq!(filler_width(&Item::Label("x".into()), |_| 300.0), 232.0);
+        assert_eq!(filler_width(&Item::Icon("a".into()), |_| 0.0), 28.0);
     }
 
     #[test]

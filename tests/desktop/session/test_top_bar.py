@@ -593,6 +593,42 @@ def test_a_saved_layout_orders_the_right_zone_and_leaves_out_what_it_does_not_na
     saved.log_report().assert_clean()
 
 
+def test_a_change_of_the_saved_layout_while_the_bar_runs_is_followed(start):
+    """`BinguxPreferences.qml:259-266`: the bar re-lays out when `bingux.toml` changes under it, with no restart. The readout is
+    drawn at first; after the layout is written without it, it is gone."""
+    session = start("-live")
+    assert idle(session).distinct_colours(control_box(session, "metrics", 10)) > 3, "the readout is drawn"
+    path = session.root / "home" / ".config" / "bingux" / "bingux.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(BELL_FIRST)
+
+    def gone():
+        return idle(session).distinct_colours(control_box(session, "metrics", 10)) <= 3
+
+    session.wait_until(gone, 20, "the bar to follow the layout written under it", interval=0.5)
+    session.screenshot("followed-layout")
+    session.log_report().assert_clean()
+
+
+CUSTOM = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search", "spacer:1", "label:1"]\ntop-center = ["clock"]\n'
+    'top-right = ["notifications", "controls"]\ndock = []\nsidebar = []\n\n'
+    '[desktop.widget_options."label:1"]\nlabel = "Hello bar"\n'
+)
+
+
+def test_a_custom_layout_draws_a_spacer_and_a_label_in_the_left_zone_and_keeps_the_clock_centred(start):
+    session = start("-custom", files={".config/bingux/bingux.toml": CUSTOM})
+    shot = idle(session)
+    session.screenshot("custom-layout")
+    # Search (48 px), a 20 px spacer, then the label starting 6 px in: ink from x 74 on, none in the spacer.
+    assert shot.is_blank((50, 8, 66, 24)), "the spacer is empty"
+    assert shot.distinct_colours((74, 8, 150, 24)) > 3, "the label is drawn"
+    assert shot.distinct_colours(control_box(session, "clock", 20)) > 3, "the clock stays in the middle"
+    session.log_report().assert_clean()
+
+
 # ---- the tray ---------------------------------------------------------------------------------------------------------------
 
 ORANGE = (255, 122, 0)

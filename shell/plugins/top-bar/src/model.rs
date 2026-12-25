@@ -335,6 +335,8 @@ pub struct Model {
     pub notifications: State<(i64, u64)>,
     /// The popups that are open.
     pub open: State<Vec<Panel>>,
+    /// What stands in each zone, which a change of `bingux.toml` or `top-bar.ini` replaces while the bar runs.
+    pub arrangement: State<crate::layout::Arrangement>,
     /// The bar is on its way in: the offset of the slide, 32 to 0 (`enterOffset`), ignored under reduced motion.
     pub entered: State<bool>,
 }
@@ -361,6 +363,7 @@ impl Model {
             capture: State::create_global(Capture::default()),
             notifications: State::create_global((0, 0)),
             open: State::create_global(Vec::new()),
+            arrangement: State::create_global(config.arrangement.clone()),
             entered: State::create_global(config.continuing),
         }
     }

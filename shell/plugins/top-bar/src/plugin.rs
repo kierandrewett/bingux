@@ -58,6 +58,8 @@ pub struct Plugin {
     bar_width: std::cell::Cell<f32>,
     /// What the bar's tree reads of its place: its width and what a sidebar beside it does to its divider.
     shape: RefCell<Option<Shared<Shape>>>,
+    /// The look at `bingux.toml` and `top-bar.ini`, which ends with the plugin.
+    layout_watch: RefCell<Option<bingux_config::Watch>>,
     tray: crate::tray::Handle,
 }
 
@@ -101,6 +103,7 @@ impl Plugin {
             ctx: RefCell::default(),
             bar_width: std::cell::Cell::default(),
             shape: RefCell::default(),
+            layout_watch: RefCell::default(),
             tray: crate::tray::start(wake),
             areas: RefCell::default(),
             output: RefCell::default(),
@@ -322,12 +325,7 @@ impl Plugin {
         let width = self.bar_width.get();
         let card = match panel {
             "overflow" => {
-                let items = crate::ui::bar::overflowed(
-                    &ctx.model(),
-                    ctx.config().metrics,
-                    &ctx.config().right_order,
-                    width,
-                );
+                let items = crate::ui::bar::overflowed(&ctx.model(), ctx.config().metrics, width);
                 if items.is_empty() {
                     return true;
                 }
@@ -672,20 +670,34 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
     }
 }
 
-/// The right zone's controls in the order `bingux.toml` (`desktop.layout`) or, with no layout saved, `top-bar.ini` gives them
-/// (`StatusBar.qml:58-61`); the default order when neither can be read.
-fn saved_right_order(host: &Host) -> Vec<layout::Control> {
-    let layout = match bingux_config::load() {
-        Ok(loaded) => loaded.config.desktop.layout,
-        Err(error) => {
-            host.say(
-                LogLevel::Warn,
-                &format!("top-bar: the bar's layout could not be read from bingux.toml: {error}"),
-            );
-            None
-        }
-    };
-    crate::layout::right_order(layout.as_ref(), &bingux_config::saved_bar_order())
+/// What stands in each zone, from `desktop.layout` and `desktop.widget_options` of `bingux.toml` and the `order` of `top-bar.ini`
+/// (`StatusBar.qml:58-61`, `shell.qml:795-875`).
+///
+/// # Errors
+///
+/// `bingux.toml` cannot be read or is not valid.
+pub fn read_arrangement() -> Result<crate::layout::Arrangement, String> {
+    let loaded = bingux_config::load().map_err(|error| error.to_string())?;
+    let desktop = loaded.config.desktop;
+    let options = desktop
+        .widget_options
+        .into_iter()
+        .map(|(id, options)| {
+            (
+                id,
+                layout::Options {
+                    label: options.label,
+                    icon: options.icon,
+                    width: options.width,
+                },
+            )
+        })
+        .collect();
+    Ok(layout::arrange(
+        desktop.layout.as_ref(),
+        &options,
+        &bingux_config::saved_bar_order(),
+    ))
 }
 
 /// Runs the plugin until the compositor stops it.
@@ -704,14 +716,37 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     if let Some(path) = &monitors_file {
         config.monitors = bingux_shell_panes::preferences::load(path);
     }
-    config.right_order = saved_right_order(&host);
+    config.arrangement = read_arrangement().unwrap_or_else(|error| {
+        host.say(
+            LogLevel::Warn,
+            &format!("top-bar: the bar's layout could not be read from bingux.toml: {error}"),
+        );
+        layout::arrange(None, &Default::default(), &bingux_config::saved_bar_order())
+    });
     for problem in problems {
         host.say(LogLevel::Warn, &format!("top-bar: {problem}"));
     }
     let model = Model::new(&config);
     let wake = LateWaker::new();
+    // A change of `bingux.toml` or `top-bar.ini` while the bar runs (`BinguxPreferences.qml:259-266`): a thread looks at the files,
+    // reads them when they changed and queues what it made; the plugin thread applies it in the turn the wake asks for.
+    let (arrangements, changed) =
+        bingux_shell_panes::wire::channel::<crate::layout::Arrangement>(&wake);
+    let layout_watch = bingux_config::watch(
+        vec![
+            bingux_config::config_path(),
+            bingux_config::bar_order_path(),
+        ],
+        std::time::Duration::from_millis(500),
+        move || {
+            if let Ok(arrangement) = read_arrangement() {
+                let _ = arrangements.send(arrangement);
+            }
+        },
+    );
     let hub = Hub::new(model, wake.clone());
     let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file, &wake);
+    *plugin.layout_watch.borrow_mut() = Some(layout_watch);
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
@@ -739,6 +774,13 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         move || {
             plugin.drain_tray();
             plugin.drain_desk();
+            // The newest layout the watch read; the bar redraws from the state.
+            if let Some(arrangement) = changed.try_iter().last() {
+                let mut state = model.arrangement;
+                if *state.peek() != arrangement {
+                    state.set(arrangement);
+                }
+            }
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);
             }

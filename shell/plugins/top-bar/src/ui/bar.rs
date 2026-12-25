@@ -547,32 +547,43 @@ impl Parts {
     }
 }
 
+/// The width of an item of a zone now, `None` for a control that is not drawn.
+fn item_width(item: &layout::Item, widths: &layout::Widths, clock_width: f32) -> Option<f64> {
+    use layout::Item;
+    match item {
+        Item::Control(control) => widths.of(*control),
+        Item::Clock => Some(f64::from(clock_width)),
+        filler => Some(layout::filler_width(filler, |text| {
+            f64::from(bingux_ui::controls::text_width(
+                text,
+                bingux_ui::style::DESK_TEXT,
+            ))
+        })),
+    }
+}
+
 /// The controls that moved into the More popup for a bar `width` px wide, with each one's width.
-pub fn overflowed(
-    model: &Model,
-    show_metrics: bool,
-    order: &[Control],
-    width: f32,
-) -> Vec<(Control, f32)> {
+pub fn overflowed(model: &Model, show_metrics: bool, width: f32) -> Vec<(Control, f32)> {
     let parts = Parts::read(model);
     let w = parts.widths(show_metrics);
     let clock_state = model.clock.peek().clone();
     let clock_w = widths::clock(&clock_state.date, &clock_state.time);
-    let plan = layout::plan(
-        &w,
-        layout::controls_budget(f64::from(width), f64::from(clock_w)),
-        order,
-    );
-    plan.overflow
-        .into_iter()
-        .map(|control| {
-            let each = match control {
-                Control::Tray => w.tray,
-                Control::Metrics => w.metrics,
-                _ => None,
-            };
-            (control, each.unwrap_or(0.0) as f32)
+    let arrangement = model.arrangement.peek().clone();
+    let hidden: Vec<Control> = if arrangement.native {
+        layout::plan(
+            &w,
+            layout::controls_budget(f64::from(width), f64::from(clock_w)),
+            &arrangement.right_controls(),
+        )
+        .overflow
+    } else {
+        layout::overflow_custom(&arrangement, f64::from(width), &|item| {
+            item_width(item, &w, clock_w)
         })
+    };
+    hidden
+        .into_iter()
+        .map(|control| (control, w.of(control).unwrap_or(0.0) as f32))
         .collect()
 }
 
@@ -588,8 +599,7 @@ impl Component for OverflowList {
         let tokens = use_tokens();
         let model = self.ctx.model();
         let parts = Parts::read(&model);
-        let config = self.ctx.config();
-        let items = overflowed(&model, config.metrics, &config.right_order, self.width);
+        let items = overflowed(&model, self.ctx.config().metrics, self.width);
         rect()
             .tw(&tokens, &[flex_col(), gap(space::BAR_GAP), p(S2)])
             .children(
@@ -618,10 +628,16 @@ impl Component for Bar {
             show_metrics.then_some(parts.monitors.as_slice()),
         );
         let clock_w = widths::clock(&clock_state.date, &clock_state.time);
+        let arrangement = model.arrangement.read().clone();
+        if !arrangement.native {
+            return self
+                .custom(&arrangement, &parts, &w, &clock_state, clock_w)
+                .into_element();
+        }
         let plan = layout::plan(
             &w,
             layout::controls_budget(f64::from(self.width), f64::from(clock_w)),
-            &self.ctx.config().right_order,
+            &arrangement.right_controls(),
         );
         let right: Vec<bingux_ui::embed::view::Element> = plan
             .shown
@@ -662,7 +678,26 @@ impl Component for Bar {
                 ],
             )
             .children(right);
-        let divider = rect()
+        let divider = self.divider(&tokens);
+        rect()
+            .width(bingux_ui::embed::view::Size::fill())
+            .height(bingux_ui::embed::view::Size::fill())
+            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
+            .child(divider)
+            .child(super::menus::MenuHost {
+                ctx: self.ctx.clone(),
+            })
+            .child(left)
+            .child(middle)
+            .child(right)
+            .into_element()
+    }
+}
+
+impl Bar {
+    /// The 1 px line along the bar's bottom, stopping short of a sidebar's corner (`shell.qml:1104-1113`).
+    fn divider(&self, tokens: &bingux_ui::theme::Tokens) -> bingux_ui::embed::view::Element {
+        rect()
             .position(
                 bingux_ui::embed::view::Position::new_absolute()
                     .bottom(0.0)
@@ -681,21 +716,164 @@ impl Component for Bar {
                     rect()
                         .width(bingux_ui::embed::view::Size::fill())
                         .height(bingux_ui::embed::view::Size::px(1.0))
-                        .tw(&tokens, &[bg(Paint::Desk(DeskPaint::BarDivider))]),
+                        .tw(tokens, &[bg(Paint::Desk(DeskPaint::BarDivider))]),
                 )
-            });
+            })
+            .into_element()
+    }
+
+    /// A layout other than the native one: each zone is a row of its own (`leftControls`, `centerControls`, `rightControls`,
+    /// `shell.qml:1078-1092`). The left row is at the left edge, the middle one centred and the right one at the right edge; a
+    /// zone with a spring is as wide as `zoneBudget` says and its springs share what its other items leave.
+    fn custom(
+        &self,
+        arrangement: &layout::Arrangement,
+        parts: &Parts,
+        w: &layout::Widths,
+        clock_state: &Clock,
+        clock_w: f32,
+    ) -> bingux_ui::embed::view::Element {
+        use layout::Item;
+        let tokens = tokens_now();
+        let width = f64::from(self.width);
+        let hidden =
+            layout::overflow_custom(arrangement, width, &|item| item_width(item, w, clock_w));
+        let more = !hidden.is_empty();
+        let selected_clock = parts.open.contains(&Panel::Calendar);
+        let drawn = |items: &[Item]| -> Vec<(Item, f64)> {
+            items
+                .iter()
+                .filter(|item| match item {
+                    Item::Control(Control::Overflow) => more,
+                    Item::Control(control) => !hidden.contains(control),
+                    _ => true,
+                })
+                .filter_map(|item| Some((item.clone(), item_width(item, w, clock_w)?)))
+                .collect()
+        };
+        let (left, center, right) = (
+            drawn(&arrangement.left),
+            drawn(&arrangement.center),
+            drawn(&arrangement.right),
+        );
+        let content = |items: &[(Item, f64)]| -> f64 {
+            items
+                .iter()
+                .map(|(_, each)| each + layout::CONTROL_GAP)
+                .sum()
+        };
+        let springs = |items: &[(Item, f64)]| items.iter().any(|(item, _)| *item == Item::Spring);
+        let centre_budget = layout::zone_budget(content(&center), springs(&center), width, true);
+        let side_budget = layout::zone_budget(content(&center), springs(&center), width, false);
+        let zone = |items: Vec<(Item, f64)>, budget: f64, position: Option<Position>| {
+            let has_spring = springs(&items);
+            let children: Vec<bingux_ui::embed::view::Element> = items
+                .iter()
+                .filter_map(|(item, _)| self.item(item, parts, clock_state, selected_clock))
+                .collect();
+            let row = rect()
+                .tw(
+                    &tokens,
+                    &[
+                        flex_row(),
+                        items_center(),
+                        gap(space::BAR_GAP),
+                        h(Dim::Box8),
+                    ],
+                )
+                .children(children);
+            let row = match position {
+                Some(position) => row.position(position),
+                None => row,
+            };
+            if has_spring {
+                row.width(Size::px(budget as f32)).content(Content::Flex)
+            } else {
+                row
+            }
+        };
+        let left = zone(
+            left,
+            side_budget,
+            Some(Position::new_absolute().top(0.0).left(0.0)),
+        );
+        let right = zone(
+            right,
+            side_budget,
+            Some(Position::new_absolute().top(0.0).right(0.0)),
+        );
+        let middle = zone(center, centre_budget, None);
+        // The middle row is centred in the bar's width: a full-width row that centres what it holds.
+        let middle = rect()
+            .position(Position::new_absolute().top(0.0).left(0.0))
+            .width(Size::fill())
+            .tw(&tokens, &[flex_row(), center(), h(Dim::Box8)])
+            .child(middle);
         rect()
-            .width(bingux_ui::embed::view::Size::fill())
-            .height(bingux_ui::embed::view::Size::fill())
+            .width(Size::fill())
+            .height(Size::fill())
             .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
-            .child(divider)
+            .child(self.divider(&tokens))
             .child(super::menus::MenuHost {
                 ctx: self.ctx.clone(),
             })
             .child(left)
             .child(middle)
             .child(right)
+            .into_element()
     }
+
+    /// One item of a custom zone.
+    fn item(
+        &self,
+        item: &layout::Item,
+        parts: &Parts,
+        clock_state: &Clock,
+        selected_clock: bool,
+    ) -> Option<bingux_ui::embed::view::Element> {
+        use layout::Item;
+        Some(match item {
+            Item::Search => search(&self.ctx),
+            Item::Clock => clock(&self.ctx, clock_state, selected_clock),
+            Item::Control(control) => Bar::control(&self.ctx, *control, parts)?,
+            Item::Spacer(width) => rect()
+                .width(Size::px(*width as f32))
+                .height(Size::px(1.0))
+                .into_element(),
+            Item::Spring => rect()
+                .width(Size::flex(1.0))
+                .min_width(Size::px(layout::SPRING_MIN as f32))
+                .height(Size::px(1.0))
+                .into_element(),
+            Item::Label(text) => decoration(&tokens_now(), None, Some(text)),
+            Item::Icon(name) => decoration(&tokens_now(), Some(name), None),
+        })
+    }
+}
+
+/// A decoration: a symbolic icon or a text, 6 px in from each side (`DesktopDecoration.qml`, `WidgetFace.qml`).
+fn decoration(
+    tokens: &bingux_ui::theme::Tokens,
+    icon_name: Option<&String>,
+    text: Option<&String>,
+) -> bingux_ui::embed::view::Element {
+    let mut row = rect()
+        .padding(bingux_ui::embed::view::Gaps::new(0.0, 6.0, 0.0, 6.0))
+        .tw(tokens, &[flex_row(), items(Align::Center), h(Dim::Box8)]);
+    if let Some(name) = icon_name {
+        row = row.child(icon(name));
+    }
+    if let Some(text) = text {
+        row = row.child(
+            rect().max_width(Size::px(220.0)).child(
+                bingux_ui::style::DESK_TEXT
+                    .label(tokens, text.clone())
+                    .max_lines(1)
+                    .text_overflow(TextOverflow::Ellipsis),
+            ),
+        );
+    }
+    row.into_element()
 }
 
 /// Text whose digits roll (`RollingNumber.qml`): each run of digits is a number that rolls where it changes, the rest is

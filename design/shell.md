@@ -329,6 +329,20 @@ Behaviours of the QML that no plugin or client has and no page above or in `desi
 
 Ported since: the layout snapshot and one-time import (`control-centre` `import.rs`, which owns it because it writes `control_layout`; the dock answers `dock::layout` and the sidebar `sidebar::status` for their parts; `controls::layout-snapshot`, `binguxctl ipc shell layoutSnapshot`); the separate horizontal wheel on a table (tests in `crates/ui/src/desktop/tests.rs`, and `hscroll` in the session's virtual pointer); `shell windowMenu` (`window-tools::menu`, `binguxctl windows menu ID X Y`, `binguxctl ipc shell windowMenu PAYLOAD`; the QML handler called a `showRequest` that no file defined, so the payload fields are those of `WindowMenu.openNativeRequest`). The session manager's requests are in `control-centre` `bsm.rs`.
 
+### Gnoblin gaps
+
+What a surface needs that the SDK pinned in `shell/Cargo.toml` does not give, each with the surface page that holds the evidence.
+
+- **A per-window sticky flag.** The window menu's "Always on Visible Workspace" (`WindowMenu.qml:98`) needs to set a window sticky by
+  its id and to read whether it is. The SDK has `window-state::sticky` (`plugins/window-state/src/exports.rs`), which toggles only the
+  window that has the keyboard, and `window-state::sticky-rule WINDOW true|false`, which sets a rule's word that the user's choice
+  overrides; neither can be read back and no `Client`, `ClientState` or `WindowState` member carries the flag. Wanted: a boolean
+  property `sticky` on `Client` (settable, with a change signal) that `window-state` honours. See `design/surfaces/window-tools.md`.
+- **Window capability flags.** `minimizable`, `maximizable`, `movable`, `resizable` and `closable` (`WindowMenu.qml:68-101`) were
+  Mutter's; the tree has only the size hints, which fill two of them (`design/surfaces/window-tools.md`).
+- The rest are listed on their surface pages under "Gnoblin gaps": the keyboard layout list (`top-bar.md`), snap and pad help
+  (`window-tools.md`), the capture list of screen sharing (`top-bar.md`), the activation token (`dock.md`).
+
 ## Testing
 
 - Components: every `bingux_ui::desktop` component has `embed` tests (render at 1x and 2x, both schemes, scripted

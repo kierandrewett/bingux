@@ -68,14 +68,31 @@ top-bar {
 The environment variables `BINGUX_REDUCED_MOTION`, `BINGUX_SOFTWARE_RENDERING` and `BINGUX_CONTINUING` are read as the QML
 reads them.
 
-The right zone's order is read once, when the plugin starts, from the files the QML shell read (`StatusBar.qml:58-61`,
-`orderedControls` and `zoneFor` of `shell.qml:803-875`): `desktop.layout["top-right"]` of `bingux.toml` when a layout is saved
-(`layout::right_order`), else the `order` of `top-bar.ini` that a drag in the QML bar left. A control the saved layout does not put
-in `top-right` is not drawn there; the More button stays unless the layout puts it in another zone. A control the layout puts in
-`top-left`, `top-center` or `dock`, spacers (`spacer:N`, `spring:N`), decorations (`label:N`, `icon:N`), widget options,
-panel widgets and extension widgets are not ported, so such a control is left out of the bar rather than drawn in the wrong
-zone. A change of the file takes effect when the plugin restarts (the QML watched the file). Without a saved layout or order the
-layout is the default one.
+The bar's zones follow the files the QML shell read (`StatusBar.qml:58-61`; `orderedControls`, `zoneFor`, `chosen`, the spacing and
+decoration instances of `shell.qml:722-875`): `desktop.layout` and `desktop.widget_options` of `bingux.toml` when a layout is saved,
+else the `order` of `top-bar.ini` that a drag in the QML bar left (`layout::arrange`). The files are watched (a `bingux-config`
+`Watch` on its own thread, 500 ms): it reads them when they change and queues the result, and the plugin thread replaces the
+model's `arrangement` in the turn the wake asks for, so a layout written while the bar runs is drawn at once (the QML re-read on
+change too). A saved layout that is the default one (the search button at the left, the clock in the middle, nothing in the dock,
+no spacer, decoration or other widget in the three zones) is laid out as the native bar is, the controls of its `top-right` in its
+order; any other is laid out as three rows (`leftControls` at the left edge, `centerControls` centred, `rightControls` at the right,
+`Bar::custom`), each 2 px between items, with:
+
+- the search button, the clock and the eight controls in whichever zone the layout puts them (More in the right zone unless the
+  layout puts it elsewhere); a control the layout names nowhere is not drawn;
+- `spacer:N` (a gap of `widget_options["spacer:N"].width`, 20 by default), `spring:N` (a gap that shares the room a zone has left, 8
+  px at least; a zone with a spring is as wide as `zoneBudget` says) and the decorations `label:N` (`widget_options.label`, "Label")
+  and `icon:N` (`widget_options.icon`, "starred-symbolic"), 6 px in from each side;
+- the overflow rule of a custom layout (`overflowItems`, `shell.qml:952-985`): the zone that lacks room moves its tray, then its
+  metrics, then its last controls into More. Only controls move; the QML could also move a decoration or the clock, and More's list
+  draws controls only.
+
+Not drawn, because the surface they belong to is not the bar: the `dock` and `sidebar` zones (the dock and the sidebar are plugins of
+their own and take their layout from their own keys), the `control-centre` zone and the `control-*` and `controls-*` widgets
+(`ControlCentreOverview` places them in the card, see `design/surfaces/control-centre.md`), the sidebar's panel widgets
+(`terminal`, `notes`, ...), `extension:` widgets (extensions are not ported by decision) and `workspaces` (the workspace widget is
+not ported). A name of that kind in a bar zone is left out. The `display` modes of `desktop.containers` and `widget_options`
+(icons only, text only) are not ported: every item shows as its native look.
 
 ## Data sources
 
