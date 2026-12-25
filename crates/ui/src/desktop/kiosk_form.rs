@@ -514,11 +514,7 @@ impl Component for KioskOption {
                 LEADING / 2.0,
                 white(0.16),
             )
-            .child(
-                symbolic_icon(name.clone())
-                    .size(IconSize::Mark)
-                    .colour(ink),
-            )
+            .child(symbolic_icon(name.clone()).size(IconSize::Mark).colour(ink))
             .into_element(),
         });
         // The marker and the tick are placed against the face's own edges, so the padding belongs to an inner row.
@@ -701,7 +697,8 @@ pub(super) fn refusal_shake(at: f32) -> f32 {
 /// A text entry with an optional caption above it and a message below (`InstallerField.qml`): a pill 46 px high at scale 1 on
 /// the elevated surface, a 1 px edge that is the accent while the field has the keyboard and the danger colour while it is
 /// `invalid`. The text is the caller's, shown by `value` and reported by `on_change`; the field follows `value` when the caller
-/// changes it (a username derived from a name). Return calls `on_submit` and goes no further, so the card does not take it; Escape
+/// changes it (a username derived from a name), and when the caller [counts a change](KioskField::reset) that left `value` as it was.
+/// Return calls `on_submit` and goes no further, so the card does not take it; Escape
 /// leaves the field and goes on to the card. It is also the login's response and username field (`GreeterScreen.qml:167-280`):
 /// 36 px high with a 13 px text and 12 px of padding, [disabled](KioskField::enabled) to 0.55 while no answer is asked for,
 /// [asked for the keyboard](KioskField::focus_request) when a prompt arrives and [shaken](KioskField::refused) when an answer is
@@ -726,6 +723,7 @@ pub fn kiosk_field(
         enabled: true,
         focus: None,
         refusals: 0,
+        reset: 0,
         on_change: on_change.into(),
         on_submit: None,
     }
@@ -748,6 +746,7 @@ pub struct KioskField {
     enabled: bool,
     focus: Option<u32>,
     refusals: u32,
+    reset: u32,
     on_change: EventHandler<String>,
     on_submit: Option<EventHandler<()>>,
 }
@@ -819,6 +818,14 @@ impl KioskField {
         self
     }
 
+    /// How many times the caller itself changed the text so far: each new count makes the field show `value` again even when `value` is
+    /// what it was before. A password that is typed and taken at Return in one frame never reaches the field as a value of its own, so
+    /// without the count the field would keep the dots the person typed and the next answer would be added to them.
+    pub fn reset(mut self, count: u32) -> Self {
+        self.reset = count;
+        self
+    }
+
     /// Return in the field.
     pub fn on_submit(mut self, on_submit: impl Into<EventHandler<()>>) -> Self {
         self.on_submit = Some(on_submit.into());
@@ -831,12 +838,16 @@ impl Component for KioskField {
         let tokens = use_tokens();
         let ui = self.ui;
         let mut text = use_state(|| self.value.clone());
-        // The caller's value is the truth: a change it makes (not one the typing made) is shown.
-        use_side_effect_with_deps(&self.value, move |value: &String| {
-            if *text.peek() != *value {
-                text.set(value.clone());
-            }
-        });
+        // The caller's value is the truth: a change it makes (not one the typing made) is shown. A change that is made and undone
+        // within one batch of the caller's messages leaves `value` as it was, so the caller counts it in `reset`.
+        use_side_effect_with_deps(
+            &(self.value.clone(), self.reset),
+            move |(value, _): &(String, u32)| {
+                if *text.peek() != *value {
+                    text.set(value.clone());
+                }
+            },
+        );
         let a11y_id = use_a11y();
         let height = scaled(self.height, ui);
         let text_px = scaled(self.text_px, ui);
