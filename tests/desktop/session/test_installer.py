@@ -573,6 +573,9 @@ def test_the_wizard_walks_to_the_finished_page_and_restart_reboots(start):
     assert plan["hostname"] == "inst-box", plan
     assert plan["confirm_erase"] == "/dev/vda", plan
     assert plan["users"][0]["full_name"] == "Alex Morgan", plan
+    # What was typed in the password field, once and in the order it was typed (a key that repeated would double a letter, and
+    # the confirmation, typed the same way, would no longer match).
+    assert plan["users"][0]["password"] == "correct horse battery", plan["users"][0]["password"]
     on_page(session, "Bingux is installed", timeout=30)
     session.screenshot("finished")
     go_on(session)  # the primary button: "Restart" is also a word of the page's lead, where the OCR finds it first
