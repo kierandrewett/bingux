@@ -818,7 +818,7 @@ def test_the_monitor_pill_is_captured_at_1920_by_1080_for_the_parity_pair(rig):
     """Writes the lock bar with the system monitor pill and its graph to `BINGUX_LOCK_PARITY_DIR`; skipped without it.
 
     The reference session serves the same records (the processor at 42 %, 4 of 8 GiB of memory) and takes its shot after the
-    graphs have 12 s of history; this test waits for the graph to show, and 3 s more.
+    graphs have about 28 s of history; this test waits for the graph to show (10 s), and 18 s more.
     """
     import os
 
@@ -840,7 +840,7 @@ def test_the_monitor_pill_is_captured_at_1920_by_1080_for_the_parity_pair(rig):
     rig.lock()
     bar = (1500, 0, 1840, 32)
     desktop.wait_until(lambda: accent_pixels(desktop.capture(), bar) > 8, 60, "the processor's graph")
-    time.sleep(3.0)
+    time.sleep(18.0)
     path = rig.screenshot("10-monitor-pill").path
     (out / "10-monitor-pill.png").write_bytes(Path(path).read_bytes())
 
