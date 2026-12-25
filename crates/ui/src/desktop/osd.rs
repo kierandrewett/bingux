@@ -354,11 +354,11 @@ impl Component for OsdCard {
                     w(Dim::Box12),
                     h(Dim::Box12),
                     rounded(Radius::Inner),
-                    fill(if reading.icon_only() {
-                        Color::TRANSPARENT
+                    if reading.icon_only() {
+                        bg(Paint::Transparent)
                     } else {
-                        palette.tile
-                    }),
+                        fill(palette.tile)
+                    },
                     center(),
                 ],
             )
