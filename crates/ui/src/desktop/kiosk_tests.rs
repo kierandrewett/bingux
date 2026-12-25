@@ -488,8 +488,17 @@ fn pages() -> Element {
     Pages.into_element()
 }
 
+/// How long one step of a test's clock is (`Snapshot`'s own, which it does not export).
+const FRAME: Duration = Duration::from_millis(16);
+/// The most steps a test takes to see a fade of 120 ms: it moves by at least 16 ms in each, so eight show the end, and the rest
+/// is room for the steps in which the change has not started.
+const FADE_FRAMES: u32 = 40;
+
 /// `KioskPage.qml:14-33`: the leaving page fades out over 120 ms and the entering one fades in; reduced motion (the flat palette)
-/// cuts. Read from a pixel of two solid pages part-way through and at the end.
+/// cuts. Read from a pixel of two solid pages frame by frame until it is neither, and at the end: a test that waits for a
+/// time reads whatever frame the machine got to in it (an animation's first tick counts for nothing, and a motion moves by
+/// at most 34 ms in a step however long the step took), so it sees the old page on a machine that is slow and the fade over
+/// on one that is fast; the frames it steps through are the same on both.
 #[test]
 fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
     let red = Color::from_rgb(255, 0, 0);
@@ -505,12 +514,21 @@ fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
     );
     assert_near("the first page", shot.at(100.0, 60.0), red, 2);
     shot.shot.click(20.0, 175.0);
-    shot.shot.settle(Duration::from_millis(40));
-    let mid = shot.at(100.0, 60.0);
+    let mut mid = None;
+    for _ in 0..FADE_FRAMES {
+        shot.shot.settle(FRAME);
+        let now = shot.at(100.0, 60.0);
+        if close(now, blue, 4) {
+            break;
+        }
+        if !close(now, red, 4) {
+            mid = Some(now);
+            break;
+        }
+    }
     assert!(
-        !close(mid, red, 4) && !close(mid, blue, 4),
-        "40 ms into the change the page is mid-fade: {}",
-        colour_to_hex(mid)
+        mid.is_some(),
+        "a frame of the change shows the page mid-fade, neither the first page nor the second"
     );
     shot.shot.settle(Duration::from_millis(400));
     assert_near("the second page", shot.at(100.0, 60.0), blue, 2);
