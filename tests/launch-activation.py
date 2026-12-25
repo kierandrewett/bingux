@@ -270,6 +270,20 @@ exec "$@"''',
                 method, parameters = self.dbus_launch(*flags, "--action=proof")
                 self.assertEqual((method, parameters), ("ActivateAction", ("proof", [], {})))
 
+    def test_activatable_application_nobody_provides_is_reported(self):
+        # No service file and no owner for the name: GIO would send Activate to nothing and the launcher would say nothing.
+        self.write_desktop(dbus=True)
+        result = subprocess.run(
+            [sys.executable, str(LAUNCHER), "--host-launch", "--", DESKTOP],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BINGUX_LAUNCH_ERROR", result.stdout)
+        self.assertIn("was not provided by any .service files", result.stdout)
+
 
 def native_check(binary, plugin_directory):
     """Load the actual native QML plugin without a display, bus or user config."""
