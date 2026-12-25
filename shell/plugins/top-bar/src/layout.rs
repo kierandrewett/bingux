@@ -351,7 +351,7 @@ fn faces(
 ) -> BTreeMap<String, Face> {
     let mut found = BTreeMap::new();
     for (name, native_icon, native_text) in FACED {
-        let placed = arrangement.zones().iter().enumerate().any(|(_, zone)| {
+        let placed = arrangement.zones().iter().any(|zone| {
             zone.iter().any(|item| match item {
                 Item::Search => name == "search",
                 Item::Clock => name == "clock",
