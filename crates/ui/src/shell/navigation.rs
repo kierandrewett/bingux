@@ -460,6 +460,32 @@ impl Motion {
     }
 }
 
+/// How long the back swipe's clock has run. A test can hold it at a time of its own ([`hold_swipe_clock`]), so the speed
+/// of a swipe does not depend on how long a machine took between two moves; released, it goes on from where it was held.
+fn swipe_elapsed(start: std::time::Instant) -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(held) = HELD_SWIPE_CLOCK.with(std::cell::Cell::get) {
+        // The real time of the last read, to go on from.
+        RESUME_SWIPE_CLOCK.with(|resume| resume.set(Some((held, start.elapsed()))));
+        return held;
+    } else if let Some((held, real)) = RESUME_SWIPE_CLOCK.with(std::cell::Cell::get) {
+        return held + start.elapsed().saturating_sub(real);
+    }
+    start.elapsed()
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD_SWIPE_CLOCK: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+    static RESUME_SWIPE_CLOCK: std::cell::Cell<Option<(std::time::Duration, std::time::Duration)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Holds the back swipe's clock at `at` on this thread, or lets it run again, from there, with `None`.
+#[cfg(test)]
+pub(crate) fn hold_swipe_clock(at: Option<std::time::Duration>) {
+    HELD_SWIPE_CLOCK.with(|clock| clock.set(at));
+}
+
 /// The motion for a transition the router recorded. A pop on a compact window
 /// is the predictive-back animation; elsewhere it is the page sliding out.
 fn motion_for(transition: Transition, compact: bool) -> Option<Motion> {
@@ -1267,7 +1293,7 @@ impl Component for NavigationSplitView {
 
         // The gesture's own clock: a cancel springs back, and a commit has
         // finished once the pop's slide has.
-        let now = clock.elapsed();
+        let now = swipe_elapsed(clock);
         {
             let mut gesture = gesture.borrow_mut();
             if matches!(
@@ -1818,7 +1844,7 @@ impl Component for NavigationSplitView {
                 let allowed =
                     back_router.model().can_go_back() && back_memory.borrow().active.is_none();
                 back_gesture.borrow_mut().down(
-                    clock.elapsed(),
+                    swipe_elapsed(clock),
                     (swipe_x(at.x as f32, width, direction), at.y as f32),
                     width,
                     allowed,
@@ -1832,7 +1858,7 @@ impl Component for NavigationSplitView {
                         return;
                     }
                     gesture.moved(
-                        clock.elapsed(),
+                        swipe_elapsed(clock),
                         (swipe_x(at.x as f32, width, direction), at.y as f32),
                     )
                 };
@@ -1850,7 +1876,7 @@ impl Component for NavigationSplitView {
                 }
             })
             .on_global_pointer_up(move |_| {
-                let release = up_gesture.borrow_mut().up(clock.elapsed());
+                let release = up_gesture.borrow_mut().up(swipe_elapsed(clock));
                 match release {
                     Release::Commit { from, speed } => {
                         up_memory.borrow_mut().commit = Some((from, speed));

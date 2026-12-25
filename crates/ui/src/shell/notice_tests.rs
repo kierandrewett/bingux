@@ -448,10 +448,11 @@ fn a_toast_stays_up_while_the_pointer_is_anywhere_over_it() {
 const FAST: f32 = 5.0;
 
 /// Once the pointer leaves, the whole delay starts again: a toast that was
-/// hovered for longer than its delay does not close at once.
+/// hovered for longer than its delay does not close at once. The delay is long against the waits that check it is still up:
+/// a wait on a loaded machine ends late, and one that ends after the delay would see the toast gone.
 #[test]
 fn leaving_a_toast_restarts_the_full_delay() {
-    let timeout = Duration::from_millis(1000);
+    let timeout = Duration::from_millis(2000);
     let mut shot = held(timeout, false);
     let bar = named(&mut shot, "Banner")[0];
     let (x, y) = centre(bar);
@@ -464,20 +465,20 @@ fn leaving_a_toast_restarts_the_full_delay() {
         "held for longer than its delay"
     );
     shot.hover(20.0, 20.0);
-    shot.settle(Duration::from_millis(600));
+    shot.settle(Duration::from_millis(400));
     assert_eq!(
         named(&mut shot, "Banner").len(),
         1,
-        "600 ms after leaving: the delay restarted, it did not resume from where it paused"
+        "400 ms after leaving: the delay restarted, it did not resume from where it paused"
     );
     // Entering again pauses again, and leaving again restarts again.
     shot.hover(x, y);
-    shot.settle(Duration::from_millis(1500));
+    shot.settle(Duration::from_millis(2500));
     assert_eq!(named(&mut shot, "Banner").len(), 1, "held again");
     shot.hover(20.0, 20.0);
-    shot.settle(Duration::from_millis(600));
+    shot.settle(Duration::from_millis(400));
     assert_eq!(named(&mut shot, "Banner").len(), 1, "restarted again");
-    shot.settle(Duration::from_millis(1100));
+    shot.settle(Duration::from_millis(1800));
     assert!(
         named(&mut shot, "Banner").is_empty(),
         "gone a full delay after the last leave"

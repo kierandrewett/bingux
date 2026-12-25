@@ -5,7 +5,7 @@
 //! that is centred on its control, at the same distance from it, in every
 //! frame cannot have jumped.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 
@@ -267,6 +267,22 @@ fn watch(shot: &mut Snapshot, texts: &[&str], frames: usize) -> Vec<Vec<Seen>> {
         .collect()
 }
 
+/// Steps frames for `span` of time, returning each frame's bubbles: a loaded machine makes fewer of them, not a longer span.
+/// A frame that ends after the span is not returned, since it shows what came after it.
+fn watch_for(shot: &mut Snapshot, texts: &[&str], span: Duration) -> Vec<Vec<Seen>> {
+    let start = Instant::now();
+    let mut frames = Vec::new();
+    while start.elapsed() < span {
+        frame(shot);
+        let seen = bubbles(shot, texts);
+        if start.elapsed() > span {
+            break;
+        }
+        frames.push(seen);
+    }
+    frames
+}
+
 /// A click that stops at the frame its own events drew. `Snapshot::click` goes
 /// on to one more update, which would run the layout events of that frame and
 /// hide it: the frame that a label change draws first is the one that jumps.
@@ -451,7 +467,7 @@ fn the_wait_comes_back_once_the_pointer_has_been_away() {
     // Back on a control: nothing for the first 300 ms, then the tip.
     let (x, y) = second.middle();
     shot.hover(x, y);
-    let early = watch(&mut shot, &["Alpha", "Beta"], 18);
+    let early = watch_for(&mut shot, &["Alpha", "Beta"], Duration::from_millis(300));
     assert!(
         early.iter().all(Vec::is_empty),
         "a tip opened before the 500 ms rest: {:?}",
@@ -664,19 +680,22 @@ fn a_scroll_takes_the_tip_down_at_once_and_it_waits_for_the_content_to_be_still(
 
     // The content is still: after the 200 ms the window waits and the usual
     // 500 ms rest, the tip is back, on the control the pointer never left.
-    let mut quiet = 0;
+    let still_since = Instant::now();
     loop {
         frame(&mut shot);
-        quiet += 1;
         if !bubbles(&mut shot, &["Copy"]).is_empty() {
             break;
         }
-        assert!(quiet < 150, "the tip never came back");
+        assert!(
+            still_since.elapsed() < Duration::from_secs(20),
+            "the tip never came back"
+        );
     }
+    // Frames are not a unit of time on a loaded machine: the time is the clock's.
     assert!(
-        quiet * 16 >= 500,
+        still_since.elapsed() >= Duration::from_millis(500),
         "the tip came back after only {} ms of stillness",
-        quiet * 16
+        still_since.elapsed().as_millis()
     );
     assert_eq!(until_shown(&mut shot, &["Copy"]).text, "Copy");
 }

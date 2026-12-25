@@ -655,15 +655,15 @@ mod tests {
 
     #[test]
     fn deriving_tokens_is_fast_for_every_scheme_and_accent() {
-        // Each derive is a handful of bounded searches; a regression that
-        // loops shows here instead of at window start-up.
+        // Each derive is a handful of bounded searches; a regression that loops shows here instead of at window start-up. The
+        // bound is far above a derive's time (a few milliseconds): a loaded machine slows it by a factor, a loop is endless.
         for high_contrast in [false, true] {
             for scheme in [Scheme::PreferLight, Scheme::PreferDark] {
                 for accent in accent_names() {
                     let started = std::time::Instant::now();
                     let _ = Tokens::derive(accent, scheme, false, high_contrast);
                     assert!(
-                        started.elapsed().as_millis() < 500,
+                        started.elapsed().as_millis() < 10_000,
                         "{accent} {scheme:?} contrast {high_contrast} took {:?}",
                         started.elapsed()
                     );

@@ -261,12 +261,17 @@ fn run(at: &'static str, size: (f32, f32), way: Way, class: &'static str) -> Run
             shot.release((to, 400.0));
         }
         Way::Fling(to) => {
+            // The finger's speed is read from the swipe's clock, which runs in real time: hold it, 15 ms a move, so the speed
+            // is the same whatever the load.
+            let at = |ms: u64| super::navigation::hold_swipe_clock(Some(Duration::from_millis(ms)));
+            at(1000);
             shot.press((4.0, 400.0));
-            for x in [to / 3.0, to * 2.0 / 3.0, to] {
+            for (k, x) in [to / 3.0, to * 2.0 / 3.0, to].into_iter().enumerate() {
+                at(1015 + 15 * k as u64);
                 shot.move_to((x, 400.0));
-                shot.settle(Duration::from_millis(15));
             }
             shot.release((to, 400.0));
+            super::navigation::hold_swipe_clock(None);
         }
     }
     let mut seen: Vec<f32> = Vec::new();

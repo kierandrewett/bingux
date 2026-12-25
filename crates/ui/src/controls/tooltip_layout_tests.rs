@@ -32,6 +32,26 @@ use crate::surface::use_tokens;
 use crate::theme::provide_tokens;
 use crate::window::WindowHost;
 
+/// Scrolls row 8, which is below the 200 px view, in, and waits until nothing moves any more: the scroll is an animation timed by
+/// the clock, so a fixed wait is too short on a loaded machine.
+fn scroll_row_into_view(shot: &mut Snapshot) {
+    shot.scroll(220.0, 200.0, -240.0);
+    let mut before: Vec<Area> = Vec::new();
+    for _ in 0..200 {
+        shot.settle(Duration::from_millis(100));
+        let now: Vec<Area> = shot
+            .icon_buttons()
+            .into_iter()
+            .map(|button| button.area)
+            .collect();
+        if !now.is_empty() && now == before {
+            return;
+        }
+        before = now;
+    }
+    panic!("the scroll never came to rest");
+}
+
 const WINDOW: (f32, f32) = (640.0, 480.0);
 const FRAME: Duration = Duration::from_millis(16);
 /// The window's edge margin the placement keeps (`tooltip_place`).
@@ -327,8 +347,7 @@ fn check(label: &str, place: Place, poison: bool, window: (f32, f32)) {
     shot.settle(Duration::from_millis(300));
     if place == Place::Scrolled {
         // Row 8 is below the 200 px view: bring it in.
-        shot.scroll(220.0, 200.0, -240.0);
-        shot.settle(Duration::from_millis(400));
+        scroll_row_into_view(&mut shot);
     }
     let anchor = if place == Place::Wide {
         Area::new((x, y).into(), (400.0, 44.0).into())
@@ -538,8 +557,7 @@ fn the_check_passes_every_control_of_the_cases() {
         });
         shot.settle(Duration::from_millis(300));
         if place == Place::Scrolled {
-            shot.scroll(220.0, 200.0, -240.0);
-            shot.settle(Duration::from_millis(400));
+            scroll_row_into_view(&mut shot);
         }
         let report = shot.tooltip_findings();
         assert!(

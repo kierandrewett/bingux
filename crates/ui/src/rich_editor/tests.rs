@@ -316,6 +316,12 @@ fn a_drag_selects_a_double_click_a_word_and_a_triple_click_a_block() {
             "alpha",
             "{scheme:?} {scale}x: a double click selects a word"
         );
+        // A triple click is three presses within the multi-click time of each other. The editor settles for a while after the
+        // double click, and on a loaded machine that outlasts the time, so the chain starts over: wait the time out, then
+        // press three times with nothing between.
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        rig.shot.click(word.0, word.1);
+        rig.shot.click(word.0, word.1);
         rig.shot.click(word.0, word.1);
         rig.settle();
         assert_eq!(

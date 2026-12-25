@@ -1728,10 +1728,18 @@ mod desk_menu {
         // Three more rows while it is open.
         let mut rows = rows;
         rows.set(5);
+        let last = 5.0 * 38.0 + 4.0 * 2.0 + 16.0;
+        let ended = |host: &TestHost| {
+            host.resized
+                .borrow()
+                .last()
+                .is_some_and(|(_, size)| (size.1 - last).abs() < 0.01)
+        };
+        // The opener draws nothing (its card is the popup's), so a quiet frame does not say the motion is over: run frames until
+        // the card has its last height. The motion is timed by the clock, so a loaded machine makes fewer frames of it, not a
+        // longer one: the end is waited for, with a limit that only a motion that never ends reaches.
         let started = Instant::now();
-        // The opener draws nothing (its card is the popup's), so a quiet frame does not say the motion is over: run frames for
-        // as long as the motion lasts and a little more.
-        while started.elapsed() < Duration::from_millis(500) {
+        while !ended(&host) && started.elapsed() < Duration::from_secs(20) {
             frame(&mut root, &mut pixels);
             std::thread::sleep(FRAME);
         }
@@ -1741,7 +1749,6 @@ mod desk_menu {
             .iter()
             .map(|(_, size)| size.1)
             .collect();
-        let last = 5.0 * 38.0 + 4.0 * 2.0 + 16.0;
         assert!(
             (sizes.last().expect("resized") - last).abs() < 0.01,
             "it ends as tall as its rows: {sizes:?}"
