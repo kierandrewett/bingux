@@ -322,6 +322,9 @@ class Rig:
         return int(inside.mean()) > int(outside.mean()) + 6
 
     def type(self, text):
+        # Keys sent before the field is on screen are lost to the password: the lock run of 2026-12-25 typed the right password
+        # on the first frame and the conversation failed with a short one.
+        self.session.wait_until(self.field_drawn, 30, "the field to be drawn before it is typed into")
         self.session.type(text)
 
     def submit(self):
@@ -426,17 +429,18 @@ def test_super_l_starts_the_lock_program_which_takes_the_lock(rig):
         "the shortcuts plugin to bind Super+L",
     )
 
-    def applied_again():
-        # The session reads its configuration again once it is ready and applies the whole plugin set; the seat claims of that
-        # second apply are its last step. A key pressed while it is under way reaches no shortcut (the lock run of 2026-12-25
-        # lost Super+L that way: no launcher ran, no CPU, no queue wait).
-        text = desktop.log_path("gnoblin.log").read_text(errors="replace")
-        _, again, after = text.partition("the configuration was read again")
-        return bool(again) and "seat claims were applied" in after
+    # The session also reads its configuration again once it is up and applies the whole plugin set a second time, at a moment
+    # that depends on the machine (before or after "session ready"). A key pressed while that is under way reaches no shortcut
+    # (no launcher started, no CPU, no queue wait: the lock run of 2026-12-25 lost Super+L that way), and the apply logs nothing
+    # that says it is done. So the key is pressed again, as a user would, until the lock is taken; a key that worked is never
+    # repeated, because the loop looks at the lock and the program first.
+    def pressed_until_locked():
+        if rig.state() == "locked" or rig.lock_program_running():
+            return True
+        desktop.key("Super_L", "l", settle=0.5)
+        return False
 
-    desktop.wait_until(applied_again, 60, "the plugin set to be applied again after the configuration was read again")
-    desktop.key("Super_L", "l", settle=0.5)
-    desktop.wait_until(lambda: rig.state() == "locked", 30, "Super+L to lock the session")
+    desktop.wait_until(pressed_until_locked, 90, "Super+L to lock the session", interval=10)
     desktop.wait_until(lambda: bool(desktop.frames()), 30, "the program Super+L started to attach a frame")
     assert rig.lock_program_running(), "the key started the lock program"
     desktop.wait_until(rig.field_drawn, 30, "the lock screen to draw its field")
