@@ -9,12 +9,14 @@ pub mod legacy;
 pub mod schema;
 pub mod store;
 pub mod validate;
+pub mod watch;
 pub mod wallpaper;
 
 use std::path::Path;
 
 pub use bar::{bar_order, bar_order_path, saved_bar_order};
 pub use schema::Config;
+pub use watch::{Watch, watch};
 pub use store::{
     Loaded, config_dir, config_path, defaults_document, defaults_tree, get_value, import_layout,
     load, save_patch, save_tree_patch, set_value,
