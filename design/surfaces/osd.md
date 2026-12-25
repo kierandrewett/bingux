@@ -28,21 +28,21 @@ dockPadding + gap * 2` (`shell.qml:359`, `Dock.qml:446`, `Theme.qml:214`) = 88 +
 
 Drawn by `bingux_ui::desktop::osd_card` (taxonomy: Containers, Desktop surfaces, "On-screen display card").
 
-| Fact          | Value                                                                                                                                | QML                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Size          | 360 wide (less when the output is narrower than 392), 100 tall with a bar and 80 without; the icon alone is 80 square (`iconOnly`)   | `OsdCard.qml:30,66-67`               |
-| Fill          | `popupSurface`, rgba(48,48,48) at 0.8; flat palette `#2c2c2c`                                                                        | `:76`, `Theme.qml:101`               |
-| Edge          | 1 px `outline` just inside, 1 px `panelOuterOutline` (black at 0.5) just outside, corners of 24                                      | `:77-78`, `PanelOutline.qml`         |
-| Shadow, blur  | none                                                                                                                                 | no effect in the file                |
-| Content inset | 16 px each side, vertically centred, 12 px between the row and the bar                                                               | `:104-111`                           |
-| Row           | the tile, then the text column taking what is left (`fillWidth`), then the percentage flush with the right content edge, 12 px apart | `:113-168`                           |
-| Tile          | 48x48, radius 8, `elevated`                                                                                                          | `:117-121`                           |
-| Icon          | 24 px, accent; `muted` ink when the name contains `muted` or the action is unavailable                                               | `:122-127`                           |
-| Title         | 16 px semibold, `text`, one line, elided                                                                                             | `:132-142`                           |
-| Detail        | 12 px, `muted`, one line, elided, hidden when empty; 4 px under the title                                                            | `:143-153`                           |
-| Percentage    | 20 px semibold, tabular figures, `text`, a rolling count (no stepping), shown only with a level                                      | `:155-168`                           |
-| Bar           | 8 px, radius 4; track `outline`, fill accent; `level / maximum` capped at the full track                                             | `:170-199`                           |
-| Notch         | 2 px in the card's own colour at `1 / maximum` of the track, only when `maximum > 1`                                                 | `:192-198`                           |
+| Fact          | Value                                                                                                                                | QML                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Size          | 360 wide (less when the output is narrower than 392), 100 tall with a bar and 80 without; the icon alone is 80 square (`iconOnly`)   | `OsdCard.qml:30,66-67`       |
+| Fill          | `popupSurface`, rgba(48,48,48) at 0.8; flat palette `#2c2c2c`                                                                        | `:76`, `Theme.qml:101`       |
+| Edge          | 1 px `outline` just inside, 1 px `panelOuterOutline` (black at 0.5) just outside, corners of 24                                      | `:77-78`, `PanelOutline.qml` |
+| Shadow, blur  | none                                                                                                                                 | no effect in the file        |
+| Content inset | 16 px each side, vertically centred, 12 px between the row and the bar                                                               | `:104-111`                   |
+| Row           | the tile, then the text column taking what is left (`fillWidth`), then the percentage flush with the right content edge, 12 px apart | `:113-168`                   |
+| Tile          | 48x48, radius 8, `elevated`                                                                                                          | `:117-121`                   |
+| Icon          | 24 px, accent; `muted` ink when the name contains `muted` or the action is unavailable                                               | `:122-127`                   |
+| Title         | 16 px semibold, `text`, one line, elided                                                                                             | `:132-142`                   |
+| Detail        | 12 px, `muted`, one line, elided, hidden when empty; 4 px under the title                                                            | `:143-153`                   |
+| Percentage    | 20 px semibold, tabular figures, `text`, a rolling count (no stepping), shown only with a level                                      | `:155-168`                   |
+| Bar           | 8 px, radius 4; track `outline`, fill accent; `level / maximum` capped at the full track                                             | `:170-199`                   |
+| Notch         | 2 px in the card's own colour at `1 / maximum` of the track, only when `maximum > 1`                                                 | `:192-198`                   |
 
 Text comes from the reading's icon name (`OsdReading::title` and `detail`, `:35-56`): `audio-input-` and `microphone-` give
 "Microphone", `audio-` "Volume", `display-brightness` "Brightness", `keyboard-brightness` "Keyboard brightness",

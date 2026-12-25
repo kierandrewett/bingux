@@ -50,7 +50,11 @@ fn case() {
     rig.start();
     rig.turn();
     plugin.reload_prefs();
-    assert_eq!(hub.model.data.peek().groups.sections.len(), 6, "the default");
+    assert_eq!(
+        hub.model.data.peek().groups.sections.len(),
+        6,
+        "the default"
+    );
     let file = bingux_config::config_path();
     std::fs::write(&file, SECOND).expect("the second file");
     let end = Instant::now() + Duration::from_secs(10);

@@ -89,7 +89,7 @@ order; any other is laid out as three rows (`leftControls` at the left edge, `ce
 - the workspace button (`workspaces`, `WorkspaceWidget.qml`): the grid icon and "N \u00b7 Name" of the active workspace ("No
   workspaces" with none), 8 px in from each side and 32 px at least, tooltip "Workspace N: Name"; a press opens the list as a card (`menus::workspace_list`): 240 px wide, the rows 36 px tall and 2 px apart
   (`ActionButton.qml:30`, `WorkspaceWidget.qml:83`) in the popup's 16 px of padding, scrolling past 480 px, each a `desk_button` with
-  the grid icon and "N  Name" at the left, flat except the active workspace's (`flat: !modelData.active`, `:98-99`); a row shows that
+  the grid icon and "N Name" at the left, flat except the active workspace's (`flat: !modelData.active`, `:98-99`); a row shows that
   workspace (`Workspaces::show_by_id`) and closes the list (`:100-104`). The card opens and closes with the popup motion of every
   card of the bar. A layout that names `workspaces` stays native when the rest is native, as the QML's `nativeTopBarLayout` does
   (`Control::Workspaces` in the right zone's order). The widget is in no default layout, as in the QML (`chosen`, `shell.qml:803`);

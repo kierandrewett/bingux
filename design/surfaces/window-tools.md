@@ -20,7 +20,7 @@ are from `shell/bingux`).
   pins): the one sticky switch is the export `window-state::sticky` (`plugins/window-state/src/exports.rs:278`), which toggles the
   window that has the keyboard (`on_focused`), not a window named by the caller, and nothing reads whether a window is sticky
   (`grep -rn sticky crates/gnoblin/src` finds no `Client`, `ClientState` or `WindowState` member). `window-state::sticky-rule WINDOW
-  true|false` names a window but only sets a rule's word, which the user's choice overrides, and it too cannot be read back. The menu
+true|false` names a window but only sets a rule's word, which the user's choice overrides, and it too cannot be read back. The menu
   needs a window id and a checked state, so the row waits for a per-window sticky property on the SDK. The row is not faked by
   focusing the window and toggling blind: its check mark would be a guess.
 - **The capability flags** the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`;

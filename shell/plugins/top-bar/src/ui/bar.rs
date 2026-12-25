@@ -905,8 +905,7 @@ impl Bar {
         use layout::Item;
         let tokens = tokens_now();
         let width = f64::from(self.width);
-        let hidden =
-            layout::overflow_custom(arrangement, width, &|item| item_width(item, sizes));
+        let hidden = layout::overflow_custom(arrangement, width, &|item| item_width(item, sizes));
         let more = !hidden.is_empty();
         let selected_clock = parts.open.contains(&Panel::Calendar);
         let drawn = |zone: usize, items: &[Item]| -> Vec<(Item, f64)> {
@@ -978,7 +977,10 @@ impl Bar {
         let middle = rect()
             .position(Position::new_absolute().top(0.0).left(0.0))
             .width(Size::fill())
-            .tw(&tokens, &[flex_row(), bingux_ui::style::center(), h(Dim::Box8)])
+            .tw(
+                &tokens,
+                &[flex_row(), bingux_ui::style::center(), h(Dim::Box8)],
+            )
             .child(middle);
         rect()
             .width(Size::fill())
