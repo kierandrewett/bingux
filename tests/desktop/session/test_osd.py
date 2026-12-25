@@ -450,14 +450,17 @@ def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
     blank = session.settled().pixels.copy()
     shot, box = card_box(session, blank, "display-brightness-symbolic", "")
     x0, y0, x1, y1 = box
-    track = shot.pixels[y0 + 1 + 80, x0 + 1 + 20 : x0 + 1 + 340, :3].astype(int)
+    # The cards share a bottom edge: a card with a bar is 100 tall and a status card 80, so the row where a bar's track would run
+    # (20 px above the inner bottom edge) is inside the status card, on its empty background below the icon row.
+    track = shot.pixels[y1 - 1 - 20, x0 + 1 + 20 : x0 + 1 + 340, :3].astype(int)
     assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
     session.screenshot("status")
     time.sleep(2.0)
     show(session, "audio-volume-muted-symbolic", "Speakers", 0.0, 1.0)
     time.sleep(0.5)
     muted = session.capture()
-    tile = muted.pixels[y0 + 1 + 28 : y0 + 1 + 52, x0 + 1 + 28 : x0 + 1 + 52, :3].astype(int)
+    mx0, my0, _, _ = changed_box(blank, muted.pixels)
+    tile = muted.pixels[my0 + 1 + 28 : my0 + 1 + 52, mx0 + 1 + 28 : mx0 + 1 + 52, :3].astype(int)
     assert tile.max() > 140 and not (tile[..., 2] - tile[..., 0] > 60).any(), "the muted icon is grey, not the accent"
     session.screenshot("muted")
 
