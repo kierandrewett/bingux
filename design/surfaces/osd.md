@@ -30,7 +30,7 @@ Drawn by `bingux_ui::desktop::osd_card` (taxonomy: Containers, Desktop surfaces,
 
 | Fact          | Value                                                                                                                                | QML                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Size          | 360 wide (less when the output is narrower than 392), 100 tall whatever it shows                                                     | `OsdCard.qml:71-74`, `Theme.qml:254` |
+| Size          | 360 wide (less when the output is narrower than 392), 100 tall with a bar and 80 without; the icon alone is 80 square (`iconOnly`)   | `OsdCard.qml:30,66-67`               |
 | Fill          | `popupSurface`, rgba(48,48,48) at 0.8; flat palette `#2c2c2c`                                                                        | `:76`, `Theme.qml:101`               |
 | Edge          | 1 px `outline` just inside, 1 px `panelOuterOutline` (black at 0.5) just outside, corners of 24                                      | `:77-78`, `PanelOutline.qml`         |
 | Shadow, blur  | none                                                                                                                                 | no effect in the file                |
@@ -49,7 +49,7 @@ Text comes from the reading's icon name (`OsdReading::title` and `detail`, `:35-
 `action-unavailable-symbolic` "{label} unavailable" (or "Action unavailable"), and anything else its label (or "System control").
 A name containing `muted` adds the detail "Muted"; otherwise a label that differs from the title is the detail. The percentage is
 `round(max(0, level) * 100)`, not scaled by the maximum, so 1.25 reads "125%". A `maximum` of 0 counts as 1. A negative level or
-maximum is a status: no bar and no number, and the card keeps its height. A screen reader gets the title and the percentage.
+maximum is a status: no bar and no number, and the card is 80 tall. `action-unavailable-symbolic`, and a status with no label whose icon names no control, is the icon alone on a transparent tile, 80 by 80, with no text (`OsdCard.qml:30,66`); a screen reader says "Action unavailable". The surface takes the size of the card on show (`Osd::fit`, `set_surface`), no wider than the narrowest output leaves (its width less 32); the sidebar's inset does not narrow it further. A screen reader gets the title and the percentage.
 
 **A card shows whole.** The icon is a raster made on a worker, and the QML's card has its icon in its first frame. Before its first
 record the plugin's root draws `osd_idle`, which rasterises the icons the desktop's senders ask for (the audio service's volume and
@@ -132,7 +132,8 @@ osd {
 - Brightness has no producer, as in the QML (`docs/desktop-shell.md`, "OSD socket protocol v2"). The card supports it and `osd::show` accepts it.
 - The sidebar's inset waits for the sidebar plugin, and a dock that changes height waits for the dock plugin: both are one number the
   OSD takes (`dock-clearance` now). Until then the card does not follow them.
-- `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette, volume keys that change the sink) belongs to the
-  lock plugin. The card has the palette (`OsdPalette::session`); the keys need Gnoblin's key sessions, which are not in the SDK.
-- An output narrower than 392 logical pixels gets the full 360 px card (the QML shrank it).
+- `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette) belongs to the lock (`shell/lock/src/osd.rs`). The lock
+  handles the volume and microphone keys itself with `wpctl` (`osd::Action::of`, `app.rs`), because Gnoblin's key bindings do not run while the
+  session is locked; the card comes from the daemon's record. This line used to say the keys were missing.
+- The narrowing follows the narrowest output's width, not the room a sidebar leaves on its output: one surface size serves every output.
 - The workspace-change label (`WorkspaceChangeSurface.qml`) is part of the `window-tools` surface, not of this one.

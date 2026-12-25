@@ -378,3 +378,49 @@ fn a_status_card_is_a_card_with_no_level() {
         Some(MirrorValue::Text("Brightness".to_owned()))
     );
 }
+
+/// `OsdCard.qml:66-67`: the card is 100 px tall with a bar, 80 without, and the icon alone is 80 square. The surface takes the
+/// size of the card on show.
+#[test]
+fn the_surface_takes_the_size_of_the_card_on_show() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let size = |rig: &Rig| {
+        (
+            rig.comp.number(node.0, "width"),
+            rig.comp.number(node.0, "height"),
+        )
+    };
+    assert_eq!(size(&rig), (360.0, 100.0));
+    for (reading, wanted) in [
+        (
+            OsdReading::status("display-brightness-symbolic", ""),
+            (360.0, 80.0),
+        ),
+        (
+            OsdReading::status("action-unavailable-symbolic", ""),
+            (80.0, 80.0),
+        ),
+        (volume(0.5), (360.0, 100.0)),
+    ] {
+        osd.show(0, Targets::All, reading, rig.now);
+        for _ in 0..20 {
+            rig.turn();
+        }
+        assert_eq!(size(&rig), wanted);
+    }
+}
+
+/// An output narrower than 392 px leaves less than 360 px: the card is as wide as the output less a padding unit at each side.
+#[test]
+fn a_narrow_output_shrinks_the_card() {
+    let mut rig = Rig::new(&[(ONE, "DP-1", (0.0, 0.0, 300.0, 600.0), 1.0)]);
+    let osd = setup(&mut rig);
+    osd.show(0, Targets::All, volume(0.5), rig.now);
+    for _ in 0..20 {
+        rig.turn();
+    }
+    let node = rig.node("bingux-osd DP-1");
+    assert_eq!(rig.comp.number(node.0, "width"), 268.0);
+}

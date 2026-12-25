@@ -174,6 +174,9 @@ pub struct Face {
     pub slide: bool,
     /// The flat palette: the renderer has no programs.
     pub flat: bool,
+    /// The width the narrowest output leaves a card inside its padding (`availableWidth - osdPadding * 2`), `None` while no
+    /// output is known.
+    pub free: Option<f32>,
 }
 
 /// What every output's card shares.
@@ -181,6 +184,8 @@ pub struct Hub {
     /// The records on show.
     pub state: RefCell<State>,
     waker: RefCell<Option<Waker>>,
+    /// The width of each output a card is on, by connector.
+    widths: RefCell<std::collections::BTreeMap<String, f64>>,
 }
 
 impl Hub {
@@ -189,7 +194,23 @@ impl Hub {
         Rc::new(Self {
             state: RefCell::new(State::new()),
             waker: RefCell::new(None),
+            widths: RefCell::new(std::collections::BTreeMap::new()),
         })
+    }
+
+    /// Notes the width of the output called `connector`.
+    pub fn output_width(&self, connector: &str, width: f64) {
+        self.widths.borrow_mut().insert(connector.to_owned(), width);
+    }
+
+    /// The room the narrowest output leaves a card: its width less one padding unit (16) at each side (`OsdCard.qml:66`).
+    pub fn free_width(&self) -> Option<f32> {
+        self.widths
+            .borrow()
+            .values()
+            .copied()
+            .reduce(f64::min)
+            .map(|width| (width - 2.0 * 16.0).max(0.0) as f32)
     }
 
     /// Asks the shell for a turn, so every card sees what changed.
@@ -260,6 +281,7 @@ impl OsdContent {
             reading: None,
             slide: false,
             flat: false,
+            free: None,
         });
         let reader = face.clone();
         let mut inner = EmbedContent::new(
@@ -273,6 +295,10 @@ impl OsdContent {
                         let card = osd_card(reading)
                             .draw(ChromeDraw::Host)
                             .animate_level(face.slide);
+                        let card = match face.free {
+                            Some(free) => card.width(free),
+                            None => card,
+                        };
                         if face.flat {
                             flat_desktop_scope(card).into_element()
                         } else {
@@ -288,6 +314,7 @@ impl OsdContent {
             attach.output.scale,
             Appearance::default(),
         );
+        hub.output_width(&attach.output.connector, attach.output.width);
         let reduced = inner
             .appearance()
             .is_some_and(|appearance| appearance.reduced_motion);
@@ -375,6 +402,12 @@ impl Content for OsdContent {
         if self.held.is_some() || self.inner.root_mut().waits_for_fonts() {
             self.hub.state.borrow_mut().postpone(&self.connector, now);
         }
+        let free = self.hub.free_width();
+        if self.face.get().free != free {
+            let mut face = self.face.get();
+            face.free = free;
+            self.face.set(face);
+        }
         let request = {
             let state = self.hub.state.borrow();
             state
@@ -442,6 +475,10 @@ impl Content for OsdContent {
 
     fn motion_ended(&mut self, property: &str, completed: bool) {
         self.inner.motion_ended(property, completed);
+    }
+
+    fn output_changed(&mut self, output: &bingux_shell_host::stage::OutputInfo) {
+        self.hub.output_width(&output.connector, output.width);
     }
 
     fn set_waker(&mut self, waker: Waker) {

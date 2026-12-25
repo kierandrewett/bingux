@@ -1,10 +1,11 @@
 //! The on-screen display card: `OsdCard.qml`.
 //!
-//! A card 360 px wide and 100 px tall for hardware-style feedback (volume, microphone,
-//! brightness, "this action is unavailable"): a 48 px tile with a symbol, a title with an
-//! optional detail line under it, and, for a reading that has a level, the percentage at the
-//! right and a bar along the bottom. The card is always one height, with or without a detail
-//! line or a bar, so it does not jump between a volume change and a status message.
+//! A card 360 px wide for hardware-style feedback (volume, microphone, brightness): a 48 px
+//! tile with a symbol, a title with an optional detail line under it, and, for a reading that
+//! has a level, the percentage at the right and a bar along the bottom. It is 100 px tall with a
+//! bar and 80 without (`height: content.implicitHeight + osdPadding * 2`, `OsdCard.qml:67`).
+//! An action the hardware cannot do, and a status that names nothing, is the icon alone on an 80 px
+//! square (`iconOnly`, `OsdCard.qml:30,66`).
 //!
 //! What the card says is derived from the reading's icon name, as the QML does: a name that
 //! starts with `audio-` is "Volume", `microphone-` or `audio-input-` is "Microphone",
@@ -130,6 +131,34 @@ impl OsdReading {
         }
     }
 
+    /// Whether the card is the icon alone (`iconOnly`, `OsdCard.qml:30`): an action the hardware cannot do, or a status with no
+    /// label whose icon names no control (`labelFor` gives "System control").
+    pub fn icon_only(&self) -> bool {
+        let icon = self.icon.as_str();
+        let names_a_control = icon.starts_with("microphone-")
+            || icon.starts_with("audio-")
+            || icon.starts_with("display-brightness")
+            || icon.starts_with("keyboard-brightness");
+        self.unavailable() || (!self.has_level() && self.label.is_empty() && !names_a_control)
+    }
+
+    /// The card's width and height in px when `available` px of width are free for it (`OsdCard.qml:66-67`, 360 at most, the tile
+    /// and its padding when it is the icon alone), or the full width when nothing limits it.
+    pub fn card_size(&self, available: Option<f32>) -> (f32, f32) {
+        let wide = if self.icon_only() {
+            Dim::Box12.px() + 2.0 * space::POPUP_PAD.fixed_px()
+        } else {
+            Dim::DeskOsd.px()
+        };
+        let width = available.map_or(wide, |free| wide.min(free.max(0.0)));
+        let height = if self.has_level() && !self.icon_only() {
+            Desk::OSD_HEIGHT
+        } else {
+            Desk::OSD_HEIGHT - 20.0
+        };
+        (width, height)
+    }
+
     /// The title (`labelFor`).
     pub fn title(&self) -> String {
         if self.unavailable() {
@@ -173,7 +202,9 @@ impl OsdReading {
 
     /// The name a screen reader says: the title and the percentage (`Accessible.name`).
     pub fn spoken(&self) -> String {
-        if self.has_level() {
+        if self.icon_only() {
+            crate::tr!("ui-osd-action-unavailable")
+        } else if self.has_level() {
             format!("{} {}", self.title(), percent_text(self.percent()))
         } else {
             self.title()
@@ -265,8 +296,8 @@ impl OsdCard {
         self
     }
 
-    /// The card's width when less than [`Dim::DeskOsd`] is free (`availableWidth`): at most
-    /// 360 px.
+    /// The width the card may use when less than [`Dim::DeskOsd`] is free: at most 360 px (80 for the icon alone). The caller
+    /// subtracts the padding unit `availableWidth - osdPadding * 2` keeps clear at each side (`OsdCard.qml:66`).
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width.max(0.0));
         self
@@ -294,7 +325,9 @@ impl Component for OsdCard {
         let tokens = use_tokens();
         let palette = self.palette.unwrap_or_else(|| OsdPalette::desktop(&tokens));
         let reading = &self.reading;
-        let has_level = reading.has_level();
+        let icon_only = reading.icon_only();
+        let has_level = reading.has_level() && !icon_only;
+        let (card_width, card_height) = reading.card_size(self.width);
 
         let motion = DeskMotion::OsdLevel;
         let level = use_tween_with(
@@ -321,7 +354,11 @@ impl Component for OsdCard {
                     w(Dim::Box12),
                     h(Dim::Box12),
                     rounded(Radius::Inner),
-                    fill(palette.tile),
+                    fill(if reading.icon_only() {
+                        Color::TRANSPARENT
+                    } else {
+                        palette.tile
+                    }),
                     center(),
                 ],
             )
@@ -364,7 +401,7 @@ impl Component for OsdCard {
                 ],
             )
             .child(tile)
-            .child(text)
+            .maybe_child((!icon_only).then_some(text))
             .maybe_child(has_level.then(|| {
                 animated_count(reading.percent())
                     .style(PERCENT_STYLE)
@@ -373,8 +410,7 @@ impl Component for OsdCard {
                     .colour(palette.ink)
             }));
 
-        let track_width =
-            self.width.unwrap_or_else(|| Dim::DeskOsd.px()) - 2.0 * space::POPUP_PAD.fixed_px();
+        let track_width = card_width - 2.0 * space::POPUP_PAD.fixed_px();
         let maximum = reading.maximum();
         let bar = has_level.then(|| {
             let notch = (maximum > 1.0).then(|| {
@@ -441,13 +477,10 @@ impl Component for OsdCard {
         let frame = rect()
             .component("OsdCard")
             .tw(&tokens, &[p(space::EDGE)])
-            .height(Size::px(Desk::OSD_HEIGHT))
+            .height(Size::px(card_height))
+            .width(Size::px(card_width))
             .a11y_role(AccessibilityRole::Status)
             .a11y_alt(reading.spoken());
-        let frame = match self.width {
-            Some(width) => frame.width(Size::px(width)),
-            None => frame.tw(&tokens, &[w(Dim::DeskOsd)]),
-        };
         match self.draw {
             ChromeDraw::Tree => outlined_frame(
                 frame,
@@ -537,6 +570,48 @@ mod tests {
         assert_eq!(named.detail(), "");
         let bare = OsdReading::status("action-unavailable-symbolic", "");
         assert_eq!(bare.title(), "Action unavailable");
+    }
+
+    #[test]
+    fn an_unavailable_action_and_an_unnamed_status_are_the_icon_alone() {
+        assert!(OsdReading::status("action-unavailable-symbolic", "Brightness").icon_only());
+        assert!(OsdReading::new("action-unavailable-symbolic", "", 0.5, 1.0).icon_only());
+        assert!(OsdReading::status("weather-clear-symbolic", "").icon_only());
+        assert!(!OsdReading::status("weather-clear-symbolic", "Sunny").icon_only());
+        assert!(!OsdReading::status("display-brightness-symbolic", "").icon_only());
+        assert!(!OsdReading::status("audio-volume-muted-symbolic", "").icon_only());
+        assert!(!volume(0.5).icon_only());
+        assert_eq!(
+            OsdReading::status("action-unavailable-symbolic", "").spoken(),
+            "Action unavailable"
+        );
+    }
+
+    #[test]
+    fn the_card_is_100_tall_with_a_bar_80_without_and_80_square_as_the_icon_alone() {
+        assert_eq!(volume(0.5).card_size(None), (360.0, 100.0));
+        assert_eq!(
+            OsdReading::status("display-brightness-symbolic", "").card_size(None),
+            (360.0, 80.0)
+        );
+        assert_eq!(
+            OsdReading::status("action-unavailable-symbolic", "").card_size(None),
+            (80.0, 80.0)
+        );
+        // An unavailable action that carries a level is still the icon alone (`iconOnly` wins over `hasLevel`).
+        assert_eq!(
+            OsdReading::new("action-unavailable-symbolic", "", 0.5, 1.0).card_size(None),
+            (80.0, 80.0)
+        );
+    }
+
+    #[test]
+    fn a_narrow_output_shrinks_the_card_below_360() {
+        assert_eq!(volume(0.5).card_size(Some(288.0)).0, 288.0);
+        assert_eq!(volume(0.5).card_size(Some(500.0)).0, 360.0);
+        assert_eq!(volume(0.5).card_size(Some(-4.0)).0, 0.0);
+        let icon = OsdReading::status("action-unavailable-symbolic", "");
+        assert_eq!(icon.card_size(Some(60.0)).0, 60.0);
     }
 
     #[test]

@@ -7,7 +7,8 @@
 //! }
 //! ```
 //!
-//! The card is 360 by 100 logical pixels, centred along the bottom of each output, `dock-clearance` plus 16 pixels up (the
+//! The card is 360 by 100 logical pixels with a level bar, 80 tall without one and 80 square for an action that is unavailable
+//! (the surface takes the size of the card on show, and no more than the narrowest output leaves: `OsdCard.qml:66-67`), centred along the bottom of each output, `dock-clearance` plus 16 pixels up (the
 //! QML put it 16 pixels over the dock: the dock's surface, its padding and the dock's own padding make 104 with the default
 //! 72 pixel icons). It is a tight `overlay` buffer node that takes no input and never the keyboard, so a click goes through
 //! it to the window below. Its look (corners of 24, the two 1 px outlines) is node effects; the picture is [`OsdCard`].
@@ -36,6 +37,7 @@ pub mod service;
 pub mod state;
 pub mod surface;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -75,6 +77,10 @@ impl Default for Config {
 pub struct Osd {
     hub: Rc<Hub>,
     config: Config,
+    /// The surface and the way to change it: its size follows the card on show (`OsdCard.qml:66-67`).
+    surface: Rc<RefCell<Option<(bingux_shell_host::Handle, bingux_shell_host::SurfaceId)>>>,
+    /// The size the surface was last given.
+    sized: Rc<Cell<(u32, u32)>>,
 }
 
 impl Osd {
@@ -83,6 +89,36 @@ impl Osd {
         Self {
             hub: Hub::new(),
             config,
+            surface: Rc::new(RefCell::new(None)),
+            sized: Rc::new(Cell::new(Self::full_size())),
+        }
+    }
+
+    fn full_size() -> (u32, u32) {
+        (
+            Dim::DeskOsd.px().round() as u32,
+            Desk::OSD_HEIGHT.round() as u32,
+        )
+    }
+
+    /// Gives the surface the size the card of `reading` has: 100 px tall with a bar and 80 without, the icon alone 80 square,
+    /// and no wider than the narrowest output leaves (`OsdCard.qml:66-67`). Every output's surface takes it.
+    fn fit(&self, reading: &OsdReading) {
+        let (width, height) = reading.card_size(self.hub.free_width());
+        let size = (width.round() as u32, height.round() as u32);
+        if self.sized.get() == size {
+            return;
+        }
+        if let Some((handle, id)) = self.surface.borrow().as_ref() {
+            self.sized.set(size);
+            handle.set_surface(
+                *id,
+                Some(Size {
+                    width: size.0,
+                    height: size.1,
+                }),
+                None,
+            );
         }
     }
 
@@ -93,8 +129,8 @@ impl Osd {
             Band::Overlay,
             Anchor::BOTTOM,
             Size {
-                width: Dim::DeskOsd.px().round() as u32,
-                height: Desk::OSD_HEIGHT.round() as u32,
+                width: Self::full_size().0,
+                height: Self::full_size().1,
             },
         );
         spec.margin = Margin {
@@ -110,16 +146,18 @@ impl Osd {
     /// Puts the card on `shell`.
     pub fn install<S: bingux_shell_host::Stage>(&self, shell: &mut Shell<S>) {
         let hub = Rc::clone(&self.hub);
-        shell.add_surface(
+        let id = shell.add_surface(
             self.spec(),
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
                 Box::new(OsdContent::new(Rc::clone(&hub), attach))
             }),
         );
+        *self.surface.borrow_mut() = Some((shell.handle(), id));
     }
 
     /// Shows `reading` on the outputs `targets` names, from `now`.
     pub fn show(&self, monitor: u32, targets: Targets, reading: OsdReading, now: Instant) {
+        self.fit(&reading);
         self.hub.state.borrow_mut().show(
             Record {
                 monitor,
