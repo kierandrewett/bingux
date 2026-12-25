@@ -25,12 +25,13 @@
 //!
 //! # Inserting the choice
 //!
-//! A choice goes into the text field of the app that had the keyboard before the picker: the picker starts
-//! `bingux-shell-client insert-text EMOJI` and closes. The program is an input method (`zwp_input_method_v2`) for as long as it takes:
-//! when the app's text field is enabled again (`zwp_text_input_v3`), the compositor activates it and it commits the text. A plugin
-//! cannot be a Wayland client of its own compositor, which is why it is a program. When no text field takes the text, or another
-//! input method (IBus, fcitx) is running, the program says so in a notification. The program is found by `BINGUX_SHELL_CLIENT`,
-//! else `<prefix>/libexec/bingux/bingux-shell-client` (the block's `prefix`), else on `PATH`. `design/surfaces/emoji.md` says why.
+//! A choice closes the card and is kept; a notice asks for `Super+period` again (`EmojiPicker.qml:225-231`). That press does not open
+//! the card: it starts `bingux-shell-client insert-text EMOJI`, which puts the text into the text field of the app that has the
+//! keyboard. The program is an input method (`zwp_input_method_v2`) for as long as it takes: when the app's text field is enabled
+//! (`zwp_text_input_v3`), the compositor activates it and it commits the text. A plugin cannot be a Wayland client of its own
+//! compositor, which is why it is a program. When no text field takes the text, or another input method (IBus, fcitx) is running,
+//! the program says so in a notification and the choice stays for another press. The program is found by `BINGUX_SHELL_CLIENT`, else
+//! `<prefix>/libexec/bingux/bingux-shell-client` (the block's `prefix`), else on `PATH`. `design/surfaces/emoji.md` says why.
 
 pub mod catalogue;
 pub mod model;
@@ -59,6 +60,38 @@ struct Events {
     host: gnoblin::Host,
     /// The program that types into the focused app.
     client: String,
+    /// The emoji that was chosen and waits for the shortcut to be pressed again (`pendingNativeText`).
+    staged: Rc<RefCell<Option<String>>>,
+}
+
+/// What a notice says: the summary, then the body (`ShellNotifications.send`).
+pub fn notice(summary: &str, body: &str) -> bingux_ui::platform::notify::Notification {
+    bingux_ui::platform::notify::Notification::new(summary)
+        .body(body)
+        .app_name("Bingux")
+        .icon("face-smile-symbolic")
+}
+
+impl Events {
+    /// Posts `notice` on the bus from a thread of its own: a call to the bus waits for the answer, and the plugin thread never
+    /// waits.
+    fn tell(&self, summary: &str, body: &str) {
+        let notice = notice(summary, body);
+        let poster = self.host.poster();
+        let spawned = std::thread::Builder::new()
+            .name("emoji-notice".to_owned())
+            .spawn(move || {
+                if let Err(error) = bingux_ui::platform::notify::send(&notice) {
+                    poster.log_at(
+                        LogLevel::Warn,
+                        &format!("emoji: a notice was not delivered: {error}"),
+                    );
+                }
+            });
+        if let Err(error) = spawned {
+            self.warn(&format!("emoji: a notice could not be sent: {error}"));
+        }
+    }
 }
 
 impl Outside for Events {
@@ -71,16 +104,60 @@ impl Outside for Events {
                 "emoji: the choice could not be announced: {error}"
             ));
         }
-        self.host
+        // The card goes and the shortcut inserts: the QML staged the choice and asked for the chord again
+        // (`EmojiPicker.qml:225-231`), so the app has the keyboard back when the text is typed.
+        *self.staged.borrow_mut() = Some(emoji.to_owned());
+        self.tell(
+            "Emoji selected",
+            "Press Super+. again to insert it into the focused text field.",
+        );
+        Ok(())
+    }
+
+    fn insert_staged(&self) -> bool {
+        let Some(emoji) = self.staged.borrow().clone() else {
+            return false;
+        };
+        let staged = Rc::clone(&self.staged);
+        let poster = self.host.poster();
+        let started = self
+            .host
             .command(&self.client)
-            .args(["insert-text", emoji])
+            .args(["insert-text", &emoji])
             .stdout(Stream::Discard)
             .stderr(Stream::Inherit)
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| {
-                format!("Could not insert: the typing program did not start ({error}).")
+            .on_exit(move |_, exit| {
+                // The program says why it could not type, in a notice of its own; the choice stays for another try
+                // (`nativeInsertionFailed` leaves `pendingNativeText`).
+                if exit.code == Some(0) {
+                    *staged.borrow_mut() = None;
+                    let notice = notice("Emoji inserted", "");
+                    let spawned = std::thread::Builder::new()
+                        .name("emoji-notice".to_owned())
+                        .spawn(move || {
+                            if let Err(error) = bingux_ui::platform::notify::send(&notice) {
+                                poster.log_at(
+                                    LogLevel::Warn,
+                                    &format!("emoji: a notice was not delivered: {error}"),
+                                );
+                            }
+                        });
+                    if let Err(error) = spawned {
+                        poster.log_at(
+                            LogLevel::Warn,
+                            &format!("emoji: a notice could not be sent: {error}"),
+                        );
+                    }
+                }
             })
+            .spawn();
+        if let Err(error) = started {
+            self.tell(
+                "Could not insert emoji",
+                &format!("The typing program did not start ({error})."),
+            );
+        }
+        true
     }
 
     fn panel(&self, open: bool) {
@@ -196,6 +273,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                     "BINGUX_SHELL_CLIENT",
                     "bingux-shell-client",
                 ),
+                staged: Rc::default(),
             }),
         );
         load_catalogue(&host, &core);

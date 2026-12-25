@@ -19,18 +19,19 @@ Gnoblin serves the standard route for it, to a program that is a client of the c
 | The clipboard                         | `ext-data-control-v1` (`crates/protocols/ext-data-control-v1/src/lib.rs:38`), `wlr-data-control-unstable-v1` (`zwlr-data-control-v1/src/lib.rs:33`), `wl_data_device_manager` (`wl-data-device-manager/src/lib.rs:67`)                                                                                                                                                                                                          | no: the QML copied only with `copyOnSelect`, which nothing sets |
 | The caret's place                     | none: `text_input_v3` tells the compositor the caret rectangle (`set_cursor_rectangle`) but Gnoblin gives a plugin no call that reads it                                                                                                                                                                                                                                                                                        | no: the QML skips it too under the native protocol (`:129-130`) |
 
-**How a choice is typed.** Choosing closes the card (as the QML hides it) and starts `bingux-shell-client insert-text EMOJI`
-(`shell/tools/client/src/input.rs`; `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`, else `PATH`). The picker had
-the keyboard, so the app that had it before lost its text input; closing gives the keyboard back, the app enables its text field again,
-the compositor activates the input method the program holds, and the program commits the string and the serial and ends. The program
-is a program for the reason the capture tool's is (`capture.md`, "Why a separate program"): a plugin cannot be a Wayland client of its
-own compositor.
+**How a choice is typed.** Two steps, as the QML does it (`EmojiPicker.qml:225-231,371-373`). Choosing closes the card and keeps the
+emoji; a notice says "Emoji selected: Press Super+. again to insert it into the focused text field." The next press of the chord does
+not open the card: it starts `bingux-shell-client insert-text EMOJI` (`shell/tools/client/src/input.rs`; `BINGUX_SHELL_CLIENT`, else
+`<prefix>/libexec/bingux/bingux-shell-client`, else `PATH`) and, when the program ends well, says "Emoji inserted". The picker is gone and
+the app has the keyboard, so its text input is enabled; the compositor activates the input method the program holds, and the program
+commits the string and the serial and ends. A choice that failed stays kept for another press (`nativeInsertionFailed` leaves
+`pendingNativeText`). The program is a program for the reason the capture tool's is (`capture.md`, "Why a separate program"): a plugin
+cannot be a Wayland client of its own compositor.
 
 **When it cannot.** The program waits three seconds for a text field. With none, or with another input method already bound (IBus,
 fcitx: the compositor gives a seat one, and says `unavailable` to the next), it sends the notification the QML sent
-("Could not insert emoji", with the reason) and exits non-zero. A program that cannot be started is the QML's `insertionFailed` path:
-the card stays up and the footer shows the reason in the danger colour. The choice is in the recents either way and is announced as the
-plugin event `bingux.emoji.chosen`.
+("Could not insert emoji", with the reason) and exits non-zero; a program that cannot be started gives the same notice. The choice is in
+the recents at once and is announced as the plugin event `bingux.emoji.chosen`.
 
 ## Corrections to the QML's docs
 
@@ -131,10 +132,16 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 
 ## Not done
 
-- Caret placement, above.
-- The tooltips of the tone button and the categories (`ShellTooltip`): the shell has one tooltip card, in the top bar plugin, and no shared one yet.
+- Caret placement, above. **Gnoblin gap**, not worked around: `text_input_v3` gives the compositor the caret rectangle
+  (`set_cursor_rectangle`), and Gnoblin gives a plugin no call that reads it, so the card cannot be put at the caret, nor can the QML's
+  220 ms anchor wait (`EmojiPicker.qml:177-195`) be kept. The QML skips it too under the native protocol (`:129-130`).
+- The tooltips of the tone button and the categories (`EmojiPicker.qml:566,677`, `ShellTooltip`): the picker's tree reports no button
+  rectangle yet and the plugin has no tooltip card; the capture plugin's (`shell/plugins/capture/src/tip.rs`) is the pattern to share.
 - Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
-- A recents file written by the QML is not read: its folder name depends on where Quickshell ran.
+
+Read since the first version: the recents and the skin tone the QML wrote, under
+`<state>/quickshell/*/<shell id>/emoji/` (`EmojiHost.qml:27`; the folder's name depends on where Quickshell ran, so each is looked at and
+the newest is used) until the plugin has a file of its own in `<state>/bingux/emoji`.
 
 ## Tests
 

@@ -61,9 +61,13 @@ pub fn place(output: &OutputInfo) -> Rect {
 
 /// What the plugin outside the card is told.
 pub trait Outside {
-    /// An emoji was chosen: it is announced and typed into the app that had the keyboard. The reason it could not be started, which
-    /// the footer shows (the QML's `insertionFailed`).
+    /// An emoji was chosen: it is announced and kept to be typed when the shortcut is pressed again, after the card has closed
+    /// and the app has the keyboard back (`EmojiPicker.qml:225-231`). The reason it could not be kept, which the footer shows
+    /// (the QML's `insertionFailed`).
     fn chosen(&self, emoji: &str) -> Result<(), String>;
+    /// The shortcut was pressed while a choice waits to be typed (`insertStagedEmoji`): the choice is typed into the focused text
+    /// field and the card does not open. `false` when no choice waits.
+    fn insert_staged(&self) -> bool;
     /// The card opened (`true`) or went (`false`).
     fn panel(&self, open: bool);
     /// A problem worth a log line.
@@ -160,11 +164,12 @@ impl Core {
         }
     }
 
-    /// The shortcut, or the `open` of the export: a card that is up goes, one that is not comes (`open`).
+    /// The shortcut: a card that is up goes; with a choice waiting the choice is typed (`onActivated`: `insertStagedEmoji`);
+    /// otherwise the card comes (`open`).
     pub fn toggle(self: &Rc<Self>) {
         if self.is_open() {
             self.close();
-        } else {
+        } else if !self.outside.insert_staged() {
             self.open();
         }
     }

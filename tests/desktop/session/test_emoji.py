@@ -8,10 +8,9 @@ The glyphs of the grid need a colour emoji font in the session; the checks that 
 
 Differences from the QML shell that remain, each with its reason:
 
-* A choice is typed into the app that had the keyboard before the picker, by `bingux-shell-client insert-text`, an input method for
-  as long as it takes (design/surfaces/emoji.md, "Insertion"); the QML's two-step insertion (choose, then press the shortcut again
-  in the field) is one step here. The test client's text field is what receives it.
-* The tone button and the categories have no tooltips: the shell has no shared tooltip card yet.
+* A choice is typed as the QML typed it, in two steps (`EmojiPicker.qml:225-231`): the card closes and a notice asks for the
+  shortcut again; the second press types the choice into the app that had the keyboard, by `bingux-shell-client insert-text`, an
+  input method for as long as it takes (design/surfaces/emoji.md, "Insertion"). The test client's text field is what receives it.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
 """
 
@@ -183,8 +182,19 @@ def test_escape_closes_and_the_shortcut_toggles(start):
     assert not status(session)["visible"]
 
 
-def test_a_choice_is_typed_into_the_focused_text_field_and_kept_in_the_recents(start, tools):
+def notices(session: Session):
+    """A monitor of the notices sent over the session bus."""
+    monitor = session.spawn(
+        ["stdbuf", "-oL", "dbus-monitor", "--session", "interface='org.freedesktop.Notifications',member='Notify'"],
+        name="dbus-monitor",
+    )
+    time.sleep(0.5)
+    return monitor
+
+
+def test_a_choice_is_typed_by_the_second_press_of_the_shortcut_and_kept_in_the_recents(start, tools):
     session, state_dir = start()
+    monitor = notices(session)
     client = session.launch([str(tools["test_client"]), "textfield", "/tmp/typed.txt"], title="test-client")
     session.wait_focused(client)
     time.sleep(0.8)
@@ -193,24 +203,36 @@ def test_a_choice_is_typed_into_the_focused_text_field_and_kept_in_the_recents(s
     open_card(session)
     session.key("Right", settle=0.2)
     session.key("Return", settle=0.3)
-    session.wait_until(lambda: typed.read_text() == "😃", 15, "the text field to receive the emoji")
-    assert not status(session)["visible"], "the picker closes with the choice"
+    session.wait_until(
+        lambda: "Press Super+. again" in monitor.log.read_text(errors="replace"),
+        15,
+        "the notice that asks for the shortcut again",
+    )
+    assert not status(session)["visible"], "the card closes with the choice"
+    time.sleep(1.0)
+    assert typed.read_text() == "", "nothing is typed by the choice alone"
     assert json.loads((state_dir / "recent.json").read_text()) == ["😃"]
-    # The text field has the keyboard back: a second choice goes the same way.
+    session.key("Super_L", "period", settle=0.5)
+    session.wait_until(lambda: typed.read_text() == "😃", 15, "the text field to receive the emoji")
+    assert not status(session)["visible"], "the second press types and does not open the card"
+    session.wait_until(
+        lambda: "Emoji inserted" in monitor.log.read_text(errors="replace"), 15, "the notice that it went in"
+    )
+    # Nothing waits now: the shortcut opens the card, and a second choice goes the same way.
     open_card(session)
     session.key("Return", settle=0.3)
+    session.wait_until(lambda: not status(session)["visible"], 10, "the card to close")
+    session.key("Super_L", "period", settle=0.5)
     session.wait_until(lambda: typed.read_text() == "😃😀", 15, "the second emoji")
 
 
-def test_a_choice_with_no_text_field_says_so_in_a_notification(start, tools):
+def test_a_choice_with_no_text_field_says_so_when_it_is_inserted_and_stays_to_try_again(start, tools):
     session, state_dir = start()
-    monitor = session.spawn(
-        ["stdbuf", "-oL", "dbus-monitor", "--session", "interface='org.freedesktop.Notifications',member='Notify'"],
-        name="dbus-monitor",
-    )
-    time.sleep(0.5)
+    monitor = notices(session)
     open_card(session)
     session.key("Return", settle=0.3)
+    session.wait_until(lambda: "Press Super+. again" in monitor.log.read_text(errors="replace"), 15, "the first notice")
+    session.key("Super_L", "period", settle=0.5)
     session.wait_until(
         lambda: "Could not insert emoji" in monitor.log.read_text(errors="replace"),
         20,
@@ -219,6 +241,12 @@ def test_a_choice_with_no_text_field_says_so_in_a_notification(start, tools):
     text = monitor.log.read_text(errors="replace")
     assert "focus a text field" in text, text
     assert json.loads((state_dir / "recent.json").read_text()) == ["😀"], "the choice is a recent all the same"
+    client = session.launch([str(tools["test_client"]), "textfield", "/tmp/typed.txt"], title="test-client")
+    session.wait_focused(client)
+    time.sleep(0.8)
+    session.key("Super_L", "period", settle=0.5)
+    typed = session.root / "tmp" / "typed.txt"
+    session.wait_until(lambda: typed.read_text() == "😀", 15, "the choice that stayed, typed at the next press")
 
 
 def test_the_tone_row_and_its_choice_are_kept(start):

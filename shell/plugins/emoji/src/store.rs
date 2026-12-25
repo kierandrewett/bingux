@@ -42,6 +42,36 @@ impl Store {
         &self.dir
     }
 
+    /// What the QML picker wrote, newest first: `<state>/quickshell/<kind>/<shell id>/emoji/<name>`, which is where
+    /// `Quickshell.statePath("../<md5 of shell.qml>/emoji")` put it (`EmojiHost.qml:27`). The shell's id depends on where
+    /// Quickshell ran, so every folder of that shape is looked at and the file written last is the one.
+    fn legacy(&self, name: &str) -> Option<String> {
+        let state = self.dir.parent()?.parent()?.join("quickshell");
+        let mut found: Option<(std::time::SystemTime, PathBuf)> = None;
+        for kind in std::fs::read_dir(&state).ok()?.flatten() {
+            let Ok(shells) = std::fs::read_dir(kind.path()) else {
+                continue;
+            };
+            for shell in shells.flatten() {
+                let path = shell.path().join("emoji").join(name);
+                let Ok(written) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
+                    continue;
+                };
+                if found.as_ref().is_none_or(|(latest, _)| written > *latest) {
+                    found = Some((written, path));
+                }
+            }
+        }
+        std::fs::read_to_string(found?.1).ok()
+    }
+
+    /// The text of the file `name`: the plugin's own, else the QML's.
+    fn read(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.dir.join(name))
+            .ok()
+            .or_else(|| self.legacy(name))
+    }
+
     fn recent_path(&self) -> PathBuf {
         self.dir.join("recent.json")
     }
@@ -52,7 +82,7 @@ impl Store {
 
     /// The recents, newest first.
     pub fn load_recent(&self) -> Vec<String> {
-        let Ok(text) = std::fs::read_to_string(self.recent_path()) else {
+        let Some(text) = self.read("recent.json") else {
             return Vec::new();
         };
         let Ok(serde_json::Value::Array(values)) = serde_json::from_str(&text) else {
@@ -72,8 +102,7 @@ impl Store {
 
     /// The skin tone, 0 to 5.
     pub fn load_tone(&self) -> usize {
-        std::fs::read_to_string(self.tone_path())
-            .ok()
+        self.read("skin-tone.json")
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
             .and_then(|value| value.as_u64())
             .filter(|tone| *tone <= 5)
@@ -158,6 +187,27 @@ mod tests {
         .unwrap();
         assert_eq!(store.load_recent(), ["😀", "👍"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_recents_the_qml_wrote_are_read_until_the_plugin_has_its_own() {
+        // `EmojiHost.qml:27`: `<state>/quickshell/by-shell/<md5>/emoji`, the folder named by where Quickshell ran.
+        let state = scratch("legacy");
+        let old = state.join("quickshell/by-shell/0123abcd/emoji");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("recent.json"), "[\"🎉\", \"👍\"]").unwrap();
+        std::fs::write(old.join("skin-tone.json"), "2").unwrap();
+        let store = Store::new(state.join("bingux/emoji"));
+        assert_eq!(store.load_recent(), ["🎉", "👍"]);
+        assert_eq!(store.load_tone(), 2);
+        store.save_recent(&["😀".to_owned()]).unwrap();
+        assert_eq!(store.load_recent(), ["😀"], "the plugin's own file wins");
+        assert_eq!(
+            store.load_tone(),
+            2,
+            "a file it has not written is still the QML's"
+        );
+        let _ = std::fs::remove_dir_all(state);
     }
 
     #[test]
