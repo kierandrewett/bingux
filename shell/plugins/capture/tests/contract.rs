@@ -419,6 +419,40 @@ fn drawing_on_the_selector_makes_the_region_and_a_held_press_dims_the_toolbar() 
 }
 
 #[test]
+fn tab_past_the_toolbars_last_button_reaches_the_close_button_and_tab_from_it_comes_back() {
+    // The QML's close button is one more Tab stop of the toolbar's window.
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    let nodes = cards(&s.rig);
+    let (toolbar, close) = (nodes[1], nodes[2]);
+    assert_eq!(s.rig.stage().focus(), Some(toolbar));
+    let mut reached = false;
+    for _ in 0..40 {
+        tap(&s.rig, toolbar, "Tab");
+        s.rig.advance(Duration::from_millis(40));
+        if s.rig.stage().focus() == Some(close) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "Tab walked off the last button onto the close card"
+    );
+    tap(&s.rig, close, "Tab");
+    s.rig.advance(Duration::from_millis(40));
+    assert_eq!(
+        s.rig.stage().focus(),
+        Some(toolbar),
+        "Tab from the close card goes back to the toolbar"
+    );
+    tap(&s.rig, toolbar, "Tab");
+    s.rig.advance(Duration::from_millis(40));
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
 fn the_card_grows_to_the_settings_page_over_180_ms_and_the_close_button_follows() {
     let mut s = one_output();
     s.core.open();

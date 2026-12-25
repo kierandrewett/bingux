@@ -644,6 +644,8 @@ pub(crate) struct Core {
     pointer: Option<CursorPoint>,
     /// A wheel moved the content: the hover is refreshed once the layout is.
     refresh_hover: bool,
+    /// Tab or Shift+Tab wrapped the focus round to the other end of the tree: `true` past the last node, `false` past the first.
+    pub(crate) focus_left: Option<bool>,
     pressed_keys: Vec<(Key, Code)>,
     /// What the buffer held after the last frame, for the damage.
     last: Vec<u8>,
@@ -767,6 +769,7 @@ impl Core {
             full_damage: true,
             pointer: None,
             refresh_hover: false,
+            focus_left: None,
             pressed_keys: Vec::new(),
             last: Vec::new(),
             last_render: None,
@@ -1131,6 +1134,8 @@ impl Core {
         if self.orphaned() || !self.fonts_ready() {
             return false;
         }
+        // A wrap noted by another root's turn is not this root's.
+        let _ = freya_core::bingux_input::take_focus_wrap();
         let mut activity = self.pump_once();
         if !self.held.is_empty() {
             // The tree exists now: what was typed or pressed while it did not goes to it, with the focus it has taken.
@@ -1170,6 +1175,9 @@ impl Core {
             self.activity = true;
         }
         self.input_pending = false;
+        if let Some(forward) = freya_core::bingux_input::take_focus_wrap() {
+            self.focus_left = Some(forward);
+        }
         std::mem::take(&mut self.activity)
     }
 

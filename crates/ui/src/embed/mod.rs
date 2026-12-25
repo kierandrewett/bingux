@@ -721,6 +721,13 @@ impl EmbedRoot {
         self.core.touch(finger, x, y, TouchPhase::Cancelled);
     }
 
+    /// Takes what Tab or Shift+Tab did at the end of the tree: `Some(true)` when the focus went past the last focusable node and
+    /// wrapped to the first, `Some(false)` past the first to the last. A host that has another surface to give the keyboard to
+    /// (a toolbar's Tab reaches its close card) hands it over on this. The tree's own focus is already at the other end.
+    pub fn take_focus_left(&mut self) -> Option<bool> {
+        self.core.focus_left.take()
+    }
+
     /// A key went down or up. Its modifiers are also what pointer handlers read as held
     /// (Alt-click, Ctrl-click) until the next key event says otherwise: send an event for each
     /// modifier key too.
