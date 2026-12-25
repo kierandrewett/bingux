@@ -185,7 +185,7 @@ def _install_up_to_the_first_write(monkeypatch, on_event=None):  # noqa: ANN001,
     """
     from types import SimpleNamespace
 
-    from bingux_installer import install, storage
+    from bingux_installer import install, probe, storage
 
     disk = SimpleNamespace(path="/dev/vda", size_bytes=64 * 1024**3, is_live_medium=False, other_os=[], partitions=[])
     monkeypatch.setattr(install, "validate_plan", lambda raw, **kwargs: _base_plan())
