@@ -34,6 +34,7 @@ use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
 use crate::controls::press::use_press;
+use crate::controls::tooltip::hover_tip;
 use crate::i18n_id;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::DESK_SMALL;
@@ -509,7 +510,8 @@ impl Component for EmojiPicker {
             .tw(&tokens, &[flex_row(), gap(S2), w_full()])
             .height(Size::px(FIELD_HEIGHT))
             .child(field)
-            .child(tone_button);
+            // `ShellTooltip { text: "Skin tone" }` on the button, 500 ms of rest (`EmojiPicker.qml:566-570`).
+            .child(hover_tip(tone_button, crate::tr!("ui-emoji-tone-tip")));
 
         // The category strip: eleven buttons that share the width, 2 px apart.
         let strip = rect()
@@ -531,7 +533,7 @@ impl Component for EmojiPicker {
                     .key(category.id)
                     .tw(&tokens, &[w_flex()])
                     .height(Size::px(CATEGORY_HEIGHT))
-                    .child(
+                    .child(hover_tip(
                         // A flexing child has no width of its own to give the button: it fills the share.
                         GlyphButtonFill {
                             label: category.label,
@@ -545,7 +547,9 @@ impl Component for EmojiPicker {
                             ring: chosen && view.focus == EmojiFocus::Category,
                             on_press: EventHandler::new(move |()| on_category.call(id.clone())),
                         },
-                    )
+                        // The category's name on 500 ms of rest (`EmojiPicker.qml:677-681`).
+                        crate::i18n::text(category.label),
+                    ))
                     .into_element()
             }));
 

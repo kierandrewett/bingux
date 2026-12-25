@@ -249,6 +249,26 @@ def test_a_choice_with_no_text_field_says_so_when_it_is_inserted_and_stays_to_tr
     session.wait_until(lambda: typed.read_text() == "😀", 15, "the choice that stayed, typed at the next press")
 
 
+def test_the_tone_button_shows_its_tooltip_after_500_ms_of_rest(start):
+    """`EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone" }`, shown on a rest of 500 ms (`Theme.tooltipDelay`)."""
+    session, _ = start()
+    open_card(session)
+    session.move(1200, 100)
+    time.sleep(0.8)
+    away = session.capture().pixels.copy()
+    session.move(1144, 251)
+    time.sleep(0.2)
+    early = session.capture().pixels.copy()
+    time.sleep(0.9)
+    rested = session.capture().pixels.copy()
+    box = changed_box(early, rested)
+    assert box is not None and (box[2] - box[0] > 60 or box[3] - box[1] > 60), (
+        "after the rest a bubble larger than the 40 px button is drawn",
+        box,
+    )
+    assert changed_box(away, early) is None or changed_box(away, early) != changed_box(early, rested)
+
+
 def test_the_tone_row_and_its_choice_are_kept(start):
     session, state_dir = start()
     open_card(session)
