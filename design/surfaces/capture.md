@@ -142,8 +142,8 @@ host's, so the tool closes itself: Escape, the close button, the shortcut, anoth
 outputs from the compositor when it needs them (`bingux_shell_host::outputs`).
 
 The QML's controls window held the toolbar and the close button that overhangs its corner in one input region. A free card is its own
-region, so the close button is a card of its own, centred on the toolbar's top right corner and moved with it. It cannot be reached with Tab:
-the keyboard belongs to the toolbar's card.
+region, so the close button is a card of its own, centred on the toolbar's top right corner and moved with it. It is the
+toolbar's last Tab stop all the same (see "Keys" below): the host hands the keyboard from one card to the other.
 
 ## Selector
 
@@ -292,6 +292,8 @@ for. A selector with no frozen picture is not held.
 - The recording guide is shown: while a region is recorded `open_guides` puts a thin shade over every output that leaves the bar
   clear, with an outline and the markers round the region (`RecordingRegion.qml`; `surface.rs`, `open_guides` and `close_guides`). The
   first version of this page said nothing showed it.
+- Every button of the toolbar and the close button is a Tab stop with the focus ring and Space to press, as the QML's
+  `activeFocusOnTab` buttons are (`ActionButton.qml:23`); the toolbar's buttons were not focusable before, so Tab never moved.
 - The close button is the toolbar's last Tab stop, as in the QML: when Tab (or Shift+Tab) wraps the toolbar's focus round, the tree
   says so (`EmbedRoot::take_focus_left`, from Freya's focus move) and the plugin moves the keyboard to the close card with
   `Handle::focus_popup`; Tab on the card, which wraps its one button, gives it back. Escape on the card closes the tool.
