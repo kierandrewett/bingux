@@ -1,7 +1,7 @@
 //! Drawing the grid: cell backgrounds, the selection tint, glyph runs, the lines under and through text, the cursor.
 //!
 //! The painter runs inside a box's fill callback, on a canvas in logical pixels with its origin at the box's corner. The
-//! grid is read under its lock for the length of one paint. A glyph is placed at its cell's x, so a column stays a column
+//! grid is read once when the element renders, into a [`Screen`], and every paint of that render draws from it (see there). A glyph is placed at its cell's x, so a column stays a column
 //! whatever the font's advance; a character the font has no glyph for, and a double-width one, is laid out by the text
 //! engine (which falls back through the system's fonts) in the cell it belongs to.
 
@@ -16,6 +16,8 @@ use rio_vt::crosswords::style::StyleFlags;
 use super::cell::{Cell, read_row};
 use super::palette::{Ground, TerminalPalette};
 use super::session::TerminalSession;
+use rio_vt::selection::SelectionRange;
+use std::rc::Rc;
 
 /// The room round the grid: one pixel on each side.
 pub(crate) const MARGIN: f32 = 1.0;
@@ -110,10 +112,55 @@ pub(crate) fn warm(fonts: &mut FontCollection, families: &[String], size: f32) {
     let _ = measure(fonts, families, size, 1.0);
 }
 
+/// The screen of a terminal as one frame of the tree shows it: every row of the viewport, the selection and the cursor, read
+/// under the session's lock at one moment. A paint draws from this and never from the session, so the bands of one picture and
+/// a paint made to check them (which may come later, with the program still writing) all see the same screen.
+pub(crate) struct Screen {
+    columns: usize,
+    rows: Vec<Vec<Cell>>,
+    selection: Option<SelectionRange>,
+    /// How far the view is scrolled back, in lines.
+    offset: i64,
+    /// The cursor's row, column and shape, when it is shown.
+    cursor: Option<(usize, usize, CursorShape)>,
+}
+
+impl Screen {
+    /// Reads the screen of `session` as it is now.
+    pub(crate) fn of(session: &TerminalSession) -> Self {
+        let core = session.core();
+        let term = &core.term;
+        let (columns, count) = (term.columns(), term.screen_lines());
+        let rows = (0..count)
+            .map(|row| {
+                let mut cells = Vec::with_capacity(columns);
+                read_row(term, row, &mut cells);
+                cells
+            })
+            .collect();
+        let cursor = term.cursor();
+        let row = cursor.pos.row.0.max(0) as usize;
+        Self {
+            columns,
+            rows,
+            selection: term
+                .selection
+                .as_ref()
+                .and_then(|selection| selection.to_range(term)),
+            offset: term.display_offset() as i64,
+            cursor: (cursor.content != CursorShape::Hidden && row < count).then_some((
+                row,
+                cursor.pos.col.0,
+                cursor.content,
+            )),
+        }
+    }
+}
+
 /// What a paint needs besides the grid.
 #[derive(Clone)]
 pub(crate) struct Painter {
-    pub(crate) session: TerminalSession,
+    pub(crate) screen: Rc<Screen>,
     pub(crate) palette: TerminalPalette,
     pub(crate) families: Vec<String>,
     pub(crate) size: f32,
@@ -170,24 +217,18 @@ impl Painter {
             faces,
             pen,
         };
-        let core = self.session.core();
-        let term = &core.term;
+        let screen = &*self.screen;
         let geometry = self.geometry;
-        let (columns, rows) = (term.columns(), term.screen_lines());
-        let selection = term
-            .selection
-            .as_ref()
-            .and_then(|selection| selection.to_range(term));
-        let offset = term.display_offset() as i64;
+        let columns = screen.columns;
+        let selection = screen.selection;
+        let offset = screen.offset;
 
-        let mut cells: Vec<Cell> = Vec::with_capacity(columns);
-        for row in 0..rows {
+        for (row, cells) in screen.rows.iter().enumerate() {
             let top = MARGIN + row as f32 * geometry.height;
             if top >= context.size.height {
                 break;
             }
-            read_row(term, row, &mut cells);
-            self.backgrounds(&mut draw, &cells, top);
+            self.backgrounds(&mut draw, cells, top);
             if let Some(range) = selection {
                 let line = row as i64 - offset;
                 let (first, last) = (i64::from(range.start.row.0), i64::from(range.end.row.0));
@@ -208,16 +249,13 @@ impl Painter {
                     }
                 }
             }
-            self.text(&mut draw, &cells, top);
+            self.text(&mut draw, cells, top);
         }
 
-        let cursor = term.cursor();
-        if cursor.content != CursorShape::Hidden {
-            let row = cursor.pos.row.0.max(0) as usize;
-            if row < rows {
-                read_row(term, row, &mut cells);
-                self.cursor(&mut draw, &cells, (row, cursor.pos.col.0), cursor.content);
-            }
+        if let Some((row, column, shape)) = screen.cursor
+            && let Some(cells) = screen.rows.get(row)
+        {
+            self.cursor(&mut draw, cells, (row, column), shape);
         }
     }
 

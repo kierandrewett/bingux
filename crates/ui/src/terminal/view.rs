@@ -15,7 +15,7 @@ use rio_vt::crosswords::pos::Side;
 
 use super::keys::{KeyAction, key_action};
 use super::mouse::TerminalMouseButton;
-use super::paint::{Geometry, MARGIN, Painter, measure};
+use super::paint::{Geometry, MARGIN, Painter, Screen, measure};
 use super::palette::TerminalPalette;
 use super::session::{SelectionUnit, SessionState, TerminalSession};
 use crate::component::ComponentName;
@@ -248,7 +248,7 @@ impl Component for TerminalView {
         });
 
         let painter = Painter {
-            session: self.session.clone(),
+            screen: Rc::new(Screen::of(&self.session)),
             palette,
             families,
             size: self.size,

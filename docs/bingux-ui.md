@@ -3301,6 +3301,8 @@ let session = use_hook(|| TerminalSession::spawn(TerminalConfig::shell()));
 terminal(session).label("Terminal")
 ```
 
+The view copies the screen when it renders (see "What a frame paints").
+
 ### The view
 
 | Call                          | What it does                                                                                                                         |
@@ -6493,8 +6495,14 @@ painted from the tree as it is then. The shell host sets 2 ms (`timing::PAINT_SL
 paints a frame at once, which is what an application's window wants. The first picture of the first-login card costs 4 to 8 ms the
 first time, with the glyph and shape caches cold, and is shown after two to four turns of 2 to 3 ms.
 
+A fill drawn by a callback (`painted`) that draws from state outside the tree must draw from a copy of that state made when the
+element renders, never from the live state: the bands of one picture are painted in different turns, and the paint check paints
+the picture again after them, so a callback that reads live state shows a program's output that arrived between two bands in
+some bands and not in others, and the check reports a picture that no frame of the tree describes. The terminal does this: its
+view reads the screen, the selection and the cursor into one `Screen` under the session's lock when it renders.
+
 `BINGUX_UI_PAINT_WHOLE=1` paints the whole tree on every frame. `BINGUX_UI_PAINT_CHECK=1` (`EmbedRoot::set_paint_check`) paints
-every frame that was painted in parts a second time whole, compares them, says on stderr where they differ and what drew there,
+every frame that was painted in parts a second time whole, compares them, says in the embed layer's notes (`take_notes`) where they differ and what drew there,
 and shows the whole painting. It is on in every test build of the crate and of a plugin (the `testing` feature), where a
 difference is a panic, and in every session of `tests/desktop` (which fails the test that ran the session on the line it logs).
 The comparison is not what a frame costs: `embed::take_paint_check_time` gives its CPU time, which the shell host takes out of a
