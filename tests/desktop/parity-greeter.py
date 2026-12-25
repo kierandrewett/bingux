@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import io
 import shutil
-import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
 from bxdesktop.kdl import SessionConfig, native_plugin
-from PIL import Image
+from PIL import Image, ImageFilter
 
 HERE = Path(__file__).resolve().parent
 
@@ -32,14 +32,12 @@ def load_session_test():
     return module
 
 
-def start(stack: Stack, out: Path, renderer: str, shared) -> Session:
+def start(stack: Stack, out: Path, renderer: str, shared, wallpaper: Path | None) -> Session:
     config = SessionConfig(
         renderer=renderer,
         plugins=(
             native_plugin("top-bar", stack.shell_plugin("bingux-shell-top-bar"), context="greeter", metrics=False),
-            native_plugin(
-                "control-centre", stack.shell_plugin("bingux-shell-control-centre"), context="greeter"
-            ),
+            native_plugin("control-centre", stack.shell_plugin("bingux-shell-control-centre"), context="greeter"),
             native_plugin(
                 "greetd-greeter",
                 stack.shell_plugin("bingux-shell-greetd-greeter"),
@@ -48,6 +46,21 @@ def start(stack: Stack, out: Path, renderer: str, shared) -> Session:
             ),
         ),
     )
+    accounts = shared.FAKE_SESSION
+    home_files: dict[str, bytes | str] = {}
+    if wallpaper is not None:
+        # The reference gave the first account a picture and the blurred copy the greeter keeps beside it.
+        picture = Image.open(wallpaper).convert("RGB")
+        blurred = io.BytesIO()
+        picture.filter(ImageFilter.GaussianBlur(24)).save(blurred, format="PNG")
+        plain = io.BytesIO()
+        picture.save(plain, format="PNG")
+        home_files = {"greeter-art/luna.png": plain.getvalue(), "greeter-art/wallpaper-blur": blurred.getvalue()}
+        was = '"displayName":"Luna Lovegood","icon":"","wallpaper":""'
+        assert was in accounts
+        accounts = accounts.replace(
+            was, '"displayName":"Luna Lovegood","icon":"","wallpaper":"/home/node/greeter-art/luna.png"'
+        )
     session = Session(
         stack,
         out / "session",
@@ -57,12 +70,13 @@ def start(stack: Stack, out: Path, renderer: str, shared) -> Session:
         services=(),
         env={"PATH": f"/tmp/bin:{stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin"}
         | ({"BINGUX_SOFTWARE_RENDERING": "1"} if renderer == "software" else {}),
-        programs={"bingux-session": shared.FAKE_SESSION, "fake-greetd": "#!/usr/bin/python3\n" + shared.FAKE_GREETD},
+        programs={"bingux-session": accounts, "fake-greetd": "#!/usr/bin/python3\n" + shared.FAKE_GREETD},
+        home_files=home_files,
         before_compositor=(
             "mkdir -p /tmp/greetd\n"
             f"echo {shared.PASSWORD} > /tmp/greetd/password\n"
             "/tmp/bin/fake-greetd >/logs/greetd.log 2>&1 &\n"
-            'for _ in $(seq 1 100); do [ -S /tmp/greetd.sock ] && break; sleep 0.1; done\n'
+            "for _ in $(seq 1 100); do [ -S /tmp/greetd.sock ] && break; sleep 0.1; done\n"
         ),
     )
     session.start()
@@ -71,7 +85,9 @@ def start(stack: Stack, out: Path, renderer: str, shared) -> Session:
     output = session._objects("output")[0]["id"]
     session.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
     session.relayout()
-    time.sleep(1.0)
+    session.wait_until(
+        lambda: shared.drawn(session), 90, "the bar and the card to draw their first frame", interval=0.5
+    )
     return session
 
 
@@ -84,13 +100,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--renderer", default="gles")
+    parser.add_argument("--wallpaper", type=Path, help="the picture of the first account, as the reference gave it")
     args = parser.parse_args()
     stack = Stack.discover(desktop="plugins")
     shared = load_session_test()
     out = args.out / args.renderer
     shutil.rmtree(out, ignore_errors=True)
     shots = out / "shots"
-    session = start(stack, out, args.renderer, shared)
+    session = start(stack, out, args.renderer, shared, args.wallpaper)
     try:
         shared.wait_heard(session, "create_session", 1, "the conversation to begin")
         save(session, shots, "00-idle")
@@ -98,15 +115,23 @@ def main() -> int:
         save(session, shots, "01-typing")
         session.key("Return", settle=1.0)
         session.wait_until(
-            lambda: any(r.get("response") == "hunter2" for r in shared.heard(session) if r["type"] == "post_auth_message_response"),
+            lambda: any(
+                r.get("response") == "hunter2"
+                for r in shared.heard(session)
+                if r["type"] == "post_auth_message_response"
+            ),
             10,
             "greetd to hear the wrong password",
         )
         save(session, shots, "02-wrong-password")
         session.click(*shared.secondary_spot(session), settle=0.8)
         save(session, shots, "03-switch-user-list")
-        session.key("Escape", settle=0.8)
+        # The reference chose the first account again from the list.
+        session.click(*shared.list_row(session, 0), settle=0.8)
         save(session, shots, "06-back-to-luna")
+        session.click(*shared.session_link_spot(session), settle=0.8)
+        save(session, shots, "07-session-list")
+        session.key("Escape", settle=0.8)
         session.click(1920 - 78, 16, settle=1.2)
         save(session, shots, "08-control-centre-from-bar")
         session.key("Escape", settle=0.8)

@@ -22,11 +22,10 @@ sandbox has no system bus (`/run` is empty), so a press would be refused; the te
 from __future__ import annotations
 
 import json
-import time
 
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -45,7 +44,7 @@ FRAME_HEIGHT = ROW + GAP + BODY + GAP + ROW + 2 * PAD
 LIST_ROW = 36
 LIST_GAP = 4
 
-FAKE_GREETD = r'''
+FAKE_GREETD = r"""
 import json, os, socket, struct, sys
 
 SOCKET = "/tmp/greetd.sock"
@@ -101,7 +100,7 @@ while True:
                     send(connection, {"type": "error", "error_type": "auth_error", "description": "pam_authenticate failed"})
             else:
                 send(connection, {"type": "success"})
-'''
+"""
 
 # What `bingux-session` answers: two accounts, two sessions, the remembered choice, no biometrics; `remember` is written to a file.
 FAKE_SESSION = r"""#!/bin/sh
@@ -125,7 +124,9 @@ def libraries(plugin_stack):
     ):
         library = plugin_stack.shell_plugin(crate)
         if library is None:
-            pytest.skip(f"{crate} is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET")
+            pytest.skip(
+                f"{crate} is not built: `cargo build --manifest-path shell/Cargo.toml` and set BINGUX_SHELL_TARGET"
+            )
         found[key] = library
     return found
 
@@ -158,18 +159,24 @@ def start(request, plugin_stack, artifact_root, libraries):
             desktop="plugins",
             config=config,
             services=(),
-            env={"BINGUX_REDUCED_MOTION": "1", "PATH": f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin"},
+            env={
+                "BINGUX_REDUCED_MOTION": "1",
+                "PATH": f"/tmp/bin:{plugin_stack.gnoblin_prefix}/bin:/usr/local/bin:/usr/bin:/bin",
+            },
             programs={"bingux-session": FAKE_SESSION, "fake-greetd": "#!/usr/bin/python3\n" + FAKE_GREETD},
             before_compositor=(
                 "mkdir -p /tmp/greetd\n"
                 f"echo {PASSWORD} > /tmp/greetd/password\n"
                 "/tmp/bin/fake-greetd >/logs/greetd.log 2>&1 &\n"
-                'for _ in $(seq 1 100); do [ -S /tmp/greetd.sock ] && break; sleep 0.1; done\n'
+                "for _ in $(seq 1 100); do [ -S /tmp/greetd.sock ] && break; sleep 0.1; done\n"
             ),
         )
         sessions.append(session)
         session.start()
-        session.wait_until(lambda: plugin_state(session, "greetd-greeter") == "running", 30, "the greeter plugin to run")
+        session.wait_until(
+            lambda: plugin_state(session, "greetd-greeter") == "running", 30, "the greeter plugin to run"
+        )
+        session.wait_until(lambda: drawn(session), 90, "the bar and the card to draw their first frame", interval=0.5)
         return session
 
     yield start
@@ -215,14 +222,44 @@ def secondary_spot(session: Session) -> tuple[int, int]:
     return left + PAD + 60, footer_y(session)
 
 
+# The login page of an account with a name, a 72 px avatar, the status line, the 36 px field and, under them, the session link: its
+# middle is 224 px under the card's top (20 padding, the 36 px title row, 8, the avatar and the rows between, to the link's row).
+SESSION_LINK_Y = 224
+
+
+def session_link_spot(session: Session) -> tuple[int, int]:
+    """The middle of the session link, "Gnoblin", under the password field."""
+    left, top, right, _ = card_box(session)
+    return (left + right) // 2, top + SESSION_LINK_Y
+
+
 def list_row(session: Session, index: int) -> tuple[int, int]:
     """The middle of row `index` of a list page: under the title row and the gap, centred."""
     left, top, right, _ = card_box(session)
     return (left + right) // 2, top + PAD + ROW + GAP + LIST_ROW // 2 + index * (LIST_ROW + LIST_GAP)
 
 
-def wait_heard(session: Session, kind: str, count: int, what: str, timeout: float = 15.0) -> None:
+def wait_heard(session: Session, kind: str, count: int, what: str, timeout: float = 30.0) -> None:
     session.wait_until(lambda: heard_kinds(session).count(kind) >= count, timeout, what)
+
+
+def bright_pixels(shot, box: tuple[int, int, int, int]) -> int:
+    """How many pixels of `box` are near white: the text of the card's title and of the bar's clock, on their dark grounds."""
+    return int((shot.region(box).min(axis=2) > 200).sum())
+
+
+def drawn(session: Session) -> bool:
+    """Whether the card and the bar have their first frame: the card's title and the bar's clock are on screen.
+
+    A shell root draws nothing until the font warm-up ends, which takes seconds on a loaded machine, and the screen is black until
+    then (the backdrop's gradient may be there before the card is); greetd hearing the first request says nothing about it. A shot
+    taken before is no baseline: Return and Escape change it wholesale.
+    """
+    shot = session.capture()
+    left, top, right, _ = card_box(session)
+    _, _, width, _ = session.size
+    title = (left + PAD, top + PAD, right - PAD, top + PAD + ROW)
+    return bright_pixels(shot, title) > 20 and bright_pixels(shot, (0, 0, width, 30)) > 20
 
 
 def test_the_card_sits_under_the_bar_and_the_remembered_account_is_asked_for_its_password(start):
@@ -250,7 +287,7 @@ def test_a_wrong_password_is_refused_and_the_right_one_starts_the_session_after_
     session.key("Return", settle=0.5)
     session.wait_until(
         lambda: any(r.get("response") == WRONG for r in heard(session) if r["type"] == "post_auth_message_response"),
-        10,
+        30,
         "greetd to hear the wrong password",
     )
     refused = session.settled()
@@ -261,7 +298,7 @@ def test_a_wrong_password_is_refused_and_the_right_one_starts_the_session_after_
     # The refusal leaves the prompt open: the next answer goes to a new conversation, and the right one is accepted.
     session.type(PASSWORD)
     session.key("Return", settle=0.5)
-    session.wait_until(lambda: "start_session" in heard_kinds(session), 15, "greetd to be asked to start the session")
+    session.wait_until(lambda: "start_session" in heard_kinds(session), 40, "greetd to be asked to start the session")
     started = next(r for r in heard(session) if r["type"] == "start_session")
     assert started["cmd"] == ["/bin/true"], started
     assert "XDG_CURRENT_DESKTOP=Gnoblin" in started["env"], started
