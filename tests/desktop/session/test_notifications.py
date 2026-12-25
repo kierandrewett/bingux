@@ -762,6 +762,7 @@ def test_a_stack_of_one_application_shows_the_next_card_when_its_head_is_dragged
         "dragging the head shows what is under it"
     )
     back = session.settled(COLUMN)
+    save(back, session, "stack-released")
     assert back.changed_fraction(resting, COLUMN, tolerance=12) < 0.02, (
         "a drag that is not far enough puts the head back"
     )

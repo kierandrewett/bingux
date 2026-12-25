@@ -75,6 +75,10 @@ def main() -> int:
             for _ in range(5):
                 session.key("BackSpace", settle=0.2)
             if scale == 1.0:
+                # The tooltip of the tone button after the rest of 500 ms, and of a category tab.
+                session.move(1144, 251, settle=1.4)
+                save(session, directory, "x-emoji-tone-tooltip")
+                session.move(1200, 100, settle=0.4)
                 # The row of tones: Tab to the button, Return opens the row, two Rights move the ring.
                 session.key("Tab", settle=0.3)
                 session.key("Return", settle=0.5)
