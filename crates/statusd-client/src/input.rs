@@ -46,7 +46,7 @@ fn source(value: &Value) -> Option<Source> {
 
 /// Reads the layouts out of a record whose envelope has been checked. `Some(None)` is a record that says the desktop state is
 /// not available (or an older daemon's, which has no such field): the selector is absent then. `None` is a record whose
-/// layouts break the contract, and with them the record.
+/// layouts break the contract: the caller keeps no layouts and still reads the rest of the record.
 pub fn layouts_of(record: &Value) -> Option<Option<Layouts>> {
     let Some(available) = record.get("desktopStateAvailable") else {
         return Some(None);
@@ -119,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn layouts_that_break_the_contract_refuse_the_record() {
+    fn layouts_that_break_the_contract_are_refused() {
         let long = "x".repeat(MOST_FIELD + 1);
         assert_eq!(of(&RECORD.replace("English (UK)", &long)), None);
         let many = format!(

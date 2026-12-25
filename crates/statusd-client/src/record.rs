@@ -18,7 +18,8 @@ pub struct Record {
     pub hardware: Option<Hardware>,
     /// `extra.sampledAtMs`: two records of one sample carry the same number.
     pub sampled_at: Option<i64>,
-    /// The keyboard layouts, when the record says the desktop state is available.
+    /// The keyboard layouts, when the record says the desktop state is available and lists them validly; a malformed list is
+    /// `None`, and the rest of the record is read all the same.
     pub layouts: Option<Layouts>,
 }
 
@@ -163,7 +164,9 @@ pub fn parse(line: &str) -> Option<Record> {
     {
         return None;
     }
-    let layouts = input::layouts_of(&record)?;
+    // The layouts are the bar's keyboard selector's, not the readings': a malformed list leaves the selector out and the record
+    // still gives its readings, so a bad layout field cannot take the monitor pill or the popup away.
+    let layouts = input::layouts_of(&record).flatten();
     let empty = Value::Object(serde_json::Map::new());
     let extra = match record.get("extra") {
         None => &empty,
@@ -303,6 +306,22 @@ mod tests {
         let layouts = parse(&line).expect("a record").layouts.expect("layouts");
         assert_eq!(layouts.current, Some(0));
         assert_eq!(layouts.sources[0].display_name, "English (UK)");
+    }
+
+    #[test]
+    fn a_malformed_layout_list_costs_the_layouts_and_nothing_else() {
+        let tail = "\"networkTransmitBytesPerSecond\":62.5";
+        for bad in [
+            "\"desktopStateAvailable\":true,\"inputSources\":\"none\",\"currentInputSource\":null",
+            "\"desktopStateAvailable\":true,\"inputSources\":[{\"type\":\"xkb\"}],\"currentInputSource\":null",
+            "\"desktopStateAvailable\":\"yes\"",
+            "\"desktopStateAvailable\":true",
+        ] {
+            let line = GOOD.replace(tail, &format!("{tail},{bad}"));
+            let record = parse(&line).expect("the readings are good");
+            assert_eq!(record.layouts, None, "{bad}");
+            assert_eq!(record.sample.cpu, Some(17.25));
+        }
     }
 
     #[test]
