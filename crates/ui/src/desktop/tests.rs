@@ -2177,6 +2177,9 @@ fn osd_muted() -> Element {
 fn osd_status() -> Element {
     osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
 }
+fn osd_unavailable() -> Element {
+    osd_card(OsdReading::status("action-unavailable-symbolic", "")).into_element()
+}
 fn osd_amplified() -> Element {
     osd_card(OsdReading::new(
         "audio-volume-overamplified-symbolic",
@@ -2508,6 +2511,35 @@ fn a_status_osd_has_no_bar_and_centres_its_row() {
         "a status icon is the accent"
     );
     shot.show("status");
+}
+
+/// `OsdCard.qml:30,66-67,111,125`: an action the hardware cannot do is the icon alone on an 80 px square: the tile is transparent (the
+/// card's own colour shows through) and the icon is the accent, because only a name that contains `muted` dims it.
+#[test]
+fn an_unavailable_osd_is_the_icon_alone_in_the_accent_on_an_80_px_square() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "osd-unavailable",
+            osd_unavailable,
+            OSD_SIZE,
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("the card's own fill", shot.at(M + 40.0, M + 8.0), card);
+        assert_close("the tile is transparent", shot.at(M + 18.0, M + 40.0), card);
+        assert_close("right of the square", shot.at(M + 90.0, M + 40.0), stage);
+        assert_close("below the square", shot.at(M + 40.0, M + 85.0), stage);
+        assert!(
+            osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
+            "the icon is the accent"
+        );
+        shot.show("unavailable");
+    }
 }
 
 /// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to

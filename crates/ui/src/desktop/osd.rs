@@ -217,9 +217,10 @@ fn percent_text(value: i64) -> String {
     crate::tr!("ui-osd-percent", value = value)
 }
 
-/// The tint of the card's icon: dim for a muted or unavailable reading, the accent for a live one.
+/// The tint of the card's icon: dim for a muted reading, the accent for any other (`OsdCard.qml:125`: only a name that contains
+/// `muted` dims it; an action that is unavailable is the accent).
 fn icon_colour(reading: &OsdReading, palette: &OsdPalette) -> Color {
-    if reading.unavailable() || reading.muted() {
+    if reading.muted() {
         palette.muted
     } else {
         palette.accent

@@ -37,7 +37,7 @@ Drawn by `bingux_ui::desktop::osd_card` (taxonomy: Containers, Desktop surfaces,
 | Content inset | 16 px each side, vertically centred, 12 px between the row and the bar                                                               | `:104-111`                   |
 | Row           | the tile, then the text column taking what is left (`fillWidth`), then the percentage flush with the right content edge, 12 px apart | `:113-168`                   |
 | Tile          | 48x48, radius 8, `elevated`                                                                                                          | `:117-121`                   |
-| Icon          | 24 px, accent; `muted` ink when the name contains `muted` or the action is unavailable                                               | `:122-127`                   |
+| Icon          | 24 px, accent; `muted` ink when the name contains `muted` (an action that is unavailable is the accent)                              | `:122-127`                   |
 | Title         | 16 px semibold, `text`, one line, elided                                                                                             | `:132-142`                   |
 | Detail        | 12 px, `muted`, one line, elided, hidden when empty; 4 px under the title                                                            | `:143-153`                   |
 | Percentage    | 20 px semibold, tabular figures, `text`, a rolling count (no stepping), shown only with a level                                      | `:155-168`                   |
@@ -49,7 +49,7 @@ Text comes from the reading's icon name (`OsdReading::title` and `detail`, `:35-
 `action-unavailable-symbolic` "{label} unavailable" (or "Action unavailable"), and anything else its label (or "System control").
 A name containing `muted` adds the detail "Muted"; otherwise a label that differs from the title is the detail. The percentage is
 `round(max(0, level) * 100)`, not scaled by the maximum, so 1.25 reads "125%". A `maximum` of 0 counts as 1. A negative level or
-maximum is a status: no bar and no number, and the card is 80 tall. `action-unavailable-symbolic`, and a status with no label whose icon names no control, is the icon alone on a transparent tile, 80 by 80, with no text (`OsdCard.qml:30,66`); a screen reader says "Action unavailable". The surface takes the size of the card on show (`Osd::fit`, `set_surface`), no wider than the narrowest output leaves (its width less 32); the sidebar's inset does not narrow it further. A screen reader gets the title and the percentage.
+maximum is a status: no bar and no number, and the card is 80 tall. `action-unavailable-symbolic`, and a status with no label whose icon names no control, is the icon alone in the accent on a transparent tile, 80 by 80, with no text (`OsdCard.qml:30,66,111,125`); a screen reader says "Action unavailable". The surface takes the size of the card on show (`Osd::fit`, `set_surface`), no wider than the narrowest output leaves (its width less 32); the sidebar's inset does not narrow it further. A screen reader gets the title and the percentage.
 
 **A card shows whole.** The icon is a raster made on a worker, and the QML's card has its icon in its first frame. Before its first
 record the plugin's root draws `osd_idle`, which rasterises the icons the desktop's senders ask for (the audio service's volume and
