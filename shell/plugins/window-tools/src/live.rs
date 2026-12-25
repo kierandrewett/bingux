@@ -10,7 +10,7 @@ use gnoblin::stdlib::prelude::*;
 use gnoblin::stdlib::{ClientState, WindowState};
 use gnoblin::{Client, Gnoblin, LogLevel};
 
-use crate::rows::{Action, Facts, OutputBox};
+use crate::rows::{Action, Can, Facts, OutputBox};
 
 /// What the menu and the dialog need to know of a window.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +36,31 @@ pub trait Desktop {
     fn focused(&self) -> Option<(u64, (f64, f64))>;
     /// The middle of the window that has the keyboard, in global logical pixels: which output the person is working on.
     fn focused_centre(&self) -> Option<(f64, f64)>;
+}
+
+/// What the window allows. The tree has no `minimizable`, `maximizable`, `movable`, `resizable` or `closable`; the one thing it
+/// says is the window's size hints, and a window whose least size is its most size cannot be resized or maximised (what Mutter's
+/// `can_maximize` and `allows_resize` decided). The rest stay allowed, as the QML's `!== false` left them for a window that
+/// stated nothing.
+fn can_of(client: &Client) -> Can {
+    let fixed = client.size_hints().ok().flatten().is_some_and(|hints| {
+        fixed_size(
+            hints.min_width,
+            hints.min_height,
+            hints.max_width,
+            hints.max_height,
+        )
+    });
+    Can {
+        maximise: !fixed,
+        resize: !fixed,
+        ..Can::default()
+    }
+}
+
+/// Whether the hints pin the window to one size. A field is 0 until the client states it.
+pub fn fixed_size(min_width: f64, min_height: f64, max_width: f64, max_height: f64) -> bool {
+    min_width > 0.0 && min_height > 0.0 && min_width == max_width && min_height == max_height
 }
 
 /// The desktop of a running Gnoblin.
@@ -169,6 +194,7 @@ impl Desktop for Live {
             title: client.title().unwrap_or_default(),
             app_id: client.app_id().unwrap_or_default(),
             facts: Facts {
+                can: can_of(&client),
                 minimised: client.minimised().unwrap_or(false),
                 maximised: client.maximised().unwrap_or(false),
                 above: client.keep_above().unwrap_or(false),
@@ -213,5 +239,18 @@ impl Desktop for Live {
         if let Err(error) = client.kill() {
             self.warn("force quit", &error);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixed_size;
+
+    #[test]
+    fn only_equal_stated_least_and_most_sizes_pin_a_window() {
+        assert!(fixed_size(400.0, 300.0, 400.0, 300.0));
+        assert!(!fixed_size(400.0, 300.0, 800.0, 600.0));
+        assert!(!fixed_size(0.0, 0.0, 0.0, 0.0));
+        assert!(!fixed_size(400.0, 300.0, 0.0, 0.0));
     }
 }

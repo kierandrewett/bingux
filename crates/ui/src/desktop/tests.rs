@@ -4707,6 +4707,36 @@ fn a_workspace_change_card_is_two_lines_on_a_card_with_16_px_of_padding() {
     }
 }
 
+thread_local! {
+    static CHANGE_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+fn a_measured_workspace_change() -> Element {
+    workspace_change_card(2, "Work")
+        .on_size(|size: (f32, f32)| CHANGE_SIZE.with(|held| held.set(size)))
+        .into_element()
+}
+
+/// The QML card is `content.implicitHeight + 2 x osdPadding` (`WorkspaceChangeSurface.qml:53`): a 12 px `Text` is 15 px tall, a 16 px
+/// one 20, 4 px between them (`spaceSmall`) and 16 px of padding at each side, so 71 px, not the 70 that fractional lines gave.
+#[test]
+fn a_workspace_change_card_is_71_px_tall() {
+    for (scheme, flat, scale) in LOOKS {
+        CHANGE_SIZE.with(|held| held.set((0.0, 0.0)));
+        let _shot = render(
+            "workspace-change-size",
+            a_measured_workspace_change,
+            (400.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let (width, height) = CHANGE_SIZE.with(std::cell::Cell::get);
+        assert_eq!(width, 360.0, "the card is the OSD's width");
+        assert_eq!(height, 71.0, "15 + 4 + 20 + 32 px");
+    }
+}
+
 /// A width the output gives (`min(osdWidth, width - 2 x osdPadding)`) is the card's, and a name too long for it is cut short inside
 /// the padding rather than running out of the card.
 #[test]

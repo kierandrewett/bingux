@@ -16,9 +16,19 @@ are from `shell/bingux`).
   plugin needs: an event (or a signal of the `seat`) naming the pad device (id, name, type), the output the pointer is on, its
   buttons with the actions the configuration gives them, its mode groups and its rings, strips and dials. That is new public
   API, so it is Gnoblin's owner's decision; the card waits for it.
-- **"Always on Visible Workspace"** in the window menu needs a per-window sticky flag. The SDK has none, so the row is left out.
-- The capability flags the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`) are not in the tree:
-  every row is as if the window allows it.
+- **"Always on Visible Workspace"** (`WindowMenu.qml:98`) is not offered. Evidence (Gnoblin `05f620cdd`, the revision `shell/Cargo.toml`
+  pins): the one sticky switch is the export `window-state::sticky` (`plugins/window-state/src/exports.rs:278`), which toggles the
+  window that has the keyboard (`on_focused`), not a window named by the caller, and nothing reads whether a window is sticky
+  (`grep -rn sticky crates/gnoblin/src` finds no `Client`, `ClientState` or `WindowState` member). `window-state::sticky-rule WINDOW
+  true|false` names a window but only sets a rule's word, which the user's choice overrides, and it too cannot be read back. The menu
+  needs a window id and a checked state, so the row waits for a per-window sticky property on the SDK. The row is not faked by
+  focusing the window and toggling blind: its check mark would be a guess.
+- **The capability flags** the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`;
+  `WindowMenu.qml:68-101,134-136`) are not in the tree (no such member in `crates/gnoblin/src/generated/model_api.rs`'s `Client`;
+  they were Mutter's `can_minimize` and the like, and only the QML tests' fake window list still sets them). `Facts::can` carries them
+  and the rows follow them as the QML did (Hide, Maximize and Close disabled, Move and Resize left out), and `live::can_of` fills the
+  two a size hint answers: a window whose least size is its most size cannot be resized or maximised. The other three stay allowed,
+  which is what `!== false` gave a window that stated nothing.
 
 ## The pieces
 
