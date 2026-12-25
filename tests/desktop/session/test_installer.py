@@ -183,6 +183,7 @@ class Daemon:
         self.heard: list[dict] = []
         self.cancelled = threading.Event()
         self.cancel_asked = threading.Event()
+        self.phase = ""
         self.committed = threading.Event()
         self.release = threading.Event()
         self.stopping = False
@@ -253,6 +254,7 @@ class Daemon:
         plan = request["plan"]
         hostname = plan["hostname"]
         for phase in PHASES:
+            self.phase = phase
             if phase == "shrink" and not plan.get("shrink"):
                 continue
             if self.cancelled.is_set() and phase in ("validate", "preflight", "commit"):
@@ -656,7 +658,10 @@ def test_cancel_is_gone_from_the_commit_phase_on(start):
     switch_consent_on(session)
     session.key("Return")
     on_page(session, "Installing Bingux", timeout=20)
-    session.wait_until(daemon.committed.is_set, 20, "the daemon to reach the commit phase")
+    # Two bounds, each naming what it waits for: the plugin's install request reaching the daemon (the plugin thread and its
+    # worker are slow on a loaded machine), then the daemon's own phases, which run at its pace and need no screen.
+    session.wait_until(lambda: daemon.of("install"), 120, "the install request to reach the daemon")
+    session.wait_until(daemon.committed.is_set, 60, "the daemon to reach the commit phase")
     wait_for_text(session, "The disk is being changed", timeout=20)
     session.wait_until(
         lambda: session.capture().find_text("Cancel", box=CARD) is None, 20, "Cancel to leave the card", interval=0.4
