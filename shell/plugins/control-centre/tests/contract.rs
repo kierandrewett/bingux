@@ -412,8 +412,13 @@ fn the_bluetooth_tile_follows_an_adapter_that_appears_after_the_card_opened() {
 
 /// A stand-in for `bsmctl`: it writes each command line to `calls` beside it and answers what the test says. `request` is its
 /// answer to a request (a JSON line, with the exit status of `status`), `events` what `monitor` prints before it waits.
+///
+/// A child process writes the script, not this one. Tests run on threads of one process, and a thread that forks while this
+/// process still holds the script open for writing gives its child a copy of that descriptor: running the script then fails with
+/// "text file busy" until the child has called exec.
 fn stand_in_bsmctl(request: &str, status: u8, events: &str) -> (tempfile::TempDir, String) {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
 
     let directory = tempfile::tempdir().expect("a directory");
     let program = directory.path().join("bsmctl");
@@ -422,8 +427,22 @@ fn stand_in_bsmctl(request: &str, status: u8, events: &str) -> (tempfile::TempDi
          if [ \"$1\" = monitor ]; then\ncat <<'EVENTS'\n{events}\nEVENTS\nsleep 3\nexit 0\nfi\n\
          cat <<'ANSWER'\n{request}\nANSWER\nexit {status}\n"
     );
-    std::fs::write(&program, script).expect("the script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let mut writer = Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&program)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("sh");
+    writer
+        .stdin
+        .take()
+        .expect("its input")
+        .write_all(script.as_bytes())
+        .expect("the script");
+    assert!(
+        writer.wait().expect("sh ends").success(),
+        "the script was written"
+    );
     let path = program.to_str().expect("a path").to_owned();
     (directory, path)
 }
