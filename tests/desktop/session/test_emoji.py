@@ -4,13 +4,15 @@ Each test starts its own headless Gnoblin with only the `emoji` plugin, the virt
 state directory. The card is read from screenshots (where it is and how big) and from the plugin's `emoji::status` export (what the
 model holds), and what it keeps is read from the files.
 
-The glyphs of the grid need a colour emoji font in the session; the checks that read pixels do not read the glyphs.
+The glyphs of the grid need a colour emoji font in the session. The grid is drawn with the system's `Noto Color Emoji`, in whichever
+build the system has (bitmap `CBDT`, or vector `COLRv1`): `test_the_grid_draws_colour_glyphs` runs with the system's font and, when
+`BINGUX_TEST_COLRV1_FONT` names a COLRv1 build of it, again with that file as the only `Noto Color Emoji` of the session.
 
 Differences from the QML shell that remain, each with its reason:
 
-* A choice is typed into the app that had the keyboard before the picker, by `bingux-shell-client insert-text`, an input method for
-  as long as it takes (design/surfaces/emoji.md, "Insertion"); the QML's two-step insertion (choose, then press the shortcut again
-  in the field) is one step here. The test client's text field is what receives it.
+* A choice is typed into the app that had the keyboard before the picker, by the compositor (`Seat.commit_text`), once the compositor says
+  that app's text field is enabled again; the QML's two-step insertion (choose, then press the shortcut again in the field) is one step
+  here (design/surfaces/emoji.md, "Insertion"). Real GTK 4 and foot windows, and the test client's field, receive it.
 * The tone button and the categories have no tooltips: the shell has no shared tooltip card yet.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
 """
@@ -18,6 +20,7 @@ Differences from the QML shell that remain, each with its reason:
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -29,6 +32,11 @@ from bxdesktop.kdl import SessionConfig, native_plugin
 pytestmark = pytest.mark.needs_gnoblin
 
 CARD = (440, 408)
+ENTRY = Path(__file__).resolve().parents[1] / "clients" / "gtk_entry.py"
+# What the card keeps from the caret's line, and how far left of the caret its edge starts (`EmojiPicker.qml`, `PopupPlacement.js`).
+CARET_GAP = 12
+CARET_LEAD = 24
+COLRV1_FONT = os.environ.get("BINGUX_TEST_COLRV1_FONT")
 
 
 @pytest.fixture
@@ -57,7 +65,7 @@ def tools(plugin_stack):
 def start(request, plugin_stack, artifact_root, emoji_binary, tools, tmp_path):
     sessions: list[Session] = []
 
-    def start(name: str = "") -> tuple[Session, Path]:
+    def start(name: str = "", colrv1_font: Path | None = None) -> tuple[Session, Path]:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(native_plugin("emoji", emoji_binary),),
@@ -74,6 +82,8 @@ def start(request, plugin_stack, artifact_root, emoji_binary, tools, tmp_path):
             env={"BINGUX_SHELL_CLIENT": str(tools["client"])},
         )
         sessions.append(session)
+        if colrv1_font is not None:
+            only_this_emoji_font(session, colrv1_font)
         session.start()
         session.wait_until(lambda: plugin_state(session) == "running", 30, "the emoji plugin to run")
         use_1080p(session)
@@ -83,6 +93,21 @@ def start(request, plugin_stack, artifact_root, emoji_binary, tools, tmp_path):
     for session in sessions:
         session.stop()
         session.assert_ended()
+
+
+def only_this_emoji_font(session: Session, font: Path) -> None:
+    """Makes `font` the only `Noto Color Emoji` the session's fontconfig finds: it is in the session's own fonts, and the system's
+    file of that name is rejected."""
+    fonts = session.root / "home" / ".local" / "share" / "fonts"
+    fonts.mkdir(parents=True)
+    (fonts / "Noto-Color-Emoji-test.ttf").write_bytes(font.read_bytes())
+    config = session.root / "home" / ".config" / "fontconfig"
+    config.mkdir(parents=True)
+    (config / "fonts.conf").write_text(
+        '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
+        "  <selectfont><rejectfont><glob>*/NotoColorEmoji.ttf</glob><glob>*/Noto-COLRv1.ttf</glob></rejectfont></selectfont>\n"
+        "</fontconfig>\n"
+    )
 
 
 def use_1080p(session: Session) -> None:
@@ -217,7 +242,7 @@ def test_a_choice_with_no_text_field_says_so_in_a_notification(start, tools):
         "the notification of the failed insertion",
     )
     text = monitor.log.read_text(errors="replace")
-    assert "focus a text field" in text, text
+    assert "No text field has the keyboard" in text, text
     assert json.loads((state_dir / "recent.json").read_text()) == ["😀"], "the choice is a recent all the same"
 
 
@@ -234,3 +259,133 @@ def test_the_tone_row_and_its_choice_are_kept(start):
     assert status(session)["visible"], "the card stays when a tone is chosen"
     assert status(session)["tone"] == 2
     session.key("Escape", settle=0.5)
+
+
+def saturated_pixels(shot, box: tuple[int, int, int, int]) -> int:
+    """How many pixels of `box` (left, top, right, bottom) are far from grey: what a colour glyph has and a mono one has not."""
+    left, top, right, bottom = box
+    area = shot.pixels[top:bottom, left:right, :3].astype(np.int16)
+    return int(((area.max(axis=-1) - area.min(axis=-1)) > 60).sum())
+
+
+@pytest.mark.parametrize("font", ["system", "colrv1"])
+def test_the_grid_draws_colour_glyphs(start, font):
+    """The empty grid: the glyphs must be drawn whether the system's Noto Color Emoji is the bitmap build or the vector one."""
+    if font == "colrv1":
+        if not COLRV1_FONT or not Path(COLRV1_FONT).is_file():
+            pytest.skip("BINGUX_TEST_COLRV1_FONT does not name a COLRv1 build of Noto Color Emoji")
+        session, _ = start(colrv1_font=Path(COLRV1_FONT))
+    else:
+        session, _ = start()
+    open_card(session)
+    shot = session.screenshot("grid")
+    state = status(session)
+    left, top = int(state["x"]), int(state["y"])
+    # The rows under the first one: the first row holds the selected cell, which is tinted.
+    box = (left + 16, top + 16 + 40 + 32 + 8 + 48 + 8, left + CARD[0] - 16, top + CARD[1] - 40)
+    drawn = saturated_pixels(shot, box)
+    assert drawn > 2000, f"only {drawn} coloured pixels in the grid with the {font} font: the emoji are not drawn"
+
+
+def window_of(session: Session, client) -> dict:
+    return next(w for w in session.windows() if w["id"] == client.window["id"])
+
+
+def entry_client(session: Session, name: str, text: str, position: int, left: int = 60, top: int = 120):
+    """A GTK window whose field starts as `text` with its caret at `position`; it keeps its text in `/tmp/NAME` of the session."""
+    client = session.launch(
+        ["python3", str(ENTRY), f"/tmp/{name}", text, str(position), str(left), str(top)],
+        title="entry",
+        env={"GDK_BACKEND": "wayland"},
+    )
+    session.wait_focused(client)
+    time.sleep(0.8)
+    return client
+
+
+def test_a_choice_is_typed_at_the_caret_of_a_gtk_field(start):
+    session, _ = start()
+    written = session.root / "tmp" / "entry.txt"
+    entry_client(session, "entry.txt", "ab", 1)
+    assert written.read_text() == "ab|1"
+    open_card(session)
+    session.key("Return", settle=0.3)
+    session.wait_until(lambda: written.read_text() == "a\U0001f600b|2", 20, "the emoji to be typed between a and b")
+    assert not status(session)["visible"]
+
+
+def test_the_card_sits_above_the_caret_and_follows_it(start):
+    session, _ = start()
+    client = entry_client(session, "entry.txt", "text", 4, left=60, top=300)
+    window = window_of(session, client)
+    open_card(session)
+    state = status(session)
+    caret = state["caret"]
+    assert caret is not None, "the focused field told the compositor where its caret is"
+    # The caret is inside the field of the window.
+    assert window["x"] + 60 <= caret["x"] <= window["x"] + window["width"] - 60, (caret, window)
+    assert window["y"] + 300 <= caret["y"] <= window["y"] + window["height"], (caret, window)
+    # The card is above the caret's line with the gap, its edge a lead to the left of the caret (`PopupPlacement.place`).
+    assert abs(state["y"] + CARD[1] + CARET_GAP - caret["y"]) <= 1, (state, caret)
+    assert abs(state["x"] - (caret["x"] - CARET_LEAD)) <= 1, (state, caret)
+    session.key("Escape", settle=0.6)
+    # The caret moves with the text: the card of the next opening is that far to the right.
+    session.type("abcdef", settle=0.5)
+    open_card(session)
+    moved = status(session)
+    assert moved["caret"]["x"] > caret["x"] + 20, (moved["caret"], caret)
+    assert abs(moved["x"] - (moved["caret"]["x"] - CARET_LEAD)) <= 1, moved
+
+
+def test_the_card_sits_at_the_caret_of_a_field_in_a_gtk_popover(start):
+    """A field in a popup that grabbed the keyboard has a caret like a window's field, so the card needs no case for it."""
+    session, _ = start()
+    client = session.launch(
+        ["python3", str(ENTRY), "/tmp/popover.txt", "", "0", "60", "40", "popover"],
+        title="entry",
+        env={"GDK_BACKEND": "wayland"},
+    )
+    session.wait_focused(client)
+    # The popover opens half a second after the window and takes the keyboard.
+    time.sleep(2.5)
+    window = window_of(session, client)
+    open_card(session)
+    state = status(session)
+    caret = state["caret"]
+    assert caret is not None, (
+        "the field of the popover told the compositor where its caret is, and the compositor placed it"
+    )
+    # The field is the popover's, which hangs from the button under the window's first field.
+    assert window["x"] <= caret["x"] <= window["x"] + window["width"], (caret, window)
+    assert window["y"] + 40 < caret["y"] < window["y"] + window["height"] + 200, (caret, window)
+    assert abs(state["x"] - (caret["x"] - CARET_LEAD)) <= 1, (state, caret)
+
+
+def test_a_card_for_a_field_with_no_caret_opens_at_the_resting_place(start, tools):
+    session, _ = start()
+    client = session.launch([str(tools["test_client"]), "textfield", "/tmp/typed.txt"], title="test-client")
+    session.wait_focused(client)
+    time.sleep(0.8)
+    open_card(session)
+    state = status(session)
+    assert state["caret"] is None
+    assert (state["x"], state["y"]) == (740, 215)
+
+
+def test_a_choice_is_typed_into_foot(start):
+    session, _ = start()
+    line = session.root / "tmp" / "foot.txt"
+    client = session.launch(
+        ["foot", "-T", "footfield", "-e", "sh", "-c", 'IFS= read -r line; printf %s "$line" > /tmp/foot.txt; sleep 30'],
+        title="footfield",
+    )
+    session.wait_focused(client)
+    time.sleep(1.0)
+    open_card(session)
+    session.key("Return", settle=0.3)
+    session.wait_until(
+        lambda: not status(session)["typing"] and not status(session)["visible"], 20, "the choice to be typed"
+    )
+    time.sleep(0.5)
+    session.key("Return", settle=0.5)
+    session.wait_until(lambda: line.exists() and line.read_text() == "\U0001f600", 15, "the line the terminal read")
