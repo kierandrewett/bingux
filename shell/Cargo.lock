@@ -754,6 +754,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-test-tree-probe"
+version = "0.1.0"
+dependencies = [
+ "gnoblin",
+ "serde_json",
+]
+
+[[package]]
 name = "bingux-text"
 version = "0.1.0"
 dependencies = [
