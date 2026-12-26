@@ -245,7 +245,7 @@ fn json_to_item(value: &Value) -> Item {
             } else {
                 let mut array = toml_edit::Array::new();
                 for item in items {
-                    if let Some(value) = json_to_item(item).into_value().ok() {
+                    if let Ok(value) = json_to_item(item).into_value() {
                         array.push(value);
                     }
                 }

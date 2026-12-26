@@ -210,7 +210,7 @@ fn string_list(value: &Value) -> Option<Vec<&str>> {
     value.as_array()?.iter().map(Value::as_str).collect()
 }
 
-fn unique<'a>(items: &[&'a str]) -> bool {
+fn unique(items: &[&str]) -> bool {
     let set: HashSet<&&str> = items.iter().collect();
     set.len() == items.len()
 }
