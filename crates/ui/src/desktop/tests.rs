@@ -3785,38 +3785,116 @@ fn scaled_cut_out() -> Element {
         .into_element()
 }
 
-/// A cut-out under a scaled element is scaled with it, once: the square is 40 px at 10, 10 and the element scales by 1.5 about
-/// (30, 30), so the cut-out that is 10 px square at 15, 15 of the square is 15 px square at 7.5, 7.5 of the picture. Scaled twice it
-/// came out at -7.5, -7.5, a hole where the square's own corner is and none where the cut-out should be.
+/// The same ground and square with the cut-out on the element that is scaled (the dock's tile is scaled and the icon's cut-outs are
+/// inside it; here the owner carries the scale itself).
+fn owner_scaled_cut_out() -> Element {
+    cut_specimen(|owner| owner.scale(1.5), |parent| parent)
+}
+
+/// The owner of the cut-out turned a quarter, about its middle.
+fn rotated_cut_out() -> Element {
+    cut_specimen(|owner| owner.rotation(90.0), |parent| parent)
+}
+
+/// A tile as it is while dragged, scaled by 1.06 about its middle.
+fn dragged_tile_cut_out() -> Element {
+    cut_specimen(|owner| owner, |parent| parent.scale(1.06))
+}
+
+/// A 60 px ground with a 40 px red square at 10, 10 whose owner is changed by `owner` and whose parent by `parent`, with a 10 px
+/// square cut out of it at 5, 5.
+fn cut_specimen(owner: fn(Rect) -> Rect, parent: fn(Rect) -> Rect) -> Element {
+    let square = owner(
+        rect()
+            .width(Size::px(40.0))
+            .height(Size::px(40.0))
+            .background(Color::from_rgb(200, 40, 40))
+            .cut_outs(vec![CutOut {
+                x: 5.0,
+                y: 5.0,
+                width: 10.0,
+                height: 10.0,
+                radius: 2.0,
+                strength: 1.0,
+            }]),
+    );
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(parent(rect().width(Size::px(40.0)).height(Size::px(40.0))).child(square))
+        .into_element()
+}
+
+/// A cut-out is drawn with the owner's own transform and once: the square is 40 px at 10, 10 (middle 30, 30) and the cut-out is
+/// 10 px square at 15, 15 of the picture before any transform. Scaled by 1.5 it is 15 px square at 7.5, 7.5 (scaled twice it came out
+/// at -7.5, a hole where the square's corner is); scaled by 1.06 (a dragged tile) it is at 14.1; turned a quarter about the middle
+/// it is at 35..45, 15..25. Each case is checked at device scales 1 and 2, in both schemes.
 #[test]
-fn a_cut_out_under_a_scaled_element_scales_with_it_once() {
+fn a_cut_out_is_drawn_with_its_owners_transform_once() {
+    type Case = (
+        &'static str,
+        fn() -> Element,
+        &'static [(f32, f32)],
+        &'static [(f32, f32)],
+    );
+    // Points that are clear, and points of the square that are whole.
+    let cases: [Case; 4] = [
+        (
+            "parent scaled by 1.5",
+            scaled_cut_out,
+            &[(15.0, 15.0), (21.0, 21.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "owner scaled by 1.5",
+            owner_scaled_cut_out,
+            &[(15.0, 15.0), (21.0, 21.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "tile scaled by 1.06",
+            dragged_tile_cut_out,
+            &[(19.0, 19.0), (22.0, 22.0)],
+            &[(8.0, 8.0), (27.0, 27.0), (30.0, 40.0)],
+        ),
+        (
+            "owner turned a quarter",
+            rotated_cut_out,
+            &[(40.0, 20.0)],
+            &[(20.0, 20.0), (20.0, 40.0), (40.0, 40.0)],
+        ),
+    ];
+    let ground = Color::from_rgb(20, 60, 200);
+    let square = Color::from_rgb(200, 40, 40);
     for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
-        let mut shot = render_bare("scaled-cut-out", scaled_cut_out, (60.0, 60.0), scheme);
-        let ground = Color::from_rgb(20, 60, 200);
-        let square = Color::from_rgb(200, 40, 40);
-        assert!(
-            close(shot.at(15.0, 15.0), ground, 6),
-            "{scheme:?}: the cut-out is clear where it is scaled to: {:?}",
-            shot.at(15.0, 15.0)
-        );
-        assert!(
-            close(shot.at(3.0, 3.0), square, 6),
-            "{scheme:?}: the square's corner is whole, which a cut-out scaled twice takes out: {:?}",
-            shot.at(3.0, 3.0)
-        );
-        assert!(
-            close(shot.at(30.0, 40.0), square, 6),
-            "{scheme:?}: the rest of the square is as it was"
-        );
-        // The cut-out's far edge is at 22.5: a point of the square just inside it is clear, and one just outside is not.
-        assert!(
-            close(shot.at(21.0, 21.0), ground, 6),
-            "{scheme:?}: inside its far corner"
-        );
-        assert!(
-            close(shot.at(24.5, 24.5), square, 6),
-            "{scheme:?}: outside its far corner"
-        );
+        for scale in [1.0, 2.0] {
+            for (name, build, clear, whole) in cases {
+                let mut shot = render(
+                    "cut-out-transform",
+                    build,
+                    (60.0 + 2.0 * M, 60.0 + 2.0 * M),
+                    scale,
+                    scheme,
+                    false,
+                );
+                for (x, y) in clear {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, ground, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is clear: {got:?}"
+                    );
+                }
+                for (x, y) in whole {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, square, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is whole: {got:?}"
+                    );
+                }
+            }
+        }
     }
 }
 

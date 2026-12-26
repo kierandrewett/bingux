@@ -128,11 +128,9 @@ impl RenderPipeline<'_> {
                 }
 
                 let layer = self.canvas.save();
-                // The canvas as it is before this element's rotations and scales are concatenated: the cut-outs below are drawn in
-                // the coordinates of the elements that own them, not of this one.
-                let base_matrix = effect_state
-                    .is_some_and(|effect_state| !effect_state.cut_outs.is_empty())
-                    .then(|| self.canvas.local_to_device_as_3x3());
+                // The canvas as it is after this element's rotations and before its scales are concatenated (set below, with the
+                // rotations): the cut-outs are drawn in the coordinates of the elements that own them, not of this one.
+                let mut base_matrix = None;
 
                 let element = self.tree.elements.get(node_id).unwrap();
                 let text_style_state = self.tree.text_style_state.get(node_id).unwrap();
@@ -198,6 +196,9 @@ impl RenderPipeline<'_> {
                             }),
                         );
                         self.canvas.concat(&matrix);
+                    }
+                    if !effect_state.cut_outs.is_empty() {
+                        base_matrix = Some(self.canvas.local_to_device_as_3x3());
                     }
 
                     let render_rect = element.render_rect(
