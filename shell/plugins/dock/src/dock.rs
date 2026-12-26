@@ -731,14 +731,7 @@ impl Dock {
             let windows: Vec<(WindowId, bool)> = group
                 .windows
                 .iter()
-                .map(|id| {
-                    (
-                        *id,
-                        self.tracker
-                            .window(*id)
-                            .is_some_and(|window| window.focused),
-                    )
-                })
+                .map(|id| (*id, self.tracker.window(*id).is_some_and(Window::in_front)))
                 .collect();
             let launching = self.launches.launching(&group.id);
             let notifications = if group.windows.is_empty() {
@@ -1098,11 +1091,10 @@ impl Dock {
         if hovered {
             return Plate::Hover;
         }
-        let active = group.windows.iter().any(|id| {
-            self.tracker
-                .window(*id)
-                .is_some_and(|window| window.focused)
-        });
+        let active = group
+            .windows
+            .iter()
+            .any(|id| self.tracker.window(*id).is_some_and(Window::in_front));
         if active { Plate::Active } else { Plate::Clear }
     }
 
@@ -1162,9 +1154,7 @@ impl Dock {
             .get(&identity)
             .is_some_and(|group| {
                 group.windows.iter().any(|id| {
-                    self.tracker
-                        .window(*id)
-                        .is_some_and(|window| window.focused)
+                    self.tracker.window(*id).is_some_and(Window::in_front)
                         || self.tracker.active_window(&[*id]) == Some(*id)
                 })
             })
