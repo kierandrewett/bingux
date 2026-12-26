@@ -274,6 +274,21 @@ def card_box(session: Session, blank: np.ndarray):
     return changed_box(blank, session.capture().pixels)
 
 
+# What a menu is at least, against what else changes between two captures: the field's caret blinks (a few px wide and about 20 tall)
+# and a row lit or pressed by the pointer is 50 px tall. A menu has two rows or more of its own.
+MENU_MIN_WIDTH = 40
+MENU_MIN_HEIGHT = 60
+
+
+def menu_box(session: Session, plain: np.ndarray):
+    """The box (x0, y0, x1, y1) of what the application menu adds to `plain`, a capture taken without it, or None while there is
+    none: the caret in another phase than in `plain`, or a row lit by the pointer, does not make a menu."""
+    box = changed_box(plain, session.capture().pixels)
+    if box is None or box[2] - box[0] <= MENU_MIN_WIDTH or box[3] - box[1] <= MENU_MIN_HEIGHT:
+        return None
+    return box
+
+
 def wait_for_card(session: Session, blank: np.ndarray, present: bool = True, timeout: float = 10.0):
     """The card's box once it is on screen (or gone)."""
     box = None
@@ -505,19 +520,21 @@ def test_the_application_menu_opens_on_the_menu_key_and_escape_closes_it_alone(s
     card = card_box(session, blank)
     plain = session.capture().pixels.copy()
     session.key("Menu")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu to be drawn")
+    session.wait_until(lambda: menu_box(session, plain) is not None, 10, "the menu to be drawn")
     time.sleep(0.4)
     session.screenshot("application-menu")
     session.key("Escape")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is None, 10, "the menu to close")
+    session.wait_until(lambda: menu_box(session, plain) is None, 10, "the menu to close")
     assert card_box(session, blank) == card, "Escape closed the menu and left the card"
     # A right click on the second row opens the menu where the pointer is; "Open" starts the application.
     x0, y0, x1, y1 = card
     row = (x0 + 200, y0 + 6 + 52 + 4 + 24 + 50 + 2 + 25)
     session.move(row[0] + 4, row[1])
     session.move(row[0], row[1])
+    # The pointer lights the row, so the menu is told from the screen as it is with the pointer there.
+    lit = session.settled().pixels.copy()
     session.click(button="right")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu at the pointer")
+    session.wait_until(lambda: menu_box(session, lit) is not None, 10, "the menu at the pointer")
     session.screenshot("application-menu-click")
     session.key("Down")
     session.key("Return")
@@ -536,9 +553,7 @@ def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
     plain = session.capture().pixels.copy()
 
     def menu_is_up() -> bool:
-        # The field's caret may be in another phase than in `plain` (3 px wide); a menu is far wider.
-        box = changed_box(plain, session.capture().pixels)
-        return box is not None and box[2] - box[0] > 40
+        return menu_box(session, plain) is not None
 
     session.key("Menu")
     session.wait_until(menu_is_up, 10, "the menu to be drawn")
