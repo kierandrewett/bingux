@@ -28,6 +28,7 @@ CRATE_DIRS = {
     "bingux-data-usage": "crates/data-usage",
     "bingux-system": "crates/system",
     "bingux-sni": "crates/sni",
+    "bingux-statusd-client": "crates/statusd-client",
     "bingux-config": "crates/config",
     "bingux-searchd": "services/searchd",
     "bingux-statusd": "services/statusd",

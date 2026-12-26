@@ -23,6 +23,7 @@ use super::count::animated_count;
 use super::menu::{DeskMenu, DeskMenuAt, desk_menu, desk_menu_content, desk_menu_item};
 use super::osd::{OsdReading, osd_card};
 use super::popup::ChromeDraw;
+use super::readouts::{MetricReadout, metric_readouts};
 use super::symbolic::symbolic_icon;
 use super::tooltip::{AnchorRect, tooltip_bubble};
 use crate::component::ComponentName;
@@ -1667,12 +1668,15 @@ impl Component for SessionScreen {
 // ---- The bar ------------------------------------------------------------------------------------------------------------
 
 /// What the lock's bar shows (`StatusBar.qml` in the locked context).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BarView {
     /// `ddd d MMM`, the first label of the clock pill.
     pub date: String,
     /// The time, `hh:mm`, the second label.
     pub time: String,
+    /// The system monitor pill's readouts, while the status daemon's feed is fresh: the pill is absent otherwise, not a row of
+    /// dashes (`StatusBar.qml:190-197`).
+    pub metrics: Option<Vec<MetricReadout>>,
     /// The keyboard layouts the compositor reports, when it does: the selector shows only then (`StatusBar.qml:205`).
     pub keyboard: Option<LayoutView>,
     /// The symbolic icons of the controls cluster: network, volume, Bluetooth.
@@ -2021,6 +2025,15 @@ impl Component for SessionBar {
         ])
         .horizontal_padding(BAR_PRIMARY_PAD)
         .interactive();
+        // The pill answers the pointer and the keyboard although a press does nothing here: `SessionScreen.qml:125-140` connects
+        // neither `metricsPerformanceRequested` nor `metricsConfigureRequested`.
+        let metrics = view.metrics.as_ref().map(|readouts| {
+            pill([metric_readouts(readouts)])
+                .horizontal_padding(BAR_PRIMARY_PAD)
+                .item_gap(space::PAD)
+                .on_press(crate::tr!("ui-session-bar-metrics"), |()| {})
+                .into_element()
+        });
         let keyboard = view.keyboard.clone().map(|layouts| {
             session_layout_pill(layouts, self.on_layout.clone(), self.on_layout_menu.clone())
                 .into_element()
@@ -2079,6 +2092,7 @@ impl Component for SessionBar {
             .child(clock)
             .child(
                 zone(Align::End)
+                    .maybe_child(metrics)
                     .maybe_child(keyboard)
                     .maybe_child(controls)
                     .child(bell),

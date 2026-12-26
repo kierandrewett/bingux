@@ -17,6 +17,7 @@ bingux-shell-host = { path = "../../host", features = ["embed"] }
 bingux-ui.workspace = true
 # The monitor and the calendar, shared with the sidebar.
 bingux-shell-panes = { path = "../../panes" }
+bingux-statusd-client = { path = "../../../crates/statusd-client" }
 # Battery, audio, privacy and the notification count come from Gnoblin's services.
 gnoblin = { workspace = true, features = ["services"] }
 # The tray (StatusNotifierItem and dbusmenu) and the system state the controls pill shows.

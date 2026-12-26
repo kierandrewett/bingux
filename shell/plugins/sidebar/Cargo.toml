@@ -18,6 +18,7 @@ bingux-shell-host = { path = "../../host", features = ["embed"] }
 bingux-ui = { workspace = true, features = ["terminal"] }
 # The System and Calendar panels, shared with the top bar's popups.
 bingux-shell-panes = { path = "../../panes" }
+bingux-statusd-client = { path = "../../../crates/statusd-client" }
 # The preferences (`desktop.sidebar`, `desktop.sidebar_edge`, `desktop.layout`, `desktop.dock`).
 bingux-config = { path = "../../../crates/config" }
 gnoblin = { workspace = true, features = ["services"] }

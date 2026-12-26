@@ -213,7 +213,7 @@ impl Case {
         for _ in 0..TILES {
             let mut icon = app_icon(ICON.as_str(), IconSize::App).edge(56.0);
             if let Some(shadow) = self.shadow {
-                icon = icon.shadow(shadow);
+                icon = icon.silhouette_shadow(shadow);
             }
             if self.cut {
                 icon = icon.cut_outs(vec![CutOut {
