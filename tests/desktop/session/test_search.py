@@ -303,6 +303,20 @@ def wait_for_card(session: Session, blank: np.ndarray, present: bool = True, tim
     return box
 
 
+def steady_card_box(session: Session, blank: np.ndarray, timeout: float = 20.0):
+    """The card's box once it has stayed the same over three looks half a second apart: rows that come late make it taller."""
+    seen: list = []
+
+    def steady() -> bool:
+        seen.append(card_box(session, blank))
+        del seen[:-3]
+        time.sleep(0.5)
+        return len(seen) == 3 and seen[0] is not None and seen[0] == seen[1] == seen[2]
+
+    session.wait_until(steady, timeout, "the card to have its rows", interval=0.0)
+    return seen[-1]
+
+
 def test_a_tap_of_super_opens_the_card_above_the_middle_and_a_second_closes_it(start):
     session, _ = start()
     blank = session.settled().pixels.copy()
@@ -417,7 +431,7 @@ def test_arrows_move_the_selection_and_return_activates_it(start):
 
 # How many times the effect is played, at most, to have a frame of it: the frames come from threads that each spend 100 ms or more
 # over a capture, so one playing of 260 ms is seen by some of them or, on a busy machine, by none.
-LAUNCH_ATTEMPTS = 6
+LAUNCH_ATTEMPTS = 12
 # What differs from the desktop counts as the icon when it is at least this many px across, as a single stray pixel is not.
 ICON_MIN = 20
 
@@ -557,7 +571,7 @@ def test_the_application_menu_opens_on_the_menu_key_and_escape_closes_it_alone(s
     session.type("fi")
     session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
     time.sleep(0.8)
-    card = card_box(session, blank)
+    card = steady_card_box(session, blank)
     plain = session.capture().pixels.copy()
     session.key("Menu")
     session.wait_until(lambda: menu_box(session, plain) is not None, 10, "the menu to be drawn")
@@ -565,7 +579,8 @@ def test_the_application_menu_opens_on_the_menu_key_and_escape_closes_it_alone(s
     session.screenshot("application-menu")
     session.key("Escape")
     session.wait_until(lambda: menu_box(session, plain) is None, 10, "the menu to close")
-    assert card_box(session, blank) == card, "Escape closed the menu and left the card"
+    # The card is still there, as it was, a moment after the menu has gone: one that Escape closed too would never be again.
+    session.wait_until(lambda: card_box(session, blank) == card, 10, "the card to be there as it was")
     # A right click on the second row opens the menu where the pointer is; "Open" starts the application.
     x0, y0, x1, y1 = card
     row = (x0 + 200, y0 + 6 + 52 + 4 + 24 + 50 + 2 + 25)
@@ -589,7 +604,7 @@ def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
     wait_for_card(session, blank)
     session.type("fi")
     session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
-    time.sleep(0.8)
+    steady_card_box(session, blank)
     plain = session.capture().pixels.copy()
 
     def menu_is_up() -> bool:
@@ -606,7 +621,10 @@ def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
     wait_for_card(session, blank)
     session.type("fi")
     time.sleep(1.5)
-    assert not menu_is_up(), "the card opened again with the menu it had before"
+    # A menu left up from before takes the first Escape and leaves the card; a card that opened with no menu closes with it. The
+    # rows that arrive late make the card taller than it was, so the screen cannot tell a menu from them.
+    session.key("Escape")
+    wait_for_card(session, blank, present=False)
     session.log_report().assert_clean()
 
 

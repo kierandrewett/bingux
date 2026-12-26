@@ -800,8 +800,22 @@ def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
     time.sleep(2.0)
     assert session.capture().is_blank(), "no label comes up at the start, only when a person changes workspace"
     before = blank(session)
-    _, delivered = switch_to(session, 2)
-    frames = watch(session, before)
+    delivered = 0.0
+    frames: list[Frame] = []
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        if attempt > 1:
+            # A change the plugin was not yet listening for brings no label: back to the first workspace, and once its label
+            # (if it had one) has gone, the change is made again.
+            switch_to(session, 1)
+            session.wait_until(
+                lambda: session.capture().changed_box(before, change_region(session)) is None,
+                15,
+                "the label of the way back to go",
+            )
+        _, delivered = switch_to(session, 2)
+        frames = watch(session, before)
+        if any(frame.box is not None for frame in frames):
+            break
     card = card_of(frames, before, change_region(session))
     Image.fromarray(card.shot.pixels).save(session.artefacts / "workspace-change.png")
     assert card.has("Workspace 2") and card.has("Mail"), f"the label names the workspace: {card.reads()!r}"
@@ -893,11 +907,11 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
     def differing(frame: Frame) -> int:
         return int((np.abs(frame.shot.pixels.astype(int) - before.pixels.astype(int)).max(axis=2) > 25).sum())
 
-    # A card the compositor has drawn before its words are laid out is an outline without words: the pictures with the most pixels
-    # are read, most first, until one has the words of the second change.
+    # A card the compositor has drawn before its words are laid out is an outline without words: the pictures are read, the ones
+    # with the most pixels first, until one has the words of the second change.
     reads: list[str] = []
     said = False
-    for frame in sorted(seen, key=differing, reverse=True)[:8]:
+    for frame in sorted(seen, key=differing, reverse=True):
         card = Card(frame.shot, frame.box, before, region, psm=6, pad=0)
         reads.append(card.reads())
         assert not card.has("Mail"), f"nothing of the first change is left beside it: {reads!r}"
@@ -939,13 +953,16 @@ def test_the_label_takes_no_click_and_not_the_keyboard(start):
     rest = session.settled()
     # The label's own area: the windows' frames, which change with the keyboard, lie outside it.
     label = (width // 2 - 190, height - CHANGE_BOTTOM - 90, width // 2 + 190, height - CHANGE_BOTTOM + 6)
-    clicked = False
+    taken = False
+    saw_label = False
     for attempt in range(1, CLICK_ATTEMPTS + 1):
         if attempt > 1:
-            # The click of the last attempt came late and gave the first window the keyboard: back to how the test begins.
+            # The click of the last attempt came late, or while the windows were still sliding in: back to how the test begins.
             there = window_now(session, other)
             session.click(there["x"] + there["width"] // 2, there["y"] + there["height"] // 2)
             session.wait_until(lambda: focused(session, other), 10, "the second window to take the keyboard back")
+        # The pointer is away from the label's place, so that the click's own move is what puts it over the first window.
+        session.move(width - 10, height - 10)
         # Away and back: the label of the way back is over the first window.
         switch_to(session, 2)
         time.sleep(3.0)
@@ -955,13 +972,29 @@ def test_the_label_takes_no_click_and_not_the_keyboard(start):
         session.wait_until(
             lambda: focused(session, other), 10, "the label to leave the keyboard with the window that had it"
         )
+        # The first window is where it was placed: a click while the workspace still slides in meets nothing of it.
+        session.wait_until(
+            lambda: all(window_now(session, under)[key] == window[key] for key in ("x", "y", "width", "height")),
+            10,
+            "the first window to be back where it was placed",
+        )
         session.click(*point, settle=0.0)
         # The label is up in the first picture taken after the click, so it was up when the click came.
-        clicked = session.capture().changed_box(rest, label) is not None
-        if clicked:
-            break
-    assert clicked, f"the label was gone before a picture could say the click met it, in {CLICK_ATTEMPTS} attempts"
-    session.wait_until(lambda: focused(session, under), 10, "the window under the label to take the click")
+        if session.capture().changed_box(rest, label) is None:
+            continue
+        saw_label = True
+        # A window that takes the click shows the label did not: one that does not in this attempt may have come late or
+        # been under a slide, so the click is made again; a label that took the click would fail every attempt.
+        try:
+            session.wait_until(lambda: focused(session, under), 3, "the window under the label to take the click")
+        except TimeoutError:
+            continue
+        taken = True
+        break
+    assert saw_label, f"the label was gone before a picture could say the click met it, in {CLICK_ATTEMPTS} attempts"
+    assert taken, (
+        f"the window under the label never took a click that came while the label was up, in {CLICK_ATTEMPTS} attempts"
+    )
 
 
 # ---- the first-login card ------------------------------------------------------------------------------------------------------
