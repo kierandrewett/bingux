@@ -4,7 +4,7 @@ Fed with log lines and canary lines, as the session harness reads them, so it ne
 was made for: stalls hit turns at random, at the rate the canary measures, so stalls spread over many kinds of turn pass; a defect
 repeats on one kind of turn, whatever size it shows (30 ms again and again, or 70 ms, the size of a stall), so it fails and the report
 names the kind; and a turn too long for any stall that the canary saw fails alone. A turn that happens once for each node or plugin (a first
-picture, an entry) is a kind of its own that may have the slow turns that the stalls alone give in 1% of runs, a kind slow in most of its
+picture, an entry) is a kind of its own that may have the slow turns that the stalls alone give in all but a few runs, a kind slow in most of its
 turns fails, what the stalls may excuse of a hot kind is capped, and `BINGUX_BUDGET_GATE=1` is the strict gate of an idle machine.
 """
 
@@ -152,9 +152,10 @@ def test_the_canary_is_read_from_its_lines():
     assert QUIET.expected_stalls(2.0**logs.HAZARD_EXPONENT) == pytest.approx(QUIET.rate_upper)
     assert QUIET.expected_stalls(4 * 2.0**logs.HAZARD_EXPONENT) == pytest.approx(4 * QUIET.rate_upper)
     assert QUIET.largest_us == 48_000
-    # No stall over 80 ms was seen, so the floor of 160 ms is the limit; a canary that saw a larger one moves it.
-    assert QUIET.single_turn_limit_us == 160_000
-    assert Canary.parse(canary_text(500, 4, charged_us=(150_000,))).single_turn_limit_us == 170_000
+    # The limit of one turn alone is the ceiling, 1 s; a canary that saw a stall over half of it moves it to twice the stall.
+    assert QUIET.single_turn_limit_us == logs.SINGLE_TURN_CEILING_US == 1_000_000
+    assert Canary.parse(canary_text(500, 4, charged_us=(150_000,))).single_turn_limit_us == 1_000_000
+    assert Canary.parse(canary_text(500, 4, charged_us=(600_000,))).single_turn_limit_us == 1_200_000
 
 
 def test_a_canary_that_saw_no_stall_still_has_an_upper_bound_and_one_that_did_not_run_has_none():
@@ -163,7 +164,7 @@ def test_a_canary_that_saw_no_stall_still_has_an_upper_bound_and_one_that_did_no
     assert (quiet.bursts, quiet.stalls, quiet.rate) == (64, 0, 0.0)
     # Few bursts say little: the upper bound is wide, and it is what the allowance is made of.
     assert quiet.rate_upper > 0.04
-    assert quiet.single_turn_limit_us == 160_000
+    assert quiet.single_turn_limit_us == logs.SINGLE_TURN_CEILING_US
     none = Canary()
     assert none.expected_stalls(100.0) == 0.0
     assert "no canary ran" in none.describe()
@@ -210,19 +211,21 @@ def test_a_kind_that_costs_a_stalls_size_every_time_fails_the_same_way():
     assert judge_turns(log_of(always, 20_000), LOADED).ok
 
 
-def test_one_turn_over_the_largest_canary_stall_plus_a_margin_fails_alone():
-    # The floor is above two stalls of the machine's quantum (60 to 80 ms each): a turn two stalls made 150 ms long is the machine's.
-    assert judge_turns(log_of([slow_turn(90_000)], 4000), QUIET).ok
-    assert judge_turns(log_of([slow_turn(150_000)], 4000), QUIET).ok
-    for cpu in (161_000, 200_000, 300_000):
-        verdict = judge_turns(log_of([slow_turn(cpu)], 4000), QUIET)
-        assert not verdict.ok, f"{cpu} us is more than any stall of this machine: {verdict.report}"
-        assert len(verdict.alone) == 1 and "ALONE dock/render slow turn" in verdict.report
-    # The limit follows the machine: a canary that saw a stall of 190 ms excuses a turn of 200.
-    big = Canary.parse(canary_text(1000, 20, charged_us=(30_000, 190_000)))
-    assert big.single_turn_limit_us == 210_000
-    assert judge_turns(log_of([slow_turn(200_000)], 4000), big).ok
-    assert not judge_turns(log_of([slow_turn(300_000)], 4000), big).ok
+def test_one_turn_over_the_ceiling_fails_alone_and_turns_over_100_ms_are_counted_against_the_big_stalls_seen():
+    # Two stalls of the machine's quantum (60 to 80 ms each) make a turn of 150 ms: a stall of this size is the machine's, once.
+    for cpu in (90_000, 150_000, 300_000):
+        assert judge_turns(log_of([slow_turn(cpu)], 4000), QUIET).ok
+    # Over the ceiling no stall seen explains it.
+    verdict = judge_turns(log_of([slow_turn(1_100_000)], 4000), QUIET)
+    assert not verdict.ok and len(verdict.alone) == 1 and "ALONE dock/render slow turn" in verdict.report
+    # The turns over 100 ms are a family: twenty of 150 ms in a run whose canary saw no stall over 48 ms are not the machine's, though
+    # each of them is under the ceiling and the kind (`dock/render`) has room for them.
+    many = judge_turns(log_of([slow_turn(150_000) for _ in range(20)], 4000), QUIET)
+    assert not many.ok and many.failed == () and "turn(s) over 100 ms" in many.report
+    # A canary that saw big stalls expects them: the same twenty turns are the share of its stalls that are over 100 ms.
+    big = Canary.parse(canary_text(1000, 200, charged_us=(30_000, 150_000)))
+    assert judge_turns(log_of([slow_turn(150_000) for _ in range(20)], 4000), big).ok
+    assert Canary.parse(canary_text(500, 4, charged_us=(600_000,))).single_turn_limit_us == 1_200_000
 
 
 def test_a_turn_of_30_ms_once_is_a_stall_and_thirty_times_is_not():
@@ -467,14 +470,17 @@ def run_canary(program: Path, tmp_path: Path, *args: str, bursts: int = 8) -> st
     return log.read_text()
 
 
-def test_the_canary_program_logs_its_start_and_a_heartbeat_and_nothing_else_on_a_quiet_machine(tmp_path: Path):
-    text = run_canary(build_canary(tmp_path), tmp_path, "500", "3000", "4", "0")
-    assert text.startswith("canary start work_us="), text
-    start = text.splitlines()[0]
-    assert start.endswith(" sleep_us=3000 threads=4"), text
-    assert "canary bursts n=" in text and " short=0\n" in text
+def test_the_canary_program_logs_its_start_then_heartbeats_and_stalls_and_nothing_else(tmp_path: Path):
+    # A heartbeat is written for every eighth burst that is not itself a stall, so on a loaded machine the sixteen bursts the test waits
+    # for may be heartbeats, stalls or both: what is never there is a line of another kind.
+    text = run_canary(build_canary(tmp_path), tmp_path, "500", "3000", "4", "0", bursts=16)
+    lines = text.splitlines()
+    assert lines[0].startswith("canary start work_us="), text
+    assert lines[0].endswith(" sleep_us=3000 threads=4"), text
+    assert all(line.startswith(("canary bursts n=", "canary stall n=")) for line in lines[1:]), text
+    assert any(line.startswith(("canary bursts n=", "canary stall n=")) for line in lines[1:]), text
     canary = Canary.parse(text)
-    assert canary.bursts >= 8 and canary.short_bursts == 0
+    assert canary.bursts >= 16 and canary.short_bursts == 0 and not canary.failed
     assert canary.work_us > 0 and canary.short_work_us == 0
 
 
@@ -517,7 +523,7 @@ def session_of(slow: list[str], steady: int, firsts: int = 3, entries: int = 0, 
 
 def test_a_slow_first_picture_fails_among_thousands_of_fast_turns_and_is_a_kind_of_its_own():
     # Four thousand steady renders and three first pictures, two of which took 30 ms (a canary like a quiet minute expects 0.1 stalls
-    # for the first pictures, and one stall is allowed: the machine gives two in under 1% of runs). Counted with the steady renders
+    # for the first pictures, and one stall is allowed: the machine gives two in under 2% of runs). Counted with the steady renders
     # they were two slow turns of 4,004 and passed on the slack; the first pictures have no fast siblings, so they are their own kind.
     log = session_of([slow_first_picture(30_000)] * 2, 4000, firsts=2)
     assert log.turns["dock/first"] == 4 and log.turns["dock/render"] == 4000
@@ -526,9 +532,7 @@ def test_a_slow_first_picture_fails_among_thousands_of_fast_turns_and_is_a_kind_
     assert [kind.kind for kind in verdict.failed] == ["dock/first"]
     (kind,) = verdict.failed
     assert kind.once and kind.allowed == 1 and len(kind.slow) == 2
-    assert (
-        "FAIL dock/first: 4 timed turns" in verdict.report and "stalls alone give in over 1% of runs" in verdict.report
-    )
+    assert "FAIL dock/first: 4 timed turns" in verdict.report and "the most that stalls alone give" in verdict.report
     # The same turns, not first pictures, are two of 4,004 steady renders, and a stall of the machine's size: they pass.
     steady = judge_turns(session_of([slow_turn(30_000)] * 2, 4000), QUIET)
     assert steady.ok and [kind.kind for kind in steady.kinds] == ["dock/render"]
@@ -581,7 +585,7 @@ def test_a_first_picture_that_is_slow_in_every_session_fails_the_run_and_one_in_
     ]
     assert not judge_sessions(quarter).ok
     # A run judged session by session leaves the once kinds to the run (`once=False`): a session's report lists them, and never fails them.
-    # A session with two slow first pictures (the most that stalls give in 1% of runs of this size is one) fails when judged alone.
+    # A session with two slow first pictures (the most that stalls give in all but 2% of runs of this size is one) fails when judged alone.
     two = [(session_of([slow_first_picture(8_000), slow_first_picture(8_001)], 1200, entries=1), canary)]
     alone = judge_sessions(two, once=False)
     assert alone.ok and "info dock/first" in alone.report
@@ -589,9 +593,14 @@ def test_a_first_picture_that_is_slow_in_every_session_fails_the_run_and_one_in_
 
 
 def test_a_kind_that_is_slow_in_most_of_its_turns_fails_whatever_it_is_allowed():
-    # Two turns, both slow: a loaded machine's slack of 2 would pass them.
+    # Two turns, both slow: a kind of two turns has no majority to speak of (two of two is chance in a run of many such kinds) and the
+    # slack of 2 passes them; the run that pools the kind over its sessions is what sees a defect that repeats.
     both = judge_turns(log_of([slow_turn(12_000, "osd", "events")] * 2, 2, plugin="osd"), LOADED)
-    assert not both.ok and both.failed[0].mostly_slow and "slow in most of its turns" in both.report
+    assert both.ok and not both.kinds[0].mostly_slow
+    # With the turns of a majority (SMALL_KIND_TURNS or more) the share counts whatever the allowance: 8 of 12.
+    turn = logs.SlowTurn.read(slow_turn(12_000, "osd", "events"))
+    assert logs.KindVerdict("osd/events", 12, (turn,) * 8, 0.0, 6.0, 20.0).mostly_slow
+    assert not logs.KindVerdict("osd/events", 9, (turn,) * 8, 0.0, 6.0, 20.0).mostly_slow
     # Five of seven in a kind that has so few turns.
     most = TurnLog.from_lines(
         [
@@ -786,6 +795,34 @@ def asleep_turn(cpu_us: int, asleep_us: int, voluntary: int | None = 1) -> str:
     return line.replace("voluntary_switches=1", f"voluntary_switches={voluntary}" if voluntary is not None else "")
 
 
+def unmeasured_turn(cpu_us: int) -> str:
+    """A slow turn line of a host that could not read the thread's scheduler figures (`bingux_shell_host::timing::UNMEASURED_FIELD`)."""
+    return slow_turn(cpu_us).replace(
+        "runnable_wait_us=800 voluntary_switches=1 forced_switches=2", "scheduler_unmeasured=1"
+    )
+
+
+def test_a_slow_turn_with_no_scheduler_figures_is_inconclusive_and_not_a_turn_that_never_blocked():
+    line = unmeasured_turn(70_000)
+    turn = logs.SlowTurn.read(line)
+    assert turn.unmeasured and turn.asleep_us is None and turn.voluntary is None
+    assert not logs.SlowTurn.read(slow_turn(70_000)).unmeasured
+    # The marker survives the trimmed copy a summary keeps.
+    assert logs.SlowTurn.read(logs.trimmed(line)).unmeasured
+    # Alone it is a stall's size, which the machine gives, but the judge has not seen whether the code waited: not a pass.
+    verdict = judge_turns(log_of([line], 4000), LOADED)
+    assert verdict.ok and verdict.inconclusive
+    assert "INCONCLUSIVE" in verdict.report and "scheduler_unmeasured" in verdict.report
+    with pytest.raises(pytest.skip.Exception):
+        verdict.assert_ok()
+    # A turn that is measured gives the plain pass, and a failure is still a failure whatever is unmeasured.
+    assert not judge_turns(log_of([slow_turn(70_000)], 4000), LOADED).inconclusive
+    failing = judge_turns(log_of([line, *[slow_turn(8_000) for _ in range(300)]], 4000), QUIET)
+    assert not failing.ok and not failing.inconclusive
+    # The idle machine's strict gate fails any slow turn, measured or not.
+    assert not judge_turns(log_of([line], 4000), LOADED, strict=True).ok
+
+
 def test_a_turn_that_blocked_once_and_woke_late_is_a_slow_turn_of_its_kind_and_one_that_slept_longer_is_the_codes():
     # 70 ms asleep with one voluntary switch is what a thread that blocked for a moment and was woken late looks like on the loaded
     # build machine (87 of 7,384 such turns): it is counted in its kind like a stall.
@@ -889,3 +926,29 @@ def test_a_session_judged_apart_is_read_at_the_power_its_whole_run_measured(tmp_
         write_session(tmp_path, f"s{at}", lines, canary.text())
     done = run_budget(tmp_path)
     assert done.returncode == 0 and "turn budget: PASS" in done.stdout, done.stdout
+
+
+def test_the_tail_of_a_count_is_poisson_and_grows_with_the_dispersion_and_shrinks_with_the_share_of_a_run():
+    # Poisson: P(X >= 1) = 1 - exp(-mean), P(X >= 2) = 1 - exp(-mean) (1 + mean).
+    assert logs.count_tail(1, 0.12) == pytest.approx(1 - 2.718281828459045**-0.12)
+    assert logs.count_tail(2, 0.12) == pytest.approx(1 - 2.718281828459045**-0.12 * 1.12)
+    assert logs.count_tail(0, 0.12) == 1.0 and logs.count_tail(3, 0.0) == 0.0
+    # A rate that drifts between windows makes a big count likelier at the same mean.
+    assert logs.count_tail(4, 2.0, 2.0) > logs.count_tail(4, 2.0, 1.0)
+    assert logs.allowed_count(2.0, 0.01, 2.0) > logs.allowed_count(2.0, 0.01, 1.0)
+    # The share of a run is divided among its kinds: a run of sixteen once kinds allows each of them no fewer slow turns than one.
+    assert logs.allowed_count(0.3, 0.02 / 16) >= logs.allowed_count(0.3, 0.02)
+    assert logs.allowed_count(0.0, 0.01) == 0.0
+    # A kind spread thinly over sessions has the dispersion of a Poisson count; one session's own expectation has more.
+    assert logs.dispersion_of(1.0, 33 * (1.0 / 33) ** 2) == pytest.approx(1.0 + logs.STALL_RATE_VARIANCE / 33)
+    assert logs.dispersion_of(5.0, 25.0) == pytest.approx(1.0 + 5 * logs.STALL_RATE_VARIANCE)
+    assert logs.dispersion_of(0.0, 0.0) == 1.0
+
+
+def test_a_canary_that_could_not_map_its_memory_is_noisy_and_the_session_is_not_judged():
+    text = canary_text(500, 10) + "canary mmap failed\n"
+    canary = Canary.parse(text)
+    assert canary.failed and canary.noisy and Canary.parse(canary.text()).failed
+    assert Canary.pooled([QUIET, canary]).failed and not Canary.pooled([QUIET]).failed
+    verdict = judge_turns(log_of([slow_turn(70_000)], 4000), canary)
+    assert verdict.inconclusive and "INCONCLUSIVE" in verdict.report

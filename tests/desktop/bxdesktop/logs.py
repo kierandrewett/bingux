@@ -104,6 +104,9 @@ WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
 SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
 # The most voluntary switches a callback may have had for its asleep time to be put down to the machine (see `asleep_finding`).
 MACHINE_SWITCHES = 2
+# The field a turn line carries in place of `runnable_wait_us`, `voluntary_switches` and `forced_switches` when the host could not read
+# the thread's scheduler figures (`bingux_shell_host::timing::UNMEASURED_FIELD`).
+UNMEASURED_FIELD = "scheduler_unmeasured"
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
@@ -127,14 +130,33 @@ KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
 # it is charged more.
 TURN_BUDGET_US = 5000
 
-# One turn this far over the largest stall the canary saw fails on its own: no stall seen on the machine explains it. The floor is for
-# a canary that saw few stalls, or none, and the margin for a stall a little larger than any the canary happened to meet. The floor
-# is two stalls of the machine's quantum and a margin: on the build machine at a load of 90 the canary's bursts were charged 60 to 80 ms
-# in most stalls and over 100 ms in 48 of 46,792 bursts (3.5% of the stalls: a thread that loses its virtual CPU twice in a row), over
-# 150 ms in 4 (0.3%), the largest 256 ms; so 100 ms false-failed a turn that two stalls made 137, 147 and 150 ms in three sessions of one
-# run, and 160 ms is over 99.7% of the stalls.
-SINGLE_TURN_FLOOR_US = 160_000
-SINGLE_TURN_MARGIN_US = 20_000
+# FALSE-FAIL TARGET. A defect-free run on a loaded machine fails the judge's statistical rules in at most RUN_FALSE_FAIL_TARGET (5%) of
+# runs. Each rule that counts stalls below gets a share of that target, and its threshold is derived from the share (the arithmetic is
+# in `docs/desktop-testing.md`, "The false-fail target"): once kinds ONCE_RUN_ALPHA and turns over BIG_TURN_US BIG_TURN_RUN_ALPHA; the
+# rule of the other kinds (`expected + 3 sqrt + 2`, hot-kind cap) fails a Poisson count in 8e-5 of
+# runs at 1 expected stall, 8e-4 at 20 and 1.3e-3 at 200, for each kind, about 10 kinds a run: about 1%. It takes no account of
+# over-dispersion, which makes it fail more, and it is left as it is. 0.02 + 0.01 + 0.01 = 4%, under the target.
+RUN_FALSE_FAIL_TARGET = 0.05
+ONCE_RUN_ALPHA = 0.02
+BIG_TURN_RUN_ALPHA = 0.01
+# Stalls are over-dispersed: the canary's windows of 1, 10 and 30 s had 1.3, 2.4 and 4.2 times a Poisson count's variance (4.7% of 2 ms
+# bursts on average, 2.6 to 6.9% in windows of 60 s). A rate that drifts between windows is a gamma mixture of Poisson counts whose
+# variance is `mean + STALL_RATE_VARIANCE * mean^2` for the counts of one session; the variance in excess of the mean fits 0.09 to 0.25 of
+# the squared count (1.4 stalls at 12 in a 10 s window, 3.2 at 37 in 30 s, 0.3 at 1.2 in 1 s) and 0.12 is the 10 s figure, the length of the
+# stretch in which a session's first pictures and entries happen. A kind's dispersion is 1 + STALL_RATE_VARIANCE * (sum of each session's
+# expected squared) / (sum of each session's expected): 1 for kinds spread thinly over many sessions, more for one session's own.
+STALL_RATE_VARIANCE = 0.12
+# A turn charged over this is more than one ordinary stall (60 to 80 ms in most, over 100 ms in 3.5% of the stalls of a load of 90: a
+# thread that loses its virtual CPU twice in a row). The turns over it are a family of their own: their number is judged against the
+# stalls this big that the canary saw (BIG_TURN_RUN_ALPHA), instead of one fixed size that a run's many turns will sooner or later pass.
+BIG_TURN_US = 100_000
+# One turn over this fails on its own: the largest stall seen in 27,000 bursts was 303 ms, and this is over three times that (a canary
+# that saw larger moves it to twice the largest).
+SINGLE_TURN_CEILING_US = 1_000_000
+# A kind with fewer timed turns than this has no majority to speak of: two of three is chance in a run of many such kinds (about 15 of them,
+# at 0.3 to 0.9% for each, were 5% of runs), so the share of its slow turns says nothing and only its allowance (`expected + 3 sqrt + 2`)
+# judges it. A defect that repeats on a small kind is seen by the run, which pools the kind over its sessions.
+SMALL_KIND_TURNS = 10
 # A kind of turn fails when its slow turns pass the stalls the canary's rate expects for it by this many standard deviations and a
 # fixed slack: a Poisson count a few deviations over its mean is not chance, and the slack keeps a count of one or two (a kind that
 # has little time at risk) from failing on a single unlucky stall.
@@ -169,15 +191,12 @@ REPORT_TURNS = 3
 # has no fast siblings to excuse it, so it is a kind of its own, and its exposure is its own (a turn of the steady state is never
 # credited to it).
 ONCE_PARTS = ("first", "entry")
-# What the stalls may excuse of a once kind: as many slow turns as the stalls alone give in more than ONCE_TAIL of runs (the Poisson
-# tail at the stalls expected, `once_allowance`). The deviations of a kind of many turns say nothing of a kind of a few: the earlier
-# allowance, `expected + 3 sqrt(expected) - 1`, passed no slow turn at an expectation under 0.31 stalls, and stalls give one slow turn
-# in 1 - exp(-expected) of runs, up to 27%. A run of the 18 OSD sessions at a load of 70 (the canary charged in 12% of its 2 ms
-# bursts) was failed by one first picture of the wallpaper charged 70.8 ms of CPU, of 3 first pictures that expected 0.12 stalls; the
-# same picture, with the same pixels and the same wait for the write, cost 5.9 ms in another session. Together with the OSD's own first
-# pictures (0.09) the earlier allowance failed 19 defect-free runs in 100. The tail fails at most 1 in 100 for each kind, a kind that
-# is slow again and again fails as before, and a lone slow turn of a kind that expects under 0.01 stalls is still the code's.
-ONCE_TAIL = 0.01
+# What the stalls may excuse of a once kind (a first picture, an entry): as many slow turns as the stalls alone give in more than a
+# share of runs, ONCE_RUN_ALPHA divided among the run's once kinds (a run has about 16: a first picture and an entry for each plugin), at
+# the kind's over-dispersed tail (`allowed_count`). `expected + 3 sqrt(expected) - 1` allowed no slow turn under an expectation of 0.31
+# stalls, and a stall gives one slow turn in 1 - exp(-expected) of runs, up to 27%: a run of the 18 OSD sessions at a load of 70 failed
+# on one first picture of the wallpaper (70.8 ms of CPU, against 5.9 ms for the same picture in another session), and over its 2 once
+# kinds the rule failed 19 defect-free runs in 100. A kind that is slow again and again fails as before.
 # What the machine's stalls may excuse of a hot kind (one with at least HOT_TURNS timed turns): the canary's rate at its 95% upper bound
 # is up to twice the rate it measured when a session is short (100 bursts of one canary of 60 s: 2.4 times at 3%, with 650 bursts 1.4
 # times), and a hot kind multiplies that excess by thousands of turns, so a rate that rests on few bursts is read at no more than
@@ -258,6 +277,7 @@ KEPT_FIELDS = (
     "voluntary_switches",
     "forced_switches",
     "first_paints",
+    UNMEASURED_FIELD,
     *(f"{p}_us" for p in PARTS),
 )
 FIRST_TIMING = re.compile(r"\b\w+_us=")
@@ -288,6 +308,7 @@ class SlowTurn:
         int | None
     )  # the times the thread gave up its CPU of its own accord in the turn; None when the line does not say
     line: str
+    unmeasured: bool = False  # the host could not read the thread's scheduler figures: no run-queue wait, no switches
 
     @classmethod
     def read(cls, line: str) -> SlowTurn:
@@ -301,7 +322,16 @@ class SlowTurn:
         parts = {} if kind == "write" else parts_of(line, fields)
         parts.pop("write", None)
         part = "write" if kind == "write" else max(parts, key=parts.get) if parts else "other"
-        return cls(kind, plugin_of(line), part, charged, asleep, fields.get("voluntary_switches"), line)
+        return cls(
+            kind,
+            plugin_of(line),
+            part,
+            charged,
+            asleep,
+            fields.get("voluntary_switches"),
+            line,
+            fields.get(UNMEASURED_FIELD) == 1,
+        )
 
     @property
     def label(self) -> str:
@@ -436,6 +466,7 @@ class Canary:
     short_bursts: int = 0
     short_work_us: int = 0
     short_charged_us: tuple[int, ...] = ()
+    failed: bool = False  # the canary could not map its memory (`canary mmap failed`): its bursts were short and its rate is too low
 
     @property
     def short_stalls(self) -> int:
@@ -486,7 +517,18 @@ class Canary:
     def noisy(self) -> bool:
         """The canary saw stalls in more than NOISY_RATE of its bursts: the machine took the CPU from the thread too often for a turn
         over 5 ms to say anything about the code. (A canary of fewer than NOISY_MIN_BURSTS bursts is too short to say.)"""
-        return self.bursts >= NOISY_MIN_BURSTS and self.rate > NOISY_RATE
+        return self.failed or (self.bursts >= NOISY_MIN_BURSTS and self.rate > NOISY_RATE)
+
+    def share_over_upper(self, over_us: int) -> float:
+        """The share of this canary's stalls charged over `over_us`, at its 95% upper bound (Wilson). 1 with no stall to go by: no data
+        excuses nothing for a turn this big only when no turn can be expected (the expectation is 0 with no canary)."""
+        n = self.stalls
+        if not n:
+            return 1.0
+        p = sum(1 for us in self.charged_us if us > over_us) / n
+        centre = p + Z_95 * Z_95 / (2 * n)
+        spread = Z_95 * math.sqrt(p * (1 - p) / n + Z_95 * Z_95 / (4 * n * n))
+        return min(1.0, (centre + spread) / (1 + Z_95 * Z_95 / n))
 
     @property
     def largest_us(self) -> int:
@@ -494,8 +536,8 @@ class Canary:
 
     @property
     def single_turn_limit_us(self) -> int:
-        """The CPU time over which one turn fails alone: more than the canary's largest stall and a margin."""
-        return max(SINGLE_TURN_FLOOR_US, self.largest_us + SINGLE_TURN_MARGIN_US)
+        """The CPU time over which one turn fails alone: SINGLE_TURN_CEILING_US, or twice the canary's largest stall if that is more."""
+        return max(SINGLE_TURN_CEILING_US, 2 * self.largest_us)
 
     def describe(self) -> str:
         if not self.bursts:
@@ -519,6 +561,8 @@ class Canary:
             for at, us in enumerate(self.short_charged_us)
         ]
         lines.append(f"canary bursts n={self.bursts + self.short_bursts} at_ms=0 short={self.short_bursts}")
+        if self.failed:
+            lines.append("canary mmap failed")
         return "\n".join(lines) + "\n"
 
     @classmethod
@@ -526,8 +570,12 @@ class Canary:
         """The canary in its log. `n` of a line counts the bursts of every thread, `short` those of the short ones so far, and a stall
         line of a short burst says `work_us` of its own, under the long burst's."""
         total, short_total, work, short_work, charged, short_charged = 0, 0, 0, 0, [], []
+        failed = False
         for line in text.splitlines():
             if not line.startswith("canary "):
+                continue
+            if line.startswith("canary mmap failed"):
+                failed = True
                 continue
             fields = {name: int(value) for name, value in FIELD.findall(line)}
             if line.startswith("canary start"):
@@ -543,7 +591,7 @@ class Canary:
                 else:
                     charged.append(fields["cpu_us"])
         short_work = short_work if short_total else 0
-        return cls(total - short_total, work, tuple(charged), short_total, short_work, tuple(short_charged))
+        return cls(total - short_total, work, tuple(charged), short_total, short_work, tuple(short_charged), failed)
 
     @classmethod
     def read(cls, path: Path) -> Canary:
@@ -563,6 +611,7 @@ class Canary:
             sum(c.short_bursts for c in canaries),
             next((c.short_work_us for c in canaries if c.short_work_us), 0),
             tuple(value for c in canaries for value in c.short_charged_us),
+            any(c.failed for c in canaries),
         )
 
 
@@ -607,7 +656,11 @@ class KindVerdict:
     @property
     def mostly_slow(self) -> bool:
         """Slow in most of its turns (and at least twice): the allowance does not matter."""
-        return len(self.slow) >= MAJORITY_MIN and len(self.slow) > MAJORITY_SHARE * self.turns
+        return (
+            self.turns >= SMALL_KIND_TURNS
+            and len(self.slow) >= MAJORITY_MIN
+            and len(self.slow) > MAJORITY_SHARE * self.turns
+        )
 
     @property
     def ok(self) -> bool:
@@ -615,7 +668,7 @@ class KindVerdict:
 
     def __str__(self) -> str:
         mostly = ", slow in most of its turns" if self.mostly_slow else ""
-        once = ", once for each node or plugin: what stalls alone give in over 1% of runs" if self.once else ""
+        once = ", once for each node or plugin: the most that stalls alone give" if self.once else ""
         return (
             f"{self.kind}: {self.turns} timed turns ({self.cpu_ms:.0f} ms of cpu), {len(self.slow)} slow, "
             f"{self.expected:.2f} expected from the stall rate, at most {self.allowed:.1f} allowed{once}{mostly}"
@@ -657,23 +710,36 @@ def once_kind(label: str) -> bool:
     return label.rpartition("/")[2] in ONCE_PARTS
 
 
-def poisson_tail(count: int, mean: float) -> float:
-    """The probability that a Poisson count of mean `mean` is at least `count`."""
+def count_tail(count: int, mean: float, dispersion: float = 1.0) -> float:
+    """The probability that a count of mean `mean` is at least `count`: Poisson, or negative binomial of variance `dispersion * mean`."""
     if count <= 0:
         return 1.0
     if mean <= 0:
         return 0.0
-    below = sum(math.exp(-mean + at * math.log(mean) - math.lgamma(at + 1)) for at in range(count))
-    return max(0.0, 1.0 - below)
+    if dispersion <= 1.0 + 1e-9:
+        terms = (math.exp(-mean + at * math.log(mean) - math.lgamma(at + 1)) for at in range(count))
+    else:
+        size, keep = mean / (dispersion - 1.0), 1.0 / dispersion
+        head = size * math.log(keep) - math.lgamma(size)
+        terms = (
+            math.exp(head + math.lgamma(at + size) - math.lgamma(at + 1) + at * math.log1p(-keep))
+            for at in range(count)
+        )
+    return max(0.0, 1.0 - sum(terms))
 
 
-def once_allowance(expected: float) -> float:
-    """The most slow turns of a once kind that the stalls alone give in more than ONCE_TAIL of runs, when they expect `expected`: the
-    largest count whose Poisson tail (at least that many) is over ONCE_TAIL. 0 when the stalls give even one in under ONCE_TAIL."""
-    most, bound = 0, expected + 12 * math.sqrt(expected) + 12
-    while most < bound and poisson_tail(most + 1, expected) > ONCE_TAIL:
+def allowed_count(expected: float, tail: float, dispersion: float = 1.0) -> float:
+    """The most slow turns that the stalls alone give in more than `tail` of runs, when they expect `expected`: the largest count whose
+    tail (at least that many) is over `tail`. 0 when the stalls give even one in under `tail`."""
+    most, bound = 0, expected + 12 * math.sqrt(dispersion * expected) + 12
+    while most < bound and count_tail(most + 1, expected, dispersion) > tail:
         most += 1
     return float(most)
+
+
+def dispersion_of(expected: float, expected_squared: float) -> float:
+    """The variance of a kind's stall count over its mean: 1 + STALL_RATE_VARIANCE * sum(e^2) / sum(e) over its sessions' expectations."""
+    return 1.0 + STALL_RATE_VARIANCE * expected_squared / expected if expected > 0 else 1.0
 
 
 def turn_is_the_codes(turn: SlowTurn, limit_us: int) -> bool:
@@ -718,22 +784,26 @@ def judge_sessions(
        first picture of a node and the entry of a plugin are kinds of their own (`ONCE_PARTS`): they happen once for each node or
        plugin, and no turn of the steady state is credited to them.
     2. A kind fails when its slow turns pass lambda + 3 * sqrt(lambda) + 2, with the rate at its 95% upper bound (a canary of few
-       bursts says little). A once kind may have as many slow turns as the stalls alone give in more than ONCE_TAIL (1%) of runs:
-       the largest count whose Poisson tail at lambda is over that (`once_allowance`), so a kind of few turns is not failed by the
-       one stall in a hundred runs that it expects, and a first picture that is slow again and again fails. The allowance of a hot kind
+       bursts says little). A once kind may have as many slow turns as the
+       stalls alone give in all but a share of runs: ONCE_RUN_ALPHA divided among the run's once kinds,
+       at the kind's over-dispersed tail (`allowed_count`, `dispersion_of`), so that a run with nothing wrong fails on them in at most
+       2% of runs (the whole judge: RUN_FALSE_FAIL_TARGET, under 5%), and a first picture that is slow again and again fails. The allowance of a hot kind
        (HOT_TURNS timed turns) is lambda at HOT_RATE_BOUND times the measured rate, never more than the upper bound's, when the canary saw
        HOT_MIN_STALLS stalls, and a share of EXCUSE_SHARE of its timed turns when it did not. A turn of 30 ms that repeats fails that
        way, and so does one that costs a stall's time every time. The power of the turn's length in lambda is the one the canary of the
        run measured with bursts of two lengths, between HAZARD_EXPONENT_MIN and HAZARD_EXPONENT (`measured_exponent`). A session judged
        apart from its run (`shell-budget.py`) is read at the power that the whole run measured (`exponent`): the machine is the same
        and one session has too few stalls of the short bursts to measure it, which left a hot kind at HAZARD_EXPONENT and its 2% share.
-    3. A kind slow in most of its turns (more than MAJORITY_SHARE, and at least twice) fails whatever its allowance, and so does a plugin
+    3. A kind of SMALL_KIND_TURNS timed turns or more slow in most of them (more than MAJORITY_SHARE, and
+       at least twice) fails whatever its allowance, and so does a plugin
        slow in most of all its timed turns (at least PLUGIN_MAJORITY_MIN of them), however they divide among its kinds.
-    4. A turn over the largest stall that the canary of its session saw plus a margin (never under SINGLE_TURN_FLOOR_US) fails alone: no
-       stall seen on the machine explains it. So does a turn whose line shows it asleep (on neither a CPU nor the run queue) for more than
-       the limit of a slow callback, or for half of it with more than MACHINE_SWITCHES voluntary switches (`turn_is_the_codes`): a stall
-       that the guest charges to the CPU clock leaves no sleep, and the machine wakes a thread that blocked briefly late by up to about
-       the limit. A turn asleep for less, with those switches or fewer, is a slow turn of its kind.
+    4. A turn over SINGLE_TURN_CEILING_US (or twice the canary's largest stall) fails alone: no stall of this machine explains it. So
+       does a turn whose line shows it asleep (on neither a CPU nor the run queue) for more than the limit of a slow callback, or for
+       half of it with more than MACHINE_SWITCHES voluntary switches (`turn_is_the_codes`): a stall that the guest charges to the CPU
+       clock leaves no sleep, and the machine wakes a thread that blocked briefly late by up to about the limit. A turn asleep for less,
+       with those switches or fewer, is a slow turn of its kind. The turns over BIG_TURN_US (more than one ordinary stall) are counted as
+       a family, against the stalls this big that the canary saw and the run's total expected stalls, at BIG_TURN_RUN_ALPHA. A slow turn
+       whose line has no scheduler figures (`UNMEASURED_FIELD`) makes a run with no failure inconclusive.
     5. A session whose canary saw stalls in more than NOISY_RATE of its bursts says nothing about the code: it is left out, and a
        verdict with no session left is inconclusive (a skip: `assert_ok`).
     6. `strict` (`BINGUX_BUDGET_GATE=1` when it is None) is the gate of an idle machine: any slow turn fails, and no canary excuses it.
@@ -765,6 +835,9 @@ def judge_sessions(
     timed: dict[str, int] = {}
     cpu_ms: dict[str, float] = {}
     expected: dict[str, float] = {}
+    # The sum over sessions of each session's expected stalls, squared (`dispersion_of`).
+    expected_squared: dict[str, float] = {}
+    session_totals: list[float] = []
     hot_expected: dict[str, float] = {}  # the same at the rate a hot kind may be excused at (`HOT_RATE_BOUND`)
     few_stalls: set[str] = set()  # kinds that a session whose canary saw too few stalls to trust its rate has turns of
     measured_over_run = exponent is not None
@@ -790,23 +863,31 @@ def judge_sessions(
             if session_canary.stalls >= HOT_MIN_STALLS
             else None
         )
+        session_total = 0.0
         for label, risk in turns.risk.items():
             linear = turns.linear.get(label)
-            expected[label] = expected.get(label, 0.0) + session_canary.expected_stalls(risk, linear, exponent)
+            here = session_canary.expected_stalls(risk, linear, exponent)
+            expected[label] = expected.get(label, 0.0) + here
+            expected_squared[label] = expected_squared.get(label, 0.0) + here * here
+            session_total += here
             if hot_rate is None:
                 few_stalls.add(label)
             else:
                 hot_expected[label] = hot_expected.get(label, 0.0) + session_canary.expected_stalls(
                     risk, linear, exponent, rate=hot_rate
                 )
-    limit = max((c.single_turn_limit_us for _, c in judged), default=SINGLE_TURN_FLOOR_US)
+        session_totals.append(session_total)
+    limit = max((c.single_turn_limit_us for _, c in judged), default=SINGLE_TURN_CEILING_US)
+    once_kinds = max(1, sum(1 for label in timed if once_kind(label)))
     kinds = []
     for label in sorted(slow):
         turn_count = timed.get(label, 0)
         is_once = once_kind(label)
         excusable = expected.get(label, 0.0)
         if is_once:
-            allowance = once_allowance(excusable)
+            allowance = allowed_count(
+                excusable, ONCE_RUN_ALPHA / once_kinds, dispersion_of(excusable, expected_squared.get(label, 0.0))
+            )
         else:
             allowance = excusable + ALLOWANCE_DEVIATIONS * math.sqrt(excusable) + ALLOWANCE_SLACK
             if turn_count >= HOT_TURNS:
@@ -833,6 +914,17 @@ def judge_sessions(
                 gating=once or not is_once or strict,
             )
         )
+    # The turns over BIG_TURN_US that are not alone: how many the stalls give, from the share of the canary's stalls that big and the
+    # run's total expected stalls, at the over-dispersed tail of BIG_TURN_RUN_ALPHA.
+    big = [turn for turns_of in slow.values() for turn in turns_of if turn.charged_us > BIG_TURN_US]
+    pooled_canary = Canary.pooled(canary for _, canary in judged)
+    big_share = pooled_canary.share_over_upper(BIG_TURN_US)
+    big_expected = sum(session_totals) * big_share
+    big_allowed = allowed_count(
+        big_expected, BIG_TURN_RUN_ALPHA, dispersion_of(big_expected, sum((t * big_share) ** 2 for t in session_totals))
+    )
+    if strict:
+        big_allowed = 0.0
     mostly_slow_plugins = []
     for plugin in sorted({label.partition("/")[0] for label in timed}):
         labels = [label for label in timed if label.startswith(f"{plugin}/") and not label.endswith("/write")]
@@ -844,6 +936,11 @@ def judge_sessions(
     if alone:
         failures.append(
             f"{len(alone)} turn(s) over {limit / 1000:.0f} ms (more than any stall the canary saw) or asleep: the code spent it"
+        )
+    if len(big) > big_allowed:
+        failures.append(
+            f"{len(big)} turn(s) over {BIG_TURN_US // 1000} ms, and the stalls of this machine give at most {big_allowed:g} in "
+            f"{1 - BIG_TURN_RUN_ALPHA:.0%} of runs ({big_expected:.2f} expected)"
         )
     failed = [kind for kind in kinds if not kind.ok]
     if failed:
@@ -891,7 +988,7 @@ def judge_sessions(
         lines.append(
             f"turn judge: a kind may have its expected stalls + {ALLOWANCE_DEVIATIONS} sqrt "
             f"+ {ALLOWANCE_SLACK} slow turns (a kind of {HOT_TURNS} turns or more: at most the stalls of {HOT_RATE_BOUND:g} times the measured rate), a once kind (first picture, "
-            f"entry) the most that stalls alone give in over {ONCE_TAIL:.0%} of runs, a kind or a plugin slow in over {MAJORITY_SHARE:.0%} of its turns fails; the canary's rate "
+            f"entry) the most that stalls alone give in all but {ONCE_RUN_ALPHA:.0%} of runs (shared among the once kinds), a kind or a plugin slow in over {MAJORITY_SHARE:.0%} of its turns fails; the canary's rate "
             f"is at its 95% upper bound; "
             f"one turn over {limit / 1000:.0f} ms fails alone"
         )
@@ -904,6 +1001,15 @@ def judge_sessions(
             lines += [f"turn judge:      slowest: {turn}" for turn in kind.slow[:REPORT_TURNS]]
     if len(ordered) > REPORT_KINDS:
         lines.append(f"turn judge: ... and {len(ordered) - REPORT_KINDS} more kinds with slow turns")
+    unmeasured = sum(turn.unmeasured for turns, _ in judged for turn in turns.slow)
+    if unmeasured and not failures and not strict:
+        # A slow turn whose scheduler figures the host could not read says nothing of a sleep or a switch: the judge has not seen
+        # whether the code waited, so a run with such a turn is not a pass.
+        lines.append(
+            f"turn judge: INCONCLUSIVE: {unmeasured} slow turn(s) have no scheduler figures ({UNMEASURED_FIELD}): the host could not read "
+            "the thread's run-queue wait or switches, so the judge cannot tell a wait of the code's from the machine's"
+        )
+        return TurnVerdict(True, "\n".join(lines), tuple(kinds), tuple(alone), slow_total, inconclusive=True)
     lines.append("turn judge: PASS" if not failures else "turn judge: FAIL: " + "; ".join(failures))
     return TurnVerdict(not failures, "\n".join(lines), tuple(kinds), tuple(alone), slow_total, strict=strict)
 

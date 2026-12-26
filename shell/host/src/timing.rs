@@ -17,7 +17,8 @@
 //!
 //! Production pays for this in every turn, so [`Meter`] reads the thread's scheduler figures with one `getrusage(RUSAGE_THREAD)` and
 //! one `pread` of a `schedstat` descriptor that each thread opens once: two system calls and no allocation at a turn's start, and the same
-//! two again only for a turn that is logged (`shell/host/tests/meter_cost.rs` measures them).
+//! two again only for a turn that is logged (`shell/host/tests/meter_contract.rs` guards the allocation). Where either read fails the
+//! figures are unknown, not zero: the line says `scheduler_unmeasured=1` and the judge treats the turn as unmeasured.
 //!
 //! - A turn whose CPU time, not counting the picture writes, passes the budget ([`BUDGET`], or `BINGUX_SHELL_TURN_BUDGET_MS`) is
 //!   logged as a warning starting `shell: slow turn`, always. The session tests fail on one.
@@ -346,12 +347,14 @@ pub fn thread_cpu() -> Duration {
 /// serves every plugin of the compositor, and Gnoblin strikes a callback at 2 s.
 pub const SLOW_CALLBACK: Duration = Duration::from_millis(100);
 
-/// How long the calling thread has waited runnable for a CPU so far: the second field of its `schedstat`, in nanoseconds.
+/// How long the calling thread has waited runnable for a CPU so far: the second field of its `schedstat`, in nanoseconds. `None`
+/// where the file cannot be opened or read (a restricted `/proc`, a filter on the system calls): the figure is then unknown, which is
+/// not the same as a wait of nothing.
 ///
 /// The file is opened once for each thread and read with `pread` into a buffer on the stack: a turn pays one system call and no
 /// allocation (a read of the file by name is an open, a read and a close, and a `String`). A thread's `schedstat` shows that
 /// thread's figures to whoever reads it, so the descriptor is the thread's own for as long as the thread lives.
-fn runnable_wait() -> Duration {
+fn runnable_wait() -> Option<Duration> {
     thread_local! {
         static SCHEDSTAT: Option<std::fs::File> = std::fs::File::open("/proc/thread-self/schedstat").ok();
     }
@@ -361,7 +364,7 @@ fn runnable_wait() -> Duration {
             let read = file.as_ref()?.read_at(&mut text, 0).ok()?;
             wait_of(&text[..read])
         })
-        .map_or(Duration::ZERO, Duration::from_nanos)
+        .map(Duration::from_nanos)
 }
 
 /// The run-queue wait, in nanoseconds, of a `schedstat` text (`<on cpu ns> <waiting ns> <timeslices>`).
@@ -386,17 +389,16 @@ struct Counts {
 
 impl Counts {
     /// The counts of the calling thread now, from one `getrusage(RUSAGE_THREAD)`: a system call with no text to format or parse.
-    /// Zero where the call fails.
-    fn now() -> Self {
+    /// `None` where the call fails: a count of zero would read as a thread that never blocked.
+    fn now() -> Option<Self> {
         let count = |value: std::ffi::c_long| u64::try_from(value).unwrap_or(0);
-        nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_THREAD).map_or_else(
-            |_| Self::default(),
-            |usage| Self {
-                voluntary_switches: count(usage.voluntary_context_switches()),
-                forced_switches: count(usage.involuntary_context_switches()),
-                major_faults: count(usage.major_page_faults()),
-            },
-        )
+        let usage =
+            nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_THREAD).ok()?;
+        Some(Self {
+            voluntary_switches: count(usage.voluntary_context_switches()),
+            forced_switches: count(usage.involuntary_context_switches()),
+            major_faults: count(usage.major_page_faults()),
+        })
     }
 
     fn since(self, earlier: Self) -> Self {
@@ -423,8 +425,8 @@ impl Counts {
 pub struct Meter {
     wall: Instant,
     cpu: Duration,
-    runnable_wait: Duration,
-    counts: Counts,
+    /// The scheduler figures at the start, when both could be read.
+    scheduler: Option<(Duration, Counts)>,
 }
 
 /// What a [`Meter`] saw.
@@ -434,22 +436,27 @@ pub struct Spent {
     pub wall: Duration,
     /// The thread's CPU time.
     pub cpu: Duration,
-    /// Time the thread was runnable but had no CPU: the run queue.
+    /// Time the thread was runnable but had no CPU: the run queue. Zero when `measured` is false.
     pub runnable_wait: Duration,
     counts: Counts,
+    /// Whether the scheduler figures were read at both ends of the stretch. When they were not, `runnable_wait` and the counts are
+    /// zeros that mean nothing, and a line says `scheduler_unmeasured=1` instead of them.
+    pub measured: bool,
 }
+
+/// The field a line carries in place of the scheduler figures when they could not be read: the judge treats the turn as unmeasured
+/// (inconclusive), not as a thread that never blocked.
+pub const UNMEASURED_FIELD: &str = "scheduler_unmeasured=1";
 
 impl Meter {
     /// Starts counting at this thread, now. The thread's scheduler figures are read first, so that reading them is not part of the
     /// stretch the clocks measure: two system calls and no allocation (`runnable_wait`, `Counts::now`).
     pub fn start() -> Self {
-        let runnable_wait = runnable_wait();
-        let counts = Counts::now();
+        let scheduler = runnable_wait().zip(Counts::now());
         Self {
             wall: Instant::now(),
             cpu: thread_cpu(),
-            runnable_wait,
-            counts,
+            scheduler,
         }
     }
 
@@ -468,32 +475,50 @@ impl Meter {
     pub fn spent(&self) -> Spent {
         let wall = self.wall.elapsed();
         let cpu = thread_cpu().saturating_sub(self.cpu);
+        let now = runnable_wait().zip(Counts::now());
+        let (runnable_wait, counts, measured) = match self.scheduler.zip(now) {
+            Some(((wait, counts), (wait_now, counts_now))) => (
+                wait_now.saturating_sub(wait),
+                counts_now.since(counts),
+                true,
+            ),
+            None => (Duration::ZERO, Counts::default(), false),
+        };
         Spent {
             wall,
             cpu,
-            runnable_wait: runnable_wait().saturating_sub(self.runnable_wait),
-            counts: Counts::now().since(self.counts),
+            runnable_wait,
+            counts,
+            measured,
         }
     }
 }
 
 impl Spent {
-    /// The part of the wall time spent neither on a CPU nor waiting for one: asleep, blocked on something.
-    pub fn asleep(&self) -> Duration {
-        self.wall
-            .saturating_sub(self.cpu)
-            .saturating_sub(self.runnable_wait)
+    /// The part of the wall time spent neither on a CPU nor waiting for one: asleep, blocked on something. `None` when the
+    /// scheduler figures were not read: without the run-queue wait every wait would read as a sleep.
+    pub fn asleep(&self) -> Option<Duration> {
+        self.measured.then(|| {
+            self.wall
+                .saturating_sub(self.cpu)
+                .saturating_sub(self.runnable_wait)
+        })
     }
 
     /// How often the thread gave up its CPU of its own accord during the stretch. Zero with an `asleep` time of tens of
-    /// milliseconds means the thread never blocked: the time went to the machine, not to a wait in the code.
-    pub fn voluntary_switches(&self) -> u64 {
-        self.counts.voluntary_switches
+    /// milliseconds means the thread never blocked: the time went to the machine, not to a wait in the code. `None` when the counts
+    /// were not read (a zero would say the thread never blocked).
+    pub fn voluntary_switches(&self) -> Option<u64> {
+        self.measured.then_some(self.counts.voluntary_switches)
     }
 
     /// The fields that tell the line of a slow turn from a stall of the machine (`runnable_wait_us`, `voluntary_switches`,
-    /// `forced_switches`), for a line that has the turn's own wall and CPU time already.
+    /// `forced_switches`), for a line that has the turn's own wall and CPU time already; `scheduler_unmeasured=1` instead when they
+    /// could not be read.
     pub fn turn_fields(&self) -> String {
+        if !self.measured {
+            return UNMEASURED_FIELD.to_string();
+        }
         format!(
             "runnable_wait_us={} voluntary_switches={} forced_switches={}",
             self.runnable_wait.as_micros(),
@@ -504,12 +529,22 @@ impl Spent {
 
     /// `key=value` fields for a log line.
     pub fn line(&self) -> String {
+        if !self.measured {
+            return format!(
+                "wall_us={} cpu_us={} {UNMEASURED_FIELD}",
+                self.wall.as_micros(),
+                self.cpu.as_micros(),
+            );
+        }
         format!(
             "wall_us={} cpu_us={} runnable_wait_us={} asleep_us={} voluntary_switches={} forced_switches={} major_faults={}",
             self.wall.as_micros(),
             self.cpu.as_micros(),
             self.runnable_wait.as_micros(),
-            self.asleep().as_micros(),
+            self.wall
+                .saturating_sub(self.cpu)
+                .saturating_sub(self.runnable_wait)
+                .as_micros(),
             self.counts.voluntary_switches,
             self.counts.forced_switches,
             self.counts.major_faults,
@@ -651,12 +686,12 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         let slept = meter.spent();
         assert!(
-            slept.voluntary_switches() >= 1,
+            slept.voluntary_switches() >= Some(1),
             "a sleep gives up the CPU: {}",
             slept.line()
         );
         assert!(
-            slept.asleep() >= Duration::from_millis(20),
+            slept.asleep() >= Some(Duration::from_millis(20)),
             "{}",
             slept.line()
         );
@@ -666,7 +701,7 @@ mod tests {
         let spun = meter.spent();
         assert_eq!(
             spun.voluntary_switches(),
-            0,
+            Some(0),
             "a thread that only computes never blocks: {}",
             spun.line()
         );
@@ -675,6 +710,32 @@ mod tests {
             "{}",
             spun.line()
         );
+    }
+
+    /// A scheduler figure that could not be read is unknown, not zero: a zero count reads as a thread that never blocked, and a zero
+    /// run-queue wait makes every wait a sleep.
+    #[test]
+    fn figures_that_could_not_be_read_are_unmeasured_and_not_zero() {
+        let unread = Spent {
+            wall: Duration::from_millis(80),
+            cpu: Duration::from_millis(6),
+            runnable_wait: Duration::ZERO,
+            counts: Counts::default(),
+            measured: false,
+        };
+        assert_eq!(unread.asleep(), None);
+        assert_eq!(unread.voluntary_switches(), None);
+        assert_eq!(unread.turn_fields(), UNMEASURED_FIELD);
+        for line in [unread.line(), unread.turn_fields()] {
+            for field in ["runnable_wait_us=", "voluntary_switches=", "asleep_us="] {
+                assert!(!line.contains(field), "{field} is absent from: {line}");
+            }
+            assert!(line.contains("scheduler_unmeasured=1"), "{line}");
+        }
+        // A meter that started without them cannot difference them at the end.
+        let mut meter = Meter::start();
+        meter.scheduler = None;
+        assert!(!meter.spent().measured);
     }
 
     #[test]
