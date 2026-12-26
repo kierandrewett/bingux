@@ -298,8 +298,7 @@ impl Backend for Live {
             .command("gio")
             .args(["launch", &app.path.to_string_lossy()])
             .on_exit(move |host, exit| {
-                if exit.code != Some(0) {
-                    let why = exit.stderr.trim();
+                if let Some(why) = launch_failure(exit.code, &exit.stderr) {
                     host.say(
                         LogLevel::Warn,
                         &format!("notifications: {name} could not be started: {why}"),
@@ -314,6 +313,12 @@ impl Backend for Live {
         }
         started.is_ok()
     }
+}
+
+/// The reason a launch failed, from how `gio launch` ended: `None` when it ended well (exit code 0), else what it said on its error
+/// stream, trimmed. A launch that was killed has no exit code and counts as failed.
+fn launch_failure(code: Option<i32>, stderr: &str) -> Option<&str> {
+    (code != Some(0)).then(|| stderr.trim())
 }
 
 /// What `launch-application.py --notify-errors` says of a launch that failed (`report_failure`, `:92-110`): "Could not open
@@ -637,7 +642,7 @@ pub mod dnd {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_is_missing, dnd, failure_notice};
+    use super::{agent_is_missing, dnd, failure_notice, launch_failure};
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -652,6 +657,20 @@ mod tests {
             .app_name("Bingux")
             .icon("dialog-error");
         assert_eq!(notice, expected);
+    }
+
+    #[test]
+    fn only_a_launch_that_did_not_end_well_is_a_failure_and_its_reason_is_what_it_said() {
+        assert_eq!(launch_failure(Some(0), "a warning on a good launch"), None);
+        assert_eq!(
+            launch_failure(Some(1), "  Failed to launch: no such file \n"),
+            Some("Failed to launch: no such file")
+        );
+        assert_eq!(
+            launch_failure(None, ""),
+            Some(""),
+            "killed, with no code and nothing said"
+        );
     }
 
     /// A stand-in for `gsettings` in `dir` that waits a second, then writes its arguments to `done`.

@@ -381,7 +381,8 @@ impl Hub {
 
     /// The capture selector came or went (`shell.qml:343`: `inputSuspended: captureTool.opened`). While it is open the toasts
     /// and the history are neither drawn nor hit (`NotificationSurface.qml:54-55`, `visible: !inputSuspended && ...`); what they
-    /// held, and the time their toasts have left, is as it was when they come back.
+    /// held is as it was when they come back. The toasts' deadlines are absolute times and run on while they are hidden, as the QML's
+    /// `Date.now()` ones do (`NotificationState.qml:435-444`): a toast whose time passes meanwhile goes to the history.
     pub fn set_suspended(&self, on: bool) {
         let mut core = self.core.borrow_mut();
         if core.suspended == on {
@@ -421,6 +422,15 @@ impl Hub {
             .iter()
             .map(|e| e.key.clone())
             .collect()
+    }
+
+    /// Each toast's share of the column's bottom fade, as `(shift, strength)` (see [`column_fade`]), in the order the toasts sit on the
+    /// screen from the top.
+    pub fn toast_fades(&self) -> Vec<Option<(f32, f32)>> {
+        let core = self.core.borrow();
+        let mut shown: Vec<_> = core.toasts.iter().filter(|t| !t.leaving).collect();
+        shown.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+        shown.into_iter().map(|t| t.fade).collect()
     }
 
     pub fn entries(&self) -> Vec<Entry> {
