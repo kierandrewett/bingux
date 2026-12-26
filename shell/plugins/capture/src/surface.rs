@@ -22,7 +22,7 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::view::{EventHandler, IntoElement};
 use bingux_ui::embed::{Appearance, Shared};
-use bingux_ui::style::DeskMotion;
+use bingux_ui::style::{Desk, DeskMotion};
 
 use crate::layout::{self, Card, Tween};
 use crate::options::{Kind, Options, Target};
@@ -50,9 +50,6 @@ pub const BUSY: &str = "A capture is already in progress";
 pub const NO_CHANGE: &str = "Cannot change options during capture";
 /// What `show`, `configure` and `take` refuse the window target with when the recorder cannot capture windows.
 pub const NO_WINDOW: &str = "Window capture is unavailable";
-
-/// The bar's height, which the shade leaves clear (`Theme.barHeight`).
-const BAR: f64 = 32.0;
 
 /// The close button's size and how far it overhangs the toolbar's corner (`CaptureTool.qml:1135-1145`).
 const CLOSE: f64 = 32.0;
@@ -842,7 +839,7 @@ impl Core {
             .get(index)
             .is_some_and(|output| output.primary);
         if has_bar && (self.caps)().program {
-            BAR as f32
+            Desk::BAR_HEIGHT
         } else {
             0.0
         }

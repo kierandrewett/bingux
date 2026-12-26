@@ -27,13 +27,12 @@ use crate::windows::{Act, Tracker, Window, WindowId};
 use bingux_ui::desktop::{
     AppBody, Badges, Body, DockStrip, FolderBody, Mini, Plate, Tile as TileView,
 };
+use bingux_ui::style::DeskMotion;
 
 /// How many notification cards an app's menu lists, newest first.
 pub const CARDS: usize = 5;
-/// `Theme.motion`: the short motion of a state change.
-const MOTION_MS: u64 = 120;
-/// A tile coming in or going out takes three of them.
-const PRESENCE_MS: u64 = MOTION_MS * 3;
+/// A tile coming in or going out takes three of `Theme.motion`, the short motion of a state change.
+const PRESENCE_MS: u64 = DeskMotion::Quick.ms() * 3;
 /// How long the dock slides in when it is first shown.
 const ENTER_MS: u64 = 360;
 /// A tile that makes room for a dragged one, and the dragged tile's lift.
@@ -714,9 +713,9 @@ impl Dock {
         let lift = self.drag.lift(now);
         let committing = self.committing;
         let (scale_ms, reorder_ms, fade_ms) = (
-            self.ms(MOTION_MS),
+            self.ms(DeskMotion::Quick.ms()),
             if committing { 0 } else { self.ms(REORDER_MS) },
-            self.ms(MOTION_MS),
+            self.ms(DeskMotion::Quick.ms()),
         );
         let preview = self.drag.preview();
         let moving = dragging_id.as_deref().and_then(|id| self.group_index(id));
