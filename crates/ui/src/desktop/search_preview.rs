@@ -623,7 +623,6 @@ impl Component for PreviewPane {
                 .edge(28.0)
                 .into_element(),
             RowIcon::Symbolic(name) => symbolic_icon(name.clone()).edge(24.0).into_element(),
-            RowIcon::Mark(_) => rect().into_element(),
         };
         let header = rect()
             .width(Size::fill())

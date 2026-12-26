@@ -12,9 +12,6 @@ use crate::model::{Body, Model, Row};
 use crate::protocol::{Kind, SearchResult};
 use crate::words;
 
-/// The search engine's mark at a web row (`icons/duckduckgo.svg`).
-const ENGINE_MARK: &[u8] = include_bytes!("../assets/duckduckgo.svg");
-
 /// What the message under the field says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyView {
@@ -146,7 +143,7 @@ fn icon_of(row: &Row, picture: &dyn Fn(&str) -> Option<PathBuf>) -> RowIcon {
         Kind::Command | Kind::Database => "system-search-symbolic",
     };
     if web {
-        return RowIcon::Mark(ENGINE_MARK);
+        return RowIcon::Symbolic("web-browser-symbolic".to_owned());
     }
     if file {
         return RowIcon::File {
