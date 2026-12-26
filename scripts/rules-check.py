@@ -455,8 +455,11 @@ def derive_python(path: Path) -> Derived:
     return out
 
 
+# `key` may carry an attribute (`#[cfg(feature = "testing")]`): the key exists only in test builds.
 META_RE = re.compile(
-    r'Rule::(\w+)\s*=>\s*Meta\s*\{\s*key:\s*"([^"]+)",\s*label:\s*"(?:[^"\\]|\\.)*",\s*ids:\s*"([^"]*)"', re.S
+    r'Rule::(\w+)\s*=>\s*Meta\s*\{\s*(?:#\[[^\]]*\]\s*)*key:\s*"([^"]+)",\s*label:\s*"(?:[^"\\]|\\.)*",'
+    r'\s*ids:\s*"([^"]*)"',
+    re.S,
 )
 
 
@@ -787,7 +790,7 @@ def python_allowlists(check: Check, registry: Registry) -> list[dict]:
 ALLOW_RUST = re.compile(
     r'Rule::(\w+),\s*component:\s*"([^"]*)",\s*(?:name:\s*"([^"]*)",\s*)?reason:\s*"((?:[^"\\]|\\.)*)"', re.S
 )
-VARIANT_KEY = re.compile(r'Rule::(\w+)\s*=>\s*Meta\s*\{\s*key:\s*"([^"]+)"', re.S)
+VARIANT_KEY = re.compile(r'Rule::(\w+)\s*=>\s*Meta\s*\{\s*(?:#\[[^\]]*\]\s*)*key:\s*"([^"]+)"', re.S)
 
 
 def rust_allowlists(check: Check) -> list[dict]:
