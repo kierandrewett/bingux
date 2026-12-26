@@ -413,19 +413,54 @@ struct Coverage {
     capped: usize,
 }
 
+impl Coverage {
+    fn add(&mut self, other: Coverage) {
+        self.moved += other.moved;
+        self.ignored += other.ignored;
+        self.forgot_forward += other.forgot_forward;
+        self.menu_picks += other.menu_picks;
+        self.capped += other.capped;
+    }
+}
+
+/// Walks seeds `1..=SEQUENCES` on as many threads as the machine has cores (at most eight), each taking the next seed
+/// that is left. A walk is its seed and nothing else, so the sums are the same on one thread and on eight; the test
+/// is the longest of the suite on one thread (minutes in a debug build), and no test of the suite can end before it.
+/// Every thread builds the table and the places for itself: nothing but the seed counter is shared.
+fn walk_every_seed() -> Coverage {
+    let workers = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8));
+    let next = std::sync::atomic::AtomicU64::new(1);
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let table = Arc::new(folder_table());
+                    let places = pool();
+                    let mut part = Coverage::default();
+                    loop {
+                        let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if seed > SEQUENCES {
+                            return part;
+                        }
+                        part.add(walk(&table, &places, seed));
+                    }
+                })
+            })
+            .collect();
+        let mut total = Coverage::default();
+        for thread in threads {
+            match thread.join() {
+                Ok(part) => total.add(part),
+                Err(failure) => std::panic::resume_unwind(failure),
+            }
+        }
+        total
+    })
+}
+
 #[test]
 fn twelve_thousand_random_histories_agree_with_a_browsers() {
-    let table = Arc::new(folder_table());
-    let places = pool();
-    let mut total = Coverage::default();
-    for seed in 1..=SEQUENCES {
-        let seen = walk(&table, &places, seed);
-        total.moved += seen.moved;
-        total.ignored += seen.ignored;
-        total.forgot_forward += seen.forgot_forward;
-        total.menu_picks += seen.menu_picks;
-        total.capped += seen.capped;
-    }
+    let total = walk_every_seed();
     eprintln!(
         "{SEQUENCES} walks: {} moves, {} ignored, forward forgotten {} times, {} menu picks, {} steps at the cap",
         total.moved, total.ignored, total.forgot_forward, total.menu_picks, total.capped
