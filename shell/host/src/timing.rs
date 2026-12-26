@@ -7,11 +7,12 @@
 //!
 //! Two clocks are read: the wall clock, and the thread's own CPU time. The budget is judged on the CPU time: time spent waiting for
 //! a CPU is not CPU time, so a loaded machine does not inflate a turn. A virtual machine whose host is busy does: it takes the
-//! virtual CPU from a thread that is running and the guest charges the time to the thread's own clock, on an oversubscribed one in
-//! quanta of about 65 to 70 ms, with no run-queue wait and no sleep to show for it. A turn of 55 to 85 ms of CPU time is that, not
-//! a defect of the plugin, and the session tests judge a log for it (`tests/desktop/bxdesktop/logs.py`, `judge_turns`: the stall
-//! canary measures the quantum and how often it happens on the machine). The slow-turn line therefore carries `runnable_wait_us`,
-//! `voluntary_switches` and `forced_switches` of the thread over the turn, to be classified from the log alone.
+//! virtual CPU from a thread that is running and the guest charges the time to the thread's own clock, with no run-queue wait and no
+//! sleep to show for it (6 to 70 ms at a time on the build machine, depending on its load). Such a stall hits turns at random, so a
+//! slow turn is not a defect of the plugin by itself: the session tests judge a log by how often each kind of turn is slow against
+//! the rate of stalls that a canary measures on the machine (`tests/desktop/bxdesktop/logs.py`, `judge_turns`). The slow-turn line
+//! therefore carries `runnable_wait_us`, `voluntary_switches` and `forced_switches` of the thread over the turn, to be classified from
+//! the log alone.
 //!
 //! - A turn whose CPU time, not counting the picture writes, passes the budget ([`BUDGET`], or `BINGUX_SHELL_TURN_BUDGET_MS`) is
 //!   logged as a warning starting `shell: slow turn`, always. The session tests fail on one.
@@ -411,8 +412,8 @@ fn major_faults_of(stat: &str) -> Option<u64> {
 /// plugin's) or it sleeping, which is a wait the code chose or was made to take (a lock, a channel, a file, a child, a call to
 /// the compositor). [`Spent`] says which, and the kernel's counts of the thread's switches and faults ([`Spent::line`]) say whether
 /// it slept at all. A machine that is oversubscribed (a virtual machine whose host is busy) takes time from a thread that never
-/// blocked, in quanta of about 65 to 70 ms: from a thread that is running the guest charges it to the thread's CPU time (a turn of
-/// 55 to 85 ms of CPU time with no run-queue wait), and from one that is waking it shows as time asleep with few switches.
+/// blocked: from a thread that is running the guest charges it to the thread's CPU time (a slow turn with no run-queue wait), and
+/// from one that is waking it shows as time asleep with few switches.
 #[derive(Clone, Copy, Debug)]
 pub struct Meter {
     wall: Instant,
