@@ -1061,7 +1061,7 @@ impl Hub {
                 return;
             };
             if let Swipe::Moved(offset) = swipe {
-                toast.offset = offset;
+                toast.offset = offset.max(0.0);
             }
             (toast.popup, handle, out, toast.offset)
         };
