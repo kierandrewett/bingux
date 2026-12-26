@@ -452,6 +452,71 @@ def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focu
     assert len(apps_windows(session, "beta")) == 1, "a click on a tile with a window started another"
 
 
+def dot_strip(session: Session, geometry: Geometry, index: int = 0) -> tuple[int, list[int]] | None:
+    """The strip of window dots under tile `index` as pixels show it: how many columns it covers and the mean colour of those pixels.
+
+    The strip is 8 px high and its bottom is 3 px under the icon's (`DockWindowIndicators.qml`); its dots are 6 high, so the last three
+    rows of each are under the icon's bottom edge. What is not a
+    dot is the tile's own plate or the dock's fill, which is flat across the strip's rows, so a pixel that differs from the colour at
+    the edges of the box in the same row is a dot's. None when there are none."""
+    x, icon_bottom = geometry.tile_x(index), geometry.y + ICON // 2
+    # Only the rows under the icon: above them the strip is over the icon's own pixels.
+    box = (x - 20, icon_bottom, x + 20, icon_bottom + 3)
+    region = session.capture().region(box).astype(np.int16)
+    edges = np.concatenate([region[:, :4], region[:, -4:]], axis=1)
+    background = np.median(edges, axis=1)
+    difference = np.abs(region - background[:, None, :]).max(axis=2) > 40
+    columns = np.flatnonzero(difference.any(axis=0))
+    if columns.size == 0:
+        return None
+    return int(columns.size), region[difference].mean(axis=0).astype(int).tolist()
+
+
+def saturation(colour: list[int]) -> float:
+    return (max(colour) - min(colour)) / max(1, max(colour))
+
+
+def test_the_dot_of_a_minimised_window_is_a_narrow_muted_one_and_the_restored_window_has_the_accent_pill_again(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    wait_dock(session, geometry)
+    launch(session, "alpha")
+    session.wait_until(lambda: dot_strip(session, geometry), 20, "alpha's dot")
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] >= 12,
+        10,
+        "the focused window's wide dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    session.screenshot("alpha-focused-dot")
+    # The focused window is a 16 px pill in the accent: the accent is saturated, the muted dot is not.
+    assert 12 <= columns <= 18, f"the focused dot is {columns} columns wide"
+    assert saturation(colour) > 0.35, f"the focused dot is not the accent: {colour}"
+    # A click on the focused tile minimises the app, and with no other window nothing has the focus: a 6 px muted dot.
+    session.click(geometry.tile_x(0), geometry.y)
+    wait_minimised(session, "alpha", True)
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] <= 8,
+        10,
+        "the minimised window's narrow dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    session.screenshot("alpha-minimised-dot")
+    assert 3 <= columns <= 8, f"the minimised window's dot is {columns} columns wide"
+    assert saturation(colour) < 0.25, f"the minimised window's dot is still the accent: {colour}"
+    # Brought back, the window has the focus and the accent pill again.
+    session.click(geometry.tile_x(0), geometry.y)
+    wait_minimised(session, "alpha", False)
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] >= 12,
+        10,
+        "the restored window's wide dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    assert saturation(colour) > 0.35, f"the restored window's dot is not the accent: {colour}"
+    session.log_report().assert_clean()
+
+
 def test_dragging_a_tile_over_the_next_one_swaps_them_and_saves_the_order(start):
     session = start()
     geometry = Geometry(session, 2)

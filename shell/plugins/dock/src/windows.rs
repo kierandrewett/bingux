@@ -26,6 +26,15 @@ pub struct Window {
     pub child: bool,
 }
 
+impl Window {
+    /// Whether the window is the one in front: it has the keyboard and it is on screen. A minimised window is never in front, whatever
+    /// the keyboard says: the dock's dots and plates show the window a person is looking at, and a minimised one is not on screen
+    /// (`design/surfaces/dock.md`, "A minimised window").
+    pub fn in_front(&self) -> bool {
+        self.focused && !self.minimised
+    }
+}
+
 /// What the dock does to a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
