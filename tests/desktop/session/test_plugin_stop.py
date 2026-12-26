@@ -1,9 +1,9 @@
 """A plugin that is switched off, or that stops, takes everything it drew with it (design/shell.md, "Native plugins").
 
 Each test starts a Gnoblin session with only a probe plugin (`tests/desktop/plugins/tree-probe`, which lists the compositor's whole
-tree), reads the tree, switches the plugin under test on in `config.kdl`, lets it draw (a window frame, an open menu), then
-switches it off again and reloads the configuration. What the tree holds then must be what it held before the plugin ran: no node,
-no window frame, no popup, no catcher, no room reserved along an edge, and no program the plugin started. Switching it on again
+tree), reads the tree, switches the plugin under test on in `config.kdl`, lets it draw (a window frame), then switches it off again
+and reloads the configuration. Gnoblin removes what the plugin made; the shell has no teardown of its own. What the tree holds then
+must be what it held before the plugin ran: no node, no window frame, and no program the plugin started. Switching it on again
 draws what the first time drew, once.
 
 The tree is compared by class and name, not by id: the nodes of the second run are new nodes.
@@ -18,10 +18,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pytest
 from bxdesktop import Session
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import SessionConfig, native_plugin
 from bxdesktop.session import processes_in_namespace
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -174,7 +173,9 @@ def test_switching_the_window_frames_off_takes_every_frame_away_and_on_again_dra
     framed = run.nodes()
     bars = [row for row in framed if row["name"].startswith("titlebar")]
     handles = [row for row in framed if row["name"].startswith("resize-handle")]
-    assert len(bars) == 2 and len(handles) == 16, f"two windows, a bar and eight handles each: {len(bars)} {len(handles)}"
+    assert len(bars) == 2 and len(handles) == 16, (
+        f"two windows, a bar and eight handles each: {len(bars)} {len(handles)}"
+    )
     time.sleep(0.5)
     window = next(w for w in session.windows() if w["id"] == first.window["id"])
     assert bar_at(session, window) == CHROME, "the window has its bar"
@@ -195,7 +196,9 @@ def test_switching_the_window_frames_off_takes_every_frame_away_and_on_again_dra
     session.screenshot("frames-off")
 
     run.switch(True)
-    session.wait_until(lambda: len([r for r in run.nodes() if r["name"].startswith("titlebar")]) == 2 or None, 30, "bars")
+    session.wait_until(
+        lambda: len([r for r in run.nodes() if r["name"].startswith("titlebar")]) == 2 or None, 30, "bars"
+    )
     time.sleep(0.5)
     again = shape(run.nodes())
     assert extra(again, drawn) == {} and extra(drawn, again) == {}, (

@@ -34,12 +34,12 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
   the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
-- A plugin that stops takes everything it drew with it: the plugin switched off in `config.kdl`, removed, or ended by the reload that
-  has no successor. When its generation retires the host ends the shell (`Shell::teardown`): every popup, its catcher and its
-  layer, every mounted node (a window's titlebar) and every surface on every output leave the tree, with no fade, and the keyboard,
-  the keyboard grab and the pointer grab go back, the cursor is the desktop's again and the room the surfaces reserved is given back.
-  Nobody is told (`Hooks::on_close` does not run): the contents go with the shell. Gnoblin destroys the rest, whatever a plugin made
-  itself with `create_node` or `adopt_node` (window frames' resize handles) when nothing takes over from it; a reload keeps them for
+- The host has no teardown of its own. When a plugin stops (switched off in `config.kdl`, removed, or ended by a reload with no
+  successor), Gnoblin releases everything the plugin held: every node it made (popups, their catchers and layers, mounted
+  titlebars, surfaces, window frames' resize handles), its claims and input grabs, the keyboard when the seat's focus was on one of
+  its nodes (the window that had it gets it back), the cursor it chose, and the room its surfaces reserved (`docs/write-a-plugin.md`
+  in Gnoblin, "What stopping a plugin removes"). Nothing fades and no content hears `Hooks::on_close`; the contents are dropped
+  with the shell. What only the host knows about (threads and workers) ends in an `on_shutdown` hook. A reload keeps the nodes for
   the next generation. Switching the plugin on again draws what the first time drew, once.
 - A write is a request. A popup takes the keyboard by writing the seat's `focus`, which waits behind the transaction in flight and
   may be refused, so the compositor holds it some frames after the host wrote it, and a key sent in between goes to whatever had

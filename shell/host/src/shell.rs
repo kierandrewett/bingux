@@ -3295,53 +3295,6 @@ impl<S: Stage> Shell<S> {
         }
     }
 
-    /// The plugin's generation ends (a reload, the plugin switched off, the compositor going): everything the shell made leaves
-    /// the tree, and what it holds of the seat is given back. Popups go first, as they stand over the surfaces, with their layers,
-    /// then every mounted node, then every surface on every output; the keyboard goes back to where it was, the pointer and the
-    /// keyboard grab are released, the cursor is the desktop's again and the room reserved along the edges is given back.
-    ///
-    /// No card fades and nobody is told: the contents are going too, and a content that heard `on_close` here would ask for a card
-    /// nobody serves. What a content asked for and the shell has not served is dropped with it.
-    pub fn teardown(&mut self) {
-        self.handle.queue.borrow_mut().requests.clear();
-        self.deadlines.clear();
-        self.release_pointer();
-        for popup in std::mem::take(&mut self.popups).into_iter().rev() {
-            for node in popup.views.iter().rev() {
-                let _ = self.stage.destroy(*node);
-            }
-            self.drop_pane(popup.node);
-            let _ = self.stage.destroy(popup.frame);
-            if let Some(group) = popup.wrapper {
-                let _ = self.stage.destroy(group);
-            }
-        }
-        for layer in std::mem::take(&mut self.layers).into_values() {
-            self.destroy_layer(&layer);
-        }
-        for cards in std::mem::take(&mut self.cards).into_values() {
-            let _ = self.stage.destroy(cards.group);
-        }
-        for node in std::mem::take(&mut self.mounts).into_values() {
-            self.drop_pane(node);
-        }
-        for mut surface in std::mem::take(&mut self.surfaces) {
-            for slot in std::mem::take(&mut surface.slots).into_values() {
-                self.drop_slot(slot);
-            }
-        }
-        self.panes.clear();
-        // No popup and no content that wants the keyboard is left: the keyboard and the grab go back.
-        self.refocus();
-        self.hover = None;
-        if self.cursor.take().is_some() {
-            let _ = self.stage.set_cursor("");
-        }
-        let live = self.outputs.clone();
-        self.reserve(&live);
-        self.started = false;
-    }
-
     /// Replaces the window views of popup `id` with `views`: a holder node scaled to the view's place, and under it a `view`
     /// of the window. A node of no size scales about its corner, so the window's top left stays at the place's.
     fn apply_views(&mut self, id: PopupId, views: &[WindowView]) {
