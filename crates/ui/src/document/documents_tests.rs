@@ -355,7 +355,7 @@ impl Session {
     /// content and its record).
     fn wait_drafts(&mut self, count: usize) {
         self.wait_until(&format!("{count} draft files"), |probe| {
-            probe.drafts().len() == count
+            super::removals_in_flight() == 0 && probe.drafts().len() == count
         });
     }
 
@@ -378,6 +378,17 @@ impl Session {
         let wanted = document;
         self.wait_until("the file is read", |_| {
             wanted.phase() == Phase::Ready || !wanted.is_open()
+        });
+        // The watch is made on a worker after the file is read, and sees only what is written after it exists: a test that
+        // changes the file next must not do it before, as a person's editor never does within a blink of the file opening.
+        if wanted.is_open() && wanted.path().is_some() {
+            self.wait_until("the file is watched", |_| {
+                wanted.is_watched() || !wanted.is_open()
+            });
+        }
+        // Opening discards whatever draft the document held, on a worker: a draft written before that ends can go with it.
+        self.wait_until("the opening's draft removal is done", |_| {
+            super::removals_in_flight() == 0
         });
         document
     }
@@ -1264,11 +1275,10 @@ fn opening_and_saving_register_the_file_in_the_shared_list_and_the_menu_offers_i
     let path = session.file("a.txt", "A");
     session.open(&path);
     let docs = session.docs();
-    session.wait_until("the menu has it", |_| docs.recent_menu().len() == 1);
-    // The list is written on a worker, after the menu has it.
-    session.wait_until("the shared list is on disk", |probe| {
-        std::fs::read_to_string(probe.dir.join("sandbox/recently-used.xbel"))
-            .is_ok_and(|list| list.contains("a.txt"))
+    // An empty list still has one row (the disabled "no recent documents"), so a count of one does not say the file was written.
+    session.wait_until("the menu has it", |_| {
+        let items = docs.recent_menu();
+        items.len() == 1 && items[0].enabled && items[0].label == "a.txt"
     });
     let xbel = std::fs::read_to_string(session.dir.join("sandbox/recently-used.xbel")).unwrap();
     assert!(

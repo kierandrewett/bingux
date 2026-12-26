@@ -2143,10 +2143,29 @@ fn discard(drafts: &Drafts, entry: &Entry) {
     entry.epoch.fetch_add(1, Ordering::SeqCst);
     entry.drafted.set(None);
     let (drafts, id) = (drafts.clone(), entry.draft.clone());
+    #[cfg(test)]
+    let removing = REMOVALS.with(Arc::clone);
+    #[cfg(test)]
+    removing.fetch_add(1, Ordering::SeqCst);
     spawn_detached("document-draft", move || {
         let _lane = DRAFT_LANE.lock().unwrap_or_else(PoisonError::into_inner);
         drafts.remove(&id);
+        #[cfg(test)]
+        removing.fetch_sub(1, Ordering::SeqCst);
     });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Removals of drafts that the calling thread started and a worker has not done yet.
+    static REMOVALS: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+}
+
+/// How many draft removals started on this thread are still to run: a draft written while one is out can be taken
+/// away by it (tests wait for none before they write one).
+#[cfg(test)]
+pub(crate) fn removals_in_flight() -> usize {
+    REMOVALS.with(|count| count.load(Ordering::SeqCst))
 }
 
 /// Reads `path` and, when the content shares the work, prepares what was read:
@@ -2317,6 +2336,16 @@ impl Document {
     /// answered yet.
     pub fn change_on_disk(self) -> Option<FileChange> {
         self.read(|_, entry| entry.external)
+    }
+
+    /// Whether the watch on the document's file is made (it is made on a worker after the file is read).
+    #[cfg(test)]
+    pub(crate) fn is_watched(self) -> bool {
+        self.docs.with(|store| {
+            store
+                .entry(self.id)
+                .is_some_and(|entry| entry.watch.borrow().is_some())
+        })
     }
 
     /// Whether the document came back from a crash and has not been saved.

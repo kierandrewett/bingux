@@ -53,6 +53,14 @@ pub struct FileWatch {
     _watcher: RecommendedWatcher,
 }
 
+/// What a test can hold and see of the thread that judges the file: the thread takes `gate` before it looks at the file,
+/// and says on `judged` that it has compared one (reported or not). A watch made by [`FileWatch::new`] has neither in use.
+#[derive(Default)]
+struct Hooks {
+    gate: Arc<Mutex<()>>,
+    judged: Option<mpsc::Sender<()>>,
+}
+
 impl FileWatch {
     /// Watches `path`, whose stamp the document knows to be `known` (`None`:
     /// it did not exist). `on_change` is called on a thread of its own, once
@@ -61,6 +69,15 @@ impl FileWatch {
         path: &Path,
         known: Option<Stamp>,
         on_change: impl Fn(FileChange) + Send + 'static,
+    ) -> notify::Result<FileWatch> {
+        Self::start(path, known, on_change, Hooks::default())
+    }
+
+    fn start(
+        path: &Path,
+        known: Option<Stamp>,
+        on_change: impl Fn(FileChange) + Send + 'static,
+        hooks: Hooks,
     ) -> notify::Result<FileWatch> {
         // A link is followed: saves are written through it, and a change to
         // the target is a change to the file.
@@ -101,6 +118,8 @@ impl FileWatch {
                             Err(RecvTimeoutError::Disconnected) => return,
                         }
                     }
+                    // A test holds the gate while it writes and acknowledges, so that the watch cannot judge in between.
+                    let held = hooks.gate.lock().unwrap_or_else(PoisonError::into_inner);
                     let now = Stamp::now(&watched);
                     let changed = {
                         let mut known = shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -117,6 +136,10 @@ impl FileWatch {
                         } else {
                             FileChange::Removed
                         });
+                    }
+                    drop(held);
+                    if let Some(judged) = &hooks.judged {
+                        let _ = judged.send(());
                     }
                 }
             })
@@ -169,6 +192,34 @@ mod tests {
         (watch, receive)
     }
 
+    /// A watch whose judging thread a test can hold (`gate`) and wait for (`judged`: one message for every comparison).
+    fn observed_watch(
+        path: &Path,
+    ) -> (
+        FileWatch,
+        Receiver<FileChange>,
+        Arc<Mutex<()>>,
+        Receiver<()>,
+    ) {
+        let (send, receive) = mpsc::channel();
+        let (judged_send, judged) = mpsc::channel();
+        let hooks = Hooks {
+            gate: Arc::default(),
+            judged: Some(judged_send),
+        };
+        let gate = Arc::clone(&hooks.gate);
+        let watch = FileWatch::start(
+            path,
+            Stamp::now(path),
+            move |change| {
+                let _ = send.send(change);
+            },
+            hooks,
+        )
+        .unwrap();
+        (watch, receive, gate, judged)
+    }
+
     const WAIT: Duration = Duration::from_secs(5);
     const NOTHING: Duration = Duration::from_millis(600);
 
@@ -177,16 +228,21 @@ mod tests {
         let dir = folder("write");
         let path = dir.join("a.txt");
         std::fs::write(&path, "one").unwrap();
-        let (_watch, changes) = watch(&path);
-        // A program that writes in several steps is one change.
+        let (_watch, changes, gate, judged) = observed_watch(&path);
+        // A program that writes in several steps is one change. The watch is held while the three writes are made, so that
+        // a machine that keeps this thread waiting between two of them cannot split them into two bursts.
+        let held = gate.lock().unwrap();
         for chunk in ["two", "three", "four"] {
             std::fs::write(&path, chunk).unwrap();
         }
-        assert_eq!(changes.recv_timeout(WAIT), Ok(FileChange::Changed));
-        assert_eq!(
-            changes.recv_timeout(NOTHING),
-            Err(RecvTimeoutError::Timeout)
-        );
+        drop(held);
+        judged
+            .recv_timeout(WAIT)
+            .expect("the watch looked at the file");
+        assert_eq!(changes.try_recv(), Ok(FileChange::Changed));
+        // Whatever else it looks at after that is the file it already reported.
+        while judged.recv_timeout(NOTHING).is_ok() {}
+        assert_eq!(changes.try_recv(), Err(mpsc::TryRecvError::Empty));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -227,13 +283,17 @@ mod tests {
         let dir = folder("own");
         let path = dir.join("a.txt");
         std::fs::write(&path, "one").unwrap();
-        let (watch, changes) = watch(&path);
+        let (watch, changes, gate, judged) = observed_watch(&path);
+        // The watch cannot look at the file between the write and the acknowledgement, however long the machine keeps
+        // this thread waiting: it is held until both are done, and then it is waited for, not for a stretch of time.
+        let held = gate.lock().unwrap();
         let stamp = write_atomic(&path, b"saved by the document").unwrap();
         watch.acknowledge(Some(stamp));
-        assert_eq!(
-            changes.recv_timeout(NOTHING),
-            Err(RecvTimeoutError::Timeout)
-        );
+        drop(held);
+        judged
+            .recv_timeout(WAIT)
+            .expect("the watch looked at the file");
+        assert_eq!(changes.try_recv(), Err(mpsc::TryRecvError::Empty));
         assert_eq!(watch.known(), Some(stamp));
         // Someone else's change after it is.
         std::fs::write(&path, "and then someone else").unwrap();
