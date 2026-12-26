@@ -78,9 +78,33 @@ pub struct Osd {
     hub: Rc<Hub>,
     config: Config,
     /// The surface and the way to change it: its size follows the card on show (`OsdCard.qml:66-67`).
-    surface: Rc<RefCell<Option<(bingux_shell_host::Handle, bingux_shell_host::SurfaceId)>>>,
+    surface: Surface,
     /// The size the surface was last given.
     sized: Rc<Cell<(u32, u32)>>,
+    /// The card last shown: what the surface is sized to again when an output's width changes.
+    last: Rc<RefCell<Option<OsdReading>>>,
+}
+
+type Surface = Rc<RefCell<Option<(bingux_shell_host::Handle, bingux_shell_host::SurfaceId)>>>;
+
+/// Gives the surface the size the card of `reading` has on the outputs `hub` knows, if that is not the size it has.
+fn fit_to(hub: &Hub, surface: &Surface, sized: &Cell<(u32, u32)>, reading: &OsdReading) {
+    let (width, height) = reading.card_size(hub.free_width());
+    let size = (width.round() as u32, height.round() as u32);
+    if sized.get() == size {
+        return;
+    }
+    if let Some((handle, id)) = surface.borrow().as_ref() {
+        sized.set(size);
+        handle.set_surface(
+            *id,
+            Some(Size {
+                width: size.0,
+                height: size.1,
+            }),
+            None,
+        );
+    }
 }
 
 impl Osd {
@@ -91,6 +115,7 @@ impl Osd {
             config,
             surface: Rc::new(RefCell::new(None)),
             sized: Rc::new(Cell::new(Self::full_size())),
+            last: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -104,22 +129,8 @@ impl Osd {
     /// Gives the surface the size the card of `reading` has: 100 px tall with a bar and 80 without, the icon alone 80 square,
     /// and no wider than the narrowest output leaves (`OsdCard.qml:66-67`). Every output's surface takes it.
     fn fit(&self, reading: &OsdReading) {
-        let (width, height) = reading.card_size(self.hub.free_width());
-        let size = (width.round() as u32, height.round() as u32);
-        if self.sized.get() == size {
-            return;
-        }
-        if let Some((handle, id)) = self.surface.borrow().as_ref() {
-            self.sized.set(size);
-            handle.set_surface(
-                *id,
-                Some(Size {
-                    width: size.0,
-                    height: size.1,
-                }),
-                None,
-            );
-        }
+        *self.last.borrow_mut() = Some(reading.clone());
+        fit_to(&self.hub, &self.surface, &self.sized, reading);
     }
 
     /// The surface's spec: bottom centre, tight to the card, above the dock, taking no input.
@@ -153,6 +164,18 @@ impl Osd {
             }),
         );
         *self.surface.borrow_mut() = Some((shell.handle(), id));
+        // An output that goes or changes its mode moves the narrowest width: the surface follows without waiting for the next card.
+        let (hub, surface, sized, last) = (
+            Rc::downgrade(&self.hub),
+            Rc::clone(&self.surface),
+            Rc::clone(&self.sized),
+            Rc::clone(&self.last),
+        );
+        self.hub.set_refit(Box::new(move || {
+            if let (Some(hub), Some(reading)) = (hub.upgrade(), last.borrow().clone()) {
+                fit_to(&hub, &surface, &sized, &reading);
+            }
+        }));
     }
 
     /// Shows `reading` on the outputs `targets` names, from `now`.

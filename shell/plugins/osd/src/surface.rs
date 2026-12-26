@@ -184,8 +184,10 @@ pub struct Hub {
     /// The records on show.
     pub state: RefCell<State>,
     waker: RefCell<Option<Waker>>,
-    /// The width of each output a card is on, by connector.
-    widths: RefCell<std::collections::BTreeMap<String, f64>>,
+    /// The width of each output a card is on, by the output's node (a connector can be empty, and two outputs may share none).
+    widths: RefCell<std::collections::BTreeMap<Nid, f64>>,
+    /// Sizes the surface again to the card last shown: asked when an output's width changes or an output goes.
+    refit: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Hub {
@@ -195,12 +197,35 @@ impl Hub {
             state: RefCell::new(State::new()),
             waker: RefCell::new(None),
             widths: RefCell::new(std::collections::BTreeMap::new()),
+            refit: RefCell::new(None),
         })
     }
 
-    /// Notes the width of the output called `connector`.
-    pub fn output_width(&self, connector: &str, width: f64) {
-        self.widths.borrow_mut().insert(connector.to_owned(), width);
+    /// Sets what sizes the surface again when the outputs' widths change.
+    pub fn set_refit(&self, refit: Box<dyn Fn()>) {
+        *self.refit.borrow_mut() = Some(refit);
+    }
+
+    /// Notes the width of the output `output`; the cards follow it (a mode change is a change of width) in the turn this wakes.
+    pub fn output_width(&self, output: Nid, width: f64) {
+        let changed = self.widths.borrow_mut().insert(output, width) != Some(width);
+        if changed {
+            self.outputs_changed();
+        }
+    }
+
+    /// Forgets an output that went: the narrowest of the outputs that are left sets the card's width.
+    pub fn forget_output(&self, output: Nid) {
+        if self.widths.borrow_mut().remove(&output).is_some() {
+            self.outputs_changed();
+        }
+    }
+
+    fn outputs_changed(&self) {
+        if let Some(refit) = self.refit.borrow().as_ref() {
+            refit();
+        }
+        self.wake();
     }
 
     /// The room the narrowest output leaves a card: its width less one padding unit (16) at each side (`OsdCard.qml:66`).
@@ -259,6 +284,8 @@ pub fn look(appearance: &Appearance, caps: &Caps) -> Look {
 pub struct OsdContent {
     hub: Rc<Hub>,
     connector: String,
+    /// The output's screen node: what the hub keys the output's width by.
+    output: Nid,
     node: Nid,
     handle: Handle,
     inner: EmbedContent,
@@ -314,7 +341,7 @@ impl OsdContent {
             attach.output.scale,
             Appearance::default(),
         );
-        hub.output_width(&attach.output.connector, attach.output.width);
+        hub.output_width(attach.output.id, attach.output.width);
         let reduced = inner
             .appearance()
             .is_some_and(|appearance| appearance.reduced_motion);
@@ -325,6 +352,7 @@ impl OsdContent {
         Self {
             hub,
             connector: attach.output.connector.clone(),
+            output: attach.output.id,
             node: attach.node,
             handle: attach.handle.clone(),
             inner,
@@ -375,6 +403,12 @@ impl OsdContent {
             Play::Return { seconds } => fade(1.0, seconds),
             Play::Leave { seconds } => fade(0.0, seconds),
         }
+    }
+}
+
+impl Drop for OsdContent {
+    fn drop(&mut self) {
+        self.hub.forget_output(self.output);
     }
 }
 
@@ -478,7 +512,7 @@ impl Content for OsdContent {
     }
 
     fn output_changed(&mut self, output: &bingux_shell_host::stage::OutputInfo) {
-        self.hub.output_width(&output.connector, output.width);
+        self.hub.output_width(output.id, output.width);
     }
 
     fn set_waker(&mut self, waker: Waker) {
