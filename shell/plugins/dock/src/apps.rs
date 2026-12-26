@@ -77,6 +77,10 @@ pub struct Apps {
     by_id: Rc<HashMap<String, usize>>,
     /// The Steam games installed (`SteamApplications.js`): they name the window of a game that has no entry of its own.
     games: Rc<Vec<Game>>,
+    /// The names of `entries` and of `games`, normalised once (`steam::normalised_title`), each in the order of its list: a window
+    /// whose title decides is compared to every one of them, and the dock looks up every window again on each title change.
+    entry_titles: Rc<Vec<String>>,
+    game_titles: Rc<Vec<String>>,
 }
 
 impl PartialEq for Apps {
@@ -98,18 +102,29 @@ impl Apps {
         for (index, entry) in entries.iter().enumerate() {
             by_id.entry(entry.id.clone()).or_insert(index);
         }
+        let entry_titles = entries
+            .iter()
+            .map(|entry| steam::normalised_title(&entry.name))
+            .collect();
         Self {
             entries: Rc::new(entries),
             by_id: Rc::new(by_id),
             games: Rc::default(),
+            entry_titles: Rc::new(entry_titles),
+            game_titles: Rc::default(),
         }
     }
 
     /// These applications with `games` as the installed Steam games.
     #[must_use]
     pub fn with_games(&self, games: Vec<Game>) -> Self {
+        let titles = games
+            .iter()
+            .map(|game| steam::normalised_title(&game.name))
+            .collect();
         Self {
             games: Rc::new(games),
+            game_titles: Rc::new(titles),
             ..self.clone()
         }
     }
@@ -119,6 +134,7 @@ impl Apps {
     pub fn keeping_games_of(self, other: &Apps) -> Self {
         Self {
             games: Rc::clone(&other.games),
+            game_titles: Rc::clone(&other.game_titles),
             ..self
         }
     }
@@ -146,32 +162,29 @@ impl Apps {
         };
         let decided_by_entry = !id.is_empty() && exact.is_some();
         let title = steam::normalised_title(title);
+        let shortcuts = || {
+            self.entries
+                .iter()
+                .zip(self.entry_titles.iter())
+                .filter(|(entry, _)| !entry.steam_app_id.is_empty())
+        };
         let shortcut = if !wanted.is_empty() {
-            steam::unique(
-                self.entries
-                    .iter()
-                    .filter(|entry| !entry.steam_app_id.is_empty()),
-                |entry| entry.steam_app_id == wanted,
-            )
+            steam::unique(shortcuts(), |(entry, _)| entry.steam_app_id == wanted)
         } else if decided_by_entry || title.is_empty() {
             None
         } else {
-            steam::unique(
-                self.entries
-                    .iter()
-                    .filter(|entry| !entry.steam_app_id.is_empty()),
-                |entry| steam::normalised_title(&entry.name) == title,
-            )
-        };
+            steam::unique(shortcuts(), |(_, name)| **name == title)
+        }
+        .map(|(entry, _)| entry);
+        let games = || self.games.iter().zip(self.game_titles.iter());
         let game = if !wanted.is_empty() {
-            steam::unique(self.games.iter(), |game| game.app_id == wanted)
+            steam::unique(games(), |(game, _)| game.app_id == wanted)
         } else if decided_by_entry || title.is_empty() {
             None
         } else {
-            steam::unique(self.games.iter(), |game| {
-                steam::normalised_title(&game.name) == title
-            })
-        };
+            steam::unique(games(), |(_, name)| **name == title)
+        }
+        .map(|(game, _)| game);
         match (shortcut, game) {
             (Some(shortcut), Some(game)) if !game.icon.is_empty() => Some(Entry {
                 icon: game.icon.clone(),
@@ -412,5 +425,12 @@ mod tests {
         let rescanned = Apps::new(&[entry("editor.desktop", "Editor", "editor %F", "")])
             .keeping_games_of(&apps);
         assert!(rescanned.for_window("steam_app_1000002", "").is_some());
+        // The normalised titles of the games went with them: the title still names the game.
+        assert_eq!(
+            rescanned
+                .for_window("", " Example  GAME two")
+                .map(|entry| entry.steam_app_id),
+            Some("1000002".to_owned())
+        );
     }
 }
