@@ -5,8 +5,13 @@
 //! that matter: reading events and running deadlines, the content's `render` (layout, paint, comparison with the last frame),
 //! and the picture write itself (`set_pixels`).
 //!
-//! Two clocks are read: the wall clock, and the thread's own CPU time, which a loaded machine cannot inflate. The budget is
-//! judged on the CPU time.
+//! Two clocks are read: the wall clock, and the thread's own CPU time. The budget is judged on the CPU time: time spent waiting for
+//! a CPU is not CPU time, so a loaded machine does not inflate a turn. A virtual machine whose host is busy does: it takes the
+//! virtual CPU from a thread that is running and the guest charges the time to the thread's own clock, on an oversubscribed one in
+//! quanta of about 65 to 70 ms, with no run-queue wait and no sleep to show for it. A turn of 55 to 85 ms of CPU time is that, not
+//! a defect of the plugin, and the session tests judge a log for it (`tests/desktop/bxdesktop/logs.py`, `judge_turns`: the stall
+//! canary measures the quantum and how often it happens on the machine). The slow-turn line therefore carries `runnable_wait_us`,
+//! `voluntary_switches` and `forced_switches` of the thread over the turn, to be classified from the log alone.
 //!
 //! - A turn whose CPU time, not counting the picture writes, passes the budget ([`BUDGET`], or `BINGUX_SHELL_TURN_BUDGET_MS`) is
 //!   logged as a warning starting `shell: slow turn`, always. The session tests fail on one.
@@ -109,6 +114,8 @@ pub struct Timing {
     budget: Duration,
     write_ms_per_mpx: f64,
     turn: Option<(Instant, Duration)>,
+    /// The thread's switches and run-queue wait since the turn began.
+    meter: Option<Meter>,
     tally: Tally,
     seen: BTreeSet<Nid>,
 }
@@ -147,6 +154,7 @@ impl Timing {
             budget,
             write_ms_per_mpx: WRITE_MS_PER_MPX,
             turn: None,
+            meter: None,
             tally: Tally::default(),
             seen: BTreeSet::new(),
         }
@@ -159,6 +167,8 @@ impl Timing {
         let _ = take_pump();
         let _ = take_components();
         let _ = crate::gnoblin_stage::take_calls();
+        // Read before the turn's own clocks start, so that reading the counts is not part of the turn.
+        self.meter = Some(Meter::start());
         self.turn = Some((Instant::now(), thread_cpu()));
         self.tally = Tally::default();
     }
@@ -199,6 +209,7 @@ impl Timing {
     /// `Every` mode), or `None` for a turn that is not worth one.
     pub fn end(&mut self) -> Option<(Over, String)> {
         let (started, cpu_started) = self.turn.take()?;
+        let meter = self.meter.take();
         let wall = started.elapsed();
         let cpu = thread_cpu().saturating_sub(cpu_started);
         let paint_cpu = cpu.saturating_sub(self.tally.write_cpu);
@@ -260,6 +271,12 @@ impl Timing {
             tally.painted,
             tally.pixels,
         );
+        // How the thread spent the turn besides its CPU time, so that a line can be told from the log alone: a stall of the machine is
+        // charged to the CPU time and leaves no wait (`docs/desktop-testing.md`, "The turn budget").
+        let line = match meter {
+            Some(meter) => format!("{line} {}", meter.spent().turn_fields()),
+            None => line,
+        };
         Some((over, line))
     }
 
@@ -389,12 +406,13 @@ fn major_faults_of(stat: &str) -> Option<u64> {
 
 /// A stopwatch for one stretch of the plugin thread that tells waiting for a CPU from waiting for something else.
 ///
-/// The CPU budget of a turn is judged on the thread's own CPU time, so a loaded machine cannot fail it; a wall time that is
+/// The CPU budget of a turn is judged on the thread's own CPU time, which waiting for a CPU does not count: a wall time that is
 /// far longer than the CPU time is either the thread sitting runnable in the run queue (contention: the machine's, not the
 /// plugin's) or it sleeping, which is a wait the code chose or was made to take (a lock, a channel, a file, a child, a call to
 /// the compositor). [`Spent`] says which, and the kernel's counts of the thread's switches and faults ([`Spent::line`]) say whether
-/// it slept at all: a machine that is oversubscribed (a virtual machine whose host is busy) takes time from a thread that never
-/// blocked, and that time is in neither the thread's CPU time nor its run-queue wait.
+/// it slept at all. A machine that is oversubscribed (a virtual machine whose host is busy) takes time from a thread that never
+/// blocked, in quanta of about 65 to 70 ms: from a thread that is running the guest charges it to the thread's CPU time (a turn of
+/// 55 to 85 ms of CPU time with no run-queue wait), and from one that is waking it shows as time asleep with few switches.
 #[derive(Clone, Copy, Debug)]
 pub struct Meter {
     wall: Instant,
@@ -454,6 +472,17 @@ impl Spent {
     /// milliseconds means the thread never blocked: the time went to the machine, not to a wait in the code.
     pub fn voluntary_switches(&self) -> u64 {
         self.counts.voluntary_switches
+    }
+
+    /// The fields that tell the line of a slow turn from a stall of the machine (`runnable_wait_us`, `voluntary_switches`,
+    /// `forced_switches`), for a line that has the turn's own wall and CPU time already.
+    pub fn turn_fields(&self) -> String {
+        format!(
+            "runnable_wait_us={} voluntary_switches={} forced_switches={}",
+            self.runnable_wait.as_micros(),
+            self.counts.voluntary_switches,
+            self.counts.forced_switches,
+        )
     }
 
     /// `key=value` fields for a log line.
@@ -580,6 +609,9 @@ mod tests {
             "other_us=",
             "painted=",
             "pixels=",
+            " runnable_wait_us=",
+            " voluntary_switches=",
+            " forced_switches=",
         ] {
             assert!(line.contains(field), "the line says {field}: {line}");
         }
