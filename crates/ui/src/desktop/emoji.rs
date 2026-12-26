@@ -33,7 +33,7 @@ use super::control::{ControlState, control_surface};
 use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_pressable};
 use crate::i18n_id;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::DESK_SMALL;
@@ -256,14 +256,12 @@ struct GlyphButton {
 impl Component for GlyphButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let on_press = self.on_press.clone();
         let on_enter = self.on_enter.clone();
         let state = ControlState {
-            hovered: hovering(),
-            pressed: pressing(),
+            hovered: pointer.hovering(),
+            pressed: pointer.pressing(),
             selected: self.selected,
             enabled: true,
             focused: self.ring,
@@ -282,7 +280,7 @@ impl Component for GlyphButton {
                 .into_element(),
             (None, None) => rect().into_element(),
         };
-        control_surface(&tokens, Paint::Transparent, state, self.radius)
+        let button = control_surface(&tokens, Paint::Transparent, state, self.radius)
             .component(self.name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
@@ -291,33 +289,16 @@ impl Component for GlyphButton {
             .tw(
                 &tokens,
                 &[flex_row(), items(Align::Center), justify(Align::Center)],
+            );
+        pointer
+            .attach(
+                button,
+                PressWiring::new(move || on_press.call(())).on_hover(move |over| {
+                    if over && let Some(on_enter) = &on_enter {
+                        on_enter.call(());
+                    }
+                }),
             )
-            .on_pointer_enter(move |_| {
-                hovering.set(true);
-                if let Some(on_enter) = &on_enter {
-                    on_enter.call(());
-                }
-            })
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
             .child(content)
     }
 }
@@ -736,13 +717,11 @@ struct GlyphButtonFill {
 impl Component for GlyphButtonFill {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let on_press = self.on_press.clone();
         let state = ControlState {
-            hovered: hovering(),
-            pressed: pressing(),
+            hovered: pointer.hovering(),
+            pressed: pointer.pressing(),
             selected: self.selected,
             enabled: true,
             focused: self.ring,
@@ -760,35 +739,16 @@ impl Component for GlyphButtonFill {
                 .into_element(),
             (None, None) => rect().into_element(),
         };
-        control_surface(&tokens, Paint::Transparent, state, Radius::Inner)
+        let button = control_surface(&tokens, Paint::Transparent, state, Radius::Inner)
             .component("EmojiCategory")
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(crate::i18n::text(self.label))
             .tw(
                 &tokens,
                 &[flex_row(), items(Align::Center), justify(Align::Center)],
-            )
-            .on_pointer_enter(move |_| hovering.set(true))
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
+            );
+        pointer
+            .attach(button, PressWiring::new(move || on_press.call(())))
             .child(content)
     }
 }

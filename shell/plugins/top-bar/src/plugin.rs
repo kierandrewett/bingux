@@ -39,7 +39,7 @@ use crate::ui::{Actions, Ctx, Slot, TrayClick};
 use crate::words;
 
 /// The bar's height, `Theme.barHeight`.
-pub const BAR_HEIGHT: u32 = 32;
+pub const BAR_HEIGHT: u32 = bingux_ui::style::Desk::BAR_HEIGHT as u32;
 
 /// What the bar's controls ask for, answered with plugin events.
 pub struct Plugin {

@@ -12,8 +12,9 @@ use bingux_ui::motion::{slide_pages, use_tween};
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
 use bingux_ui::style::{
-    Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskPaint, Paint, Radius, S2,
-    S3, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded, w_full,
+    Align, DESK_CAPTION, DESK_HEADING, DESK_TEXT, DESK_TEXT_STRONG, DeskMotion, DeskPaint, Paint,
+    Radius, S2, S3, Tw, bg, clip, flex_col, flex_row, gap, grow_children, items, p, rounded,
+    w_full,
 };
 use bingux_ui::surface::tokens_now;
 
@@ -24,8 +25,6 @@ use crate::calendar_state::{View, event_time};
 
 /// The popup's width (`popupWidth`).
 pub const WIDTH: f64 = 384.0;
-/// `Theme.motion`, in milliseconds.
-const MOTION_MS: u64 = 120;
 /// The agenda card's height (`Theme.calendarAgendaHeight`).
 pub const AGENDA: f32 = 144.0;
 /// The row of weekday names (`DayOfWeekRow`: its 12 px text and the 6 px its style pads above and below).
@@ -108,7 +107,7 @@ impl Component for TodayButton {
             } else {
                 TODAY_DISABLED_OPACITY
             },
-            tokens.motion(MOTION_MS),
+            tokens.motion(DeskMotion::Quick.ms()),
         );
         rect().opacity(opacity).child(
             desk_button("Today", move |()| go.calendar(CalendarCommand::Today))

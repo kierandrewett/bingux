@@ -4,13 +4,14 @@
 //! (placement, clamping, the safe areas) are tested without a compositor or a font.
 
 use bingux_shell_host::Rect;
+use bingux_ui::style::Desk;
 
 /// The bar's height, `Theme.barHeight`.
-pub const BAR_HEIGHT: f64 = 32.0;
+pub const BAR_HEIGHT: f64 = Desk::BAR_HEIGHT as f64;
 /// The gap between controls, `Theme.barControlGap`.
 pub const CONTROL_GAP: f64 = 2.0;
 /// `Theme.gap`: the gap between the bar's edge zones and the clock's, and between a popup and its anchor and the output.
-pub const GAP: f64 = 8.0;
+pub const GAP: f64 = Desk::GAP as f64;
 /// A control that is only an icon: `Theme.barEdgeHitWidth` (the search button, More and the bell without a badge).
 pub const EDGE_WIDTH: f64 = 48.0;
 

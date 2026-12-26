@@ -24,6 +24,7 @@ use super::mode::Mode;
 use super::pane_state::{self, DEFAULT_WIDTH, STATE_KEY};
 use crate::component::ComponentName;
 use crate::files::{remember, remembered};
+use crate::layout::vertical_divider;
 use crate::motion::Focusable;
 use crate::motion::{MOVE_MS, use_tween};
 use crate::style::*;
@@ -164,7 +165,7 @@ impl Component for PreviewDock {
                 }
             })
             .focusable(focus())
-            .child(rect().tw(&tokens, &[h_full(), w(Dim::Hairline), bg(Paint::Separator)]));
+            .child(vertical_divider(&tokens));
 
         rect()
             .component("PreviewDock")

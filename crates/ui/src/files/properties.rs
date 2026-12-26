@@ -62,6 +62,7 @@ use super::properties_words::{NONE, PENDING};
 use crate::component::ComponentName;
 use crate::controls::{action_button, icon_button, segmented, text_width};
 use crate::icons::Icon;
+use crate::layout::divider;
 use crate::prelude::Tokens;
 use crate::shell::dialog::frame_width;
 use crate::shell::{HeaderBar, Overlays, framed_dialog};
@@ -651,7 +652,7 @@ impl Component for Body {
                 }
             })
             .child(header)
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .component("PropertiesTabs")

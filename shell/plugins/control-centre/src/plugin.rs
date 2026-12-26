@@ -23,7 +23,7 @@ use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
-use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip};
+use bingux_ui::style::{Desk, DeskPaint, Paint, Tw, bg, clip};
 use gnoblin::services::Val;
 use gnoblin::services::audio::AudioDevice;
 use gnoblin::tree::schema::gnoblin::session;
@@ -61,11 +61,8 @@ const FADE_PAUSE: Duration = Duration::from_millis(50);
 const RECOVER: Duration = Duration::from_secs(10);
 const RECOVER_AFTER_SUSPEND: Duration = Duration::from_millis(1500);
 
-/// The scale the card opens from, about the middle of its top edge (`Theme.popupInitialScale`).
-pub const OPEN_SCALE: f64 = 0.9;
-
 /// How the card appears and goes: it fades in over 160 ms and out over 120 ms along out cubic (`Theme.popupOpenMotion`,
-/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host scales the
+/// `Theme.popupCloseMotion`), and on opening it grows from [`Desk::POPUP_INITIAL_SCALE`] about the middle of its top edge (the host scales the
 /// card's frame, whose own middle is that edge, with one track: `PopupSpec::zoom_from`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
@@ -386,7 +383,7 @@ impl Plugin {
             spec.look = inner.look(&caps);
             if animated {
                 spec.motion = Some(card_motion());
-                spec.zoom_from = Some(OPEN_SCALE);
+                spec.zoom_from = Some(f64::from(Desk::POPUP_INITIAL_SCALE));
             }
             spec.keyboard = true;
             spec.close_on_escape = false;

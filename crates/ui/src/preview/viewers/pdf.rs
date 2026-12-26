@@ -51,6 +51,7 @@ use crate::controls::capture::{CaptureEvent, Phase, use_capture};
 use crate::controls::progress::{SpinnerSize, spinner};
 use crate::controls::{icon_button, search_field, segmented, text_field};
 use crate::icons::Icon;
+use crate::layout::vertical_divider;
 use crate::shell::panel::{Panel, PanelKind, PanelTrigger};
 use crate::shell::{MenuItem, menu_button, menu_item};
 use crate::style::*;
@@ -1430,7 +1431,7 @@ impl Component for Reading {
                                     .child(list),
                             ),
                     )
-                    .child(rect().tw(&tokens, &[w(Dim::Hairline), h_full(), bg(Paint::Separator)])),
+                    .child(vertical_divider(&tokens)),
             )
         });
         // A phone has no room for a docked column: the pages list is a choice sheet

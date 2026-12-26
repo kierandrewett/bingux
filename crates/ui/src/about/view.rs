@@ -22,6 +22,7 @@ use crate::component::ComponentName;
 use crate::controls::{action_button, icon_button};
 use crate::group::{Group, caption};
 use crate::icons::Icon;
+use crate::layout::divider;
 use crate::rows::row;
 use crate::shell::{HeaderBar, Overlays, framed_dialog};
 use crate::style::*;
@@ -177,7 +178,7 @@ impl Component for AboutBody {
                 }
             })
             .child(header)
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .component("AboutPage")

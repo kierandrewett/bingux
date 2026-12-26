@@ -96,11 +96,11 @@ pub(crate) mod dim {
     /// A section header's room under its text (`DockAppMenu.qml:448`).
     pub(crate) const SECTION_EXTRA: f32 = 4.0;
     /// The room an output keeps clear of a menu at its sides (`Theme.gap`, `ShellPopup.qml:243`).
-    pub(crate) const SCREEN_GAP: f32 = 8.0;
+    pub(crate) const SCREEN_GAP: f32 = Desk::GAP;
     /// The bar and the gap below it: no menu starts above (`ShellPopup.qml:52`).
-    pub(crate) const SAFE_TOP: f32 = 40.0;
+    pub(crate) const SAFE_TOP: f32 = Desk::POPUP_SAFE_TOP;
     /// The dock's exclusive height and the gap above it: no menu ends below (`ShellPopup.qml:53`).
-    pub(crate) const SAFE_BOTTOM: f32 = 112.0;
+    pub(crate) const SAFE_BOTTOM: f32 = Desk::POPUP_SAFE_BOTTOM;
     /// A point menu keeps this far from the point that opened it (`DockPointMenu.qml:12`).
     pub(crate) const POINT_GAP: f32 = 1.0;
     /// How far a menu opens from the anchor it hangs from (`ShellPopup.qml:48`).

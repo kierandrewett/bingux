@@ -22,6 +22,7 @@ use super::tooltip::AnchorRect;
 use crate::app_icon::app_icon;
 use crate::controls::{SpinnerSize, spinner};
 use crate::files::{cached_picture, file_icon_view};
+use crate::layout::divider_in;
 use crate::motion::use_tween_curve;
 use crate::prelude::use_overlays;
 use crate::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_STRONG};
@@ -392,13 +393,6 @@ fn noise_layer(
                 })),
         )
         .into_element()
-}
-
-fn rule(tokens: &crate::theme::Tokens) -> Rect {
-    rect().tw(
-        tokens,
-        &[w_full(), h(Dim::Hairline), bg(paint(DeskPaint::Outline))],
-    )
 }
 
 /// The grid of a database table: a heading row and the rows, each cell 140 px wide at least, scrolled both ways.
@@ -1126,9 +1120,9 @@ impl Component for PreviewPane {
             .offset_x(slide)
             .tw(&tokens, &[flex_col(), grow_children()])
             .child(header)
-            .child(rule(&tokens))
+            .child(divider_in(&tokens, paint(DeskPaint::Outline)))
             .child(viewport)
-            .child(rule(&tokens))
+            .child(divider_in(&tokens, paint(DeskPaint::Outline)))
             .child(toolbar)
             .child(facts)
     }

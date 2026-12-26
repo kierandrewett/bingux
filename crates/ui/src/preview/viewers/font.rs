@@ -30,6 +30,7 @@ use super::{Stage, tool_bar};
 use crate::component::ComponentName;
 use crate::controls::{action_button, icon_button, text_field};
 use crate::icons::Icon;
+use crate::layout::divider;
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::typography::{BODY, CAPTION, Ink};
@@ -423,7 +424,7 @@ impl Component for FontView {
                         ),
                     ),
             )
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .tw(

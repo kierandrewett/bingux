@@ -5,13 +5,14 @@
 //! publishes: `bingux_shell_host::dock_edge`).
 
 use bingux_shell_host::Rect;
+use bingux_ui::style::Desk;
 
 /// The card's width: the content width and the padding on both sides.
 pub const WIDTH: f64 = 416.0;
 /// The gap to the control and to the screen edges (`Theme.gap`).
-pub const GAP: f64 = 8.0;
+pub const GAP: f64 = Desk::GAP as f64;
 /// The top of the room popups may use (`popupSafeTop`: the bar and the gap).
-pub const SAFE_TOP: f64 = 40.0;
+pub const SAFE_TOP: f64 = Desk::POPUP_SAFE_TOP as f64;
 
 /// The card of height `wanted` that opens from `anchor` on `output`, keeping `dock` px clear at the bottom; with no anchor it sits at
 /// the right under the bar (`width - popupWidth - Theme.padding`, `barHeight + gap`).

@@ -15,6 +15,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::controls::carousel::PageDots;
 use crate::focus::{RegionKind, use_region};
+use crate::layout::divider;
 use crate::shell::boundary::{
     BottomBar, BottomBarHost, ChromeItem, ContentItem, Region, ViewSwitcher, within,
 };
@@ -155,11 +156,6 @@ impl Screen {
     }
 }
 
-/// A full-width hairline.
-fn rule(tokens: &crate::theme::Tokens) -> Rect {
-    rect().tw(tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)])
-}
-
 /// The pager's dots on a pill of glass, centred on the bottom edge.
 fn pager_row(tokens: &crate::theme::Tokens, dots: Element) -> Rect {
     rect()
@@ -198,7 +194,7 @@ impl Component for Screen {
                 rect()
                     .width(Size::fill())
                     .tw(&tokens, &[flex_col(), bg(Paint::Sidebar)])
-                    .child(rule(&tokens))
+                    .child(divider(&tokens))
                     .child(within(
                         Region::Chrome,
                         BottomBar {
@@ -260,7 +256,7 @@ impl Component for Screen {
                 .width(Size::fill())
                 .tw(&tokens, &[flex_col(), bg(header_fill)])
                 .maybe(self.immersive, |bar| bar.backdrop_blur(GLASS_BLUR))
-                .child(rule(&tokens))
+                .child(divider(&tokens))
                 .child(within(Region::Chrome, footer))
         });
 
@@ -279,7 +275,7 @@ impl Component for Screen {
                     inset.set_if_modified(event.area.height());
                 })
                 .child(header)
-                .child(rule(&tokens));
+                .child(divider(&tokens));
             let sidebar = self.sidebar.as_ref().filter(|_| !compact).map(|sidebar| {
                 let press = sidebar_region.clone();
                 rect()
@@ -335,7 +331,7 @@ impl Component for Screen {
                         bg(Paint::Bg),
                     ],
                 )
-                .child(rule(&tokens))
+                .child(divider(&tokens))
                 .child(pane_content)
                 .maybe_child(self.pager.clone().map(|dots| pager_row(&tokens, dots)))
                 .into()
@@ -360,7 +356,7 @@ impl Component for Screen {
                             bg(Paint::Bg),
                         ],
                     )
-                    .child(rule(&tokens))
+                    .child(divider(&tokens))
                     .child(within(Region::Chrome, pane))
                     .into(),
                 None => rect()

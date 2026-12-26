@@ -18,6 +18,7 @@ use bingux_shell_host::{
 use bingux_ui::desktop::{FolderCardView, FolderChrome, Rename, desktop_scope, folder_card};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::{EventHandler, WritableUtils, *};
+use bingux_ui::style::Desk;
 
 use crate::cards::DragIcon;
 use crate::effects::{Intent, Place};
@@ -27,9 +28,9 @@ use crate::plugin::tokens_of;
 
 /// The gap between the card and the dock under it, and the room kept from the output's sides and from the bar over it
 /// (`ShellPopup.qml:243-244`).
-const GAP: f64 = 8.0;
-const SIDE: f64 = 8.0;
-const TOP: f64 = 40.0;
+const GAP: f64 = Desk::GAP as f64;
+const SIDE: f64 = Desk::GAP as f64;
+const TOP: f64 = Desk::POPUP_SAFE_TOP as f64;
 
 /// What the host hears of the card.
 #[derive(Clone, Debug, PartialEq)]

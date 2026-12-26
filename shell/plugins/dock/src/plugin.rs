@@ -16,6 +16,7 @@ use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::panels;
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::sound::Sound;
+use bingux_shell_host::tooltip::FADE_OUT;
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
     Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Say, Shell, Size, SurfaceId, SurfaceSpec,
@@ -862,7 +863,7 @@ impl Plugin {
                 let generation = tooltip.hide();
                 let tooltip = Rc::clone(&tooltip);
                 let _ = self.host.after(
-                    u32::try_from(cards::TOOLTIP_FADE.as_millis()).unwrap_or(160) + 20,
+                    u32::try_from(FADE_OUT.as_millis()).unwrap_or(160) + 20,
                     move |_| tooltip.close(generation),
                 );
             }
