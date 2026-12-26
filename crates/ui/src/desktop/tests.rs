@@ -4471,6 +4471,106 @@ fn strip_second() -> Element {
         .into_element()
 }
 
+/// An icon file of one red square, for the badge to take its colour from.
+fn red_icon() -> String {
+    let path =
+        std::env::temp_dir().join(format!("bingux-switcher-icon-{}.svg", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#e03030"/></svg>"##,
+    )
+    .expect("the icon file is written");
+    path.to_string_lossy().into_owned()
+}
+
+fn strip_with_red_icon(audio: bool) -> Element {
+    let mut cards = strip_cards();
+    cards[0].icon = red_icon();
+    cards[0].audio = audio;
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(cards, layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+fn strip_playing() -> Element {
+    strip_with_red_icon(true)
+}
+
+fn strip_silent() -> Element {
+    strip_with_red_icon(false)
+}
+
+/// `AppIcon.qml:124-125`: the sound badge is in the colour of the application's icon and carries the ink that reads on it, where the
+/// desktop's accent only stands in until the icon is read. The first card's icon is red, the desktop's accent blue.
+#[test]
+fn the_switchers_sound_badge_takes_the_icons_colour_once_it_is_read() {
+    let icon = red_icon();
+    let tokens = tokens(Scheme::PreferDark, false);
+    let card = DeskPaint::Elevated.color(&tokens);
+    let accent = Paint::Accent.color(&tokens);
+    assert_eq!(
+        icon_accent(&icon, card, accent).color,
+        accent,
+        "before it is read the badge has the desktop's accent"
+    );
+    prefetch_icon_accent(&icon);
+    let start = std::time::Instant::now();
+    let read = loop {
+        let now = icon_accent(&icon, card, accent);
+        if now.color != accent || start.elapsed() > Duration::from_secs(20) {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        read.color.r() > 0xc0 && read.color.g() < 0x90 && read.color.b() < 0x90,
+        "the icon's red, not the accent: {:?}",
+        read.color
+    );
+    let mut playing = render(
+        "strip-playing",
+        strip_playing,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut silent = render(
+        "strip-silent",
+        strip_silent,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (with, without) = (playing.bitmap(), silent.bitmap());
+    // What the badge adds to the strip: the pixels that differ, all in the badge's 12 px.
+    let mut added = Vec::new();
+    for y in 0..with.height {
+        for x in 0..with.width {
+            if !close(with.pixel(x, y), without.pixel(x, y), 40) {
+                added.push(with.pixel(x, y));
+            }
+        }
+    }
+    assert!(
+        (20..400).contains(&added.len()),
+        "the badge is a small disc: {} pixels differ",
+        added.len()
+    );
+    let mean = |channel: fn(Color) -> u8| {
+        added.iter().map(|c| f32::from(channel(*c))).sum::<f32>() / added.len() as f32
+    };
+    assert!(
+        mean(Color::r) > mean(Color::b) + 40.0,
+        "the badge is red like the icon, not the blue accent: r {:.0} b {:.0}",
+        mean(Color::r),
+        mean(Color::b)
+    );
+    let _ = std::fs::remove_file(&icon);
+}
+
 /// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
 /// 44 px taller, the chosen card is on a plate of the hover fill, and the cards are 4 px apart.
 #[test]
