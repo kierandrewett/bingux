@@ -169,21 +169,54 @@ changes, and that an idle shell sends no transaction at all.
 
 Every native plugin's callbacks run on one thread. The host times each turn and logs, always, `shell: slow turn` for a turn whose
 CPU time, picture writes apart, passes 5 ms, and `shell: slow write` for a write over 6 ms of CPU time for each million pixels
-plus 1 ms (`design/shell.md`, "Native plugins"). `shell-session.sh` runs every session suite, then `shell-budget.py` over the sessions' logs: it counts those lines and, with
-`BINGUX_BUDGET_GATE=1` (an idle machine), fails the run on any; on a busy machine the counts are a report. `BINGUX_SHELL_TIMING=1` logs every turn that painted (`shell-turn`) and each
-node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment. A plugin's
-entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time it with
-`bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with `BINGUX_SHELL_TIMING=1`
-every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
+plus 1 ms (`design/shell.md`, "Native plugins"). Each such line also carries `runnable_wait_us`, `voluntary_switches` and
+`forced_switches` of the thread over the turn, so that it can be classified from the log alone. `BINGUX_SHELL_TIMING=1` logs every
+turn that painted (`shell-turn`) and each node's first picture (`shell-first-paint`); a session test sets it unless the run does,
+because the judge below needs to know how many turns were timed. `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an
+experiment. A plugin's entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time
+it with `bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with
+`BINGUX_SHELL_TIMING=1` every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
+
+A waiting thread is not charged CPU time, so load alone does not inflate a turn. A virtual machine whose host is oversubscribed does:
+it takes the virtual CPU from a thread that is running, and the guest charges that time to the thread's `CLOCK_THREAD_CPUTIME_ID`,
+in quanta of about 65 to 70 ms. On the shared build machine (a guest on a node with 68 virtual CPUs given out on 12) a thread that
+does 2 ms of work in a burst was charged 61 to 73 ms in about 6% of its bursts, with no run-queue wait, no sleep and no plugin code
+involved, at nice 0 and nice 10 and from a second container alike. A turn of 55 to 85 ms of CPU time (one quantum and some work), or
+115 to 155 ms (two quanta), is such a stall of the machine, and a turn that costs 5 to 55 ms is not one. The turn judge, `judge_turns` in `bxdesktop/logs.py`,
+applies this:
+
+- Every session starts a stall canary beside the compositor (`tests/lib/stall-canary.c`, built by `wlinput.build_stall_canary`, started
+  through `procguard.popen` so it leads its own process group and dies with the harness). It does 2 ms of arithmetic and sleeps
+  450 ms, forever, at the harness's priority and with no heap, and writes `canary.log`: one `canary stall` line for each burst charged
+  over 5 ms of CPU time and a `canary bursts` heartbeat every 8 bursts. That is 0.44% of one CPU. A stall hits a burst whatever the sleep
+  before it (6.3% of 2 ms bursts after a 5 ms sleep, 6.1% after 100 ms, on the build machine), so a long sleep leaves the rate
+  unchanged. The canary gives the stall rate `p` and the quantum of the machine in the same minutes as the turns it judges. The
+  canaries of the sessions of a run are pooled, and a rate read off few bursts is taken at its upper 95% bound.
+- A turn over the budget whose CPU time is inside a band (one quantum and up to 12 ms of work: 55 to 85 ms with a quantum of 61 to
+  73 ms; two: 115 to 155 ms) is stall-shaped: it is reported and does not fail a run by itself. A turn over the budget anywhere
+  else (5 to 55 ms, 85 to 115 ms, over 155 ms) is a miss and fails. A defect repeats, and the repeats that no stall hit are charged
+  what they cost.
+- A defect that costs 55 to 85 ms each time is inside a band, so a session also fails when its stall-shaped turns pass
+  `p*N + 3*sqrt(p*N) + 2`, with `N` the turns the log timed. A turn whose line shows it asleep for 50 ms or more is not excused by a
+  stall.
+- The verdict prints the bands, the canary's rate and the allowance, and names each miss, so a failure says whether the machine or
+  the code did it. `session.judge_turns()` judges a session's log (`test_window_frames.py`, `test_control_centre.py`);
+  `shell-session.sh` runs `shell-budget.py` over the artifact directory after the suites and fails the run on a session it fails.
+  The unit tests are `tests/desktop/fast/test_turn_judge.py`.
+
+Removing the stalls needs a change at the node, which this repository does not hold: the hypervisor reporting steal time to the guest
+(KVM steal time, with `CONFIG_PARAVIRT_TIME_ACCOUNTING` in the guest kernel) so that the thread's CPU clock excludes stolen time, or
+fewer virtual CPUs given out.
 
 A turn's CPU time cannot show a callback that sleeps, and a sleeping callback holds every plugin: Gnoblin strikes a callback at 2 s of
 wall time. The host logs `shell: slow callback` for any callback that held the thread for 100 ms of wall time and splits it into
 `cpu_us`, `runnable_wait_us` (waiting for a CPU: the machine's load) and `asleep_us` (waiting for anything else: a lock, a join, a
 child process, the bus, the disk). The line also carries the kernel's counts for the thread over the callback: `voluntary_switches`
 (how often it gave up its CPU of its own accord, which every lock, read and sleep does), `forced_switches` and `major_faults` (page
-faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntary_switches=0` and `major_faults=0` is time the machine
-took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
-`cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` (or `watch`, which starts the watchdog without the turn log; session tests set it unless the run does) a watchdog thread of the host looks at the
+faults that went to disk). An `asleep_us` of tens of milliseconds with at most two `voluntary_switches` and no `major_faults` is time
+the machine took from a thread that hardly blocked (a virtual machine whose host is busy takes it from a thread that is running or
+waking, in quanta of about 65 to 70 ms): it is not a wait in the code. When the thread was running, the guest charges the time to
+the thread's own clock and it shows in `cpu_us` instead (see the stall canary above). With `BINGUX_SHELL_TIMING=1` (the default of a session test; `watch` starts the watchdog without the turn log) a watchdog thread of the host looks at the
 plugin thread every 2 ms while a callback runs and counts the samples that find it asleep by the kernel function it sleeps in: the
 `slow callback` line then ends in `slept_in=[S:futex_do_wait=12 D:lock_mm_and_find_vma=3] sample_ms=2 watch_looks=140 watch_gap_ms=4`
 (`slept_in` is left out when no sample found it asleep; `watch_looks` and `watch_gap_ms` are the number of looks and the longest time
@@ -196,9 +229,11 @@ reaches every session of a test run) gets `shell: stalled callback` with the sam
 `addr2line`.
 
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
-`asleep_us` passes 100 ms, however loaded the machine is, with two exceptions: the thread made no voluntary switch and read no page
-from the disk (the machine took the time), or the watchdog looked at least every 25 ms and found it asleep for less than 50 ms. A
-watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+`asleep_us` passes 100 ms, however loaded the machine is, with two exceptions. The first: the thread made at most two voluntary
+switches (`MACHINE_SWITCHES`) and read no page from the disk, so the machine took the time (76 of 78 slow callbacks in three runs of
+one suite on the shared build machine had two or fewer); a watchdog that looked at least every 25 ms and found such a thread asleep
+for 50 ms or more overrides it, because that thread waited. The second: the watchdog looked at least every 25 ms and found the
+thread asleep for less than 50 ms. A watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
 `PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so
@@ -214,8 +249,8 @@ has no `WAYLAND_DISPLAY` until the test calls `UpdateActivationEnvironment` as a
 
 ### The turn budget on an idle machine
 
-The shared build machine runs at a load of 20 to 33 on 8 cores, which inflates every CPU time, so it records the turns of each suite
-but the budget is judged on an idle one: `shell-turns.py` and `shell-budget.py` run on a 16-core desktop with a load average of 2.0
+The shared build machine runs at a load of 20 to 33 on 8 cores and takes CPU time from running threads, so the table below uses
+turns from an idle machine: `shell-turns.py` and `shell-budget.py` ran on a 16-core desktop with a load average of 2.0
 to 3.4, against release libraries built on the build machine, software renderer, headless session, 1920x1080 at scale 1 and 2 and
 3840x2160 at scale 1, all five plugins loaded together. CPU time of the plugin thread (picture writes counted apart):
 
@@ -243,8 +278,9 @@ the host logged after the trigger: the thread's CPU time without picture writes 
 its first frame to the next is in the list.
 
 Measured on the shared build box (8 cores) at a load average of 21 to 37, release build, software renderer, 1920x1080 at scale 1.
-Nothing about that box is idle, so each number is inflated by an unknown factor; the gate is judged on an idle machine
-(`BINGUX_BUDGET_GATE=1`). First turn, in ms of CPU time without writes:
+The box takes CPU time from running threads in quanta of 65 to 70 ms (see "The turn budget"), which a median over 5 runs mostly
+avoids and a worst of 5 does not; the gate is `shell-budget.py`, which judges against the stalls the canary measured. First turn,
+in ms of CPU time without writes:
 
 | Surface                 | Before: one run, round 1 build | After: median / worst of 5 runs |
 | ----------------------- | ------------------------------ | ------------------------------- |

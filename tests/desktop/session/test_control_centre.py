@@ -993,8 +993,7 @@ def test_the_card_and_every_page_stay_within_the_turn_budget(start):
         if us > TURN_BUDGET_US:
             print(f"  over budget ({us / 1000:.2f} ms): {line}")
     assert every, "the control centre logged its turns"
-    over = {name: row["worst_us"] for name, row in report.items() if row["worst_us"] > TURN_BUDGET_US}
-    # On a busy machine every number is inflated by an unknown factor: the counts are a report, and only an idle machine
-    # (`BINGUX_BUDGET_GATE=1`, `docs/desktop-testing.md`, "The turn budget") fails the run on a turn over the budget.
-    if os.environ.get("BINGUX_BUDGET_GATE") == "1":
-        assert not over, f"turns over the {TURN_BUDGET_US} us budget: {over}"
+    # The turns are judged against the machine's stalls (`bxdesktop.logs.judge_turns`, `docs/desktop-testing.md`, "The turn budget"): a
+    # turn of the card over the budget by more than a stall can explain fails, and so does a run with more stall-shaped turns than
+    # the canary's rate allows.
+    session.judge_turns().assert_ok()

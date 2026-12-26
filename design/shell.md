@@ -498,7 +498,10 @@ to happen on the plugin thread anyway, and a proxy for the tree calls would be a
 the numbers do not show. The rules instead:
 
 - A turn of a plugin takes at most 5 ms of CPU time, not counting picture writes (`timing::BUDGET`, 30% of a 60 Hz frame). A turn
-  over it logs `shell: slow turn` with where the time went, and the session tests fail on one.
+  over it logs `shell: slow turn` with where the time went (and the thread's run-queue wait and switches), and the session tests
+  fail on one, except a turn the machine's stalls explain: on an oversubscribed virtual machine the host takes a running thread's
+  CPU in quanta of about 65 to 70 ms and the guest charges it to the thread, so a turn of 55 to 85 ms (or 115 to 155) is judged
+  against the stall rate that the session's canary measures (`docs/desktop-testing.md`, "The turn budget").
 - A picture write has a budget of its own, because `Node::set_pixels` copies and encodes the _whole_ picture whatever its damage
   (measured 3.5 ms of CPU for each million pixels): 6 ms for each million pixels plus 1 ms (`timing::WRITE_MS_PER_MPX`). A slower
   write logs `shell: slow write`, and the session tests fail on one. Gnoblin PR 881 (open, not in the pin) uploads only damaged
