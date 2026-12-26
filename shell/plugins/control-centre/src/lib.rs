@@ -16,7 +16,6 @@
 //! | `BINGUX_SETTINGS_BIN`    | The Settings program the buttons open, `bingux-settings` by default                   |
 //! | `BINGUX_LOCK_BIN`        | The lock screen the Lock button starts, `bingux-lock` by default                      |
 //! | `BINGUX_SESSION_INHIBIT` | The program that holds Keep Awake, in place of `gnome-session-inhibit`                |
-//! | `BINGUX_GNOBLINCTL`      | The program that runs `session <verb>` for the power options, `gnoblinctl` by default |
 //!
 //! The card opens when the bar's Control Centre control emits `bingux.panel.request` ([`events`]), and `gnoblinctl` reaches it
 //! through the exports `controls::panel` (`open`, `close`, `toggle`, `status`) and `controls::page` (a page name and

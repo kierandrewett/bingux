@@ -329,6 +329,26 @@ Behaviours of the QML that no plugin or client has and no page above or in `desi
 
 Ported since: the layout snapshot and one-time import (`control-centre` `import.rs`, which owns it because it writes `control_layout`; the dock answers `dock::layout` and the sidebar `sidebar::status` for their parts; `controls::layout-snapshot`, `binguxctl ipc shell layoutSnapshot`); the separate horizontal wheel on a table (tests in `crates/ui/src/desktop/tests.rs`, and `hscroll` in the session's virtual pointer); `shell windowMenu` (`window-tools::menu`, `binguxctl windows menu ID X Y`, `binguxctl ipc shell windowMenu PAYLOAD`; the QML handler called a `showRequest` that no file defined, so the payload fields are those of `WindowMenu.openNativeRequest`). The session manager's requests are in `control-centre` `bsm.rs`.
 
+### Gnoblin gaps
+
+What a plugin needs from Gnoblin and cannot get at the pinned revision (`shell/Cargo.toml`, `05f620cdd`). Each entry has a Gnoblin
+issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
+
+- **The seat's effective key repeat** ([kierandrewett/gnoblin#922](https://github.com/kierandrewett/gnoblin/issues/922)). The host
+  repeats a held key itself (`shell/host/src/input.rs`: `REPEAT_DELAY` 500 ms, `REPEAT_INTERVAL` 30 ms), because the keyboard
+  grab and a node's `key` event carry no repeats (`gnoblin-schema` `tree/seat.toml:363-364`). Every other client repeats at the
+  seat's `wl_keyboard.repeat_info`, so a held Backspace in the search field repeats at another speed from the same key in an
+  application, and ignores `input { keyboard { delay; repeat-interval; repeat } }` in `config.kdl`. A plugin cannot read that
+  setting: the values are applied inside the compositor (`gnoblin-wayland` `keyboard.rs:359-376`, defaults `state.rs:132,134`)
+  and not exposed; `Keyboard.repeat_rate` and `Keyboard.repeat_delay` read only what a plugin wrote and are none for the config's
+  or the built-in value (`gnoblin-core-impl` `model/input/settings.rs:267-278`, `devices.rs:432-441`); repeat on or off has no
+  plugin member at all. The host needs read-only members that report what the seat sends in `repeat_info` (the delay in
+  milliseconds, the rate in keys a second with 0 for repeat off) and a change event, or repeats delivered to the grab's node.
+  The host is left as it is: it does not read `config.kdl` itself and does not copy Gnoblin's defaults. When the members exist,
+  `InputState` takes the delay and interval from them, stops repeating when the rate is 0, follows a change while a key is held,
+  and keeps `MOST_CATCH_UP`; the session test sets `input { keyboard { delay 300; repeat-interval 50 } }`, holds a key in the
+  search field for a known time and counts the characters, then sets `repeat false` and expects one.
+
 ## Testing
 
 - Components: every `bingux_ui::desktop` component has `embed` tests (render at 1x and 2x, both schemes, scripted
