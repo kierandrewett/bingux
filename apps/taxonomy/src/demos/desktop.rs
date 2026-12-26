@@ -681,6 +681,65 @@ pub const METRIC_GRAPH: &[Spec] = &[Spec::forced("A filled line, a gap and two s
     )
 })];
 
+pub const METRIC_READOUTS: &[Spec] = &[Spec::forced(
+    "The processor over the memory, with ten seconds of history and with none",
+    || {
+        let tokens = use_tokens();
+        let line = |seconds: i32, base: f64| {
+            Rc::new(
+                (0..=seconds)
+                    .map(|second| {
+                        (
+                            f64::from(second) * 1000.0,
+                            Some(base + f64::from(second % 7) * 5.0),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let readouts = |seconds: i32| {
+            vec![
+                MetricReadout {
+                    caption: "CPU".to_owned(),
+                    value: "37%".to_owned(),
+                    reserved: "100%".to_owned(),
+                    number: Some((37.0, 0, "%".to_owned())),
+                    points: line(seconds, 30.0),
+                    end: f64::from(seconds) * 1000.0,
+                    graph: seconds >= 10,
+                    scale: MetricScale::Fixed(100.0),
+                    accent: true,
+                },
+                MetricReadout {
+                    caption: "RAM".to_owned(),
+                    value: "4.0G".to_owned(),
+                    reserved: "999G".to_owned(),
+                    number: Some((4.0, 1, "G".to_owned())),
+                    points: line(seconds, 40.0),
+                    end: f64::from(seconds) * 1000.0,
+                    graph: seconds >= 10,
+                    scale: MetricScale::Fixed(100.0),
+                    accent: false,
+                },
+            ]
+        };
+        on_stage(
+            vstack(S3)
+                .tw(&tokens, &[items(Align::Start)])
+                .child(
+                    pill([metric_readouts(&readouts(60))])
+                        .horizontal_padding(space::BAR_PRIMARY_PAD)
+                        .interactive(),
+                )
+                .child(
+                    pill([metric_readouts(&readouts(3))])
+                        .horizontal_padding(space::BAR_PRIMARY_PAD)
+                        .interactive(),
+                ),
+        )
+    },
+)];
+
 pub const DESK_TABLE: &[Spec] = &[Spec::live("Rows, a sort heading, a menu", || {
     let tokens = use_tokens();
     let mut sorted = use_state(|| 0usize);

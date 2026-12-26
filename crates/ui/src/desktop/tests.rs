@@ -6778,12 +6778,239 @@ fn lock_bar() -> Element {
         session_bar(BarView {
             date: "Mon 21 Dec".to_owned(),
             time: "13:36".to_owned(),
+            metrics: None,
             keyboard: Some(lock_layouts()),
             indicators: Vec::new(),
         })
         .into_element(),
     )
     .into_element()
+}
+
+/// The readouts of the processor and the memory with `seconds` of history behind them.
+fn lock_readouts(seconds: i32) -> Vec<MetricReadout> {
+    let line = |base: f64| {
+        std::rc::Rc::new(
+            (0..=seconds)
+                .map(|second| {
+                    (
+                        f64::from(second) * 1000.0,
+                        Some(base + f64::from(second % 6) * 4.0),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let end = f64::from(seconds) * 1000.0;
+    vec![
+        MetricReadout {
+            caption: "CPU".to_owned(),
+            value: "37%".to_owned(),
+            reserved: "100%".to_owned(),
+            number: Some((37.0, 0, "%".to_owned())),
+            points: line(30.0),
+            end,
+            graph: seconds >= 10,
+            scale: MetricScale::Fixed(100.0),
+            accent: true,
+        },
+        MetricReadout {
+            caption: "RAM".to_owned(),
+            value: "4.0G".to_owned(),
+            reserved: "999G".to_owned(),
+            number: Some((4.0, 1, "G".to_owned())),
+            points: line(40.0),
+            end,
+            graph: seconds >= 10,
+            scale: MetricScale::Fixed(100.0),
+            accent: false,
+        },
+    ]
+}
+
+fn lock_bar_with_monitors_in(seconds: i32) -> Element {
+    crate::shell::overlays::OverlayHost::new(
+        session_bar(BarView {
+            date: "Mon 21 Dec".to_owned(),
+            time: "13:36".to_owned(),
+            metrics: Some(lock_readouts(seconds)),
+            keyboard: Some(lock_layouts()),
+            indicators: Vec::new(),
+        })
+        .into_element(),
+    )
+    .into_element()
+}
+
+fn lock_bar_with_monitors() -> Element {
+    lock_bar_with_monitors_in(60)
+}
+
+fn lock_bar_with_young_monitors() -> Element {
+    lock_bar_with_monitors_in(4)
+}
+
+/// The areas of every node built by `component`, in tree order.
+fn areas_of(
+    tree: &crate::inspector::snapshot::Snapshot,
+    component: &str,
+) -> Vec<freya::torin::prelude::Area> {
+    tree.nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some(component))
+        .filter_map(|node| node.area)
+        .collect()
+}
+
+/// `StatusBar.qml:190-197`, `SystemMetrics.qml`: the lock's bar has the system monitors pill when the daemon's feed is fresh, in
+/// the right zone before the keyboard layout selector. Two readouts make a column, the processor over the memory, each 14 px
+/// high and as wide as its caption, the room kept for its value and a 42 px graph; the pill is 32 px high with 16 px each side.
+#[test]
+fn the_lock_bars_monitor_pill_stacks_cpu_over_ram_and_comes_before_the_layout_selector() {
+    let mut shot = render_bare(
+        "lock-bar-monitors",
+        lock_bar_with_monitors,
+        (1280.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    let readouts = areas_of(&tree, "MetricReadout");
+    assert_eq!(readouts.len(), 2, "a readout each for CPU and RAM");
+    for readout in &readouts {
+        assert!(
+            (readout.height() - 14.0).abs() < 0.5,
+            "a readout is 14 px high, not {}",
+            readout.height()
+        );
+    }
+    assert!(
+        readouts[1].min_y() >= readouts[0].max_y() - 0.5,
+        "RAM is under CPU"
+    );
+    assert!(
+        (readouts[0].min_x() - readouts[1].min_x()).abs() < 0.5,
+        "one column"
+    );
+    let cpu = metric_readout_width("CPU", "100%");
+    let ram = metric_readout_width("RAM", "999G");
+    assert!(
+        (readouts[0].width() - cpu).abs() < 1.0 && (readouts[1].width() - ram).abs() < 1.0,
+        "the readouts are {} and {} wide, {cpu} and {ram} expected",
+        readouts[0].width(),
+        readouts[1].width()
+    );
+    let graphs = areas_of(&tree, "MetricGraph");
+    assert_eq!(graphs.len(), 2, "a graph in each readout");
+    for (graph, readout) in graphs.iter().zip(&readouts) {
+        assert!(
+            (graph.width() - 42.0).abs() < 0.5 && (graph.height() - 12.0).abs() < 0.5,
+            "a graph is 42 by 12, not {} by {}",
+            graph.width(),
+            graph.height()
+        );
+        assert!(
+            (graph.max_x() - readout.max_x()).abs() < 1.5,
+            "a graph ends at its readout's right edge"
+        );
+    }
+
+    // The pill around the readouts: as wide as the column and 16 px each side, 32 px high.
+    let inside = tree
+        .nodes
+        .iter()
+        .find(|node| node.a11y.component.as_deref() == Some("MetricReadouts"))
+        .expect("the readouts");
+    let mut up = inside;
+    while up.a11y.component.as_deref() != Some("Pill") {
+        up = tree
+            .node(up.parent.expect("the readouts are in a pill"))
+            .expect("the parent is in the tree");
+    }
+    let pill = up.area.expect("the pill was laid out");
+    let column = cpu.max(ram);
+    assert!(
+        (pill.width() - (column + 32.0)).abs() < 1.5,
+        "the pill is {} wide, the column plus 32 is {}",
+        pill.width(),
+        column + 32.0
+    );
+    assert!((pill.height() - 32.0).abs() < 0.5, "the pill is 32 px high");
+    let selector = area_of(&tree, Some("SessionLayoutPill"), None);
+    assert!(
+        pill.max_x() <= selector.min_x() + 0.5,
+        "the pill ends at {}, the selector starts at {}",
+        pill.max_x(),
+        selector.min_x()
+    );
+    shot.show("monitors");
+}
+
+/// `SystemMetrics.qml:285-295`: the graph's line is in the accent for the processor and in the text colour for the memory, and
+/// it is drawn: the pixels of its box are not the bar's.
+#[test]
+fn the_monitor_graphs_are_drawn_the_processors_in_the_accent() {
+    let mut shot = render_bare(
+        "lock-bar-monitors",
+        lock_bar_with_monitors,
+        (640.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    let graphs = areas_of(&tree, "MetricGraph");
+    assert_eq!(graphs.len(), 2);
+    let bar = shot.at(graphs[0].min_x() - 4.0, graphs[0].min_y() + 6.0);
+    let bitmap = shot.bitmap();
+    let most = |graph: &freya::torin::prelude::Area| {
+        let mut best = (0_u32, bitmap.at(graph.min_x(), graph.min_y()));
+        let mut y = graph.min_y();
+        while y < graph.max_y() {
+            let mut x = graph.min_x();
+            while x < graph.max_x() {
+                let pixel = bitmap.at(x, y);
+                let away = u32::from(pixel.r()).abs_diff(u32::from(bar.r()))
+                    + u32::from(pixel.g()).abs_diff(u32::from(bar.g()))
+                    + u32::from(pixel.b()).abs_diff(u32::from(bar.b()));
+                if away > best.0 {
+                    best = (away, pixel);
+                }
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+        best
+    };
+    let (cpu_away, cpu_ink) = most(&graphs[0]);
+    let (ram_away, ram_ink) = most(&graphs[1]);
+    assert!(cpu_away > 60, "the processor's line is drawn: {cpu_away}");
+    assert!(ram_away > 60, "the memory's line is drawn: {ram_away}");
+    // The accent is blue under the default scheme; the memory's line is the text colour, near white on the dark bar.
+    assert!(
+        i32::from(cpu_ink.b()) - i32::from(cpu_ink.r()) > 30,
+        "the processor's line is the accent, not {}",
+        colour_to_hex(cpu_ink)
+    );
+    assert!(
+        i32::from(ram_ink.b()) - i32::from(ram_ink.r()) < 30,
+        "the memory's line is the text colour, not {}",
+        colour_to_hex(ram_ink)
+    );
+}
+
+/// `SystemMetrics.qml:285`: a graph waits for ten seconds of history, so the pill is the caption and the value until then.
+#[test]
+fn the_monitor_graph_waits_for_ten_seconds_of_history() {
+    let mut shot = render_bare(
+        "lock-bar-monitors",
+        lock_bar_with_young_monitors,
+        (640.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    assert_eq!(areas_of(&tree, "MetricReadout").len(), 2);
+    assert!(
+        areas_of(&tree, "MetricGraph").is_empty(),
+        "no graph before there is history"
+    );
 }
 
 /// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,

@@ -2885,6 +2885,20 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::METRIC_GRAPH),
     },
     Entry {
+        name: "Metric readouts",
+        category: Category::Controls,
+        page: "Desktop bar",
+        api: "pill([metric_readouts(&[MetricReadout { caption, value, reserved, number: Some((value, decimals, unit)), points, end, graph, scale: MetricScale::Fixed(top) | AtLeast(floor) | Rate, accent }])]); metric_readout_width(caption, reserved): SystemMetrics.qml, readouts two to a column, each a caption, a value in rolling digits and the last minute as a sparkline once there are ten seconds of history",
+        doc: "desktop-components",
+        covers: &[
+            "MetricReadout",
+            "MetricScale",
+            "metric_readout_width",
+            "metric_readouts",
+        ],
+        body: Body::States(desktop::METRIC_READOUTS),
+    },
+    Entry {
         name: "Desktop table",
         category: Category::Controls,
         page: "Desktop controls",
@@ -3037,7 +3051,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Lock screen",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "session_screen(ScreenView { card: CardView, clock: ClockFace, wallpaper, leaving }, on_submit, on_retry).top(bar).overlay(osd); session_card(CardView, on_submit, on_retry).width(px); session_field(FieldView, on_submit); session_clock(ClockFace); session_avatar(name, picture).size(px); session_link(text, on_press); session_background(picture); session_scrim(); session_bar(BarView { date, time, keyboard: Option<LayoutView { choices: Vec<LayoutChoice>, current, busy, error, cycling }>, indicators }).on_layout(|index| ..).on_layout_menu(|open| ..); session_layout_pill(LayoutView, on_select, on_menu); session_osd(Option<OsdReading>): AuthScreen.qml, AuthCard.qml, AuthClock.qml, UserAvatar.qml, SessionLink.qml and BackgroundView.qml, views of what the lock program knows (a typed secret is never in the tree)",
+        api: "session_screen(ScreenView { card: CardView, clock: ClockFace, wallpaper, leaving }, on_submit, on_retry).top(bar).overlay(osd); session_card(CardView, on_submit, on_retry).width(px); session_field(FieldView, on_submit); session_clock(ClockFace); session_avatar(name, picture).size(px); session_link(text, on_press); session_background(picture); session_scrim(); session_bar(BarView { date, time, metrics: Option<Vec<MetricReadout>>, keyboard: Option<LayoutView { choices: Vec<LayoutChoice>, current, busy, error, cycling }>, indicators }).on_layout(|index| ..).on_layout_menu(|open| ..); session_layout_pill(LayoutView, on_select, on_menu); session_osd(Option<OsdReading>): AuthScreen.qml, AuthCard.qml, AuthClock.qml, UserAvatar.qml, SessionLink.qml and BackgroundView.qml, views of what the lock program knows (a typed secret is never in the tree)",
         doc: "desktop-components",
         covers: &[
             "AVATAR_SIZE",

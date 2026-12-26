@@ -96,7 +96,7 @@ pub enum MetricsCommand {
     /// The 5 minute range (`true`) or the minute.
     Range(bool),
     /// Show or hide a monitor in the bar's pill.
-    Show(crate::monitor::Monitor, bool),
+    Show(bingux_statusd_client::monitor::Monitor, bool),
     /// Do something to the selected processes, named by pid and start time.
     Process(
         crate::process_action::Action,
