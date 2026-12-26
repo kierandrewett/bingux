@@ -25,7 +25,7 @@ use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
 
 /// A card's width, `Theme.notificationWidth`.
-pub const CARD_WIDTH: f32 = 384.0;
+pub const CARD_WIDTH: f32 = Desk::NOTIFICATION_WIDTH;
 /// `Theme.notificationPadding`.
 const PAD: f32 = 16.0;
 /// The application icon's side.

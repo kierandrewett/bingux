@@ -26,7 +26,7 @@ use bingux_ui::style::{Curve, DESK_CAPTION, DESK_HEADING, DeskPaint, Paint, Tw, 
 use crate::model::{Level, Model, Page, SessionAction};
 
 /// The card's content width: `Theme.notificationWidth`.
-pub const CONTENT_WIDTH: f32 = 384.0;
+pub const CONTENT_WIDTH: f32 = bingux_ui::style::Desk::NOTIFICATION_WIDTH;
 /// The card's padding: `Theme.popupPadding`.
 pub const PADDING: f32 = 16.0;
 /// The card's width.

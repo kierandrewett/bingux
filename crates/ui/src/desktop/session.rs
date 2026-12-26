@@ -1766,10 +1766,6 @@ pub struct SessionLayoutPill {
     on_menu: EventHandler<bool>,
 }
 
-/// The room each side of the content of the clock and of the cluster (`Theme.barPrimaryPadding`).
-const BAR_PRIMARY_PAD: Space = Space::new(16.0, 16.0);
-/// The gap between the controls of the bar's right zone (`Theme.barControlGap`).
-const BAR_CONTROL_GAP: Space = Space::new(2.0, 2.0);
 /// The room a menu's text row adds to its line: 4 px above and below (`InputSourceSelector.qml`).
 const MENU_ROW_PAD: f32 = 8.0;
 /// The lines the error under the rows may take.
@@ -2023,13 +2019,13 @@ impl Component for SessionBar {
             label(&view.date).into_element(),
             label(&view.time).into_element(),
         ])
-        .horizontal_padding(BAR_PRIMARY_PAD)
+        .horizontal_padding(space::BAR_PRIMARY_PAD)
         .interactive();
         // The pill answers the pointer and the keyboard although a press does nothing here: `SessionScreen.qml:125-140` connects
         // neither `metricsPerformanceRequested` nor `metricsConfigureRequested`.
         let metrics = view.metrics.as_ref().map(|readouts| {
             pill([metric_readouts(readouts)])
-                .horizontal_padding(BAR_PRIMARY_PAD)
+                .horizontal_padding(space::BAR_PRIMARY_PAD)
                 .item_gap(space::PAD)
                 .on_press(crate::tr!("ui-session-bar-metrics"), |()| {})
                 .into_element()
@@ -2045,7 +2041,7 @@ impl Component for SessionBar {
                     .paint(Paint::Desk(DeskPaint::Text))
                     .into_element()
             }))
-            .horizontal_padding(BAR_PRIMARY_PAD)
+            .horizontal_padding(space::BAR_PRIMARY_PAD)
             .interactive()
         });
         let bell = desk_icon_button(
@@ -2072,7 +2068,7 @@ impl Component for SessionBar {
                     flex_row(),
                     items(Align::Center),
                     justify(align),
-                    gap(BAR_CONTROL_GAP),
+                    gap(space::BAR_GAP),
                 ],
             )
         };

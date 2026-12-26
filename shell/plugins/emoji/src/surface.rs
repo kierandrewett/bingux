@@ -27,11 +27,11 @@ use crate::model::{Held, Picker, Verdict};
 use crate::store::Store;
 
 /// The gap an output's edge keeps from the card (`ShellPopup.qml:243`).
-const MARGIN: f64 = 8.0;
+const MARGIN: f64 = Desk::GAP as f64;
 /// The room the bar takes at the top of the output: `barHeight + gap` (`popupSafeTop`).
-const SAFE_TOP: f64 = 40.0;
+const SAFE_TOP: f64 = Desk::POPUP_SAFE_TOP as f64;
 /// The room the dock takes at the bottom of the output: its clearance and a gap (`popupDockSafeBottom`, `H - 104 - 8`).
-const SAFE_BOTTOM: f64 = 112.0;
+const SAFE_BOTTOM: f64 = Desk::POPUP_SAFE_BOTTOM as f64;
 /// Where the card's top sits when the output is tall enough: a third of the room under the card (`(height - popupHeight) * 0.32`).
 const REST: f64 = 0.32;
 

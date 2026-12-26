@@ -28,12 +28,12 @@ use crate::view::{
 };
 
 /// The card's width and the gap to the screen edge, `Theme.notificationWidth` and `Theme.padding`.
-pub const CARD: f64 = 384.0;
+pub const CARD: f64 = Desk::NOTIFICATION_WIDTH as f64;
 pub const EDGE_GAP: f64 = 12.0;
 /// The top of the first toast: `Theme.barHeight + Theme.gap`.
-pub const TOP: f64 = 40.0;
+pub const TOP: f64 = Desk::POPUP_SAFE_TOP as f64;
 /// The gap between toasts.
-pub const GAP: f64 = 8.0;
+pub const GAP: f64 = Desk::GAP as f64;
 /// How far a card slides: `Theme.notificationWidth + Theme.padding`.
 pub const SLIDE: f64 = 396.0;
 /// A toast's slide, a card's dismissal and the history's slide (`Theme.notificationMotion`, 300 ms for history).
