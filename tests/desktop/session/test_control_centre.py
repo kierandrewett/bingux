@@ -994,6 +994,6 @@ def test_the_card_and_every_page_stay_within_the_turn_budget(start):
             print(f"  over budget ({us / 1000:.2f} ms): {line}")
     assert every, "the control centre logged its turns"
     # The turns are judged against the machine's stalls (`bxdesktop.logs.judge_turns`, `docs/desktop-testing.md`, "The turn budget"): a
-    # turn of the card over the budget by more than a stall can explain fails, and so does a run with more stall-shaped turns than
-    # the canary's rate allows.
+    # kind of turn of the card that is slow more often than the canary's stall rate explains fails, and so does one turn too long
+    # for any stall the canary saw.
     session.judge_turns().assert_ok()
