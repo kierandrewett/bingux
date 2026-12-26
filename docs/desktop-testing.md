@@ -246,6 +246,10 @@ in 0.03%); a defect is slow again and again on the same kind of turn. The turn j
 - A session whose canary was charged in more than a quarter of its bursts (20 or more of them) was run on a machine too busy for a verdict
   on 5 ms turns: it is left out, and a run with no session left is inconclusive. `assert_ok` then skips the test and `shell-budget.py`
   exits 77. `shell-session.sh` prints a `SKIPPED` line and exits 77 too when the tests passed, so that a caller that reads only the exit code does not count a run with no verdict as a pass; a test failure keeps its own code.
+- A slow turn whose scheduler figures the host could not read (`/proc/thread-self/schedstat` or `getrusage` failing) says `scheduler_unmeasured=1`
+  in place of the run-queue wait and the switches, never zeros: zeros would read as a thread that never blocked. A run with such a slow turn
+  and no failure is inconclusive (a skip), not a pass. `shell/host/tests/meter_contract.rs` guards the meter's cost in the normal suite: no
+  allocation after a thread's first turn, counted by an allocator; the two system calls are checked under `strace` (the file says how).
 - `BINGUX_BUDGET_GATE=1` (or `shell-budget.py --strict`, or `strict=True`) is the gate of an idle machine and the old meaning of the
   variable: any turn over the budget fails, no canary excuses it, and a busy canary does not make it inconclusive. The report says how
   many times the canary was charged, so a run that fails it on a machine that was not idle says so. `session.judge_turns()` honours it,

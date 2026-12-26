@@ -104,6 +104,9 @@ WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
 SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
 # The most voluntary switches a callback may have had for its asleep time to be put down to the machine (see `asleep_finding`).
 MACHINE_SWITCHES = 2
+# The field a turn line carries in place of `runnable_wait_us`, `voluntary_switches` and `forced_switches` when the host could not read
+# the thread's scheduler figures (`bingux_shell_host::timing::UNMEASURED_FIELD`).
+UNMEASURED_FIELD = "scheduler_unmeasured"
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
@@ -258,6 +261,7 @@ KEPT_FIELDS = (
     "voluntary_switches",
     "forced_switches",
     "first_paints",
+    UNMEASURED_FIELD,
     *(f"{p}_us" for p in PARTS),
 )
 FIRST_TIMING = re.compile(r"\b\w+_us=")
@@ -288,6 +292,7 @@ class SlowTurn:
         int | None
     )  # the times the thread gave up its CPU of its own accord in the turn; None when the line does not say
     line: str
+    unmeasured: bool = False  # the host could not read the thread's scheduler figures: no run-queue wait, no switches
 
     @classmethod
     def read(cls, line: str) -> SlowTurn:
@@ -301,7 +306,16 @@ class SlowTurn:
         parts = {} if kind == "write" else parts_of(line, fields)
         parts.pop("write", None)
         part = "write" if kind == "write" else max(parts, key=parts.get) if parts else "other"
-        return cls(kind, plugin_of(line), part, charged, asleep, fields.get("voluntary_switches"), line)
+        return cls(
+            kind,
+            plugin_of(line),
+            part,
+            charged,
+            asleep,
+            fields.get("voluntary_switches"),
+            line,
+            fields.get(UNMEASURED_FIELD) == 1,
+        )
 
     @property
     def label(self) -> str:
@@ -904,6 +918,15 @@ def judge_sessions(
             lines += [f"turn judge:      slowest: {turn}" for turn in kind.slow[:REPORT_TURNS]]
     if len(ordered) > REPORT_KINDS:
         lines.append(f"turn judge: ... and {len(ordered) - REPORT_KINDS} more kinds with slow turns")
+    unmeasured = sum(turn.unmeasured for turns, _ in judged for turn in turns.slow)
+    if unmeasured and not failures and not strict:
+        # A slow turn whose scheduler figures the host could not read says nothing of a sleep or a switch: the judge has not seen
+        # whether the code waited, so a run with such a turn is not a pass.
+        lines.append(
+            f"turn judge: INCONCLUSIVE: {unmeasured} slow turn(s) have no scheduler figures ({UNMEASURED_FIELD}): the host could not read "
+            "the thread's run-queue wait or switches, so the judge cannot tell a wait of the code's from the machine's"
+        )
+        return TurnVerdict(True, "\n".join(lines), tuple(kinds), tuple(alone), slow_total, inconclusive=True)
     lines.append("turn judge: PASS" if not failures else "turn judge: FAIL: " + "; ".join(failures))
     return TurnVerdict(not failures, "\n".join(lines), tuple(kinds), tuple(alone), slow_total, strict=strict)
 

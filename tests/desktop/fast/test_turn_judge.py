@@ -786,6 +786,34 @@ def asleep_turn(cpu_us: int, asleep_us: int, voluntary: int | None = 1) -> str:
     return line.replace("voluntary_switches=1", f"voluntary_switches={voluntary}" if voluntary is not None else "")
 
 
+def unmeasured_turn(cpu_us: int) -> str:
+    """A slow turn line of a host that could not read the thread's scheduler figures (`bingux_shell_host::timing::UNMEASURED_FIELD`)."""
+    return slow_turn(cpu_us).replace(
+        "runnable_wait_us=800 voluntary_switches=1 forced_switches=2", "scheduler_unmeasured=1"
+    )
+
+
+def test_a_slow_turn_with_no_scheduler_figures_is_inconclusive_and_not_a_turn_that_never_blocked():
+    line = unmeasured_turn(70_000)
+    turn = logs.SlowTurn.read(line)
+    assert turn.unmeasured and turn.asleep_us is None and turn.voluntary is None
+    assert not logs.SlowTurn.read(slow_turn(70_000)).unmeasured
+    # The marker survives the trimmed copy a summary keeps.
+    assert logs.SlowTurn.read(logs.trimmed(line)).unmeasured
+    # Alone it is a stall's size, which the machine gives, but the judge has not seen whether the code waited: not a pass.
+    verdict = judge_turns(log_of([line], 4000), LOADED)
+    assert verdict.ok and verdict.inconclusive
+    assert "INCONCLUSIVE" in verdict.report and "scheduler_unmeasured" in verdict.report
+    with pytest.raises(pytest.skip.Exception):
+        verdict.assert_ok()
+    # A turn that is measured gives the plain pass, and a failure is still a failure whatever is unmeasured.
+    assert not judge_turns(log_of([slow_turn(70_000)], 4000), LOADED).inconclusive
+    failing = judge_turns(log_of([line, *[slow_turn(8_000) for _ in range(300)]], 4000), QUIET)
+    assert not failing.ok and not failing.inconclusive
+    # The idle machine's strict gate fails any slow turn, measured or not.
+    assert not judge_turns(log_of([line], 4000), LOADED, strict=True).ok
+
+
 def test_a_turn_that_blocked_once_and_woke_late_is_a_slow_turn_of_its_kind_and_one_that_slept_longer_is_the_codes():
     # 70 ms asleep with one voluntary switch is what a thread that blocked for a moment and was woken late looks like on the loaded
     # build machine (87 of 7,384 such turns): it is counted in its kind like a stall.
