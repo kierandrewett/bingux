@@ -73,6 +73,7 @@ mod workspace_change;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
+pub use crate::style::desktop::ICON_SHADOW;
 pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,

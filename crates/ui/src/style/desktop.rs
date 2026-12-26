@@ -195,6 +195,19 @@ pub const CONTENT_SHADOW: ShadowLayer = ShadowLayer {
     opacity: 1.0,
 };
 
+/// The drop shadow of a docked app icon, as `MultiEffect { shadowEnabled, shadowBlur: 0.28, shadowVerticalOffset: 1.2, shadowColor:
+/// Theme.contentShadow }` draws it (`AppIcon.qml:33-39`): [`DeskPaint::ContentShadow`]'s black at 34 %, 1.2 px down. Qt does not
+/// blur it with one Gaussian: the shadow is the icon's alpha mixed from the unblurred picture and three progressively blurred
+/// copies of it, in weights set by `shadowBlur`, and of that mix 32 % is the shape as it is and the rest is close to a Gaussian of
+/// 2.56 px. The derivation, with Qt's source, is in `design/surfaces/dock.md`.
+pub const ICON_SHADOW: SilhouetteShadow = SilhouetteShadow {
+    x: 0.0,
+    y: 1.2,
+    sigma: 2.56,
+    sharp: 0.3197,
+    colour: Color::from_argb(87, 0, 0, 0),
+};
+
 /// A curve a motion runs along. `Theme.qml`'s are `Easing.OutCubic`, and `Easing.Linear` for
 /// a `NumberAnimation` that names none (Qt's default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

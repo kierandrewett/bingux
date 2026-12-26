@@ -11,7 +11,8 @@ the Quickshell shell (file and line numbers below are from the last revision tha
 ## What it is, what opens it
 
 - The dock is mapped once, when its first data is in (`startupReady`, `Dock.qml:271-322`: preferences, then 60 ms, or 1.5 s at
-  most). It never hides and has no autohide. `desktop.dock = false` unmaps it (`shell.qml:1372`); the plugin then stays idle.
+  most). It has no autohide. `desktop.dock = false` unmaps it (`shell.qml:1372`) and turning it on maps it again, with no restart: the
+  plugin hides its three surfaces, reserves no room while it is off, and keeps running (the edge below says it is hidden).
 - It is on one output, the one the top bar is on (`shell.qml:1360-1362`): the primary output. Windows of every output are in it.
 - Entry points:
 
@@ -48,6 +49,26 @@ All numbers are logical pixels.
   gap down to the output's edge (the QML's input region reached there: a click on the last pixel row hits a tile). A third
   surface draws nothing and reserves the window's height along the bottom edge.
 - **Enter**: the surface slides up from `(window + tile + 16) / 2` below its place over 360 ms, out cubic, once.
+- **The top edge** (`Dock.qml:446`, `dockTopFromBottom = height - dockSurface.y + margins.bottom`): the distance from the output's bottom
+  to the top of the surface, `surface height + gap under it` (`icon + 40`: 96 for icon 56, 120 for 80, 72 for 32). The dock exports it
+  as `bingux.dock.edge` (no arguments; JSON `{"version":1,"output":CONNECTOR,"top":PX,"visible":BOOL}`) and emits
+  `bingux.dock.edge-changed` whenever the answer changes and when the plugin goes (`bingux_shell_host::dock_edge`; the same pair of
+  an export and an event as `bingux.notifications.apps`, each reader listens first and asks second). `visible` is the QML's
+  `dock.visible`: the first data is in and `desktop.dock` is on. The value is in logical pixels, so the output's scale does not change
+  it, and it applies to every output, as the QML's one number did. It is the settled edge: the QML's value moved with the 360 ms slide-in
+  (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report gives the
+  readers the QML's defaults (`Edge::absent`: 96, shown, which is the 104 every `dockSafeInset` property of the QML started with).
+  What each reader keeps clear of:
+
+    | Reader                                             | Room it keeps under it                          | QML                                  |
+    | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------ |
+    | OSD card (16 over it)                              | `top + 8` (`dockTopFromBottom + dockPadding`)   | `shell.qml:354`, `OsdSurface.qml:60` |
+    | Control centre, notification centre (history list) | `max(104, top)`                                 | `shell.qml:565,598`                  |
+    | Search                                             | `max(104, top)` while the dock is shown, else 0 | `shell.qml:211`                      |
+
+    The workspace label stands over it as the OSD does (`shell.qml:355`). The sidebar does not read it: the QML's sidebar kept a constant
+    `Theme.dockExclusiveHeight` while `desktop.dock` is on (`TerminalSidebar.qml:241`, `SidebarPanelWidget.qml:38`), and so does the
+    plugin (`DOCK_CLEARANCE`, `bingux_shell_host::dock_edge::EXCLUSIVE_HEIGHT`). The plugins' `dock-clearance` settings are gone.
 
 ## Tiles
 
@@ -208,16 +229,53 @@ Each is a decision or a gap; none is hidden.
   Gnoblin yet (gap G7); the menu offers every action.
 - Dock widgets (`layout.dock`) and the desktop editor's raise and drop area: the editor is not a plugin yet.
 - The tooltip's warm state (a tooltip up or just gone) is the dock's own; the QML shared it with the bar's tooltips.
-- Steam games (`steam-games.py`, `SteamApplications.js`): not ported.
+- Steam games (`steam-games.py`, `SteamApplications.js`, `Dock.qml:457-481,1152-1195`): the installed games are read by `steam.rs`, a
+  Rust port of the program, on a `Worker` (`dock-steam`) at start-up, every five minutes and when the applications change, and handed to
+  the dock when they differ. The list is every `appmanifest_<id>.acf` of the Steam roots and the libraries `libraryfolders.vdf` names
+  (`STEAM_DIR`, `~/.local/share/Steam`, `~/.steam/*`, the Flatpak's), with the cached icon (the theme's `steam_icon_<id>`, else a
+  square image of Steam's library cache, else the capsule, header, logo or hero). A game is not a tile of its own: it names a window,
+  as in the QML (`Apps::for_window`). A window whose app id is `steam_app_<id>`, or has none of its own and has the game's title (case
+  and spacing aside, when one game has it), belongs to the game: with a desktop shortcut for it (an id `steam_app_<id>` or an `Exec`
+  with `steam://rungameid/<id>`) the tile has the shortcut's name and the game's cached icon; with none it is an entry `steam_app_<id>`
+  with the game's name and icon, which a click starts through the launcher (`launch-application.py` knows `steam_app_<id>`:
+  `steam steam://rungameid/<id>`). A game's tile has the Steam mark (`AppBody` `Badges::steam`: the `steam` icon in a 24 px circle in
+  the dock's surface colour, top left of the icon, `AppIcon.qml:143-152`).
 - Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
   without them shows no such badge.
-- The activation token a click passes to the launcher (`LaunchActivation`) is not requested: the dock's surfaces are compositor
-  buffer nodes, with no Wayland connection and no input serial of their own, and Gnoblin has no call by which a plugin asks for a
-  token its windows trust. The helper still takes `--activation-token` and hands it to a program through `XDG_ACTIVATION_TOKEN`, to a
+- The activation token a click passes to the launcher (`LaunchActivation`, `Dock.qml:1583`, `--activation-token=`) is not requested:
+  the dock's surfaces are compositor buffer nodes, with no Wayland connection and no input serial of their own, and Gnoblin's SDK has
+  no call by which a plugin asks for a token its windows trust (`launches` tokens are the caller's own keys, `spawn` mints none, and
+  `gnoblin-services-impl/DESIGN.md`, "Activation tokens", says a plugin cannot mint an `xdg_activation_v1` token the compositor accepts).
+  What is missing is a plugin-host call that returns a token naming the input event a node was pressed with
+  (`Host::activation_token(app_id)`, refused without recent input), or a `spawn` option that sets `XDG_ACTIVATION_TOKEN` and
+  `DESKTOP_STARTUP_ID` itself. The helper still takes `--activation-token` and hands it to a program through `XDG_ACTIVATION_TOKEN`, to a
   D-Bus activatable application in the `activation-token` and `desktop-startup-id` platform data of `Activate` and `ActivateAction`
-  (when its entry says `StartupNotify=true`), so a token source in Gnoblin is all that is missing.
-- The icon's drop shadow, the cut-out round a badge and the greyscale of a failed launch's icon are GPU effects of the QML
-  that bingux-ui has no equivalent of yet.
+  (when its entry says `StartupNotify=true`), so a token source in Gnoblin is all that is missing. The launcher starts with no token,
+  as the QML does for an IPC launch.
+- The icon's effects are bingux-ui's: `AppIcon::silhouette_shadow`, `cut_outs` and `desaturate` (freya-core's `EffectData`: `silhouette_shadow`,
+  `cut_outs`, `desaturate`, drawn as a layer round what is inside an element, so they hold for an SVG icon and a raster one alike).
+  The dock sets them as `AppIcon.qml:30-95` and `Dock.qml:2284-2289` do, and only with a renderer that draws the glass palette
+  (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`desktop::ICON_SHADOW`, derived below), a clear ring 2 px
+  wide round each badge (the badge's circle and `cutoutMargin`, scaled by the badge's opacity, so a badge fading in clears its ring
+  as it comes) and the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
+- The shadow's blur is not a Gaussian: `AppIcon.qml:36-39` is a `MultiEffect` with `shadowBlur: 0.28` and `blurMax` left at its default of 32
+  (`qquickmultieffect_p_p.h:160`, `blurMultiplier` 0 at `:161`; Qt 6.9.3, `qtdeclarative/src/effects`). The effect draws a pyramid, not a
+  kernel:
+    - `blurMax` 32 is blur level 2 (`qquickmultieffect.cpp:1687-1705`: above 16 and up to 32), which makes 4 blur items (`:1721`), each a 4-tap
+      filter (`bluritems.frag:21-22`) at offsets of 1 texel of its own output in one axis and 0.33 in the other (`bluritems.vert:17-21`,
+      `offset = (1 + blurMultiplier) / itemSize`, `:1640`), the first at half the padded source rounded up to a multiple of 8
+      (`:1625`) and each next at half of that. The source is padded by `blurMax` on every side (`:1770`).
+    - The shadow's alpha is a weighted sum of the source and the first three items (`multieffect.frag:89-96`), the weights from
+      `lod = sqrt(shadowBlur * blurMax / 64) * 1.2 - 0.2` (`:1574-1577`, 0.249 here) by the hat functions of `getBlurWeights`
+      (`:1579-1605`): 0.3197 the unblurred source, 0.4089, 0.2268 and 0.0446 the three items, and none of the fourth.
+    - Measured by running that pipeline (bilinear taps, texture sizes as above, an opaque icon of 32 to 80 px at scale 1 and 2): the items'
+      own spreads are about 1.6, 3.9 and 7.8 px, and the sum is 32 % a hard edge plus 68 % of something close to a Gaussian. Fitted by
+      least squares over every size and both scales, with the 0.3197 share fixed, that Gaussian is sigma 2.45 to 2.65 px (mean 2.56) and the
+      whole shadow is within 0.02 of Qt's alpha at scale 1 (0.11 at scale 2, where Qt's own textures are finer). One Gaussian does not fit
+      (best sigma 1.7, off by 0.10; the earlier 4.48 px, taking Qt's 32 px radius as two sigma, off by 0.20).
+    - So `ICON_SHADOW` is `SilhouetteShadow { y: 1.2, sharp: 0.3197, sigma: 2.56, colour: black at 34 % }`: the unblurred shape at 32 % of
+      the shadow's strength and a Gaussian of 2.56 px for the other 68 %. Qt's offsets are fractions of the item, so the blur is the same
+      number of logical pixels at every scale. The two parts are drawn as shadows of their own and composed over each other, not added: the difference is the product of their alphas, under 0.03 of the shadow's strength.
 - A player card's play button and seek bar, and the audio badge and pin preview of a tile, are in the colour of the application's
   icon (`IconAccent.qml`, `bingux_ui::desktop::icon_accent`: the icon drawn at 32 px, its eight fullest colour buckets, the most
   saturated mid-light one, lifted to 3:1 on the card). The menu follows its rows when a player or a

@@ -103,13 +103,15 @@ One output hosts search: the primary output, or the output a `bingux.panel.reque
 Layer area: the QML window has `exclusiveZone: 0` between the bar (32, `shell.qml:1080`) and the dock (104,
 `Theme.dockExclusiveHeight`, `Theme.qml:213-215`), so it is `H = output height - 32 - 104` tall and starts 32 px down
 (`design/shell.md` notes the contradiction with `docs/desktop-shell.md:283`; the screenshot decides: 944 px at 1080). The plugin
-takes `bar-height` (32) and `dock-clearance` (104) from its config block and computes the same numbers.
+takes `bar-height` (32) from its config block and the dock's room from the dock's published edge (`bingux.dock.edge`,
+`design/surfaces/dock.md`): `max(104, edge)` while the dock is shown, 0 while it is hidden (`shell.qml:211`), 104 while no dock reports.
+It reads it when the card opens.
 
 | Quantity             | Formula                                                                                                 | At 1920x1080       | QML                  |
 | -------------------- | ------------------------------------------------------------------------------------------------------- | ------------------ | -------------------- |
 | `W`                  | output width                                                                                            | 1920               |                      |
 | `H`                  | output height - bar - dock                                                                              | 944                |                      |
-| `searchUsableBottom` | `max(16, H - dockSafeInset - 16)`, `dockSafeInset` = the same dock clearance                            | 824                | `:48-52`             |
+| `searchUsableBottom` | `max(16, H - dockSafeInset - 16)`, `dockSafeInset` = the same dock room                                 | 824                | `:48-52`             |
 | `searchUsableHeight` | `max(0, usableBottom - 16)`                                                                             | 808                | `:52`                |
 | `searchListHeight`   | `max(0, usableHeight - 52 - 16)`                                                                        | 740                | `:53`                |
 | Card width           | `max(0, min(660, W - 32))`                                                                              | 660                | `:953`               |
@@ -319,7 +321,6 @@ Behaviour: opened only by the user, follows the selection, closes with the card;
 search {
     path "/path/to/libbingux_shell_search.so"
     bar-height 32          // logical pixels the bar reserves, default 32
-    dock-clearance 104     // logical pixels the dock reserves, default 104 (used twice, as the QML does)
 }
 overview false         // the bundled overview opens on the same bare Super tap
 ```
