@@ -211,11 +211,23 @@ in 0.03%); a defect is slow again and again on the same kind of turn. The turn j
   fails when its turns over the 5 ms budget pass `expected + 3*sqrt(expected) + 2`. A turn of 30 ms that repeats fails, and so does one
   that costs a stall's time every time; a stall alone, or a few spread over many kinds, does not.
 - A first picture and an entry happen once for each node and plugin of a session, with no fast siblings to excuse them, so each is a kind
-  of its own (`first`, `entry`) and no steady-state turn is credited to it: such a kind has no slack and gives up one turn of the
-  deviations (`expected + 3*sqrt(expected) - 1`, never under 0). A first picture of 8 ms in a session of 4,000 renders and three first
-  pictures fails; counted with the renders it was one slow turn in 4,003 and passed on the slack. One session has too few of them for a
-  stall in one to say anything, so `shell-budget.py` reports them in each session and fails them over the run, where the expectation of
-  every session adds up: a first picture slow in every session of a run, or in one of four, fails it, and one in thirty-three does not.
+  of its own (`first`, `entry`) and no steady-state turn is credited to it. A kind of few turns cannot use the deviations of the rule
+  above. The kinds of first pictures and entries may have as many slow turns as the stalls alone would give in more than 1% of runs:
+  the largest count whose Poisson tail, at the stalls expected for the kind, is over 1% (`once_allowance` in `logs.py`). More slow
+  turns than that fail the run. The allowance before it was `expected + 3*sqrt(expected) - 1`, never under 0. It allowed no slow turn
+  at an expectation under 0.31 stalls, so a kind that expected a few tenths of a stall was failed by a single stall in about
+  `expected` of all runs. One run of the 18 OSD sessions at a load of 70 failed on a first picture of the wallpaper that was charged
+  70.8 ms of CPU. The wallpaper had 3 first pictures that expected 0.12 stalls, and the OSD's 17 first pictures expected another 0.09,
+  so the earlier allowance failed 19 runs in 100 that had no defect. The line of that slow picture shows the machine and not the
+  code: the same picture, with the same pixels and the same 99 ms wait for the write, cost 5.9 ms of CPU in another session of the
+  run, and the slow one had 7 forced switches and 195 ms in the run queue. At an expectation of 0.05, 0.12, 0.3, 1 and 5 stalls the
+  earlier allowance failed 4.9%, 11%, 26%, 1.9% and 1.4% of defect-free runs. The Poisson-tail allowance is 1, 1, 2, 4 and 11 slow
+  turns there and fails 0.12%, 0.7%, 0.4%, 0.4% and 0.6%. Two slow first pictures of 8 ms among two fast ones, in a session of 4,000
+  renders, fail; counted with the renders they were two slow turns in 4,004 and passed on the slack. One session has too few first
+  pictures and entries for a stall in one of them to say anything, so `shell-budget.py` reports them in each session and fails them
+  over the run, where the expectation of every session adds up: a first picture slow in every session of a run, or in one of four,
+  fails the run, and one in thirty-three does not. A single slow first picture of a kind that expects under 0.01 stalls fails,
+  because stalls alone show one in under 1% of runs.
 - A kind that is slow in more than half of its turns, at least twice, fails whatever its allowance, and so does a plugin that is slow in
   more than half of all its timed turns, at least three, however they divide among its kinds. What the stalls may excuse of a hot kind
   (1,000 timed turns or more) is capped: with the power of the length measured, at the stalls that 1.5 times the measured rate expects
@@ -302,7 +314,11 @@ in kinds of unrelated code. The same run judged at a power of 1.0 expects 75 slo
 expects 47 and 55. A power that depends on the load cannot be a constant of the judge, so the canary measures it: two of its six threads do
 bursts of 0.5 ms (`logs.measured_exponent`: the log of the ratio of the two rates over the log of the ratio of the lengths, at its upper
 95% bound, between 1 and 1.5, and 1.5 when the run's canaries saw fewer than 30 stalls of either length). It is measured over the run,
-not for each session: a session has two or three stalls of the short bursts.
+not for each session: a session has two or three stalls of the short bursts. So `shell-budget.py` reads each session at the power its
+whole run measured, and a test that judges one session alone reads it at 1.5. In a run of the dock tests (33 sessions, power 1.08) the
+session of `test_dragging_the_first_of_three_tiles_past_the_others` had 2,230 renders of 0.42 ms, 47 of them slow (2.1%), with a canary
+charged in 10.3% of its bursts. A power of 1.0 expects 47.7 slow renders. At 1.5 a kind of 1,000 timed turns or more may have 2% of its
+turns and 2 more slow, which is 46.6, so the session failed on one render.
 
 ### How many bursts
 

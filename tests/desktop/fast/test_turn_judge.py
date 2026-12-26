@@ -4,8 +4,8 @@ Fed with log lines and canary lines, as the session harness reads them, so it ne
 was made for: stalls hit turns at random, at the rate the canary measures, so stalls spread over many kinds of turn pass; a defect
 repeats on one kind of turn, whatever size it shows (30 ms again and again, or 70 ms, the size of a stall), so it fails and the report
 names the kind; and a turn too long for any stall that the canary saw fails alone. A turn that happens once for each node or plugin (a first
-picture, an entry) is a kind of its own with no slack, a kind slow in most of its turns fails, what the stalls may excuse of a hot kind
-is capped, and `BINGUX_BUDGET_GATE=1` is the strict gate of an idle machine.
+picture, an entry) is a kind of its own that may have the slow turns that the stalls alone give in 1% of runs, a kind slow in most of its
+turns fails, what the stalls may excuse of a hot kind is capped, and `BINGUX_BUDGET_GATE=1` is the strict gate of an idle machine.
 """
 
 from __future__ import annotations
@@ -371,6 +371,38 @@ def test_a_run_of_the_dock_tests_is_judged_and_the_two_kinds_that_repeat_are_nam
     assert judge_turns(machine, canary).ok
 
 
+def test_a_run_of_the_osd_tests_with_one_slow_first_picture_of_the_wallpaper_is_the_machines():
+    """`fixtures/osd-gles-run.json` is what the judge read of one run of `session/test_osd.py` on the shared build machine at a load of 60
+    to 90 (gles, 18 sessions, written by `shell-budget.py --summary`; its logs carry the `first_paints` field of a turn that gave a
+    node its first picture). The canary charged 1,059 of 8,776 bursts of 2 ms (12.1%) and 172 of 5,412 of 0.5 ms, 5 to 148 ms each.
+    144 timed turns, 8 over the budget, every one of them 67 to 73 ms of CPU: the size of the canary's stalls, in the OSD's ticks,
+    renders, other turns and writes and in one of the wallpaper's 3 first pictures. That one took 5.9 ms for the same picture in another
+    session, with the same pixels and the same wait for the write: it expected 0.12 stalls, and the rule that passed a once kind only at
+    an expectation over 0.31 (`expected + 3 sqrt(expected) - 1`, never under 0) failed the run on it."""
+    data = json.loads((FIXTURES / "osd-gles-run.json").read_text())
+    sessions = logs.sessions_of_summary(data)
+    pooled = Canary.pooled(canary for _, canary in sessions)
+    assert (len(sessions), sum(turns.timed for turns, _ in sessions)) == (18, 144)
+    assert (pooled.bursts, pooled.stalls, pooled.short_bursts, pooled.short_stalls) == (8776, 1059, 5412, 172)
+    slow = [turn for turns, _ in sessions for turn in turns.slow]
+    assert len(slow) == 8 and all(67_000 <= turn.charged_us <= 73_200 for turn in slow)
+    verdict = judge_sessions(sessions)
+    assert verdict.ok and verdict.alone == (), verdict.report
+    kinds = {kind.kind: kind for kind in verdict.kinds}
+    first = kinds["wallpaper/first"]
+    assert first.once and (first.turns, len(first.slow)) == (3, 1)
+    assert first.expected == pytest.approx(0.116, abs=0.005) and first.allowed == 1
+    assert first.expected + 3 * first.expected**0.5 - 1 < len(first.slow), "the earlier allowance would have failed it"
+    assert {"osd/tick", "osd/render", "osd/write", "osd/other"} <= kinds.keys() and all(
+        kind.ok for kind in kinds.values()
+    )
+    # A second slow first picture of the wallpaper in the run is two of its three: the code's, not the machine's.
+    again = json.loads(json.dumps(data))
+    again["sessions"][1]["slow"].append(again["sessions"][0]["slow"][0])
+    repeated = judge_sessions(logs.sessions_of_summary(again))
+    assert not repeated.ok and [kind.kind for kind in repeated.failed] == ["wallpaper/first"]
+
+
 def test_a_report_counts_timed_turns_of_every_kind(tmp_path: Path):
     log = tmp_path / "gnoblin.log"
     log.write_text(
@@ -484,19 +516,24 @@ def session_of(slow: list[str], steady: int, firsts: int = 3, entries: int = 0, 
 
 
 def test_a_slow_first_picture_fails_among_thousands_of_fast_turns_and_is_a_kind_of_its_own():
-    # Four thousand steady renders and three first pictures, one of which took 30 ms. Counted with the steady renders it was one slow
-    # turn of 4,003 and passed on the slack; the first picture has no fast siblings, so it is its own kind.
-    log = session_of([slow_first_picture(30_000)], 4000)
+    # Four thousand steady renders and three first pictures, two of which took 30 ms (a canary like a quiet minute expects 0.1 stalls
+    # for the first pictures, and one stall is allowed: the machine gives two in under 1% of runs). Counted with the steady renders
+    # they were two slow turns of 4,004 and passed on the slack; the first pictures have no fast siblings, so they are their own kind.
+    log = session_of([slow_first_picture(30_000)] * 2, 4000, firsts=2)
     assert log.turns["dock/first"] == 4 and log.turns["dock/render"] == 4000
     verdict = judge_turns(log, QUIET)
     assert not verdict.ok, verdict.report
     assert [kind.kind for kind in verdict.failed] == ["dock/first"]
     (kind,) = verdict.failed
-    assert kind.once and kind.allowed < 1 and len(kind.slow) == 1
-    assert "FAIL dock/first: 4 timed turns" in verdict.report and "no slack" in verdict.report
-    # The same turn, not a first picture, is one of 4,003 steady renders, and a stall of the machine's size: it passes.
-    steady = judge_turns(session_of([slow_turn(30_000)], 4000), QUIET)
+    assert kind.once and kind.allowed == 1 and len(kind.slow) == 2
+    assert (
+        "FAIL dock/first: 4 timed turns" in verdict.report and "stalls alone give in over 1% of runs" in verdict.report
+    )
+    # The same turns, not first pictures, are two of 4,004 steady renders, and a stall of the machine's size: they pass.
+    steady = judge_turns(session_of([slow_turn(30_000)] * 2, 4000), QUIET)
     assert steady.ok and [kind.kind for kind in steady.kinds] == ["dock/render"]
+    # One slow first picture is what the machine's stalls give in 6% of such runs, and passes.
+    assert judge_turns(session_of([slow_first_picture(30_000)], 4000, firsts=2), QUIET).ok
 
 
 def test_the_exposure_of_the_steady_state_is_not_credited_to_a_first_picture():
@@ -505,16 +542,18 @@ def test_the_exposure_of_the_steady_state_is_not_credited_to_a_first_picture():
     assert many.risk["dock/first"] == few.risk["dock/first"], "a first picture is exposed by its own time only"
     # So the allowance of the first pictures does not grow with the session that surrounds them.
     for steady in (100, 100_000):
-        (kind,) = judge_turns(session_of([slow_first_picture(30_000)], steady), QUIET).failed
+        (kind,) = judge_turns(session_of([slow_first_picture(30_000)] * 2, steady), QUIET).failed
         assert kind.kind == "dock/first" and kind.expected == pytest.approx(
             QUIET.expected_stalls(session_of([], 1).risk["dock/first"])
         )
 
 
 def test_a_slow_entry_fails_and_a_slow_first_turn_of_a_node_is_not_a_steady_render():
-    verdict = judge_turns(session_of([slow_entry(9_000)], 4000, firsts=0, entries=1), QUIET)
+    verdict = judge_turns(session_of([slow_entry(9_000)] * 2, 4000, firsts=0, entries=3), QUIET)
     assert not verdict.ok and [kind.kind for kind in verdict.failed] == ["dock/entry"]
     assert verdict.failed[0].once
+    one = judge_turns(session_of([slow_entry(9_000)], 4000, firsts=0, entries=3), QUIET)
+    assert one.ok, "one slow entry is a stall's, in 12% of such runs"
     parsed = logs.SlowTurn.read(slow_first_picture(9_000))
     assert parsed.label == "dock/first" and parsed.charged_us == 9_000
     # The writes of a turn that painted a first picture are still a kind of their own.
@@ -542,9 +581,11 @@ def test_a_first_picture_that_is_slow_in_every_session_fails_the_run_and_one_in_
     ]
     assert not judge_sessions(quarter).ok
     # A run judged session by session leaves the once kinds to the run (`once=False`): a session's report lists them, and never fails them.
-    alone = judge_sessions([every[0]], once=False)
+    # A session with two slow first pictures (the most that stalls give in 1% of runs of this size is one) fails when judged alone.
+    two = [(session_of([slow_first_picture(8_000), slow_first_picture(8_001)], 1200, entries=1), canary)]
+    alone = judge_sessions(two, once=False)
     assert alone.ok and "info dock/first" in alone.report
-    assert not judge_sessions([every[0]]).ok
+    assert not judge_sessions(two).ok
 
 
 def test_a_kind_that_is_slow_in_most_of_its_turns_fails_whatever_it_is_allowed():
@@ -819,3 +860,32 @@ def test_a_hot_kind_slow_as_often_as_the_measured_stalls_say_passes_and_one_over
     long_only = Canary(650, 2000, (70_000,) * 31)
     capped = run(10, long_only)
     assert not capped.ok and capped.kinds[0].allowed == logs.EXCUSE_SHARE * 4000 + logs.ALLOWANCE_SLACK
+
+
+def test_a_session_judged_apart_is_read_at_the_power_its_whole_run_measured(tmp_path: Path):
+    # Ten sessions of one run, as above: the power is 1.19 over the run, and one session has 4 stalls of the short bursts, too few to
+    # measure it. A session of 1,200 dock renders of 0.9 ms with 30 slow (2.5%) is what these stalls give about as often as not.
+    canary = Canary(650, 2000, (70_000,) * 31, 330, 500, (66_000,) * 4)
+    power = logs.measured_exponent([canary] * 10)
+
+    def session(slow: int) -> TurnLog:
+        slow_lines = [slow_turn(8_000 + at, "dock", "render") for at in range(slow)]
+        return session_of(slow_lines, 1200 - slow, firsts=0, cpu_us=900)
+
+    alone = judge_sessions([(session(30), canary)], once=False)
+    assert not alone.ok and alone.failed[0].allowed == logs.EXCUSE_SHARE * 1200 + logs.ALLOWANCE_SLACK
+    read = judge_sessions([(session(30), canary)], once=False, exponent=power)
+    assert read.ok and "(measured over the whole run)" in read.report, read.report
+    # A regression is still one: 5% of the renders is over what the run's stalls explain at the run's power.
+    assert not judge_sessions([(session(60), canary)], once=False, exponent=power).ok
+    # The strict gate of an idle machine reads no power at all.
+    assert not judge_sessions([(session(30), canary)], once=False, strict=True, exponent=power).ok
+    # `shell-budget.py` does it for each session of a directory of sessions.
+    for at in range(10):
+        lines = [
+            *(slow_turn(8_000 + n, "dock", "render") for n in range(30)),
+            *(timed_turn(cpu_us=900) for _ in range(1170)),
+        ]
+        write_session(tmp_path, f"s{at}", lines, canary.text())
+    done = run_budget(tmp_path)
+    assert done.returncode == 0 and "turn budget: PASS" in done.stdout, done.stdout

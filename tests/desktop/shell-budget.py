@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bxdesktop.logs import Canary, TurnLog, judge_sessions, run_summary, strict_from_env  # noqa: E402
+from bxdesktop.logs import Canary, TurnLog, judge_sessions, measured_exponent, run_summary, strict_from_env  # noqa: E402
 
 SKIPPED = 77
 
@@ -55,7 +55,13 @@ def main() -> int:
         )
         for log in logs
     }
-    verdicts = {name: judge_sessions([pair], strict=strict, once=False) for name, pair in sessions.items()}
+    # Each session is judged apart, at the power of the stall's length that the canaries of the whole run measured: one session has
+    # too few stalls of the short bursts to measure it, and the machine is the same for all of them.
+    run_exponent = None if strict else measured_exponent(canary for _, canary in sessions.values() if not canary.noisy)
+    verdicts = {
+        name: judge_sessions([pair], strict=strict, once=False, exponent=run_exponent)
+        for name, pair in sessions.items()
+    }
     for name, (turns, _) in sessions.items():
         if turns.slow:
             print(f"turn budget: {name}:\n{verdicts[name].report}")
