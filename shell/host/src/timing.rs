@@ -626,7 +626,7 @@ fn requests_field(list: &[(&'static str, Duration, usize)]) -> String {
         .iter()
         .filter(|(_, time, _)| *time >= Duration::from_micros(300))
         .collect();
-    kept.sort_by(|a, b| b.1.cmp(&a.1));
+    kept.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     if kept.is_empty() {
         return String::new();
     }
