@@ -76,14 +76,21 @@ pub struct Search {
     handle: Handle,
     /// The core's room for the dock, which the plugin can write while the core is borrowed.
     dock: Rc<Cell<f64>>,
+    /// Asks the shell for a turn, so a card that was borrowed when the dock reported is laid out for it.
+    late: LateWaker,
 }
 
 impl Search {
-    pub fn new(core: Core, handle: Handle) -> Self {
+    pub fn new(core: Core, handle: Handle, late: LateWaker) -> Self {
         let dock = core.dock_cell();
         let core = Rc::new(RefCell::new(core));
         core.borrow_mut().set_me(Rc::downgrade(&core));
-        Self { core, handle, dock }
+        Self {
+            core,
+            handle,
+            dock,
+            late,
+        }
     }
 
     pub fn core(&self) -> &Rc<RefCell<Core>> {
@@ -131,6 +138,7 @@ impl Search {
         if let Ok(mut core) = self.core.try_borrow_mut() {
             core.keep_clear_of_dock();
         }
+        self.late.wake();
     }
 }
 
@@ -189,6 +197,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ACTIVE.with(|active| active.borrow_mut().take());
         browser::retire();
     });
+    let late_for_search = late.clone();
     bingux_shell_host::start(g, move |shell| {
         shell.bind(&late);
         let handle = shell.handle();
@@ -206,7 +215,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             focus,
             held,
         );
-        *slot.borrow_mut() = Some(Rc::new(Search::new(core, handle)));
+        *slot.borrow_mut() = Some(Rc::new(Search::new(core, handle, late_for_search)));
     })?;
     let Some(search) = search.borrow().clone() else {
         return Ok(());
@@ -351,5 +360,5 @@ pub fn install<S: Stage>(
         browser::none(),
         Early::new(late.clone()),
     );
-    Search::new(core, handle)
+    Search::new(core, handle, late.clone())
 }
