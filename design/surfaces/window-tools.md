@@ -23,6 +23,8 @@ are from `shell/bingux`).
 true|false` names a window but only sets a rule's word, which the user's choice overrides, and it too cannot be read back. The menu
   needs a window id and a checked state, so the row waits for a per-window sticky property on the SDK. The row is not faked by
   focusing the window and toggling blind: its check mark would be a guess.
+  Until then the plugin's menu is one row (36 px) shorter than the QML's, which has "Always on Visible Workspace" between "Always on Top"
+  and the rule above "Close".
 - **The capability flags** the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`;
   `WindowMenu.qml:68-101,134-136`) are not in the tree (no such member in `crates/gnoblin/src/generated/model_api.rs`'s `Client`;
   they were Mutter's `can_minimize` and the like, and only the QML tests' fake window list still sets them). `Facts::can` carries them
@@ -151,7 +153,7 @@ Hide from the output going flat black.
 | What                                   | QML reference (gpu, flat)                 | Plugin (gles, software; dark and light alike) |
 | -------------------------------------- | ----------------------------------------- | --------------------------------------------- |
 | Card width                             | 362 (360 and the 1 px outline each side)  | 360 (outline not counted)                     |
-| Card height                            | 73 (71 and the outline)                   | 70                                            |
+| Card height                            | 73 (71 and the outline)                   | 71                                            |
 | Centre against the output's centre     | 0                                         | 0                                             |
 | Bottom edge from the output's bottom   | 119 (120 and the outline)                 | 120                                           |
 | "Workspace N" left inset, top offset   | 17, 20                                    | 16, 19                                        |
@@ -159,8 +161,9 @@ Hide from the output going flat black.
 | Fill, flat                             | (44, 44, 44)                              | (44, 44, 44)                                  |
 | Fill, glass (over the wallpaper/black) | (42, 51, 55) over the reference wallpaper | (38, 38, 38) over black                       |
 
-Differences left: the card is 1 px shorter than the QML's, because the QML's `Text` items are whole pixel heights (15 and 20 for 12 and
-16 px text) where the desktop text styles' 1.21 leading gives 14.5 and 19.4. The glass fill differs only in what is behind it.
+Differences left: none in the card's size. The QML's `Text` items are whole pixel heights (15 and 20 for 12 and 16 px text), and the
+desktop text styles lay a line out by the same whole-pixel rule (`crates/ui/src/line_height.rs`), so the card is 71 tall in both; feat
+already drew it so before this branch (the earlier "70" here was an old measurement). The glass fill differs only in what is behind it.
 Not captured: 2x. The session's `output apply scale=2` leaves the capture unchanged and the script's capture sees no card, so the 2x
 pairs are not made; the component's own embed tests cover 1x and 2x in both schemes. The pairs are in
 `~/.cache/bingux-shell-port/parity/workspace-change/` (reference) and the box's `~/parity-wc/` (plugin).
