@@ -600,6 +600,7 @@ dependencies = [
  "freya",
  "freya-components",
  "freya-core",
+ "freya-skia-bindings",
  "freya-testing",
  "freya-winit",
  "futures-channel",

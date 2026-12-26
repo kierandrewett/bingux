@@ -15,6 +15,10 @@ name = "embed_leak"
 required-features = ["embed"]
 
 [[test]]
+name = "emoji_glyphs"
+required-features = ["embed"]
+
+[[test]]
 name = "warm_up"
 required-features = ["embed"]
 
@@ -92,6 +96,11 @@ web-view-dynamic-load = ["web-view", "dep:vivarium", "dep:vivarium-sys", "vivari
 # and `borderless`).
 freya = { version = "0.5.0-rc.10", default-features = false, features = ["titlebar", "engine", "gif"] }
 freya-core = "0.5.0-rc.10"
+# Skia with its own FreeType. The prebuilt Skia that `freya-engine` downloads is built against a FreeType without the
+# `COLRv1` API, so it draws no glyph of a `COLRv1` font (Noto Color Emoji on Fedora and Arch is one). The feature turns up
+# here so that cargo's feature unification gives every shell plugin and app the same Skia; no prebuilt exists for it, so
+# the first build compiles Skia from source.
+freya-skia-bindings = { version = "=0.104.0", default-features = false, features = ["embed-freetype"] }
 torin = "0.5.0-rc.10"
 freya-winit = { version = "0.5.0-rc.10", optional = true, default-features = false }
 freya-testing = { version = "0.5.0-rc.10", optional = true }
