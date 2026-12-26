@@ -785,9 +785,15 @@ def card_of(frames: list[Frame], before: Screenshot, region: Box, after: float =
     return Card(best.shot, best.box, before, region, psm=6, pad=0)
 
 
-# How long after a key a picture that was started then must still show the label for the label to count as held: its hold is
-# 1200 ms, and the picture is of the screen at some moment after it was started.
-HOLD_SEEN = 0.9
+# How long after the label's first picture a picture must still show it for the label to count as held: its hold is 1200 ms (then
+# a fade of 180 ms), and the label had drawn by the time its first picture came back.
+HOLD_PROVEN = 1.1
+
+
+def held_for(frames: list[Frame], seconds: float) -> bool:
+    """Whether a picture that was started `seconds` after the first picture with the label came back has the label in it."""
+    first = next((f for f in frames if f.box is not None), None)
+    return first is not None and any(f.box is not None and f.started >= first.at + seconds for f in frames)
 
 
 def label_up_after(frames: list[Frame], moment: float) -> bool:
@@ -844,15 +850,15 @@ def test_the_label_goes_by_itself_after_the_hold(start):
         # The label of the last attempt has gone (the watch ends when it has); the next change is the other way.
         sent, delivered = switch_to(session, 2 if attempt % 2 else 1)
         frames = watch(session, before)
-        if label_up_after(frames, sent + HOLD_SEEN):
+        if held_for(frames, HOLD_PROVEN):
             break
     shown = [f for f in frames if f.box is not None]
     assert shown, "the label never came up"
-    # A picture that was started `n` s after the key and has the label shows it was up `n` s after the key, whatever else a busy
-    # machine delayed; one attempt can miss that on a slow machine and says nothing then, so it is made again.
-    assert label_up_after(frames, sent + HOLD_SEEN), (
-        f"it stays 1200 ms (`WorkspaceChangeState.qml` holdDuration): no picture started {HOLD_SEEN} s after the key had it, "
-        f"in {CLICK_ATTEMPTS} attempts"
+    # The label had drawn by the time its first picture came back (`at`), so a picture started HOLD_PROVEN s after that that has
+    # it shows it held that long, whatever a busy machine delayed; one attempt can miss that on a slow machine and says nothing
+    # then, so it is made again. The hold is 1200 ms (`WorkspaceChangeState.qml` holdDuration), then a fade of 180 ms.
+    assert held_for(frames, HOLD_PROVEN), (
+        f"it stays 1200 ms: no picture started {HOLD_PROVEN} s after its first picture had it, in {CLICK_ATTEMPTS} attempts"
     )
     gone = frames[-1]
     assert gone.box is None, "the label went by itself"
@@ -867,8 +873,9 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
     before = blank(session)
     region = change_region(session)
     frames: list[Frame] = []
-    after = 0.0
-    first_sent = second_sent = 0.0
+    after = proof = 0.0
+    first_sent = 0.0
+    replaced = False
     for attempt in range(1, CLICK_ATTEMPTS + 1):
         if attempt > 1:
             # The pictures of the last attempt did not show what the test needs: back to the first workspace, and wait for the
@@ -878,30 +885,28 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
                 lambda: session.capture().changed_box(before, region) is None, 15, "the label of the way back to go"
             )
         first_sent, _ = switch_to(session, 2)
-        # The second change comes while the first label is up (it holds 1200 ms) and late enough that a hold that was not
-        # restarted would end well before the second one does.
-        time.sleep(0.6)
-        second_sent, second_delivered = switch_to(session, 3)
-        frames = watch(session, before)
+        # The second change comes while the first label is up (it holds 1200 ms): pictures are taken for 0.6 s, which show when
+        # the first label drew.
+        early = watch(session, before, until=time.monotonic() + 0.6)
+        _, second_delivered = switch_to(session, 3)
+        frames = early + watch(session, before)
         after = second_delivered + 0.15
-        # Up in a picture started after the first hold would have ended (with a margin) and after the second hold had run for
-        # `HOLD_SEEN` s: the second change restarted the hold and it ran its own 1200 ms.
-        # The first label was surely up when the second key came: a first label that had gone by then is not replaced.
-        replaced = second_delivered - first_sent <= 1.0
-        if (
-            replaced
-            and label_up_after(frames, after)
-            and label_up_after(frames, max(first_sent + 1.4, second_sent + HOLD_SEEN))
-        ):
+        first_up = next((f for f in early if f.box is not None), None)
+        # The first label had drawn by the time its first picture came back (`at`), so a hold that was not restarted has ended,
+        # fade included (1200 + 180 ms), 1.4 s after that, whatever the latency of the drawing or the pictures was. Surely up
+        # when the second key came: a first label that had gone by then is not replaced.
+        replaced = first_up is not None and second_delivered - first_sent <= 1.0
+        proof = first_up.at + 1.4 if first_up is not None else 0.0
+        if replaced and label_up_after(frames, after) and label_up_after(frames, proof):
             break
     assert replaced, f"the second key never came while the first label was up, in {CLICK_ATTEMPTS} attempts"
     # A slow machine can take the label's whole second hold between two pictures; an attempt without those pictures says
     # nothing about the label, so it is made again.
     seen = [f for f in frames if f.box is not None and f.started >= after]
     assert seen, f"no picture of the second label was started after the second change, in {CLICK_ATTEMPTS} attempts"
-    assert label_up_after(frames, max(first_sent + 1.4, second_sent + HOLD_SEEN)), (
-        f"the second change restarted the hold and it ran its own 1200 ms: no picture started after the first hold's end "
-        f"(first key + 1.4 s) and {HOLD_SEEN} s after the second key had the label, in {CLICK_ATTEMPTS} attempts"
+    assert label_up_after(frames, proof), (
+        f"the second change restarted the hold: no picture started more than 1.4 s after the first label's first picture "
+        f"had the label, in {CLICK_ATTEMPTS} attempts"
     )
 
     def differing(frame: Frame) -> int:
@@ -931,7 +936,7 @@ def focused(session: Session, client) -> bool:
 # How many times the label is tried for a click that comes while it is up: the 1200 ms the label holds is shorter than a click
 # and the two looks at the screen around it take on a busy machine, and an attempt that was too slow to say the label was up
 # when the click came says nothing about the label.
-CLICK_ATTEMPTS = 6
+CLICK_ATTEMPTS = 12
 
 
 def test_the_label_takes_no_click_and_not_the_keyboard(start):
