@@ -173,7 +173,8 @@ the dock's badges, rolling in the direction of the value change. It separates th
 percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
 Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.
 
-The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels, 120 px above the bottom edge of every
+The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels with a level bar, 360 by 80 without one, and 80 by 80 when it is the icon alone (an action the
+hardware cannot do); on an output narrower than 392 px it is as wide as the output less 32. It sits 120 px above the bottom edge of every
 output (the dock and the sidebar are not plugins yet, so it does not move for them). A card shown while another is up keeps the
 same card: its bar slides to the new level over 120 ms and its count rolls, and the 1.5 second clock restarts. It takes no input:
 a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, motion and the differences from the QML that remain.

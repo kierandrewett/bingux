@@ -9,7 +9,7 @@ below are from `shell/bingux` before the removal; `git log --diff-filter=D -- sh
 
 | Surface      | Band    | Anchors | Size    | Margin from the bottom | Takes input | Draws        |
 | ------------ | ------- | ------- | ------- | ---------------------- | ----------- | ------------ |
-| `bingux-osd` | overlay | bottom  | 360x100 | `dock-clearance` + 16  | no          | one OSD card |
+| `bingux-osd` | overlay | bottom  | 360x100 at start; then the card on show: 360x100, 360x80, 80x80, narrower on a narrow output | `dock-clearance` + 16  | no          | one OSD card |
 
 - The QML had one full-output transparent window per screen (`OsdSurface.qml:15-66`), unmapped while idle. The plugin has a
   buffer node tight to the card on every output, fully transparent while idle, so hit tests and blur never see an output-sized
