@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Caps, Handle, PopupId, Waker};
 use bingux_ui::desktop::{
@@ -97,8 +98,8 @@ pub struct Tools {
     change: RefCell<ChangeState>,
     change_up: RefCell<Option<ChangeUp>>,
     change_sequence: Cell<u64>,
-    /// Logical pixels from the bottom of an output to the top of the dock.
-    dock_clearance: f64,
+    /// The room the workspace change label keeps under it: the dock's edge and its padding (`dockTopFromBottom + dockPadding`).
+    dock_inset: Cell<f64>,
     settings: String,
 }
 
@@ -110,7 +111,6 @@ impl Tools {
         desktop: Rc<dyn Desktop>,
         carriers: Carriers,
         dismissals: Dismissals,
-        dock_clearance: f64,
         callbacks: Callbacks,
     ) -> Rc<Self> {
         let Callbacks {
@@ -143,9 +143,14 @@ impl Tools {
             change: RefCell::new(ChangeState::new()),
             change_up: RefCell::new(None),
             change_sequence: Cell::new(0),
-            dock_clearance,
+            dock_inset: Cell::new(Edge::absent().card_inset()),
             settings: bingux_shell_host::install::program("BINGUX_SETTINGS_BIN", "bingux-settings"),
         })
+    }
+
+    /// The dock's edge changed (`bingux_shell_host::dock_edge`): the next workspace change label stands over it.
+    pub fn follow_dock(&self, edge: &Edge) {
+        self.dock_inset.set(edge.card_inset());
     }
 
     fn me(&self) -> Rc<Tools> {
@@ -624,7 +629,7 @@ impl Tools {
             Card {
                 kind: Kind::Change,
                 place: Place::Bottom {
-                    bottom: self.dock_clearance + CHANGE_ABOVE_DOCK,
+                    bottom: self.dock_inset.get() + CHANGE_ABOVE_DOCK,
                     width,
                 },
                 name: "bingux-workspace",

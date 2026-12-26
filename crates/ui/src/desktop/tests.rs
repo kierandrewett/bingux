@@ -12,6 +12,7 @@ use freya::prelude::*;
 
 use super::Tile;
 use super::*;
+use crate::app_icon::app_icon;
 use crate::controls::{icon_button, segmented, switch};
 use crate::focus::ring_check::Drawn;
 use crate::icons::Icon;
@@ -163,6 +164,27 @@ fn render_bare(name: &str, build: fn() -> Element, size: (f32, f32), scheme: Sch
         scheme,
         flat: false,
     }
+}
+
+/// As [`render`], and until every picture in the specimen is in: an icon from a file has its effects baked into its picture on a
+/// worker once its raster is made, which a loaded machine can take longer over than the settle.
+fn render_whole(
+    name: &str,
+    build: fn() -> Element,
+    size: (f32, f32),
+    scale: f32,
+    scheme: Scheme,
+    flat: bool,
+) -> Shot {
+    let mut shot = render(name, build, size, scale, scheme, flat);
+    let whole = shot.shot.settle_until(Duration::from_secs(60), |snapshot| {
+        snapshot
+            .runner()
+            .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
+    });
+    assert!(whole, "{name}: the pictures in the specimen land");
+    shot.shot.settle(Duration::from_millis(100));
+    shot
 }
 
 impl Shot {
@@ -3388,6 +3410,7 @@ fn dock_tile_at(index: usize, plate: Plate, indicators: Indicators, badges: Badg
             label: None,
             faded: false,
             badges,
+            effects: false,
         }),
         indicators,
         name: format!("tile {index}"),
@@ -3581,6 +3604,335 @@ fn the_notification_badge_is_a_24_px_circle_4_px_past_the_icons_top_right_corner
             "the circle is over the icon: {inside} of its pixels are where the icon is, of about 300"
         );
         shot.show("badge");
+    }
+}
+
+// ---- An icon's effects: its shadow, a ring cut out of it and the grey of a failed launch --------------------------------
+
+fn icon_square(shadow: bool, cut: bool) -> Element {
+    let mut icon = app_icon("no-such-icon", IconSize::App).edge(56.0);
+    if shadow {
+        icon = icon.silhouette_shadow(ICON_SHADOW);
+    }
+    if cut {
+        // A badge's circle (24 px, 4 px past the top right corner) and the 2 px round it.
+        icon = icon.cut_outs(vec![CutOut {
+            x: 34.0,
+            y: -6.0,
+            width: 28.0,
+            height: 28.0,
+            radius: 14.0,
+            strength: 1.0,
+        }]);
+    }
+    rect().padding(16.0).child(icon).into_element()
+}
+
+fn icon_square_plain() -> Element {
+    icon_square(false, false)
+}
+
+fn icon_square_shadowed() -> Element {
+    icon_square(true, false)
+}
+
+fn icon_square_cut() -> Element {
+    icon_square(false, true)
+}
+
+fn luminance(colour: Color) -> i32 {
+    (i32::from(colour.r()) * 299 + i32::from(colour.g()) * 587 + i32::from(colour.b()) * 114) / 1000
+}
+
+/// `AppIcon.qml:30-39`: the icon casts a shadow of its own shape, `Theme.contentShadow` 1.2 px down and blurred by 0.28 of 32 px:
+/// the pixels just under the icon are darker than the same pixels with no effects and the ones 17 px away are as they were.
+#[test]
+fn an_icon_casts_a_soft_shadow_of_its_shape_under_it() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render(
+            "icon-plain",
+            icon_square_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut shadowed = render_whole(
+            "icon-shadow",
+            icon_square_shadowed,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The icon's bottom edge is at 16 + 56 = 72 into the square.
+        let (x, bottom) = (M + 16.0 + 28.0, M + 16.0 + 56.0);
+        let under = |shot: &mut Shot, dy: f32| luminance(shot.at(x, bottom + dy));
+        let (without, with) = (under(&mut plain, 2.0), under(&mut shadowed, 2.0));
+        assert!(
+            without - with >= 2,
+            "{scheme:?} x{scale}: 2 px under the icon the shadow darkens {without} to {with}"
+        );
+        let (without, with) = (under(&mut plain, 17.0), under(&mut shadowed, 17.0));
+        assert!(
+            (without - with).abs() <= 1,
+            "{scheme:?} x{scale}: 17 px under the icon the shadow has faded out: {without} against {with}"
+        );
+        // Above the icon the shadow is a good deal lighter than under it (it is 1.2 px down): 12 px over the top edge it has gone.
+        let (without, with) = (
+            luminance(plain.at(x, M + 16.0 - 12.0)),
+            luminance(shadowed.at(x, M + 16.0 - 12.0)),
+        );
+        assert!(
+            (without - with).abs() <= 1,
+            "{scheme:?} x{scale}: over the icon {without} against {with}"
+        );
+    }
+}
+
+/// `AppIcon.qml:41-95`: an icon with a rounded rectangle cut out of it lets what is behind it show through there, and only there.
+#[test]
+fn a_cut_out_of_an_icon_shows_what_is_behind_it() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render(
+            "icon-whole",
+            icon_square_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut cut = render_whole(
+            "icon-cut",
+            icon_square_cut,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The cut-out's centre is 48, 8 into the icon, whose corner is at 16, 16 into the square; the ring is 13 px to its left.
+        let (icon_x, icon_y) = (M + 16.0, M + 16.0);
+        let ring = (icon_x + 48.0 - 13.0, icon_y + 8.0);
+        // What is behind the icon: the square's corner, which the icon does not reach.
+        let behind = plain.at(M + 2.0, M + 2.0);
+        assert!(
+            !close(plain.at(ring.0, ring.1), behind, 6),
+            "{scheme:?} x{scale}: with no cut-out the icon is there"
+        );
+        assert!(
+            close(cut.at(ring.0, ring.1), behind, 6),
+            "{scheme:?} x{scale}: the cut-out is clear: {:?} against what is behind, {behind:?}",
+            cut.at(ring.0, ring.1)
+        );
+        // Further out, 16 px from the centre, the icon is whole again.
+        let beyond = (icon_x + 48.0 - 16.0, icon_y + 8.0);
+        assert!(
+            close(cut.at(beyond.0, beyond.1), plain.at(beyond.0, beyond.1), 6),
+            "{scheme:?} x{scale}: 16 px from the cut-out's centre the icon is as it was"
+        );
+    }
+}
+
+fn red_square() -> Element {
+    rect()
+        .width(Size::px(20.0))
+        .height(Size::px(20.0))
+        .desaturate(1.0)
+        .child(
+            rect()
+                .width(Size::px(20.0))
+                .height(Size::px(20.0))
+                .background(Color::from_rgb(200, 40, 40)),
+        )
+        .into_element()
+}
+
+fn half_red_square() -> Element {
+    rect()
+        .width(Size::px(20.0))
+        .height(Size::px(20.0))
+        .desaturate(0.5)
+        .child(
+            rect()
+                .width(Size::px(20.0))
+                .height(Size::px(20.0))
+                .background(Color::from_rgb(200, 40, 40)),
+        )
+        .into_element()
+}
+
+/// `Dock.qml:2286`: `MultiEffect { saturation: -1 }`: what is inside an element that desaturates by 1 is the grey of its Rec. 601
+/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it.
+#[test]
+fn desaturating_what_is_inside_an_element_greys_it_by_the_amount() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut grey = render_bare("desaturated", red_square, (40.0, 40.0), scheme);
+        let _ = (flat, scale);
+        let got = grey.at(10.0, 10.0);
+        let want = Color::from_rgb(88, 88, 88);
+        assert!(
+            close(got, want, 3),
+            "{scheme:?}: fully desaturated: {got:?}, want about {want:?}"
+        );
+        let mut half = render_bare("half-desaturated", half_red_square, (40.0, 40.0), scheme);
+        let got = half.at(10.0, 10.0);
+        let want = Color::from_rgb(144, 64, 64);
+        assert!(
+            close(got, want, 3),
+            "{scheme:?}: half desaturated: {got:?}, want about {want:?}"
+        );
+    }
+}
+
+// ---- The dock's use of them: the shadow of a docked icon and the clear ring round a badge -------------------------------
+
+/// One tile, 8 px in from the corner of a 104 px square, its icon 56 px at 8 px in from the tile's edge.
+fn effects_strip(effects: bool, faded: bool, badges: Badges) -> Element {
+    let mut tile = dock_tile_at(0, Plate::Clear, Indicators::default(), badges);
+    if let Body::App(app) = &mut tile.body {
+        app.effects = effects;
+        app.faded = faded;
+    }
+    dock_strip(DockStrip {
+        icon: 56.0,
+        item: 72.0,
+        width: 88.0,
+        height: 88.0,
+        origin: 8.0,
+        tiles: vec![tile],
+        divider: None,
+        accent: None,
+    })
+    .into_element()
+}
+
+fn docked_plain() -> Element {
+    effects_strip(false, false, Badges::default())
+}
+
+fn docked_shadowed() -> Element {
+    effects_strip(true, false, Badges::default())
+}
+
+fn docked_badged_plain() -> Element {
+    effects_strip(
+        false,
+        false,
+        Badges {
+            notifications: (7, 1.0),
+            ..Badges::default()
+        },
+    )
+}
+
+fn docked_badged_cut() -> Element {
+    effects_strip(
+        true,
+        false,
+        Badges {
+            notifications: (7, 1.0),
+            ..Badges::default()
+        },
+    )
+}
+
+/// `AppIcon.qml:30-39`: a docked icon casts its shadow only where the renderer draws the glass palette (`AppBody::effects`).
+#[test]
+fn a_docked_icon_has_its_shadow_only_with_effects() {
+    // The lookup of the icon is cached before the specimens mount, so none of them is drawn as a slot still looking it up.
+    crate::app_icon::resolve("application-x-executable", 112);
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render_whole(
+            "docked-plain",
+            docked_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut shadowed = render_whole(
+            "docked-shadow",
+            docked_shadowed,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The icon's box ends at 8 + 8 + 56 = 72 of the tile, which is 8 px in from the square's corner. An icon from the theme is
+        // not a square that fills it (its art has a clear margin), so the shadow is looked for from 8 rows inside the box to 6 under
+        // it: the darkest of them is the one nearest the art's own edge.
+        let (x, bottom) = (M + 8.0 + 36.0, M + 8.0 + 64.0);
+        let darkening = |plain: &mut Shot, shadowed: &mut Shot| {
+            (-8..6)
+                .map(|row| {
+                    let y = bottom + row as f32;
+                    luminance(plain.at(x, y)) - luminance(shadowed.at(x, y))
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let most = darkening(&mut plain, &mut shadowed);
+        assert!(
+            most >= 2,
+            "{scheme:?} x{scale}: under the docked icon the shadow darkens by {most} at most"
+        );
+    }
+}
+
+/// `AppIcon.qml:41-95`, `DockBadge.qml:10`: the icon is cut away round a badge, the badge's circle and 2 px more, so what is behind the
+/// icon shows through the ring; with no effects (the flat palette) the icon runs under the badge's edge.
+#[test]
+fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
+    // The lookup of the icon is cached before the specimens mount, so none of them is drawn as a slot still looking it up.
+    crate::app_icon::resolve("application-x-executable", 112);
+    for (scheme, flat, scale) in LOOKS {
+        let mut plain = render_whole(
+            "docked-badged",
+            docked_badged_plain,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let mut cut = render_whole(
+            "docked-cut",
+            docked_badged_cut,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        // The badge's centre is 56, 16 into the tile; the ring is 12 to 14 px from it, here 13 px to its left, over the icon.
+        let (tile_x, tile_y) = (M + 8.0, M + 8.0);
+        let ring = (tile_x + 56.0 - 13.0, tile_y + 16.0);
+        // What the icon's pixels are, and what is behind it: the corner of the tile, which the icon does not reach.
+        let icon_there = plain.at(ring.0, ring.1);
+        let behind = plain.at(tile_x + 2.0, tile_y + 2.0);
+        assert!(
+            !close(icon_there, behind, 6),
+            "{scheme:?} x{scale}: with no effects the icon runs under the ring ({icon_there:?} against {behind:?})"
+        );
+        let cleared = cut.at(ring.0, ring.1);
+        // The icon's own shadow falls on the ring (the QML's shadow layer is outside its mask), a few levels of grey, so the
+        // comparison has room for it: the icon's pixel there is far from the background and this one is not.
+        assert!(
+            close(cleared, behind, 14),
+            "{scheme:?} x{scale}: the ring is clear: {cleared:?} against what is behind, {behind:?}"
+        );
+        // Further out, 16 px from the centre, the icon is whole again; and the circle itself is the badge's.
+        let beyond = (tile_x + 56.0 - 16.0, tile_y + 16.0);
+        assert!(
+            close(cut.at(beyond.0, beyond.1), plain.at(beyond.0, beyond.1), 6),
+            "{scheme:?} x{scale}: 16 px from the badge's centre the icon is as it was"
+        );
+        assert!(
+            close(
+                cut.at(tile_x + 56.0, tile_y + 16.0 - 11.0),
+                DeskPaint::NotificationBadge.color(&cut.tokens()),
+                12
+            ),
+            "{scheme:?} x{scale}: the badge itself is drawn over its ring"
+        );
     }
 }
 

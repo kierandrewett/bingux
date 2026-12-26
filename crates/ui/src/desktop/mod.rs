@@ -77,6 +77,7 @@ mod tests;
 /// (`HorizontalWheelScroll.qml:11`: `angleDelta.x / 120 * 136`). A touchpad's pixel delta is used as it is.
 pub(crate) const SIDEWAYS_NOTCH: f32 = 136.0;
 
+pub use crate::style::desktop::ICON_SHADOW;
 pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{
     BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,

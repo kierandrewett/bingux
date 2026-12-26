@@ -9,6 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::panels;
 use bingux_shell_host::{
     Content, Curve, Handle, Hooks, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect, Waker,
@@ -50,9 +51,8 @@ const APPEAR: f64 = 0.001;
 /// What the config block says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    /// What the bar reserves at the top of the output, and the dock at the bottom.
+    /// What the bar reserves at the top of the output.
     pub bar_height: f64,
-    pub dock_clearance: f64,
     /// The daemon's socket; none without a runtime directory.
     pub socket: Option<std::path::PathBuf>,
     /// The `[previews]` section of the configuration.
@@ -105,7 +105,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             bar_height: 32.0,
-            dock_clearance: 104.0,
             socket: crate::daemon::default_socket(),
             previews: PreviewPrefs::default(),
         }
@@ -182,6 +181,9 @@ pub struct Core {
     effect: Option<(PopupId, Instant)>,
     /// The clear button's tooltip.
     tip: Tip,
+    /// What the dock keeps under the card (`dockSafeInset`, `shell.qml:211`): its edge when it is shown, else 0. It is read when the
+    /// card opens.
+    dock: f64,
     me: Weak<RefCell<Core>>,
     edit_serial: u64,
     popup: Option<PopupId>,
@@ -207,7 +209,7 @@ impl Core {
             width: 0.0,
             height: 0.0,
             bar: config.bar_height,
-            dock: config.dock_clearance,
+            dock: Edge::absent().search_inset(),
         };
         let Workers {
             daemon,
@@ -226,6 +228,7 @@ impl Core {
             emit,
             focus,
             config,
+            dock: Edge::absent().search_inset(),
             early,
             generation: 0,
             view: Shared::new(CardView {
@@ -259,6 +262,11 @@ impl Core {
             follow: None,
             now: Instant::now(),
         }
+    }
+
+    /// The dock's edge changed (`bingux_shell_host::dock_edge`): the card keeps clear of what it says the next time it opens.
+    pub fn follow_dock(&mut self, edge: &Edge) {
+        self.dock = edge.search_inset();
     }
 
     pub fn set_waker(&mut self, waker: Waker) {
@@ -312,7 +320,7 @@ impl Core {
             width: output.width,
             height: output.height,
             bar: self.config.bar_height,
-            dock: self.config.dock_clearance,
+            dock: self.dock,
         };
         self.model.set_area(area);
         self.model.open(&mut self.daemon);

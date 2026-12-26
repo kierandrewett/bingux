@@ -1352,7 +1352,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Application icons",
         category: Category::Icons,
         page: "Application icons",
-        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon; pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
+        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon (.silhouette_shadow(SilhouetteShadow) .cut_outs(Vec<CutOut>) .desaturate(amount): baked into the icon's picture on a worker); pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
         doc: "icons",
         covers: &[
             "AppIcon",
@@ -1361,6 +1361,7 @@ pub static ENTRIES: &[Entry] = &[
             "resolve",
             "PixmapIcon",
             "pixmap_icon",
+            "ICON_SHADOW",
         ],
         body: Body::States(icon_set::APP_ICON),
     },
@@ -3241,7 +3242,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Dock strip",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "dock_strip(DockStrip { icon, item, width, height, origin, tiles: [Tile { id, x, slot, shift, slide, opacity, scale, plate: Plate, ring, body: Body::App(AppBody { icon, show_icon, label, faded, badges: Badges }) | Body::Folder(FolderBody), indicators: Indicators, name, description }], divider, accent }); DockChrome::of(&tokens): the surface's fill, two outlines and blur a host draws as node effects: the tiles inside the dock surface of Dock.qml, AppIcon.qml, DockBadge.qml, DockWindowIndicators.qml and DockFolderIcon.qml, drawn from numbers the host animates",
+        api: "dock_strip(DockStrip { icon, item, width, height, origin, tiles: [Tile { id, x, slot, shift, slide, opacity, scale, plate: Plate, ring, body: Body::App(AppBody { icon, show_icon, label, faded, badges: Badges, effects }) | Body::Folder(FolderBody), indicators: Indicators, name, description }], divider, accent }); DockChrome::of(&tokens): the surface's fill, two outlines and blur a host draws as node effects: the tiles inside the dock surface of Dock.qml, AppIcon.qml, DockBadge.qml, DockWindowIndicators.qml and DockFolderIcon.qml, drawn from numbers the host animates",
         doc: "desktop-components",
         covers: &[
             "AppBody",

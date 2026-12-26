@@ -405,7 +405,9 @@ issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
   shows comes the same way: the notifications plugin emits `bingux.notifications.count` (the history's size) and
   `bingux.notifications.archived` (a toast was archived), and exports actions for shortcuts (`notifications::history`,
   `notifications::dnd`; `design/surfaces/notifications.md` has the exact lists). The arguments are booleans, numbers and
-  text only.
+  text only. Where the dock's top edge is comes the same way: the dock exports `bingux.dock.edge` and emits `bingux.dock.edge-changed`
+  (`bingux_shell_host::dock_edge`; `design/surfaces/dock.md`, "Geometry"), and the OSD, search, the control centre and the notification
+  centre follow it, so none of them holds a number for the dock's room.
 - A popup is a second embed root in the same process, opened through bingux-ui's popup backend: it shares reactive
   state with its surface, draws into its own tight buffer node, and closes on an outside click or Escape. Menus,
   submenus and popovers keep the behaviour they have in apps.

@@ -5,10 +5,13 @@
 //! search {
 //!     path "/path/to/libbingux_shell_search.so"
 //!     bar-height 32        // logical pixels the top bar reserves, default 32
-//!     dock-clearance 104   // logical pixels the dock reserves, default 104 (also kept clear under the card, as the QML did)
 //! }
 //! overview false           // Gnoblin's bundled overview opens on the same Super tap
 //! ```
+//!
+//! The room the dock reserves under the card is not a setting: the dock publishes its top edge and the card keeps clear of it
+//! (`bingux_shell_host::dock_edge`), the larger of 104 and the edge while the dock is shown, 0 while it is hidden, and 104 while no
+//! dock reports, as the QML did (`dockSafeInset`, `shell.qml:211`).
 //!
 //! The card is a popup of the shell host, tight to the card: its corners, outlines, shadows and the blur behind it are node
 //! effects. It is opened by a bare Super tap (the plugin's own input filter, [`tap`]), by the top bar's search button

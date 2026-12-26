@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::panels::Dismissals;
 use bingux_shell_host::{Anchor, Band, Caps, Nid, PopupId, Size, SurfaceSpec};
 use bingux_shell_window_tools::carrier;
@@ -126,7 +127,6 @@ fn harness_with(outputs: &[Output], software: bool) -> Harness {
         Rc::clone(&focus) as Rc<dyn Desktop>,
         carriers,
         dismissals,
-        104.0,
         Callbacks {
             menu_opened: Rc::new(|| {}),
             caps: Rc::new(move || -> Caps { caps_handle.caps() }),
@@ -375,6 +375,48 @@ fn a_renderer_with_no_effects_shows_and_hides_the_card_at_once() {
     );
     h.hold_ends();
     assert!(h.rig.shell.open_popups().is_empty());
+}
+
+#[test]
+fn the_card_stands_over_the_dock_edge_the_dock_reports() {
+    let mut h = harness();
+    // An icon of 80: the dock's surface is 112 high and 8 off the edge, so the card is 120 + 8 + 16 up
+    // (`dockTopFromBottom + dockPadding + gap * 2`).
+    h.tools.follow_dock(&Edge {
+        output: "DP-1".to_owned(),
+        top: 120.0,
+        visible: true,
+    });
+    h.change(2, "Work");
+    h.settle();
+    let rect = h.rig.shell.popup_rect(h.popup()).unwrap();
+    assert!(
+        (rect.y + rect.height - (1080.0 - 144.0)).abs() <= 1.0,
+        "the card's bottom edge is 144 px up: {rect:?}"
+    );
+    h.hold_ends();
+    // An icon of 32 (edge 72): the card follows the dock down, 96 px up; and back to the QML's 120 when the dock is gone.
+    h.tools.follow_dock(&Edge {
+        output: "DP-1".to_owned(),
+        top: 72.0,
+        visible: true,
+    });
+    h.change(1, "Main");
+    h.settle();
+    let rect = h.rig.shell.popup_rect(h.popup()).unwrap();
+    assert!(
+        (rect.y + rect.height - (1080.0 - 96.0)).abs() <= 1.0,
+        "{rect:?}"
+    );
+    h.hold_ends();
+    h.tools.follow_dock(&Edge::absent());
+    h.change(2, "Work");
+    h.settle();
+    let rect = h.rig.shell.popup_rect(h.popup()).unwrap();
+    assert!(
+        (rect.y + rect.height - (1080.0 - 120.0)).abs() <= 1.0,
+        "{rect:?}"
+    );
 }
 
 #[test]

@@ -14,7 +14,10 @@ use torin::{
 };
 
 use crate::{
-    data::{AccessibilityData, EdgeFade, EffectData, LayoutData, Overflow, TextStyleData},
+    data::{
+        AccessibilityData, CutOut, EdgeFade, EffectData, LayoutData, Overflow, SilhouetteShadow,
+        TextStyleData,
+    },
     diff_key::DiffKey,
     element::{Element, EventHandlerType, EventHandlers},
     elements::{
@@ -1159,6 +1162,25 @@ pub trait EffectExt: Sized {
     /// Fade everything inside the element out at its top and bottom edges. See [`EdgeFade`].
     fn edge_fade(mut self, edge_fade: impl Into<Option<EdgeFade>>) -> Self {
         self.get_effect().edge_fade = edge_fade.into();
+        self
+    }
+
+    /// Take rounded rectangles out of everything inside the element, so what is behind it shows through. See [`CutOut`].
+    fn cut_outs(mut self, cut_outs: impl Into<Vec<CutOut>>) -> Self {
+        self.get_effect().cut_outs = cut_outs.into();
+        self
+    }
+
+    /// Draw everything inside the element less colourful: `0.0` leaves it as it is and `1.0` makes it grey, by the luminance of
+    /// the Rec. 601 weights.
+    fn desaturate(mut self, amount: impl Into<Option<f32>>) -> Self {
+        self.get_effect().desaturate = amount.into();
+        self
+    }
+
+    /// Cast a shadow of the shape of what is inside the element. See [`SilhouetteShadow`].
+    fn silhouette_shadow(mut self, shadow: impl Into<Option<SilhouetteShadow>>) -> Self {
+        self.get_effect().silhouette_shadow = shadow.into();
         self
     }
 
