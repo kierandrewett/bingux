@@ -31,7 +31,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from bxdesktop import Session, backdrop
+from bxdesktop import Session, backdrop, dock_dots
+from bxdesktop.dock_dots import saturation
 from bxdesktop.frames import Frames
 from bxdesktop.kdl import Block, SessionConfig, native_plugin, shipped_plugin
 from PIL import Image
@@ -60,6 +61,8 @@ ATTEMPTS = 12
 MAXIMISE_S = 0.25
 # A window's first frames may not show it further than this from where it stays (the shadow is not counted: it is under `DIFFERENT`).
 PLACE_TOLERANCE = 6
+# A frame that shows less than this share of the settled window's strength has nothing of the window in it yet.
+FAINT = 0.08
 # The least width of the dock's dot strip that is the focused window's 16 px pill, and the most that is a 6 px dot.
 PILL_COLUMNS, DOT_COLUMNS = 12, 8
 
@@ -205,17 +208,21 @@ def tile_point() -> tuple[int, int]:
     return WIDTH // 2, HEIGHT - 8 - 44
 
 
-def different_from(shot, empty, region: tuple[int, int, int, int]):
+def gap(shot, empty, region: tuple[int, int, int, int]):
+    """How far each pixel of `region` is from the empty desktop: the largest difference of its channels."""
     left, top, right, bottom = region
     difference = np.abs(
         shot.pixels[top:bottom, left:right].astype(np.int16) - empty.pixels[top:bottom, left:right].astype(np.int16)
     )
-    return difference.max(axis=2) > DIFFERENT
+    return difference.max(axis=2)
 
 
-def box(shot, empty, region: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
-    """The box of what differs from the empty desktop in `region`: left, top, right, bottom. None when next to nothing does."""
-    mask = different_from(shot, empty, region)
+def box(
+    shot, empty, region: tuple[int, int, int, int], threshold: float = DIFFERENT
+) -> tuple[int, int, int, int] | None:
+    """The box of what differs from the empty desktop in `region` by more than `threshold`: left, top, right, bottom. None when next
+    to nothing does."""
+    mask = gap(shot, empty, region) > threshold
     if int(mask.sum()) < NOISE:
         return None
     left, top = region[0], region[1]
@@ -223,30 +230,19 @@ def box(shot, empty, region: tuple[int, int, int, int]) -> tuple[int, int, int, 
     return left + int(columns[0]), top + int(rows[0]), left + int(columns[-1]) + 1, top + int(rows[-1]) + 1
 
 
+def strength(shot, empty, region: tuple[int, int, int, int]) -> float:
+    """How much of itself a window shows in `region` on average: what a window part of the way through its fade in shows, in the
+    units of the same region of the whole window."""
+    return float(gap(shot, empty, region).mean())
+
+
 # The part of the output a window is looked for in: under the bar and over the dock.
 BELOW_THE_BAR = (0, TOP_BAR, WIDTH, HEIGHT - DOCK_TOP_FROM_BOTTOM - 4)
 
 
 def dot_strip(session: Session) -> tuple[int, list[int]] | None:
-    """The strip of window dots under the tile as pixels show it: how many columns it covers and the mean colour of those pixels.
-
-    The strip's dots are 6 high and hang 3 px under the icon's bottom, so the three rows read are under the icon. What is not a dot is
-    the tile's plate or the dock's fill, flat across the rows, so a pixel that differs from the colour at the edges of the box in the
-    same row is a dot's. None when there are none."""
-    x, centre = tile_point()
-    icon_bottom = centre + 28
-    region = session.capture().region((x - 20, icon_bottom, x + 20, icon_bottom + 3)).astype(np.int16)
-    edges = np.concatenate([region[:, :4], region[:, -4:]], axis=1)
-    background = np.median(edges, axis=1)
-    difference = np.abs(region - background[:, None, :]).max(axis=2) > 40
-    columns = np.flatnonzero(difference.any(axis=0))
-    if columns.size == 0:
-        return None
-    return int(columns.size), region[difference].mean(axis=0).astype(int).tolist()
-
-
-def saturation(colour: list[int]) -> float:
-    return (max(colour) - min(colour)) / max(1, max(colour))
+    """The strip of window dots under the tile as pixels show it (`bxdesktop.dock_dots`)."""
+    return dock_dots.dot_strip(session.capture(), *tile_point())
 
 
 def place(session: Session, x: int, y: int, width: int, height: int) -> None:
@@ -372,15 +368,24 @@ def shown_where_it_stays(session: Session, *arguments: str) -> None:
     assert bottom <= HEIGHT - DOCK_ROOM, (
         f"the window reaches y {bottom}, into the dock's room (from {HEIGHT - DOCK_ROOM})"
     )
+    # A window fades in as it maps, and a frame part of the way through the fade shows the window faintly, in the place it is drawn
+    # at: its box is read with the difference that counts scaled by how much of itself the window shows, so a faint window at its
+    # place is the same box as a whole one, and one drawn elsewhere is not.
+    inner = (left + (right - left) // 4, top + BAR + 8, right - (right - left) // 4, bottom - 8)
+    whole = strength(rest, empty, inner)
+    assert whole > 0, f"the settled window shows nothing of itself in {inner}"
     wrong = []
     shown = 0
     for frame in frames:
-        found = box(frame.shot, empty, BELOW_THE_BAR)
+        opacity = min(1.0, strength(frame.shot, empty, inner) / whole)
+        if opacity < FAINT:
+            continue
+        found = box(frame.shot, empty, BELOW_THE_BAR, DIFFERENT * opacity)
         if found is None:
             continue
         shown += 1
         if not all(abs(a - b) <= PLACE_TOLERANCE for a, b in zip(found, final, strict=True)):
-            wrong.append(f"#{frame.id} shows it at {found}, it stays at {final}")
+            wrong.append(f"#{frame.id} shows it at {found} at {opacity:.2f} of its strength, it stays at {final}")
     keep(session, "open", frames, time.monotonic())
     assert shown, "no recorded frame shows the window"
     assert not wrong, (
@@ -470,7 +475,7 @@ def extent(session: Session, shot, empty, rest: tuple[int, int, int, int]) -> fl
     """How far a window has grown from its place to the whole output: the mean of how far the left and right edges of its title bar
     have gone. The title bar is the frame plugin's, drawn at the window's size as the compositor holds it; the client's own picture
     lags behind the size it is asked for on a busy machine, and a frame of that is not a window that has shrunk."""
-    found = box(shot, empty, (0, 0, WIDTH, HEIGHT - DOCK_TOP_FROM_BOTTOM - 4))
+    found = box(shot, empty, BELOW_THE_BAR)
     if found is None:
         return None
     top = found[1]
@@ -557,7 +562,7 @@ def test_the_maximise_and_restore_buttons_grow_and_shrink_the_window_over_250_ms
     place(session, 300, 200, 500, 320)
     client = open_window(session, "-W", "50x14", "-o", "resize-by-cells=no")
     scene = Scene(session, client)
-    rest = box(session.capture(), empty, (0, 0, WIDTH, HEIGHT - DOCK_TOP_FROM_BOTTOM - 4))
+    rest = box(session.capture(), empty, BELOW_THE_BAR)
     assert rest is not None, "the window is not on the screen"
 
     def progress(shot):
@@ -611,7 +616,7 @@ def test_with_reduced_motion_a_maximise_is_instant(start):
     place(session, 300, 200, 500, 320)
     client = open_window(session, "-W", "50x14", "-o", "resize-by-cells=no")
     scene = Scene(session, client)
-    rest = box(session.capture(), empty, (0, 0, WIDTH, HEIGHT - DOCK_TOP_FROM_BOTTOM - 4))
+    rest = box(session.capture(), empty, BELOW_THE_BAR)
     assert rest is not None
     frames, asked = sampled(session, lambda: scene.click_button(1), 1.0)
     for frame in frames:

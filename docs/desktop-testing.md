@@ -769,7 +769,9 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   when it was presented by its own request and ready times (the protocol's own timestamp is not a time, gap 13 below). It
   sees every frame the compositor draws, which on a busy machine is one every 50 to 100 ms, so a test of a motion holds
   every frame to the curve over its bracket and repeats the motion until enough frames fell inside it
-  (`session/test_window_motion.py`, `seen_in_time`).
+  (`session/test_window_state.py`, `seen_in_time`). The same recording holds the first frames of a new window to the place it
+  stays at (`shown_where_it_stays`): a frame part of the way through the fade in is read with the difference that counts scaled
+  by how much of itself the window shows, so a faint window at its place and a whole one are the same box.
 
 ## Log policy
 
