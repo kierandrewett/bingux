@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, menu_look};
+use bingux_shell_host::text_input::Caret;
 use bingux_shell_host::{
     Attach, Caps, Chores, Content, Curve, Damage, Frame, Handle, Input, OutputCache, OutputInfo,
     PopupId, PopupMotion, PopupSpec, Rect, Waker, Zoom,
@@ -23,6 +24,7 @@ use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::style::{Desk, DeskMotion};
 
 use crate::catalogue::Catalogue;
+use crate::insert::Insertion;
 use crate::model::{Held, Picker, Verdict};
 use crate::store::Store;
 
@@ -35,9 +37,54 @@ const SAFE_BOTTOM: f64 = 112.0;
 /// Where the card's top sits when the output is tall enough: a third of the room under the card (`(height - popupHeight) * 0.32`).
 const REST: f64 = 0.32;
 
-/// Where the card goes on `output`, in global logical pixels (`ShellPopup.qml:52-56,243-246`, `EmojiPicker.qml:15-18`): centred
-/// along the output and 32 % of the free height down, kept 8 px inside the sides and between the bar and the dock.
-pub fn place(output: &OutputInfo) -> Rect {
+/// How far the card keeps from the caret's line (`EmojiPicker.qml`: `PopupPlacement.place(.., Theme.gap, 12)`).
+const CARET_GAP: f64 = 12.0;
+/// How far left of the caret the card's edge starts, so the caret is not at its corner (`PopupPlacement.js`).
+const CARET_LEAD: f64 = 24.0;
+
+/// Whether a caret is one the picker places the card by: a line that is neither empty nor taller than a page of text
+/// (`EmojiPicker.qml:151`, which rejected the geometry an app got wrong).
+fn usable(caret: Caret) -> bool {
+    caret.x.is_finite()
+        && caret.y.is_finite()
+        && caret.height.is_finite()
+        && caret.height > 0.0
+        && caret.height < 200.0
+}
+
+/// `max(lo, min(value, max(lo, hi)))`: `value` kept in `lo..=hi`, and `lo` when the range is empty (`PopupPlacement.js`).
+fn clamp(value: f64, lo: f64, hi: f64) -> f64 {
+    lo.max(value.min(lo.max(hi)))
+}
+
+/// Where the card's corner goes for a caret on `output`: above the caret's line when there is room, else below it, else beside it
+/// (`PopupPlacement.place`), for a card of `width` by `height`. In pixels of `output`.
+fn at_caret(output: &OutputInfo, caret: Caret, width: f64, height: f64) -> (f64, f64) {
+    let (left, top) = (MARGIN, MARGIN);
+    let (right, bottom) = (output.width - MARGIN, output.height - MARGIN);
+    let (x, y) = (caret.x - output.x, caret.y - output.y);
+    let line_bottom = y + caret.height.max(1.0);
+    let mut px = clamp(x - CARET_LEAD, left, right - width);
+    let py = if y - CARET_GAP - height >= top {
+        y - CARET_GAP - height
+    } else if line_bottom + CARET_GAP + height <= bottom {
+        line_bottom + CARET_GAP
+    } else {
+        // A short output may have no room above or below: the card goes beside the caret.
+        if x + CARET_GAP + width <= right {
+            px = x + CARET_GAP;
+        } else if x - CARET_GAP - width >= left {
+            px = x - CARET_GAP - width;
+        }
+        clamp(y - height / 2.0, top, bottom - height)
+    };
+    (px, py)
+}
+
+/// Where the card goes on `output`, in global logical pixels (`ShellPopup.qml:52-56,243-246`, `EmojiPicker.qml:15-18`): at `caret`
+/// (`at_caret`) when the focused text field said where it is, else centred along the output and 32 % of the free height down. Kept
+/// 8 px inside the sides and between the bar and the dock either way.
+pub fn place(output: &OutputInfo, caret: Option<Caret>) -> Rect {
     let (width, height) = (output.width, output.height);
     let card_width = f64::from(EMOJI_CARD_WIDTH).min(width - 2.0 * MARGIN);
     let tallest = (height * 0.8).min(height - SAFE_BOTTOM - SAFE_TOP);
@@ -45,8 +92,15 @@ pub fn place(output: &OutputInfo) -> Rect {
         .min(tallest)
         .min(height - 2.0 * MARGIN);
     // The preferred spot is of the card's nominal size, as the QML's is; the clamps use its real one.
-    let preferred_x = (width - f64::from(EMOJI_CARD_WIDTH)) / 2.0;
-    let preferred_y = (height - f64::from(EMOJI_CARD_HEIGHT)) * REST;
+    let (nominal_width, nominal_height) =
+        (f64::from(EMOJI_CARD_WIDTH), f64::from(EMOJI_CARD_HEIGHT));
+    let (preferred_x, preferred_y) = match caret.filter(|caret| usable(*caret)) {
+        Some(caret) => at_caret(output, caret, nominal_width, nominal_height),
+        None => (
+            (width - nominal_width) / 2.0,
+            (height - nominal_height) * REST,
+        ),
+    };
     let x = preferred_x.min(width - card_width - MARGIN).max(MARGIN);
     let y = preferred_y
         .min(height - SAFE_BOTTOM - card_height)
@@ -59,11 +113,25 @@ pub fn place(output: &OutputInfo) -> Rect {
     )
 }
 
-/// What the plugin outside the card is told.
+/// What the plugin outside the card is told, and what it asks of the compositor.
 pub trait Outside {
-    /// An emoji was chosen: it is announced and typed into the app that had the keyboard. The reason it could not be started, which
-    /// the footer shows (the QML's `insertionFailed`).
-    fn chosen(&self, emoji: &str) -> Result<(), String>;
+    /// An emoji was chosen: it is announced. It is typed by [`Outside::commit`] once a text field has the keyboard.
+    fn chosen(&self, emoji: &str);
+    /// Where the focused text field's caret is, in global logical pixels, when there is a field and it said.
+    fn caret(&self) -> Option<Caret>;
+    /// Whether the window that has the keyboard has a text field that can be typed into now.
+    fn text_field(&self) -> bool;
+    /// Types `text` into that text field and calls `done` with the compositor's answer. The error is why the call could not be
+    /// made.
+    ///
+    /// # Errors
+    ///
+    /// The compositor cannot take the call.
+    fn commit(&self, text: &str, done: Box<dyn FnOnce(Result<(), String>)>) -> Result<(), String>;
+    /// Runs `run` once, `ms` milliseconds from now, unless the returned call that stops it is made first.
+    fn after(&self, ms: u32, run: Box<dyn FnOnce()>) -> Box<dyn FnOnce()>;
+    /// A choice could not be typed: the reason is said to the person.
+    fn failed(&self, reason: &str);
     /// The card opened (`true`) or went (`false`).
     fn panel(&self, open: bool);
     /// A problem worth a log line.
@@ -81,7 +149,11 @@ pub struct Core {
     /// The outputs, read when the card opens and again after the compositor says they changed.
     outputs: OutputCache,
     caps: Box<dyn Fn() -> Caps>,
-    outside: Box<dyn Outside>,
+    outside: Rc<dyn Outside>,
+    /// The choice that waits for a text field to have the keyboard.
+    insertion: Insertion,
+    /// Where the card that is up was put, in global logical pixels.
+    placed: Cell<Option<Rect>>,
     /// The card that is up, if there is one.
     current: Cell<Option<PopupId>>,
     waker: RefCell<Option<Waker>>,
@@ -98,7 +170,7 @@ impl Core {
         chores: Chores,
         outputs: Box<dyn Fn() -> Vec<OutputInfo>>,
         caps: Box<dyn Fn() -> Caps>,
-        outside: Box<dyn Outside>,
+        outside: Rc<dyn Outside>,
     ) -> Rc<Self> {
         let face = Shared::new(picker.view());
         Rc::new(Self {
@@ -109,7 +181,9 @@ impl Core {
             chores,
             outputs: OutputCache::new(outputs),
             caps,
+            insertion: Insertion::new(Rc::clone(&outside)),
             outside,
+            placed: Cell::new(None),
             current: Cell::new(None),
             waker: RefCell::new(None),
             activations: Cell::new(0),
@@ -133,17 +207,31 @@ impl Core {
 
     /// The card's rectangle now, in global logical pixels.
     pub fn rect(&self) -> Option<Rect> {
-        self.current
-            .get()
-            .and_then(|_| self.target().map(|o| place(&o)))
+        self.current.get().and(self.placed.get())
     }
 
-    /// The output the card opens on: the primary one, else the first.
-    fn target(&self) -> Option<OutputInfo> {
+    /// The output the card opens on: the one the caret is on, else the primary one, else the first.
+    fn target(&self, caret: Option<Caret>) -> Option<OutputInfo> {
         let outputs = self.outputs.get();
         let mut enabled = outputs.iter().filter(|output| output.enabled);
+        if let Some(caret) = caret {
+            let holds = |output: &&OutputInfo| {
+                caret.x >= output.x
+                    && caret.x < output.x + output.width
+                    && caret.y >= output.y
+                    && caret.y < output.y + output.height
+            };
+            if let Some(output) = enabled.clone().find(holds) {
+                return Some(output.clone());
+            }
+        }
         let first = enabled.clone().next();
         enabled.find(|output| output.primary).or(first).cloned()
+    }
+
+    /// The compositor says the focused window's text field changed: a choice that waits for one is typed when there is one now.
+    pub fn text_field_changed(&self) {
+        self.insertion.field_changed();
     }
 
     /// Says the compositor's outputs changed: the next look at them reads the compositor again.
@@ -176,7 +264,9 @@ impl Core {
         }
         // The outputs are read once now, and the card works from them until the compositor says they changed.
         self.outputs.stale();
-        let Some(output) = self.target() else {
+        // The caret is read now, before the card takes the keyboard from the window that has the field.
+        let caret = self.outside.caret();
+        let Some(output) = self.target(caret) else {
             self.outside
                 .warn("emoji: there is no output to open the picker on");
             return;
@@ -189,7 +279,8 @@ impl Core {
         let flat = !caps.program;
         let mut appearance = Appearance::default();
         appearance.reduced_motion |= caps.reduced_motion || flat;
-        let rect = place(&output);
+        let rect = place(&output, caret);
+        self.placed.set(Some(rect));
         let reduced = appearance.reduced_motion;
         let mut spec = PopupSpec::new("bingux-emoji-card", rect, (rect.width, rect.height));
         spec.rect = Some(rect);
@@ -336,7 +427,8 @@ impl Core {
         verdict
     }
 
-    /// What a verdict asks: the card closes for a close; a choice is kept, announced and typed, and the card closes with it.
+    /// What a verdict asks: the card closes for a close; a choice is kept and announced, the card closes with it, and the choice is
+    /// typed once the app that had the keyboard has it back and a text field of it is enabled.
     fn settle(&self, verdict: Verdict) {
         match verdict {
             Verdict::Pass => {}
@@ -344,15 +436,10 @@ impl Core {
             Verdict::Close => self.close(),
             Verdict::Chose(emoji) => {
                 self.save_recent();
-                match self.outside.chosen(&emoji) {
-                    // The keyboard goes back to the app before the text is typed: the picker is gone.
-                    Ok(()) => self.close(),
-                    // The QML's failed insertion: the footer says why and the picker stays (`insertionFailed`).
-                    Err(message) => {
-                        self.picker.borrow_mut().fail(&message);
-                        self.publish();
-                    }
-                }
+                self.outside.chosen(&emoji);
+                // The keyboard goes back to the app first: the card is gone before the text is typed.
+                self.close();
+                self.insertion.begin(emoji);
             }
         }
     }

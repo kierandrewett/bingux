@@ -48,6 +48,7 @@ pub mod shell;
 pub mod sound;
 pub mod stage;
 pub mod stall;
+pub mod text_input;
 pub mod timing;
 pub mod worker;
 
