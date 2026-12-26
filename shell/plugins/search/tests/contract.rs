@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::{LateWaker, Nid, OutputInfo, Stage};
 use bingux_shell_search::core::{Config, Emit};
 use bingux_shell_search::daemon::Daemon;
@@ -247,11 +248,12 @@ fn the_card_opens_centred_above_the_middle_and_takes_the_keyboard() {
         rig.comp.number(node.0, "height") == 64.0 && rig.comp.number(node.0, "width") == 660.0
     });
     fixture.settle();
+    // No dock reports in this session: the QML with `desktop.dock` off, whose `dockSafeInset` is 0 (`shell.qml:209`).
     let area = Area {
         width: 1920.0,
         height: 1080.0,
         bar: 32.0,
-        dock: 104.0,
+        dock: 0.0,
     };
     assert_eq!(fixture.rig.comp.number(node.0, "width"), 660.0);
     assert_eq!(
@@ -277,6 +279,57 @@ fn the_card_opens_centred_above_the_middle_and_takes_the_keyboard() {
         fixture.rig.stage().focus(),
         Some(node),
         "the card has the keyboard"
+    );
+    assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
+}
+
+/// Where the card's top is on the output, in the frame's coordinates and the card's own.
+fn card_top(fixture: &mut Fixture, node: Nid) -> f64 {
+    let frame = fixture
+        .rig
+        .comp
+        .parent_of(node.0)
+        .expect("the card's frame");
+    fixture.rig.comp.number(frame, "y") + fixture.rig.comp.number(node.0, "y")
+}
+
+#[test]
+fn an_open_card_follows_the_dock_edge_and_an_update_in_a_borrowed_turn_is_not_lost() {
+    let mut fixture = fixture(true);
+    fixture.search.open(None);
+    let node = fixture.card();
+    fixture.settle();
+    let area = |dock| Area {
+        width: 1920.0,
+        height: 1080.0,
+        bar: 32.0,
+        dock,
+    };
+    assert_eq!(
+        card_top(&mut fixture, node),
+        area(0.0).card_top(64.0).round()
+    );
+    // The dock reports a shown edge 120 px up while the card is open: `searchUsableBottom` is a live binding, so the card moves.
+    fixture.search.dock_changed(&Edge {
+        output: "DP-1".to_owned(),
+        top: 120.0,
+        visible: true,
+    });
+    fixture.settle();
+    assert_eq!(
+        card_top(&mut fixture, node),
+        area(120.0).card_top(64.0).round()
+    );
+    // The dock goes at a moment the core is borrowed (the update arrives in the middle of one of its turns): it is kept, and the
+    // card is laid out for it at the next turn.
+    {
+        let _turn = fixture.search.core().borrow_mut();
+        fixture.search.dock_changed(&Edge::absent());
+    }
+    fixture.settle();
+    assert_eq!(
+        card_top(&mut fixture, node),
+        area(0.0).card_top(64.0).round()
     );
     assert_eq!(fixture.rig.warnings(), Vec::<String>::new());
 }

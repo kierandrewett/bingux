@@ -128,6 +128,9 @@ impl RenderPipeline<'_> {
                 }
 
                 let layer = self.canvas.save();
+                // The canvas as it is after this element's rotations and before its scales are concatenated (set below, with the
+                // rotations): the cut-outs are drawn in the coordinates of the elements that own them, not of this one.
+                let mut base_matrix = None;
 
                 let element = self.tree.elements.get(node_id).unwrap();
                 let text_style_state = self.tree.text_style_state.get(node_id).unwrap();
@@ -193,6 +196,9 @@ impl RenderPipeline<'_> {
                             }),
                         );
                         self.canvas.concat(&matrix);
+                    }
+                    if !effect_state.cut_outs.is_empty() {
+                        base_matrix = Some(self.canvas.local_to_device_as_3x3());
                     }
 
                     let render_rect = element.render_rect(
@@ -300,13 +306,39 @@ impl RenderPipeline<'_> {
                         let Some(cut_data) = cut_element.effect() else {
                             continue;
                         };
-                        let area = self
-                            .scale_transformed_area(cut_layout.visible_area(), &cut_effect.scales);
+                        // The cut-out's element is laid out where it is before any scale, and the canvas carries every scale this
+                        // element has: the cut-out element's own and any inside it. The rounded rectangles are drawn from the
+                        // canvas as it was, scaled by the cut-out element's scales only, so they scale with the element they are
+                        // cut from and are not scaled twice.
+                        let Some(base_matrix) = &base_matrix else {
+                            continue;
+                        };
+                        let area = cut_layout.visible_area();
                         let scale_factor = self.scale_factor as f32;
                         let origin = (area.min_x(), area.min_y());
+                        let cut_layer = self.canvas.save();
+                        self.canvas.reset_matrix();
+                        self.canvas.concat(base_matrix);
+                        for id in cut_effect.scales.iter() {
+                            let (Some(scaled_layout), Some(scaled_effect)) =
+                                (self.tree.layout.get(id), self.tree.effect_state.get(id))
+                            else {
+                                continue;
+                            };
+                            let Some(scale) = scaled_effect.scale else {
+                                continue;
+                            };
+                            let scaled_origin = scaled_effect
+                                .transform_origin
+                                .origin(&scaled_layout.visible_area());
+                            self.canvas.translate((scaled_origin.x, scaled_origin.y));
+                            self.canvas.scale((scale.x, scale.y));
+                            self.canvas.translate((-scaled_origin.x, -scaled_origin.y));
+                        }
                         for cut in cut_data.cut_outs.iter().filter(|cut| cut.strength > 0.0) {
                             draw_cut_out(self.canvas, cut, origin, scale_factor);
                         }
+                        self.canvas.restore_to_count(cut_layer);
                     }
                 }
 

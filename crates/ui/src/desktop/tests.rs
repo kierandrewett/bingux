@@ -3725,25 +3725,176 @@ fn half_red_square() -> Element {
 }
 
 /// `Dock.qml:2286`: `MultiEffect { saturation: -1 }`: what is inside an element that desaturates by 1 is the grey of its Rec. 601
-/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it.
+/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it, at either scale, with either palette.
 #[test]
 fn desaturating_what_is_inside_an_element_greys_it_by_the_amount() {
+    const SIZE: (f32, f32) = (20.0 + 2.0 * M, 20.0 + 2.0 * M);
     for (scheme, flat, scale) in LOOKS {
-        let mut grey = render_bare("desaturated", red_square, (40.0, 40.0), scheme);
-        let _ = (flat, scale);
-        let got = grey.at(10.0, 10.0);
+        let mut grey = render("desaturated", red_square, SIZE, scale, scheme, flat);
+        let got = grey.at(M + 10.0, M + 10.0);
         let want = Color::from_rgb(88, 88, 88);
         assert!(
             close(got, want, 3),
-            "{scheme:?}: fully desaturated: {got:?}, want about {want:?}"
+            "{scheme:?} x{scale} flat {flat}: fully desaturated: {got:?}, want about {want:?}"
         );
-        let mut half = render_bare("half-desaturated", half_red_square, (40.0, 40.0), scheme);
-        let got = half.at(10.0, 10.0);
+        let mut half = render(
+            "half-desaturated",
+            half_red_square,
+            SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let got = half.at(M + 10.0, M + 10.0);
         let want = Color::from_rgb(144, 64, 64);
         assert!(
             close(got, want, 3),
-            "{scheme:?}: half desaturated: {got:?}, want about {want:?}"
+            "{scheme:?} x{scale} flat {flat}: half desaturated: {got:?}, want about {want:?}"
         );
+    }
+}
+
+/// A ground, and over it a red square in an element that is scaled by 1.5 about its middle, with a rounded rectangle cut out of the
+/// square (the dock's tiles are scaled while they are dragged, and a badge's ring is cut out of the icon inside them).
+fn scaled_cut_out() -> Element {
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(
+            rect()
+                .width(Size::px(40.0))
+                .height(Size::px(40.0))
+                .scale(1.5)
+                .child(
+                    rect()
+                        .width(Size::px(40.0))
+                        .height(Size::px(40.0))
+                        .background(Color::from_rgb(200, 40, 40))
+                        .cut_outs(vec![CutOut {
+                            x: 5.0,
+                            y: 5.0,
+                            width: 10.0,
+                            height: 10.0,
+                            radius: 2.0,
+                            strength: 1.0,
+                        }]),
+                ),
+        )
+        .into_element()
+}
+
+/// The same ground and square with the cut-out on the element that is scaled (the dock's tile is scaled and the icon's cut-outs are
+/// inside it; here the owner carries the scale itself).
+fn owner_scaled_cut_out() -> Element {
+    cut_specimen(|owner| owner.scale(1.5), |parent| parent)
+}
+
+/// The owner of the cut-out turned a quarter, about its middle.
+fn rotated_cut_out() -> Element {
+    cut_specimen(|owner| owner.rotation(90.0), |parent| parent)
+}
+
+/// A tile as it is while dragged, scaled by 1.06 about its middle.
+fn dragged_tile_cut_out() -> Element {
+    cut_specimen(|owner| owner, |parent| parent.scale(1.06))
+}
+
+/// A 60 px ground with a 40 px red square at 10, 10 whose owner is changed by `owner` and whose parent by `parent`, with a 10 px
+/// square cut out of it at 5, 5.
+fn cut_specimen(owner: fn(Rect) -> Rect, parent: fn(Rect) -> Rect) -> Element {
+    let square = owner(
+        rect()
+            .width(Size::px(40.0))
+            .height(Size::px(40.0))
+            .background(Color::from_rgb(200, 40, 40))
+            .cut_outs(vec![CutOut {
+                x: 5.0,
+                y: 5.0,
+                width: 10.0,
+                height: 10.0,
+                radius: 2.0,
+                strength: 1.0,
+            }]),
+    );
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(parent(rect().width(Size::px(40.0)).height(Size::px(40.0))).child(square))
+        .into_element()
+}
+
+/// A cut-out is drawn with the owner's own transform and once: the square is 40 px at 10, 10 (middle 30, 30) and the cut-out is
+/// 10 px square at 15, 15 of the picture before any transform. Scaled by 1.5 it is 15 px square at 7.5, 7.5 (scaled twice it came out
+/// at -7.5, a hole where the square's corner is); scaled by 1.06 (a dragged tile) it is at 14.1; turned a quarter about the middle
+/// it is at 35..45, 15..25. Each case is checked at device scales 1 and 2, in both schemes.
+#[test]
+fn a_cut_out_is_drawn_with_its_owners_transform_once() {
+    type Case = (
+        &'static str,
+        fn() -> Element,
+        &'static [(f32, f32)],
+        &'static [(f32, f32)],
+    );
+    // Points that are clear, and points of the square that are whole.
+    let cases: [Case; 4] = [
+        (
+            "parent scaled by 1.5",
+            scaled_cut_out,
+            &[(15.0, 15.0), (21.0, 21.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "owner scaled by 1.5",
+            owner_scaled_cut_out,
+            &[(15.0, 15.0), (21.0, 21.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "tile scaled by 1.06",
+            dragged_tile_cut_out,
+            &[(19.0, 19.0), (22.0, 22.0)],
+            &[(8.0, 8.0), (27.0, 27.0), (30.0, 40.0)],
+        ),
+        (
+            "owner turned a quarter",
+            rotated_cut_out,
+            &[(40.0, 20.0)],
+            &[(20.0, 20.0), (20.0, 40.0), (40.0, 40.0)],
+        ),
+    ];
+    let ground = Color::from_rgb(20, 60, 200);
+    let square = Color::from_rgb(200, 40, 40);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            for (name, build, clear, whole) in cases {
+                let mut shot = render(
+                    "cut-out-transform",
+                    build,
+                    (60.0 + 2.0 * M, 60.0 + 2.0 * M),
+                    scale,
+                    scheme,
+                    false,
+                );
+                for (x, y) in clear {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, ground, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is clear: {got:?}"
+                    );
+                }
+                for (x, y) in whole {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, square, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is whole: {got:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -3895,6 +4046,86 @@ fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
                 12
             ),
             "{scheme:?} x{scale}: the badge itself is drawn over its ring"
+        );
+    }
+}
+
+fn docked_failed_badged(effects: bool) -> Element {
+    effects_strip(
+        effects,
+        true,
+        Badges {
+            notifications: (7, 1.0),
+            failure: 1.0,
+            ..Badges::default()
+        },
+    )
+}
+
+fn docked_failed_with_effects() -> Element {
+    docked_failed_badged(true)
+}
+
+fn docked_failed_without_effects() -> Element {
+    docked_failed_badged(false)
+}
+
+/// `Dock.qml:2276-2288`: a failed launch puts the opacity and the `MultiEffect { saturation: -1 }` on the `AppIcon` item, which holds
+/// the icon and its notification, audio and Steam badges, so they go grey and half strong together; the failure badge and the pin
+/// preview are `additionalBadges` the dock holds itself (`Dock.qml:2309-2328`), and keep their colours. Without effects (the
+/// QML's software rendering) the icon is faded and not grey.
+#[test]
+fn a_failed_launch_greys_and_fades_the_icon_with_its_badges_but_not_the_failure_badge() {
+    crate::app_icon::resolve("application-x-executable", 112);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_whole(
+            "docked-failed",
+            docked_failed_with_effects,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let (tile_x, tile_y) = (M + 8.0, M + 8.0);
+        let behind = shot.at(tile_x + 2.0, tile_y + 2.0);
+        // The notification badge, at the top of its circle where no digit is: its colour desaturated, half strong over the ground.
+        let badge = DeskPaint::NotificationBadge.color(&tokens);
+        let grey = luminance(badge) as u8;
+        let half = |ground: u8| ((i32::from(ground) + i32::from(grey)) / 2) as u8;
+        let want = Color::from_rgb(half(behind.r()), half(behind.g()), half(behind.b()));
+        let got = shot.at(tile_x + 56.0, tile_y + 16.0 - 11.0);
+        assert!(
+            close(got, want, 16),
+            "{scheme:?} x{scale} flat {flat}: the notification badge is grey and half strong: {got:?}, want about {want:?}"
+        );
+        // The failure badge's circle, 3 px in from its left side and level with its middle, is its own colour at full strength.
+        let danger = DeskPaint::Danger.color(&tokens);
+        let got = shot.at(tile_x + 8.0 + 3.0, tile_y + 40.0 + 12.0);
+        assert!(
+            close(got, danger, 12),
+            "{scheme:?} x{scale} flat {flat}: the failure badge keeps its colour: {got:?}, want about {danger:?}"
+        );
+        // Without effects the badge is faded and keeps its colour.
+        let mut plain = render_whole(
+            "docked-failed-flat-icon",
+            docked_failed_without_effects,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let behind = plain.at(tile_x + 2.0, tile_y + 2.0);
+        let half_colour = |ground: u8, ink: u8| ((i32::from(ground) + i32::from(ink)) / 2) as u8;
+        let want = Color::from_rgb(
+            half_colour(behind.r(), badge.r()),
+            half_colour(behind.g(), badge.g()),
+            half_colour(behind.b(), badge.b()),
+        );
+        let got = plain.at(tile_x + 56.0, tile_y + 16.0 - 11.0);
+        assert!(
+            close(got, want, 16),
+            "{scheme:?} x{scale} flat {flat}: with no effects the badge is faded and not grey: {got:?}, want about {want:?}"
         );
     }
 }

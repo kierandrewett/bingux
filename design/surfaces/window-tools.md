@@ -65,17 +65,17 @@ window-tools {
 ```
 
 The block takes no other key. The workspace change label stands 16 px over the dock's top edge and its padding of 8 (`dockTopFromBottom +
-dockPadding + gap * 2`, `shell.qml:355`): the dock publishes the edge (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry") and the
+dockPadding + gap * 2`, `shell.qml:334`): the dock publishes the edge (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry") and the
 label follows it, so a dock of another height moves it; with no dock reporting it is 120 px up. A label that is up keeps its place until it goes.
 
-| Piece                | Trigger                                                                                                      | Drawn as                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window                   | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier                                |
-| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends                             | `desk_dialog` with no buttons, a free card 20 px from the output's corner                                            |
-| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                                        | `desk_dialog(..).danger()`, a free card that takes the keyboard                                                      |
-| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                                  | `display_label`, a free card in the middle of each named output                                                      |
-| Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, `dock-clearance` + 16 px up from the bottom of the output |
-| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                              |
+| Piece                | Trigger                                                                                                      | Drawn as                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window                   | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier                                                     |
+| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends                             | `desk_dialog` with no buttons, a free card 20 px from the output's corner                                                                 |
+| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                                        | `desk_dialog(..).danger()`, a free card that takes the keyboard                                                                           |
+| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                                  | `display_label`, a free card in the middle of each named output                                                                           |
+| Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, the dock's top edge + 8 + 16 px up from the output's bottom (120 with no dock) |
+| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                                                   |
 
 The window menu also opens for a request over the export `window-tools::menu` (a JSON payload: `menu_type` `wm`, `window_id` as text
 in the compositor's own id, the one `dock::windows` and `window-frames::status` give and the compositor's `menu` request carries, not

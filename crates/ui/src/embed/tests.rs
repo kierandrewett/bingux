@@ -2997,6 +2997,43 @@ fn an_icon_with_its_effects_baked_into_its_picture_is_the_live_effect_drawn_once
     }
 }
 
+/// The icon's file as the `file://` URI a Steam game's cached icon is named by.
+static FILE_ICON_URI: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| crate::platform::apps::file_uri(std::path::Path::new(file_icon())));
+
+/// An icon named by a `file://` URI draws the file (`AppIcon.qml` takes such a source as a file): its frame is the one the file's
+/// path gives, at 1x and 2x in both schemes, and not the generic tile an unknown name is drawn as.
+#[test]
+fn an_icon_named_by_a_file_uri_draws_the_file_its_path_names() {
+    let uri: &'static str = &FILE_ICON_URI;
+    assert!(uri.starts_with("file:///"), "{uri}");
+    crate::app_icon::resolve(file_icon(), 112);
+    crate::app_icon::resolve(uri, 112);
+    crate::app_icon::resolve("no-such-icon-for-the-uri-test", 112);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let by_path = frame_when_whole(&mut icon_root(file_icon(), false, scheme, scale));
+            let by_uri = frame_when_whole(&mut icon_root(uri, false, scheme, scale));
+            let generic = frame_when_whole(&mut icon_root(
+                "no-such-icon-for-the-uri-test",
+                false,
+                scheme,
+                scale,
+            ));
+            let (worst, _) = difference(&by_path, &by_uri, 0);
+            assert_eq!(
+                worst, 0,
+                "{scheme:?} x{scale}: the URI draws what the path draws"
+            );
+            let (_, apart) = difference(&by_uri, &generic, 10);
+            assert!(
+                apart > 300,
+                "{scheme:?} x{scale}: the URI draws the file and not the generic tile: {apart} pixels are apart"
+            );
+        }
+    }
+}
+
 /// The tile of an icon the theme has not got is drawn from one picture of the tile and its glyph when it has effects, so they are
 /// baked into it like a file icon's and not drawn live in every frame: a bake lands, the shadow and the cut-out show in the frame,
 /// and the frame stays within a few levels of the live one (the picture's tile and glyph are anti-aliased by another rasteriser).

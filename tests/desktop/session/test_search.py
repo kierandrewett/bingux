@@ -29,7 +29,8 @@ pytestmark = pytest.mark.needs_gnoblin
 
 CARD_WIDTH = 660
 BAR = 32
-DOCK = 104
+# No dock plugin runs in these sessions: the QML with `desktop.dock` off keeps nothing under the card (`shell.qml:209`, `dockSafeInset`).
+DOCK = 0
 
 PREVIEW_HELPER = r"""#!/usr/bin/env python3
 import json, sys
