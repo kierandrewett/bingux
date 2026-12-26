@@ -31,6 +31,7 @@ use crate::controls::press::{is_touch, use_press};
 use crate::controls::{action_button, search_field};
 use crate::focus::{RegionKind, claim_press, use_focus_core, use_region};
 use crate::icons::{self, Icon};
+use crate::layout::divider;
 use crate::motion::{Focusable, crossfade};
 use crate::nav::gesture::{
     BackGesture, DRAG_SHARE, Pose, Release, SLIDE_MS, Update, release_curve, release_slope, slide,
@@ -1913,9 +1914,7 @@ impl Component for NavigationSplitView {
                         .component("SplitFooter")
                         .width(Size::fill())
                         .tw(&tokens, &[flex_col(), bg(Paint::Sidebar)])
-                        .child(
-                            rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]),
-                        )
+                        .child(divider(&tokens))
                         .child(within(Region::Chrome, footer)),
                 ),
             None => split,

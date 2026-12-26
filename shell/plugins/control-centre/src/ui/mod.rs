@@ -19,9 +19,10 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::focus::{keyboard_focus_label, provide_focus_hand_off};
+use bingux_ui::layout::divider_in;
 use bingux_ui::motion::use_tween_curve;
 use bingux_ui::prelude::use_tokens;
-use bingux_ui::style::{Curve, DESK_CAPTION, DESK_HEADING, DeskPaint, Paint, Tw, bg, w_full};
+use bingux_ui::style::{Curve, DESK_CAPTION, DESK_HEADING, DeskPaint, Paint};
 
 use crate::model::{Level, Model, Page, SessionAction};
 
@@ -346,9 +347,7 @@ pub fn output_icon(level: &Level) -> &'static str {
 /// A one-pixel line in the outline colour at `opacity`.
 pub fn separator(opacity: f32) -> Element {
     let tokens = bingux_ui::surface::tokens_now();
-    rect()
-        .tw(&tokens, &[w_full(), bg(Paint::Desk(DeskPaint::Outline))])
-        .height(Size::px(1.0))
+    divider_in(&tokens, Paint::Desk(DeskPaint::Outline))
         .opacity(opacity)
         .into_element()
 }

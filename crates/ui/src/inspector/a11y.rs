@@ -18,6 +18,7 @@ use crate::controls::{SpinnerSize, action_button, segmented, spinner, stat_tile}
 use crate::focus::step_focus;
 use crate::group::{Group, Status, caption, heading, status};
 use crate::icons::{self, Icon};
+use crate::layout::divider;
 use crate::rows::{Row, row};
 use crate::style::colour_to_hex;
 use crate::style::*;
@@ -184,7 +185,7 @@ impl Component for A11yPane {
                     .child(summary)
                     .child(controls),
             )
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect().tw(&tokens, &[w_full(), h_flex()]).child(
                     ScrollView::new()

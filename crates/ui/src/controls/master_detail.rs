@@ -12,6 +12,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::controls::button::icon_button;
 use crate::icons::Icon;
+use crate::layout::vertical_divider;
 use crate::style::*;
 use crate::surface::use_tokens;
 
@@ -87,7 +88,7 @@ impl Component for MasterDetail {
                     .height(Size::fill())
                     .child(self.master.clone()),
             )
-            .child(rect().tw(&tokens, &[w(Dim::Hairline), h_full(), bg(Paint::Separator)]))
+            .child(vertical_divider(&tokens))
             .child(
                 rect()
                     .width(Size::flex(1.0))

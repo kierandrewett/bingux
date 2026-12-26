@@ -15,6 +15,7 @@ use bingux_ui::desktop::{
 };
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::*;
+use bingux_ui::layout::divider_in;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::DESK_CAPTION_STRONG;
 use bingux_ui::style::{DeskPaint, Paint, S1};
@@ -124,11 +125,8 @@ impl Component for MenuRoot {
 
 fn rule() -> Element {
     let tokens = use_tokens();
-    rect()
-        .width(Size::fill())
-        .height(Size::px(1.0))
+    divider_in(&tokens, Paint::Desk(DeskPaint::BarDivider))
         .margin(Gaps::new(4.0, 0.0, 4.0, 0.0))
-        .background(Paint::Desk(DeskPaint::BarDivider).color(&tokens))
         .into_element()
 }
 

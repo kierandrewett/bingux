@@ -31,6 +31,7 @@ use crate::controls::path_label::text_width;
 use crate::controls::press::use_press;
 use crate::format::{Date, DatePart, HourCycle, Moment, Time, TimePrecision, Zone};
 use crate::layers;
+use crate::layout::divider_in;
 use crate::motion::{use_cycle, use_cycle_while, use_tween_eased, use_tween_with};
 use crate::shell::overlays::use_overlays;
 use crate::style::desktop::{
@@ -2094,16 +2095,8 @@ impl Component for SessionBar {
                     .child(bell),
             )
             .child(
-                rect()
-                    .position(Position::new_absolute().bottom(0.0).left(0.0))
-                    .tw(
-                        &tokens,
-                        &[
-                            w_full(),
-                            h(Dim::Hairline),
-                            bg(Paint::Desk(DeskPaint::BarDivider)),
-                        ],
-                    ),
+                divider_in(&tokens, Paint::Desk(DeskPaint::BarDivider))
+                    .position(Position::new_absolute().bottom(0.0).left(0.0)),
             )
     }
 }

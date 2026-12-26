@@ -148,7 +148,8 @@ pub mod prelude {
     pub use crate::i18n::Message;
     pub use crate::icons::{Icon, icon};
     pub use crate::layout::{
-        boxed, clamp, divider, hstack, page_column, popup_column, spacer, tile_rows, vstack,
+        boxed, clamp, divider, divider_in, hstack, page_column, popup_column, spacer, tick_divider,
+        tile_rows, vertical_divider, vertical_divider_in, vstack,
     };
     pub use crate::list::{ListRow, ListView, SwipeAction, list_row, list_view, swipe_action};
     pub use crate::motion::{

@@ -31,6 +31,7 @@ use super::tabs::{TabItem, TabStatus};
 use crate::a11y::{Semantics, SemanticsExt};
 use crate::component::ComponentName;
 use crate::icons::{self, Icon};
+use crate::layout::divider;
 use crate::shell::panel::{PANEL_EDGE, PANEL_GAP, Panel, PanelKind, PanelRect, PanelTrigger};
 use crate::style::*;
 use crate::surface::{use_tokens, window_size};
@@ -494,7 +495,7 @@ impl Component for FocusOnMount {
 fn separator(tokens: &Tokens) -> Element {
     rect()
         .tw(tokens, &[w_full(), h(Dim::MenuSeparator), center()])
-        .child(rect().tw(tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+        .child(divider(tokens))
         .into_element()
 }
 
