@@ -115,9 +115,9 @@ pub(crate) fn grab_handler(
 /// Seconds on the sheet gesture's clock: monotonic, from the first read.
 fn gesture_clock() -> Seconds {
     thread_local! {
-        static EPOCH: std::time::Instant = std::time::Instant::now();
+        static EPOCH: std::time::Instant = crate::clock::now();
     }
-    EPOCH.with(|epoch| epoch.elapsed().as_secs_f64())
+    EPOCH.with(|epoch| crate::clock::elapsed(*epoch).as_secs_f64())
 }
 
 /// A toast's pull, eased. It follows the pointer exactly while `dragging`, and

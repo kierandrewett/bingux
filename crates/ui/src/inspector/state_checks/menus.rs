@@ -375,7 +375,7 @@ fn walk(rig: &mut Rig, target: &Target, paused: &mut bool, report: &mut Report) 
                 );
             } else if !*paused {
                 *paused = true;
-                rig.shot.runner().poll(Duration::from_millis(16), PAUSE);
+                rig.shot.poll(Duration::from_millis(16), PAUSE);
                 let later = lit(&current(rig), &selected);
                 let kept = later.iter().any(|text| matches(text))
                     || (later.is_empty() && selected.iter().any(|text| matches(text)));

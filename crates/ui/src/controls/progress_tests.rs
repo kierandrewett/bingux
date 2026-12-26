@@ -107,7 +107,7 @@ fn open(scene: Scene, reduced: bool) -> Snapshot {
 
 /// One step: wait past the tick cap, so every loop moves by the same amount.
 fn step(shot: &mut Snapshot) {
-    shot.runner().poll_n(Duration::from_millis(40), 1);
+    shot.poll_n(Duration::from_millis(40), 1);
 }
 
 fn area_of(shot: &mut Snapshot, class: &'static str) -> Option<Area> {

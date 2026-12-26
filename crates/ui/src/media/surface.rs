@@ -104,7 +104,7 @@ impl Component for VideoSurface {
         let on_press = self.on_press.clone();
         let on_double_press = self.on_double_press.clone();
         let press = move |_: Event<PressEventData>| {
-            let now = Instant::now();
+            let now = crate::clock::now();
             let double = last_press
                 .peek()
                 .is_some_and(|last| now.duration_since(last) < DOUBLE_PRESS);

@@ -1265,6 +1265,11 @@ fn opening_and_saving_register_the_file_in_the_shared_list_and_the_menu_offers_i
     session.open(&path);
     let docs = session.docs();
     session.wait_until("the menu has it", |_| docs.recent_menu().len() == 1);
+    // The list is written on a worker, after the menu has it.
+    session.wait_until("the shared list is on disk", |probe| {
+        std::fs::read_to_string(probe.dir.join("sandbox/recently-used.xbel"))
+            .is_ok_and(|list| list.contains("a.txt"))
+    });
     let xbel = std::fs::read_to_string(session.dir.join("sandbox/recently-used.xbel")).unwrap();
     assert!(
         xbel.contains("a.txt") && xbel.contains("name=\"Test App\""),

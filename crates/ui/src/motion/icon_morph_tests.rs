@@ -70,7 +70,7 @@ fn shot(scene: Scene) -> Snapshot {
 
 /// One frame: the same 16 ms of animation every time.
 fn frame(shot: &mut Snapshot) {
-    shot.runner().poll_n(STEP, 1);
+    shot.poll_n(STEP, 1);
 }
 
 fn flip(shot: &mut Snapshot) {

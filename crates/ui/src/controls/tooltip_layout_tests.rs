@@ -240,7 +240,7 @@ fn drawn(shot: &mut Snapshot, text: &str) -> Option<Drawn> {
 
 fn wait_for(shot: &mut Snapshot, text: &str) -> Drawn {
     for _ in 0..180 {
-        shot.runner().poll_n(FRAME, 1);
+        shot.poll_n(FRAME, 1);
         if let Some(found) = drawn(shot, text) {
             return found;
         }

@@ -1420,7 +1420,7 @@ impl Component for HeaderCell {
                         return;
                     }
                     event.stop_propagation();
-                    let now = Instant::now();
+                    let now = crate::clock::now();
                     let mut last = shared.last_edge_press;
                     let mut drag = shared.drag;
                     let double = matches!(

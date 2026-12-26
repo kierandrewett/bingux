@@ -1195,7 +1195,7 @@ impl Component for NavigationSplitView {
 
         // The back swipe.
         let gesture = use_hook(|| Rc::new(RefCell::new(BackGesture::default())));
-        let clock = use_hook(std::time::Instant::now);
+        let clock = use_hook(crate::clock::now);
         let mut redraw = use_state(|| 0u32);
         let _ = redraw();
 
@@ -1267,7 +1267,7 @@ impl Component for NavigationSplitView {
 
         // The gesture's own clock: a cancel springs back, and a commit has
         // finished once the pop's slide has.
-        let now = clock.elapsed();
+        let now = crate::clock::elapsed(clock);
         {
             let mut gesture = gesture.borrow_mut();
             if matches!(
@@ -1818,7 +1818,7 @@ impl Component for NavigationSplitView {
                 let allowed =
                     back_router.model().can_go_back() && back_memory.borrow().active.is_none();
                 back_gesture.borrow_mut().down(
-                    clock.elapsed(),
+                    crate::clock::elapsed(clock),
                     (swipe_x(at.x as f32, width, direction), at.y as f32),
                     width,
                     allowed,
@@ -1832,7 +1832,7 @@ impl Component for NavigationSplitView {
                         return;
                     }
                     gesture.moved(
-                        clock.elapsed(),
+                        crate::clock::elapsed(clock),
                         (swipe_x(at.x as f32, width, direction), at.y as f32),
                     )
                 };
@@ -1850,7 +1850,7 @@ impl Component for NavigationSplitView {
                 }
             })
             .on_global_pointer_up(move |_| {
-                let release = up_gesture.borrow_mut().up(clock.elapsed());
+                let release = up_gesture.borrow_mut().up(crate::clock::elapsed(clock));
                 match release {
                     Release::Commit { from, speed } => {
                         up_memory.borrow_mut().commit = Some((from, speed));

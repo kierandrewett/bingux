@@ -130,7 +130,7 @@ thread_local! {
 pub(crate) fn pump_stage(index: usize, began: Instant) {
     PUMP.with(|stages| {
         let mut now = stages.get();
-        now[index] += began.elapsed().as_secs_f64() * 1000.0;
+        now[index] += crate::clock::real_elapsed(began).as_secs_f64() * 1000.0;
         stages.set(now);
     });
 }
@@ -806,10 +806,10 @@ impl EmbedRoot {
     /// first frame waits for (icons rasterised on a worker, a font load) is in it. Blocks; call
     /// it at start-up.
     pub fn settle(&mut self, limit: Duration) {
-        let end = Instant::now() + limit;
+        let end = crate::clock::real_now() + limit;
         let mut quiet = 0;
-        while quiet < 3 && Instant::now() < end {
-            self.core.clock(Instant::now());
+        while quiet < 3 && crate::clock::real_now() < end {
+            self.core.clock(crate::clock::now());
             if self.core.pump() {
                 quiet = 0;
             } else {

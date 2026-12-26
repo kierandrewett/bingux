@@ -58,7 +58,7 @@ fn titlebar_pointer_down(event: Event<PointerEventData>, mut last: State<Press>)
             at,
         }),
         _ if event.data().is_primary() => {
-            let now = std::time::Instant::now();
+            let now = crate::clock::now();
             let double = matches!(*last.peek(), Some((before, from))
                 if now.duration_since(before) < TITLEBAR_DOUBLE_CLICK
                     && (at.0 - from.0).hypot(at.1 - from.1) <= TITLEBAR_DOUBLE_CLICK_REACH);

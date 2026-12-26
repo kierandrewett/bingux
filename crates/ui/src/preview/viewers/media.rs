@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bingux_preview_core::Content;
 use bingux_preview_core::host::player::Player;
@@ -144,7 +144,7 @@ impl Component for Playback {
         });
         let mut frame = use_state(|| None::<ImageHandle>);
         let viewport = use_state(|| (0.0f32, 0.0f32));
-        let activity = use_state(Instant::now);
+        let activity = use_state(crate::clock::now);
         let tick = use_state(|| 0u32);
         let hovering = use_state(|| false);
         let sent_size = use_hook(|| Rc::new(Cell::new(None::<(u32, u32)>)));
@@ -212,7 +212,7 @@ impl Component for Playback {
             move || {
                 let mut activity = activity;
                 let mut tick = tick;
-                activity.set(Instant::now());
+                activity.set(crate::clock::now());
                 if let Some(task) = hide_task.borrow_mut().take() {
                     task.try_cancel();
                 }
@@ -292,7 +292,7 @@ impl Component for Playback {
             hovered: *hovering.read(),
             engaged: false,
             failed: failed.is_some(),
-            idle_ms: activity.read().elapsed().as_millis() as u64,
+            idle_ms: crate::clock::elapsed(*activity.read()).as_millis() as u64,
         };
         let _ = *tick.read();
         let wanted = bar_visible(inputs);

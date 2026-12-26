@@ -343,6 +343,9 @@ fn a_press_on_the_bar_asks_for_a_move_two_close_together_for_the_double_click_an
  {
     let mut root = bar_root(Scheme::PreferDark, 1.0);
     shown(&mut root);
+    // The double-click window is measured on the test clock, from here: two presses a few milliseconds apart on a loaded
+    // machine are not a slow double click, and the time between the pairs is a move of the clock and not a sleep.
+    let _clock = crate::clock::install();
     let (x, y) = (90.0, bar_area(&root).height / 2.0);
     assert_eq!(
         press(&mut root, x, y, PointerButton::Left),
@@ -362,7 +365,7 @@ fn a_press_on_the_bar_asks_for_a_move_two_close_together_for_the_double_click_an
         vec![WindowRequest::DragMove],
         "both presses were spent: a third is the first of a new pair"
     );
-    std::thread::sleep(crate::shell::TITLEBAR_DOUBLE_CLICK + FRAME);
+    crate::clock::advance(crate::shell::TITLEBAR_DOUBLE_CLICK + FRAME);
     assert_eq!(
         press(&mut root, x, y, PointerButton::Left),
         vec![WindowRequest::DragMove],

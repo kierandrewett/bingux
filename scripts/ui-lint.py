@@ -714,6 +714,51 @@ def loop_problems() -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------
+# One clock. Everything in bingux-ui that measures time between its own events reads
+# `crate::clock::now()` and `crate::clock::elapsed(..)`, so a test that drives an app through
+# `Snapshot` moves that time by whole 16 ms steps with no sleeping (crates/ui/src/clock.rs). An
+# `Instant::now()` or `.elapsed()` anywhere else in the crate is a timer that a test cannot move:
+# it makes the test wait on the wall clock, and fail on a loaded machine. Work measured for a
+# person or on another thread asks for `crate::clock::real_now()` and `real_elapsed(..)`. And a
+# test steps the app with `shot.poll_n(..)`, never `shot.runner().poll_n(..)`, which sleeps on the
+# wall clock while the test clock stands still.
+
+CLOCK_HOME = ROOT / "crates/ui/src/clock.rs"
+WALL_CLOCK = re.compile(r"\bInstant::now\b|\.elapsed\(\)")
+RUNNER_POLL = re.compile(r"\.runner\(\)\s*\.poll(?:_n)?\(")
+TEST_FILE = re.compile(r"(?:^|/)(?:tests?|[a-z0-9_]*_tests?)\.rs$")
+CFG_TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))? )?mod\b")
+
+
+def clock_problems() -> list[str]:
+    found = []
+    for path in sorted((ROOT / "crates/ui/src").rglob("*.rs")):
+        rel = path.relative_to(ROOT).as_posix()
+        if path == CLOCK_HOME or TEST_FILE.search(rel) or "/tests/" in rel:
+            continue
+        text = strip_comments(path.read_text())
+        cut = CFG_TEST_MOD.search(text)
+        if cut:
+            text = text[: cut.start()]
+        for match in WALL_CLOCK.finditer(text):
+            found.append(
+                f"{rel}:{text.count(chr(10), 0, match.start()) + 1}: the wall clock; read crate::clock::now() / "
+                "crate::clock::elapsed(..), or real_now() / real_elapsed(..) for work measured for a person or on another thread"
+            )
+    for path in own_rust_files("**/*.rs"):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel == "crates/ui/src/snapshot.rs":
+            continue
+        text = strip_comments(path.read_text())
+        for match in RUNNER_POLL.finditer(text):
+            found.append(
+                f"{rel}:{text.count(chr(10), 0, match.start()) + 1}: runner().poll_n sleeps on the wall clock while the "
+                "test clock stands still; step with Snapshot::poll_n / poll / step"
+            )
+    return found
+
+
+# ---------------------------------------------------------------------------------------------
 # The shell's icon names. The shell draws only Bingux icons: shell/bingux/icons, listed in
 # BinguxIconIndex.js (written by scripts/icons/build.py). Every name its QML, JavaScript and
 # Python asks for, and every name the daemons send it, is a file of that set, or is mapped to one
@@ -889,9 +934,10 @@ def main() -> int:
     panics = panic_problems()
     abouts = about_problems()
     loops = loop_problems()
+    clocks = clock_problems()
     icons = shell_icon_problems()
     literals = literal_text.problems()
-    everything = problems + launches + blocking + panics + abouts + loops + icons + literals
+    everything = problems + launches + blocking + panics + abouts + loops + clocks + icons + literals
     for problem in everything:
         print(problem)
     if everything:

@@ -360,7 +360,7 @@ impl Inner {
             over: AtomicBool::new(false),
             reader_done: AtomicBool::new(false),
             open_deadline: AtomicU64::new(0),
-            start: Instant::now(),
+            start: crate::clock::real_now(),
             pid: Mutex::new(None),
         }
     }
@@ -416,7 +416,7 @@ impl Inner {
     }
 
     fn deadline_in(&self, time: Duration) {
-        let at = self.start.elapsed() + time;
+        let at = crate::clock::real_elapsed(self.start) + time;
         self.open_deadline
             .store(at.as_millis() as u64 + 1, Ordering::Release);
     }
@@ -586,7 +586,7 @@ fn supervise(inner: &Arc<Inner>) {
                 }
                 if inner.over.load(Ordering::Acquire)
                     || inner.reader_done.load(Ordering::Acquire)
-                    || leaving.is_some_and(|at| at.elapsed() > LEAVE_TIME)
+                    || leaving.is_some_and(|at| crate::clock::real_elapsed(at) > LEAVE_TIME)
                 {
                     break None;
                 }
@@ -594,7 +594,9 @@ fn supervise(inner: &Arc<Inner>) {
                     break None;
                 }
                 let deadline = inner.open_deadline.load(Ordering::Acquire);
-                if deadline != 0 && inner.start.elapsed() > Duration::from_millis(deadline - 1) {
+                if deadline != 0
+                    && crate::clock::real_elapsed(inner.start) > Duration::from_millis(deadline - 1)
+                {
                     inner.finish(Failure {
                         code: ErrorCode::Internal,
                         message: crate::tr!("ui-preview-timeout-open"),
@@ -602,7 +604,7 @@ fn supervise(inner: &Arc<Inner>) {
                     break None;
                 }
                 if outbox.closing && leaving.is_none() {
-                    leaving = Some(Instant::now());
+                    leaving = Some(crate::clock::real_now());
                 }
                 let (guard, _) = inner
                     .wake
@@ -659,17 +661,19 @@ fn supervise(inner: &Arc<Inner>) {
             }
         }
         if closing {
-            leaving = Some(Instant::now());
+            leaving = Some(crate::clock::real_now());
         }
     }
 
     // Ending: wait a moment for the helper to leave on its own, then end it.
     ours.shutdown();
-    let deadline = Instant::now() + LEAVE_TIME;
+    let deadline = crate::clock::real_now() + LEAVE_TIME;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if crate::clock::real_now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
             _ => {
                 let _ = child.kill();
                 break child.wait().ok();

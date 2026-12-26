@@ -474,7 +474,7 @@ impl Zoom {
             event.element_location.y as f32,
         ));
 
-        let now = Instant::now();
+        let now = crate::clock::now();
         let mut last_wheel = self.last_wheel;
         let stale = last_wheel
             .peek()
@@ -641,7 +641,7 @@ impl Pinch {
             let mut engaged = self.engaged;
             if *engaged.peek() {
                 let mut released = self.released;
-                released.set(Some(Instant::now()));
+                released.set(Some(crate::clock::now()));
                 engaged.set(false);
             }
         }
@@ -655,7 +655,7 @@ impl Pinch {
             || self
                 .released
                 .peek()
-                .is_some_and(|at| at.elapsed() < PINCH_GRACE)
+                .is_some_and(|at| crate::clock::elapsed(at) < PINCH_GRACE)
     }
 
     /// Fixes the starting distance and size, once two fingers are far enough

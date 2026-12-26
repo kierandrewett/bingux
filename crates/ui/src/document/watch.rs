@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -93,10 +93,10 @@ impl FileWatch {
                 // The sender lives in the watcher's callback: when the watch
                 // is dropped the channel closes and the thread ends.
                 while quiet.recv().is_ok() {
-                    let started = Instant::now();
+                    let started = crate::clock::real_now();
                     loop {
                         match quiet.recv_timeout(QUIET) {
-                            Ok(()) if started.elapsed() < LONGEST => {}
+                            Ok(()) if crate::clock::real_elapsed(started) < LONGEST => {}
                             Ok(()) | Err(RecvTimeoutError::Timeout) => break,
                             Err(RecvTimeoutError::Disconnected) => return,
                         }

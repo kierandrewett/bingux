@@ -1503,7 +1503,7 @@ const SLOW: f32 = 0.1;
 /// One frame of 16 ms of motion whatever the load of the machine, once the animation clock is at
 /// [`SPEED`]: a test that limits the size of a step needs the step not to be the load's.
 fn frame(shot: &mut Snapshot) {
-    shot.runner().poll_n(WALL, 1);
+    shot.poll_n(WALL, 1);
     // The tick that `poll_n` ended with is taken by the animations on the next poll: run it, so
     // the frame shows every tick so far.
     shot.runner().handle_events_immediately();
@@ -3097,7 +3097,7 @@ fn a_tab_let_go_beyond_the_threshold_in_one_move_is_torn_as_it_is_released() {
     // A frame of the strip is due by the time the pointer moves: the press armed
     // the frame clock, and a loaded machine is late to the next sync as a matter
     // of course. The tab must be torn by the release all the same.
-    std::thread::sleep(3 * crate::drag::FRAME);
+    shot.advance(3 * crate::drag::FRAME);
     move_and_release(&mut shot, far);
     rest(&mut shot);
     let log = host.log.borrow().clone();

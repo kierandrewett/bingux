@@ -33,7 +33,7 @@ pub fn after_render(depth: usize, canvas: &Canvas) {
     let Some(directory) = DIRECTORY.as_ref() else {
         return;
     };
-    let now = Instant::now();
+    let now = crate::clock::now();
     let due = LAST.with(|last| {
         let mut last = last.borrow_mut();
         if last

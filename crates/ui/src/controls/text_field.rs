@@ -1171,7 +1171,7 @@ impl Component for TextField {
                     return;
                 }
                 let at = *pressed_at.read();
-                let now = Instant::now();
+                let now = crate::clock::now();
                 let previous = *last_tap.read();
                 last_tap.set(Some((now, at)));
                 let near = previous

@@ -259,11 +259,13 @@ pub fn run_with_stdin(
             .take()
             .map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>),
     );
-    let start = Instant::now();
+    let start = crate::clock::real_now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(15)),
+            Ok(None) if crate::clock::real_elapsed(start) < timeout => {
+                std::thread::sleep(Duration::from_millis(15))
+            }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -379,7 +381,7 @@ thread_local! {
 fn load_due(key: &'static str) -> bool {
     LOADED_AT.with(|at| {
         let mut at = at.borrow_mut();
-        let now = Instant::now();
+        let now = crate::clock::now();
         match at.get(key) {
             Some(start) if now.duration_since(*start) < FRESH_FOR => false,
             _ => {

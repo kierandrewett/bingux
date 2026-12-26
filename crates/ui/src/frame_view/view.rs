@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use freya::prelude::*;
 
@@ -83,7 +82,10 @@ impl Live {
 
     /// A pointer press, from a mouse button or a finger standing in for one.
     fn down(&self, button: MouseButton, at: (f32, f32)) {
-        let count = self.clicks.borrow_mut().press(Instant::now(), button, at);
+        let count = self
+            .clicks
+            .borrow_mut()
+            .press(crate::clock::now(), button, at);
         self.buttons.set(self.buttons.get().with(button));
         self.last_at.set(Some(at));
         self.pointer(PointerAction::Down, at, Some(button), count);
@@ -129,14 +131,14 @@ impl Live {
             height,
             scale: *self.window.scale_factor.peek(),
         };
-        let report = self.reporter.borrow_mut().offer(size, Instant::now());
+        let report = self.reporter.borrow_mut().offer(size, crate::clock::now());
         match report {
             Report::Now(size) => self.report(size),
             Report::After(delay) => {
                 let live = self.clone();
                 spawn(async move {
                     timer(delay).await;
-                    let due = live.reporter.borrow_mut().fire(Instant::now());
+                    let due = live.reporter.borrow_mut().fire(crate::clock::now());
                     if let Some(size) = due {
                         live.report(size);
                     }

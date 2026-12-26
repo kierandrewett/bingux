@@ -283,7 +283,7 @@ impl Component for TextEditorView {
         let mut origin = use_state(|| (0.0f32, 0.0f32));
         let pointer = use_hook(|| Rc::new(RefCell::new(PointerState::default())));
         let mut preedit = use_state(String::new);
-        let mut moved_at = use_state(Instant::now);
+        let mut moved_at = use_state(crate::clock::now);
         let highlight_pending = use_hook(|| Rc::new(std::cell::Cell::new(false)));
         let overlays = try_consume_context::<Overlays>();
         // The editor stops the keys and presses it uses, so the command scope
@@ -839,7 +839,7 @@ impl Component for TextEditorView {
                 }
                 Effect::None => {}
             }
-            moved_at.set(Instant::now());
+            moved_at.set(crate::clock::now());
             event.stop_propagation();
             event.prevent_default();
         };
@@ -913,7 +913,7 @@ impl Component for TextEditorView {
             let Some((pos, in_gutter)) = editor_pos else {
                 return;
             };
-            moved_at.set(Instant::now());
+            moved_at.set(crate::clock::now());
             if button == Some(MouseButton::Right) {
                 let outside = !press_handle
                     .peek()
@@ -965,7 +965,7 @@ impl Component for TextEditorView {
                 return;
             }
             let mut state = press_pointer.borrow_mut();
-            let now = Instant::now();
+            let now = crate::clock::now();
             let count = match state.last_press {
                 Some((when, (x, y), count))
                     if now.duration_since(when) < MULTI_CLICK
@@ -1111,7 +1111,7 @@ impl Component for TextEditorView {
                 }
                 Drag::Thumb { .. } | Drag::TextPending | Drag::TextInWindow => {}
             });
-            moved_at.set(Instant::now());
+            moved_at.set(crate::clock::now());
         };
         let up_pointer = pointer.clone();
         let up_handle = handle.clone();
@@ -1657,7 +1657,7 @@ impl Component for Carets {
                 timer(BLINK_WAIT).await;
                 loop {
                     timer(BLINK_HALF).await;
-                    if *lit.peek() && Instant::now().duration_since(moved) < BLINK_WAIT {
+                    if *lit.peek() && crate::clock::now().duration_since(moved) < BLINK_WAIT {
                         continue;
                     }
                     let next = !*lit.peek();

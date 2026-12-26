@@ -117,7 +117,7 @@ impl Component for Carousel {
                 if is_touch(&event) {
                     start.set(Some((
                         event.global_location().x as f32,
-                        std::time::Instant::now(),
+                        crate::clock::now(),
                     )));
                 }
             })
@@ -130,7 +130,7 @@ impl Component for Carousel {
                 if let Some((_, at)) = start.take() {
                     let moved = *drag.peek();
                     drag.set(0.0);
-                    let elapsed = at.elapsed().as_millis() as f32;
+                    let elapsed = crate::clock::elapsed(at).as_millis() as f32;
                     let next = settle(index, count, moved, elapsed, *width.peek());
                     if next != index {
                         on_change.call(next);

@@ -141,7 +141,7 @@ fn next_tab(shot: &mut Snapshot) {
 
 /// One pass of the runner.
 fn pass(shot: &mut Snapshot) {
-    shot.runner().poll_n(FRAME, 1);
+    shot.poll_n(FRAME, 1);
 }
 
 /// Where each named element of the window is, in order of the tree.

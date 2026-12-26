@@ -97,7 +97,7 @@ impl<Gesture: Clone + PartialEq + 'static> EventsCombos<Gesture> {
     pub fn pressed(location: CursorPoint) -> PressEventType {
         let mut combos = Self::get();
         let (event_type, click_count) = match &*combos.last_press.read() {
-            Some((inst, last_location, count)) if inst.elapsed() <= MULTI_PRESS_ELAPSED => {
+            Some((inst, last_location, count)) if crate::clock::elapsed(*inst) <= MULTI_PRESS_ELAPSED => {
                 if last_location.distance_to(location) <= LOCATION_THRESHOLD {
                     match count {
                         1 => (PressEventType::Double, 2),
@@ -113,7 +113,7 @@ impl<Gesture: Clone + PartialEq + 'static> EventsCombos<Gesture> {
         };
         combos
             .last_press
-            .set(Some((Instant::now(), location, click_count)));
+            .set(Some((crate::clock::now(), location, click_count)));
         combos.pressing.set(true);
         event_type
     }

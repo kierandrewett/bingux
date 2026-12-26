@@ -22,6 +22,21 @@ use crate::surface::use_tokens;
 
 const FRAME: Duration = Duration::from_millis(16);
 
+/// The time a test hands a root: the test clock when the test installed one (`crate::clock::install()` before the root
+/// is made), the wall clock otherwise.
+fn now() -> Instant {
+    crate::clock::now()
+}
+
+/// A frame passes: on the test clock when the test installed one, as a sleep otherwise.
+fn pass(by: Duration) {
+    if crate::clock::active() {
+        crate::clock::advance(by);
+    } else {
+        std::thread::sleep(by);
+    }
+}
+
 fn appearance() -> Appearance {
     Appearance::default()
 }
@@ -33,7 +48,7 @@ fn settle(root: &mut EmbedRoot, pixels: &mut Vec<u8>) -> Damage {
     let mut last = Damage::default();
     let mut quiet = 0;
     for _ in 0..60 {
-        root.tick(Instant::now());
+        root.tick(now());
         let damage = root.render(pixels);
         if damage.is_empty() {
             quiet += 1;
@@ -44,14 +59,14 @@ fn settle(root: &mut EmbedRoot, pixels: &mut Vec<u8>) -> Damage {
             quiet = 0;
             last = damage;
         }
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     last
 }
 
 /// One tick and one frame, whatever is due.
 fn frame(root: &mut EmbedRoot, pixels: &mut [u8]) -> Damage {
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(pixels)
 }
 
@@ -125,6 +140,8 @@ fn a_root_draws_the_pixels_a_window_draws() {
     let expected = decode(shot.runner().render(), width as i32, height as i32);
 
     let mut root = EmbedRoot::new(|| Swatch.into_element(), (width, height), 1.0, appearance());
+    // The root runs on the wall clock, as a host's does: the snapshot's test clock goes with it.
+    drop(shot);
     // An opaque capture clears to white; the page paints over all of it.
     root.set_clear_color([255, 255, 255, 255]);
     let mut pixels = Vec::new();
@@ -174,7 +191,7 @@ fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointe
     // `settle` returns the damage of the last frame that had any, which is a later frame when something
     // finishes after the first (a font or an icon arriving): the first frame is the first one with damage.
     let first = std::iter::repeat_with(|| {
-        std::thread::sleep(FRAME);
+        pass(FRAME);
         frame(&mut root, &mut pixels)
     })
     .take(60)
@@ -207,7 +224,7 @@ fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointe
                 hit = Some((y as u32, damage));
                 break 'rows;
             }
-            std::thread::sleep(FRAME);
+            pass(FRAME);
         }
     }
     let (y, damage) = hit.expect("a hovered row repaints");
@@ -330,7 +347,7 @@ fn keys_reach_the_focused_control_with_their_modifiers() {
             ..Modifiers::default()
         }),
     );
-    root.tick(Instant::now());
+    root.tick(now());
 
     let log = log.borrow();
     assert_eq!(
@@ -417,7 +434,7 @@ fn typing_reaches_a_focused_text_field_and_asks_for_the_keyboard() {
     for letter in ["h", "i"] {
         root.key(&KeyEvent::down(letter, letter));
         root.key(&KeyEvent::up(letter));
-        root.tick(Instant::now());
+        root.tick(now());
     }
     root.key(&KeyEvent::down("a", "\u{1}").with_modifiers(Modifiers {
         ctrl: true,
@@ -595,7 +612,7 @@ fn a_menu_goes_to_the_hosts_popup_backend_and_is_drawn_in_a_second_root() {
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(&mut root, &mut pixels);
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     assert!(!root.wants_keyboard(), "a dismissed popup is not open");
 }
@@ -689,7 +706,7 @@ fn enter_chooses_the_highlighted_row_and_closes_the_menu() {
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(&mut root, &mut pixels);
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     assert!(!root.wants_keyboard(), "Enter closed the menu");
     assert_eq!(
@@ -724,7 +741,7 @@ fn what_a_tree_asks_of_its_window_goes_to_the_host() {
         }
     }
     let mut root = EmbedRoot::new(|| Titled.into_element(), (50.0, 50.0), 1.0, appearance());
-    root.tick(Instant::now());
+    root.tick(now());
     assert_eq!(
         root.take_requests(),
         vec![WindowRequest::Title("Bar".into())]
@@ -764,12 +781,12 @@ fn a_popup_root_whose_opener_is_gone_takes_no_input_runs_nothing_and_draws_nothi
     assert!(!popup.orphaned());
     assert_eq!(popup.opener(), Some(opener));
     popup.pointer_move(FIRST_ROW.0, FIRST_ROW.1);
-    popup.tick(Instant::now());
+    popup.tick(now());
 
     drop(root);
     assert!(popup.orphaned() && !EmbedRoot::exists(opener));
     popup.pointer_move(LOWER_IN_THE_CARD.0, LOWER_IN_THE_CARD.1);
-    popup.tick(Instant::now());
+    popup.tick(now());
     assert_eq!(popup.next_frame_due(), None, "an orphan wants no frame");
     let drew = popup.render(&mut popup_pixels);
     assert!(drew.is_empty(), "an orphan draws nothing: {drew:?}");
@@ -854,7 +871,7 @@ fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(&mut root, &mut pixels);
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     assert!(
         !root.wants_keyboard(),
@@ -894,7 +911,7 @@ fn a_popup_root_that_was_kept_shows_the_next_open_of_its_menu_as_a_new_one_does(
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(&mut root, &mut pixels);
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     assert!(!root.wants_keyboard());
 
@@ -966,7 +983,7 @@ fn wait_until_closed(root: &mut EmbedRoot, pixels: &mut [u8]) {
     let end = Instant::now() + Duration::from_secs(10);
     while root.wants_keyboard() && Instant::now() < end {
         frame(root, pixels);
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     assert!(!root.wants_keyboard(), "the menu closed");
 }
@@ -992,7 +1009,7 @@ fn reopen_and_compare(host: &TestHost, kept: &mut EmbedRoot, saved: &[u8]) -> (V
     let mut fresh_pixels = Vec::new();
     settle(&mut fresh, &mut fresh_pixels);
 
-    kept.tick(Instant::now());
+    kept.tick(now());
     let mut shown = vec![0_u8; kept.pixel_buffer_len()];
     let restored = kept.restore_frame(&mut shown, saved).is_some();
     if restored {
@@ -1116,12 +1133,12 @@ fn a_resize_and_a_new_scale_are_a_whole_new_frame() {
     root.resize((300.0, 120.0));
     assert_eq!(root.pixel_size(), (300, 120));
     pixels.resize(root.pixel_buffer_len(), 0);
-    root.tick(Instant::now());
+    root.tick(now());
     assert_eq!(root.render(&mut pixels).rects(), &[[0, 0, 300, 120]]);
     root.set_scale(2.0);
     assert_eq!(root.pixel_size(), (600, 240));
     pixels.resize(root.pixel_buffer_len(), 0);
-    root.tick(Instant::now());
+    root.tick(now());
     assert_eq!(root.render(&mut pixels).rects(), &[[0, 0, 600, 240]]);
 }
 
@@ -1165,7 +1182,7 @@ fn a_shared_value_the_host_writes_renders_the_root_again() {
     settle(&mut root, &mut pixels);
     let dark = pixels.clone();
     assert!(!shared.set(false), "an equal value changes nothing");
-    root.tick(Instant::now());
+    root.tick(now());
     assert!(root.render(&mut pixels).is_empty(), "and renders nothing");
     assert!(shared.set(true));
     let damage = settle(&mut root, &mut pixels);
@@ -1362,7 +1379,7 @@ mod desk_menu {
             let end = Instant::now() + Duration::from_secs(10);
             while self.root.wants_keyboard() && Instant::now() < end {
                 frame(&mut self.root, &mut self.pixels);
-                std::thread::sleep(FRAME);
+                pass(FRAME);
             }
             !self.root.wants_keyboard()
         }
@@ -1732,6 +1749,8 @@ mod desk_menu {
 
     #[test]
     fn a_stack_menu_shown_again_with_more_rows_grows_over_240_ms_keeping_the_edge_it_hangs_from() {
+        // On the test clock: the motion's 240 ms are 15 frames of 16 ms, whatever the machine is doing.
+        let _clock = crate::clock::install();
         let host = Rc::new(TestHost::default());
         let rows = State::create_global(2_usize);
         let page = StackPage { rows };
@@ -1754,12 +1773,12 @@ mod desk_menu {
         // Three more rows while it is open.
         let mut rows = rows;
         rows.set(5);
-        let started = Instant::now();
+        let started = now();
         // The opener draws nothing (its card is the popup's), so a quiet frame does not say the motion is over: run frames for
         // as long as the motion lasts and a little more.
-        while started.elapsed() < Duration::from_millis(500) {
+        while crate::clock::elapsed(started) < Duration::from_millis(500) {
             frame(&mut root, &mut pixels);
-            std::thread::sleep(FRAME);
+            pass(FRAME);
         }
         let sizes: Vec<f32> = host
             .resized
@@ -1779,7 +1798,7 @@ mod desk_menu {
         let between = sizes.iter().filter(|h| **h > first.1 && **h < last).count();
         assert!(between >= 4, "it grew in steps, not at once: {sizes:?}");
         assert!(
-            started.elapsed() >= Duration::from_millis(200),
+            crate::clock::elapsed(started) >= Duration::from_millis(200),
             "over 240 ms"
         );
         // The card hangs from the tile: its bottom edge is where it was for every step.
@@ -2143,7 +2162,7 @@ fn a_pointer_over_a_row_of_an_app_menu_wakes_the_quiet_opener_which_then_lights_
     for _ in 0..60 {
         frame(&mut root, &mut pixels);
         frame(&mut popup, &mut popup_pixels);
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     let idle = popup_pixels.clone();
     // A control: a pointer off the card writes nothing the opener hears.
@@ -2254,7 +2273,7 @@ fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
         if orange > 0 {
             break;
         }
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     assert!(
         orange >= 100,
@@ -2372,7 +2391,7 @@ fn text_coloured(name: &'static str) -> usize {
         if found > 0 {
             break;
         }
-        std::thread::sleep(FRAME);
+        pass(FRAME);
     }
     found
 }
@@ -2518,7 +2537,7 @@ fn osd_root(warm: bool) -> (EmbedRoot, Shared<bool>) {
 fn until_whole(root: &mut EmbedRoot) -> bool {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
-        root.tick(Instant::now());
+        root.tick(now());
         if root.is_whole() {
             return true;
         }
@@ -2531,7 +2550,7 @@ fn until_whole(root: &mut EmbedRoot) -> bool {
 fn whole_frame(root: &mut EmbedRoot) -> Vec<u8> {
     assert!(until_whole(root), "the root becomes whole");
     let mut pixels = vec![0u8; root.pixel_buffer_len()];
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(&mut pixels);
     pixels
 }
@@ -2551,7 +2570,7 @@ fn a_card_that_is_whole_has_its_icon_in_the_frame() {
     let mut pixels = vec![0u8; cold.pixel_buffer_len()];
     let end = Instant::now() + Duration::from_secs(5);
     loop {
-        cold.tick(Instant::now());
+        cold.tick(now());
         if cold.is_whole() {
             break;
         }
@@ -2570,7 +2589,7 @@ fn a_card_whose_icons_were_rasterised_while_it_was_idle_is_whole_at_once() {
     let (mut root, shown) = osd_root(true);
     assert!(until_whole(&mut root), "the idle root's icons land");
     assert!(shown.set(true));
-    root.tick(Instant::now());
+    root.tick(now());
     assert!(
         root.is_whole(),
         "the card's icon was in the cache before the card was built"
@@ -2660,7 +2679,7 @@ fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
     let (mut root, end) = graph_root();
     let mut pixels = vec![0u8; root.pixel_buffer_len()];
     assert!(until_whole(&mut root), "the picture lands");
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(&mut pixels);
     let first = inked(&pixels, &ground);
     assert!(first > 200, "the graph is drawn: {first} pixels differ");
@@ -2672,7 +2691,7 @@ fn a_graph_keeps_its_last_picture_up_until_the_next_lands() {
         );
         let until = Instant::now() + Duration::from_secs(5);
         loop {
-            root.tick(Instant::now());
+            root.tick(now());
             root.render(&mut pixels);
             assert!(
                 inked(&pixels, &ground) > first / 2,
@@ -2748,7 +2767,7 @@ fn a_picture_that_is_kept_survives_a_failed_raster() {
     let (mut root, valid) = svg_root(true);
     let mut pixels = vec![0u8; root.pixel_buffer_len()];
     assert!(until_whole(&mut root), "the picture lands");
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(&mut pixels);
     let picture = pixels.clone();
 
@@ -2756,7 +2775,7 @@ fn a_picture_that_is_kept_survives_a_failed_raster() {
     assert!(valid.set(false), "the source changes to one that fails");
     let end = Instant::now() + Duration::from_secs(5);
     while rasterizations_begun() == before && Instant::now() < end {
-        root.tick(Instant::now());
+        root.tick(now());
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(
@@ -2766,7 +2785,7 @@ fn a_picture_that_is_kept_survives_a_failed_raster() {
     );
     // The worker fails fast; give it and the turns after it the time to land the error.
     root.settle(Duration::from_millis(600));
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(&mut pixels);
     assert_eq!(
         pixels, picture,
@@ -2780,12 +2799,12 @@ fn a_picture_that_is_not_kept_shows_the_error_of_a_failed_raster() {
     let (mut root, valid) = svg_root(false);
     let mut pixels = vec![0u8; root.pixel_buffer_len()];
     assert!(until_whole(&mut root), "the picture lands");
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(&mut pixels);
     let picture = pixels.clone();
     assert!(valid.set(false));
     root.settle(Duration::from_millis(800));
-    root.tick(Instant::now());
+    root.tick(now());
     root.render(&mut pixels);
     assert_ne!(pixels, picture, "the picture is gone and the error is up");
 }

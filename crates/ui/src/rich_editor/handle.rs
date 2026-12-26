@@ -64,7 +64,7 @@ pub fn use_rich_editor(markdown: impl FnOnce() -> String) -> RichEditorHandle {
             content_height: 0.0,
             goal_x: None,
             follow: false,
-            moved_at: Instant::now(),
+            moved_at: crate::clock::now(),
             on_change: None,
             notified: 0,
         }))
@@ -117,7 +117,7 @@ impl RichEditorHandle {
             let mut inner = self.inner.borrow_mut();
             let before = inner.editor.revision();
             let result = change(&mut inner.editor);
-            inner.moved_at = Instant::now();
+            inner.moved_at = crate::clock::now();
             inner.follow = true;
             let changed = inner.editor.revision() != before;
             let notice = (changed && inner.editor.revision() != inner.notified)

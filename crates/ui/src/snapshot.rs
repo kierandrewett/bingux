@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 use freya::torin::prelude::Size2D;
+use freya_components::cache::AssetCacher;
 use freya_components::integration::integration;
 use freya_testing::TestingRunner;
 use freya_testing::prelude::{
@@ -44,6 +45,10 @@ pub struct IconButtonLook {
 /// One step of the animation clock. Each step is one recorded frame.
 const FRAME: Duration = Duration::from_millis(16);
 
+/// MEASUREMENT: set it and the harness sleeps the wall time of every step and reads the real clock, as it did before the
+/// test clock existed.
+const WALL_CLOCK_ENV: &str = "BINGUX_UI_TEST_WALL_CLOCK";
+
 /// The running headless app, for scripted interaction before a capture.
 pub struct Snapshot {
     runner: TestingRunner,
@@ -51,6 +56,14 @@ pub struct Snapshot {
     /// When the last pointer or key input was sent. Frames record how long
     /// before them that was, so a shift can be judged as idle or as input.
     last_input: Option<Instant>,
+    /// The test clock of this thread, installed while the snapshot lives: every timer, hover delay and animation
+    /// step of the app reads it, and only [`Snapshot::step`] and its callers move it (see [`crate::clock`]).
+    _clock: Option<crate::clock::Installed>,
+    /// Measurement only: the harness runs on the wall clock, as it did before the test clock.
+    wall: bool,
+    /// A wait for work on other threads ran out its generous budget: that work is not coming back (a picture that never
+    /// loads, a job that never ends), so later waits are short.
+    workers_stuck: bool,
 }
 
 impl Snapshot {
@@ -73,6 +86,9 @@ impl Snapshot {
         // Mount the same root integration the windowed app gets, so Tab and
         // arrow keys move accessibility focus exactly as they do on screen.
         let app: std::rc::Rc<dyn Fn() -> Element> = std::rc::Rc::new(app);
+        // Before the runner is made, so every timer the first render starts is on the test clock.
+        let wall = std::env::var_os(WALL_CLOCK_ENV).is_some();
+        let clock = (!wall).then(crate::clock::install);
         // The harness is a window like any other: panic hook installed, and the
         // app inside the same last-resort error boundary `Application::run`
         // gives it, so a failing specimen shows an error card and the test goes on.
@@ -98,6 +114,9 @@ impl Snapshot {
             runner,
             recorder: None,
             last_input: None,
+            _clock: clock,
+            wall,
+            workers_stuck: false,
         }
     }
 
@@ -115,7 +134,7 @@ impl Snapshot {
         self.recorder = Some(FrameRecorder {
             dir,
             manifest,
-            started: Instant::now(),
+            started: crate::clock::now(),
             frames: 0,
             previous: None,
         });
@@ -125,65 +144,150 @@ impl Snapshot {
     /// Note `text` in the frame manifest, such as the page being walked. Does
     /// nothing when frames are not being recorded.
     pub fn mark(&mut self, text: &str) -> &mut Self {
-        let now = Instant::now();
+        let now = crate::clock::now();
         if let Some(recorder) = self.recorder.as_mut() {
             recorder.marker(now, text);
         }
         self
     }
 
-    /// Drive events, tasks and animations for `duration`: at least that much
-    /// wall time, and at least one 16 ms step for every 16 ms of it. With
-    /// frames on, every step is recorded.
+    /// One step of the animation clock: the app takes a turn (tasks, timers that are due, queued events, layout), then
+    /// the test clock moves 16 ms. Nothing sleeps. With frames on, the step is recorded.
     ///
-    /// The count of steps is what makes a settle the same on a loaded machine.
-    /// An animation moves by the time since its last tick, capped at 34 ms
-    /// (freya-animation's `MAX_TICK`), so a machine that takes 150 ms over a
-    /// step moves a motion by 34 ms in it: 500 ms of wall time alone was about
-    /// 100 ms of motion there, and a test that let a 160 ms motion end with a
-    /// 500 ms settle saw it half way. Each step sleeps 16 ms before its tick,
-    /// so at the animation clock's normal speed it moves every motion by at
-    /// least 16 ms. Under any load the steps give close to `duration` of
-    /// motion, but up to about three steps short of it: the count is rounded
-    /// down, the tick of the last step is only taken by the next poll, and an
-    /// animation that starts during the settle counts its first tick as
-    /// nothing. A slowed clock (`animation_clock().set_speed`) scales the
-    /// motion too.
-    pub fn settle(&mut self, duration: Duration) -> &mut Self {
-        let steps = (duration.as_millis() / FRAME.as_millis()).max(1);
-        let start = Instant::now();
-        let mut taken = 0;
-        while taken < steps || start.elapsed() < duration {
-            self.runner.poll_n(FRAME, 1);
+    /// Everything the app does with time reads that clock, so a step moves every animation, every hover delay and
+    /// every toast timeout by exactly 16 ms, the same on an idle machine as on a loaded one. An animation's tick is
+    /// capped at 34 ms (freya-animation's `MAX_TICK`): a step never gets near it.
+    pub fn step(&mut self) -> &mut Self {
+        self.poll_n(FRAME, 1)
+    }
+
+    /// `times` turns of the app, the test clock moving `step` after each: what `TestingRunner::poll_n` does, with the
+    /// time that `poll_n` waits for passing on the test clock instead of the wall. A `step` longer than the animation
+    /// tick cap (34 ms) is how a test with a slowed [`animation_clock`](TestingRunner::animation_clock) makes every
+    /// frame the same length of motion. With frames on, every turn is recorded.
+    pub fn poll_n(&mut self, step: Duration, times: u32) -> &mut Self {
+        for _ in 0..times {
+            if self.wall {
+                self.runner.poll_n(step, 1);
+            } else {
+                self.runner.poll_n(Duration::ZERO, 1);
+                crate::clock::advance(step);
+            }
             if self.recorder.is_some() {
                 self.capture_frame();
             }
-            taken += 1;
         }
         self
     }
 
-    /// Drive the runner one 16 ms step at a time until `done` is true, or until `cap` has passed.
+    /// [`Snapshot::poll_n`] for as many turns of `step` as fit `duration`, rounded up and at least one.
+    pub fn poll(&mut self, step: Duration, duration: Duration) -> &mut Self {
+        let turns = duration.as_nanos().div_ceil(step.as_nanos().max(1)).max(1);
+        self.poll_n(step, turns as u32)
+    }
+
+    /// Lets `by` pass on the test clock with no turn of the app: what a test that sleeps for the clock to run out
+    /// does. The next turn runs whatever came due.
+    pub fn advance(&mut self, by: Duration) -> &mut Self {
+        if self.wall {
+            std::thread::sleep(by);
+        } else {
+            crate::clock::advance(by);
+        }
+        self
+    }
+
+    /// Whether work the window under test has handed to another thread is still out: a job of the task pool it
+    /// submitted, or a picture (an icon on a worker) that has not landed.
+    fn workers_busy(&mut self) -> bool {
+        crate::task::jobs_in_flight() > 0
+            || self
+                .runner
+                .run_in(|| AssetCacher::try_get().is_some_and(|cache| cache.loading() > 0))
+    }
+
+    /// Gives work on other threads the real time it needs: while a job or a picture is out, waits for it (at most
+    /// `budget` of wall time), taking the turns that deliver what comes back without moving the test clock.
+    fn drain_workers(&mut self, floor: Duration) {
+        if self.wall {
+            return;
+        }
+        // Waiting costs nothing when the work comes back, so the budget is generous: a loaded machine takes a long
+        // time to give a worker the CPU for a picture. Work that has not come back by then never will, and the
+        // snapshot stops giving it more than `floor`.
+        let budget = if self.workers_stuck {
+            floor
+        } else {
+            Duration::from_secs(20)
+        };
+        let end = crate::clock::real_now() + budget;
+        let mut waited = false;
+        while crate::clock::real_now() < end && self.workers_busy() {
+            std::thread::sleep(Duration::from_micros(500));
+            self.runner.handle_events_immediately();
+            self.runner.sync_and_update();
+            waited = true;
+        }
+        if waited {
+            self.runner.handle_events_immediately();
+            self.runner.sync_and_update();
+        }
+        if crate::clock::real_now() >= end && self.workers_busy() {
+            self.workers_stuck = true;
+        }
+    }
+
+    /// Drive events, tasks and animations for `duration`: one 16 ms [`step`](Snapshot::step) for every 16 ms of it,
+    /// rounded up, and at least one. With frames on, every step is recorded.
+    ///
+    /// The count of steps is what makes a settle the same on a loaded machine: the test clock moves only by steps,
+    /// so an animation that starts at the beginning of the settle gets all of `duration` of motion (one step is added
+    /// for its first tick, which counts as nothing). A slowed clock (`animation_clock().set_speed`) scales the
+    /// motion too.
+    ///
+    /// Work on another thread is not on the test clock. When the steps are done, a job of the task pool or a picture
+    /// (an icon on a worker) that the window handed out and that has not come back is waited for, in wall time, for
+    /// up to 20 s (a snapshot whose wait ran out waits `duration`, at least 50 ms, after that), and the turns that take
+    /// its result move nothing on the clock. Any other
+    /// thread (a folder read, a watcher) a test waits for with [`Snapshot::settle_until`].
+    pub fn settle(&mut self, duration: Duration) -> &mut Self {
+        // One step more than `duration` holds: the first tick of an animation that starts here counts as nothing.
+        let steps =
+            duration.as_millis().div_ceil(FRAME.as_millis()).max(1) + u128::from(!self.wall);
+        let start = crate::clock::real_now();
+        let mut taken = 0;
+        while taken < steps || (self.wall && crate::clock::real_elapsed(start) < duration) {
+            self.step();
+            taken += 1;
+        }
+        self.drain_workers(duration.max(Duration::from_millis(50)));
+        self
+    }
+
+    /// Drive the runner one 16 ms step at a time until `done` is true, or until `cap` of wall time has passed.
     /// Returns whether `done` was reached.
     ///
-    /// [`Snapshot::settle`] waits out its whole duration whatever is on screen: a duration long
-    /// enough for a loaded machine is a long wait on an idle one, and one that suits the idle
-    /// machine fails on a loaded one. A test that waits for something to appear says what, with a
-    /// generous cap, and goes on the moment it is there. The caller asserts on the result.
+    /// For a test that waits for something that happens on another thread, or for any state it can name:
+    /// [`Snapshot::settle`] runs its whole duration whatever is on screen, and a duration that suits an idle
+    /// machine fails on a loaded one. The cap is real time (a worker takes real time); between steps the thread
+    /// gives a worker a millisecond to run. The caller asserts on the result.
     pub fn settle_until(
         &mut self,
         cap: Duration,
         mut done: impl FnMut(&mut Snapshot) -> bool,
     ) -> bool {
-        let end = Instant::now() + cap;
+        let end = crate::clock::real_now() + cap;
         loop {
             if done(self) {
                 return true;
             }
-            if Instant::now() >= end {
+            if crate::clock::real_now() >= end {
                 return false;
             }
-            self.settle(FRAME);
+            self.step();
+            if !self.wall {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
     }
 
@@ -330,6 +434,8 @@ impl Snapshot {
             let t = step as f32 / STEPS as f32;
             let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
             self.send_touch(TouchEventName::TouchMove, at.0, at.1);
+            // A finger reports about every frame: the scroll view's fling reads its speed from the time between moves.
+            self.advance(FRAME);
         }
         self.send_touch(TouchEventName::TouchEnd, to.0, to.1);
         self.capture_frame();
@@ -919,7 +1025,7 @@ impl Snapshot {
 
     /// Note an input in the manifest and remember when it happened.
     fn input(&mut self, label: String) {
-        self.last_input = Some(Instant::now());
+        self.last_input = Some(crate::clock::now());
         self.mark(&label);
     }
 
@@ -930,7 +1036,7 @@ impl Snapshot {
         }
         let image = self.runner.render();
         let png: &[u8] = &image;
-        let now = Instant::now();
+        let now = crate::clock::now();
         let last_input = self.last_input;
         if let Some(recorder) = self.recorder.as_mut() {
             recorder.frame(png, now, last_input);

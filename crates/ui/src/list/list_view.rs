@@ -438,7 +438,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Ctx<T, K> {
             }
             return;
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         let double = matches!(
             self.last_press.get(),
             Some((at, line)) if line == display && now.duration_since(at) < DOUBLE_PRESS
@@ -565,7 +565,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Ctx<T, K> {
     fn typed_text(&self) -> String {
         let typed = self.typed.borrow();
         match typed.1 {
-            Some(at) if at.elapsed() < TYPE_AHEAD => typed.0.clone(),
+            Some(at) if crate::clock::elapsed(at) < TYPE_AHEAD => typed.0.clone(),
             _ => String::new(),
         }
     }
@@ -648,7 +648,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Ctx<T, K> {
             let mut typed = self.typed_text();
             let fresh = typed.is_empty();
             typed.push_str(text);
-            *self.typed.borrow_mut() = (typed.clone(), Some(Instant::now()));
+            *self.typed.borrow_mut() = (typed.clone(), Some(crate::clock::now()));
             let from = cursor.map_or(0, |at| if fresh { at + 1 } else { at });
             let found = find_prefix(&typed, from, self.lines.len(), |at| {
                 self.spec(at).map(|spec| spec.title).unwrap_or_default()

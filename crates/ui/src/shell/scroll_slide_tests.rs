@@ -119,7 +119,7 @@ impl Component for Window {
 }
 
 fn step(shot: &mut Snapshot) {
-    shot.runner().poll_n(Duration::from_millis(40), 1);
+    shot.poll_n(Duration::from_millis(40), 1);
 }
 
 fn steps(shot: &mut Snapshot, count: usize) {

@@ -30,7 +30,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::prelude::*;
 
@@ -581,13 +581,13 @@ impl Component for TreeView {
         let _ = tick.read();
         let (epoch, timeline) = use_hook(|| {
             (
-                Instant::now(),
+                crate::clock::now(),
                 Rc::new(RefCell::new(Timeline::<Flat>::new())),
             )
         });
         let drawn = timeline.borrow_mut().sync(
             rows.iter().map(|row| (row.id, row.clone())),
-            epoch.elapsed(),
+            crate::clock::elapsed(epoch),
             motion,
         );
         // A leaving row is dropped from the list on the first draw after its
