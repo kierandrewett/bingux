@@ -403,8 +403,6 @@ mod layout_tests {
 /// label and the row no longer fills.
 #[cfg(all(test, feature = "testing"))]
 mod tooltip_layout_tests {
-    use freya::prelude::*;
-
     use super::*;
     use crate::shell::overlays::OverlayHost;
     use crate::snapshot::Snapshot;

@@ -44,6 +44,7 @@ SHELL_PLUGINS = (
     "control-centre",
     "dock",
     "emoji",
+    "installer",
     "notifications",
     "osd",
     "search",
@@ -54,6 +55,10 @@ SHELL_PLUGINS = (
     "window-frames",
     "window-tools",
 )
+
+# Plugins that ship in the same directory but run in a session of their own, with their block in that session's config (the live
+# installer's, distro/installer/gnoblin/installer.kdl), not in gnoblin/bingux.kdl: the desktop session must not start them.
+OWN_SESSION_PLUGINS = ("installer",)
 
 # The lines the user's config.kdl gets. Gnoblin reads `conf.d/*.kdl` beside the file that includes it, which is where the installer
 # links bingux.kdl and where a user's own drop-ins go. The include stands at the top of config.kdl so that a line of the user's own,

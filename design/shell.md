@@ -372,8 +372,8 @@ issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
 
 - Plugin boundaries follow surfaces: each surface in the table that runs in the desktop session is its own Gnoblin
   plugin with its own `config.kdl` block. A plugin's surface code is a library that is also its own `cdylib`: the crate
-  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter`, `installer` and `lock` are
-  the exceptions: they are bingux-ui Wayland clients, not plugins (see below).
+  builds as `["cdylib", "rlib"]` and its `lib.rs` holds the `#[gnoblin::main]` entry. `greeter` and `lock` are the
+  exceptions: they are bingux-ui Wayland clients, not plugins (see below). `installer` is a plugin of its own session.
 - Plugins are native plugins: libraries the compositor loads into its own process ("Native plugins" below). A surface that
   needs a compositor-thread hook (the switcher's input filter for the Alt release, a dialog provider) has it in the same plugin;
   there is no forwarding plugin. What stays a program, and why, is listed in "Native plugins".
@@ -468,10 +468,11 @@ issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
   covering every output, stopping other input, refusing capture and staying locked when the client ends. The unlock waits for
   the exit motion and for the sync that proves the compositor processed it. `lock-screen false` turns Gnoblin's bundled lock
   screen off so that the client is the one that draws.
-- The greeter runs under the OS session manager's compositor, and the OS installer runs in its own session; neither
-  runs under the desktop's Gnoblin. Both become bingux-ui Wayland clients in a later stage, and the Quickshell
-  runtime (`shell/runtime`, `shell/quickshell-patches`) is removed only after both have moved. The sidebar terminal
-  uses Freya's terminal through bingux-ui. QML shell extensions are not ported; Gnoblin plugins take their place.
+- The greeter runs under the OS session manager's compositor, which is not the desktop's Gnoblin, and becomes a bingux-ui
+  Wayland client in a later stage. The OS installer runs in a Gnoblin session of its own with the `installer` plugin and the
+  top bar, so it needs no client. The greeter's move is what keeps the Quickshell runtime (`shell/runtime`,
+  `shell/quickshell-patches`) in the tree: it goes when the greeter has moved. The sidebar terminal uses Freya's terminal
+  through bingux-ui. Gnoblin plugins take the place of QML shell extensions, which are not ported.
 
 ## Native plugins
 
@@ -621,7 +622,9 @@ a common library the plugins link dynamically; that is not done, and the memory 
 
 - `lock`: an `ext-session-lock` client; its PAM modules and authentication must not load into the compositor.
 - `greeter`: a Wayland client of the session manager's compositor, not of the desktop's Gnoblin.
-- `installer`: a Wayland client of the installer's own session.
+- `bingux-installer-daemon`: the root daemon of the installer (`distro/installer/bingux_installer`), a Python program on
+  `/run/bingux-installer.sock` that partitions disks as root and checks each connection's peer, which cannot happen in the
+  compositor; the `installer` plugin only talks to it.
 - `bingux-searchd`: a daemon with its own index and socket that outlives the shell; a plugin only asks it.
 - the preview worker: renders documents for the search preview with untrusted file parsers, so a fault ends the worker, not the compositor.
 - `bingux-statusd`: the metrics and state feed other programs read over its sockets; it runs whether or not the shell does.

@@ -1116,6 +1116,81 @@ pub(crate) fn clipped(rect: Rect) -> Rect {
     rect.overflow(Overflow::Clip)
 }
 
+/// `rect` with a ring of `width` px just inside its edge, rounded by `radius`: a focus ring that keeps to the box
+/// (`SessionRow.qml`'s `border.width: 2` while the row has the keyboard).
+pub(crate) fn inner_ring(rect: Rect, radius: f32, width: f32, colour: Color) -> Rect {
+    rect.corner_radius(radius).border(
+        Border::new()
+            .width(BorderWidth {
+                top: width,
+                right: width,
+                bottom: width,
+                left: width,
+            })
+            .alignment(BorderAlignment::Inner)
+            .fill(colour),
+    )
+}
+
+/// A line of text in `style` at `px` logical pixels, in `colour`: a size a surface measures at run time from its own scale (the
+/// installer card's type is `round(17 * uiScale)`), which no [`TextSize`] names.
+pub(crate) fn px_label(
+    style: crate::typography::TextStyle,
+    tokens: &Tokens,
+    text: impl Into<String>,
+    px: f32,
+    colour: Color,
+) -> Label {
+    style.label_filled(tokens, text, colour).font_size(px)
+}
+
+/// [`px_label`] that wraps, with lines `leading` apart: [`Leading::NATURAL`](crate::typography::Leading::NATURAL) for a QML
+/// `Text` that sets no `lineHeight`, `Leading::Natural(m)` for `lineHeight: m` (module [`crate::line_height`] has Qt's rule).
+pub(crate) fn px_paragraph(
+    style: crate::typography::TextStyle,
+    tokens: &Tokens,
+    text: impl Into<String>,
+    px: f32,
+    leading: crate::typography::Leading,
+    colour: Color,
+) -> Paragraph {
+    style
+        .paragraph_filled(tokens, text, colour)
+        .font_size(px)
+        .line_height(leading.multiple(px, style.mono))
+}
+
+/// [`px_paragraph`] for a QML `Text` with a `lineHeight` of `multiple` above 1, drawn where Qt draws it: Qt keeps the
+/// extra of each line under the glyphs, the paragraph engine puts part of it over them, so the paragraph sits higher by
+/// [`skia_lift`](crate::line_height::skia_lift) and has the same box (the pitch times the lines). Its width is the
+/// room it is given.
+pub(crate) fn px_qml_paragraph(
+    style: crate::typography::TextStyle,
+    tokens: &Tokens,
+    text: impl Into<String>,
+    px: f32,
+    multiple: f32,
+    colour: Color,
+) -> Rect {
+    let lift = crate::line_height::skia_lift(px, multiple, style.mono);
+    rect()
+        .width(Size::fill())
+        .offset_y(-lift)
+        .child(px_paragraph(
+            style,
+            tokens,
+            text,
+            px,
+            crate::typography::Leading::Natural(multiple),
+            colour,
+        ))
+}
+
+/// `rect` whose text, inherited by what it holds (a text input), is `px` logical pixels.
+pub(crate) fn px_inherit(rect: Rect, px: f32) -> Rect {
+    rect.font_size(px)
+}
+
 /// The colours of an OSD card (`OsdCard.qml`'s `color`, `ink`, `inkMuted`, `accent`, `tileColor`
 /// and `trackColor`, and the outline). The desktop's are the shell's tokens; the lock screen's
 /// (`SessionOsd.qml:85-92`) are a translucent black with white ink, because its wallpaper is

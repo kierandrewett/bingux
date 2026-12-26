@@ -1,9 +1,9 @@
 # Bingux OS installer: root daemon (socket-activated), client CLI that
 # partition, copy and configure a target disk, and the live installer session
-# (installer shell archive, session scripts) from the live image.
+# (session scripts and the installer's Gnoblin config) from the live image. The wizard itself is the Gnoblin
+# plugin of the `bingux` package (libbingux_shell_installer.so).
 # The container build supplies bingux-installer-src.tar.xz: the installer/ tree
-# from distro/installer, shell/bingux and scripts/pack-shell.py (see
-# distro/container-build.sh).
+# from distro/installer (see distro/container-build.sh).
 # shellcheck shell=bash disable=SC2034,SC2154
 pkgname=bingux-installer
 pkgver=0.1.0
@@ -24,11 +24,6 @@ sha256sums=('SKIP')
 build() {
     cd "$srcdir/installer" || return
     python -m build --wheel --no-isolation
-    # The installer shell: the base Bingux shell with the installer overlay, one
-    # archive that bingux-installer-ui runs.
-    python3 "$srcdir/scripts/pack-shell.py" --source "$srcdir/shell/bingux" \
-        --overlay "$srcdir/installer/shell" --entries '{"installer": "InstallerShell.qml"}' \
-        --version "$pkgver" "$srcdir/bingux-installer.sxa"
 }
 
 package() {
@@ -44,13 +39,12 @@ package() {
 
     install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 
-    # Live session: the installer shell archive, the session loop and the installer's Gnoblin config.
-    install -Dm644 "$srcdir/bingux-installer.sxa" "$pkgdir/usr/lib/bingux/bingux-installer.sxa"
+    # Live session: the session loop and the installer's Gnoblin config.
     local launcher
-    for launcher in bingux-installer-ui bingux-live-session bingux-live-switch; do
+    for launcher in bingux-live-session bingux-live-switch; do
         install -Dm755 "$srcdir/installer/session/$launcher" -t "$pkgdir/usr/bin/"
     done
-    install -Dm644 "$srcdir/installer/gnoblin/installer.lua" "$pkgdir/usr/share/bingux/installer/gnoblin.lua"
+    install -Dm644 "$srcdir/installer/gnoblin/installer.kdl" "$pkgdir/usr/share/bingux/installer/gnoblin.kdl"
     install -Dm644 "$srcdir/installer/session/bingux-install-live.desktop" -t "$pkgdir/usr/share/applications/"
     install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
 }

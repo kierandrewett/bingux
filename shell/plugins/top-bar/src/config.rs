@@ -28,6 +28,8 @@ pub struct Config {
     pub flat: Option<bool>,
     /// `BINGUX_CONTINUING=1`: a session that continues one already showing the bar: it does not slide in.
     pub continuing: bool,
+    /// Where the bar runs: which widgets it draws and which are live.
+    pub context: Context,
 }
 
 impl Default for Config {
@@ -40,12 +42,75 @@ impl Default for Config {
             reduced_motion: false,
             flat: None,
             continuing: false,
+            context: Context::default(),
+        }
+    }
+}
+
+/// Where the bar runs (`SessionContext.qml`): the desktop, the lock screen, the greeter, or a host that comes before a login, such
+/// as the installer. It says which widgets the bar draws and which it only shows, as `DesktopLayout.js` does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Context {
+    #[default]
+    Desktop,
+    Locked,
+    Greeter,
+    Kiosk,
+}
+
+/// A widget of the bar that some contexts leave out or only show (`DesktopLayout.js`, `widgets`). The clock, the controls pill, the
+/// metrics pill and the keyboard selector are in every context and are not listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget {
+    /// The search button.
+    Search,
+    /// The bell.
+    Notifications,
+    /// The tray.
+    Tray,
+    /// The More button.
+    Overflow,
+    /// The microphone and camera marks.
+    Privacy,
+    /// The recording indicator.
+    Capture,
+}
+
+impl Context {
+    /// The words of the `context` setting.
+    pub const WORDS: [&str; 4] = ["desktop", "locked", "greeter", "kiosk"];
+
+    /// The context a word of the `context` setting names.
+    pub fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "desktop" => Context::Desktop,
+            "locked" => Context::Locked,
+            "greeter" => Context::Greeter,
+            "kiosk" => Context::Kiosk,
+            _ => return None,
+        })
+    }
+
+    /// Whether the context is one `widget` is live in (`DesktopLayout.allowed`). The search button and the bell are drawn in every
+    /// context and dimmed and inert where this is false; the others are left out.
+    pub fn allows(self, widget: Widget) -> bool {
+        match self {
+            Context::Desktop => true,
+            Context::Locked => matches!(widget, Widget::Notifications | Widget::Privacy),
+            Context::Greeter | Context::Kiosk => false,
         }
     }
 }
 
 /// The keys the block takes.
-const KNOWN: [&str; 5] = ["path", "prefix", "clock-seconds", "metrics", "controls"];
+const KNOWN: [&str; 6] = [
+    "path",
+    "prefix",
+    "clock-seconds",
+    "metrics",
+    "controls",
+    "context",
+];
 
 impl Config {
     /// The settings of `block`, with `env` read for the variables. A key that is wrong is ignored and its problem returned, so
@@ -80,6 +145,16 @@ impl Config {
         });
         read("controls", &mut |node| {
             config.controls = node.strings()?;
+            Ok(())
+        });
+        read("context", &mut |node| {
+            let word = node.string()?;
+            config.context = Context::parse(word).ok_or_else(|| {
+                node.problem(format!(
+                    "`context` is one of {}, not `{word}`",
+                    Context::WORDS.join(", ")
+                ))
+            })?;
             Ok(())
         });
         let flag = |name: &str| env(name).map(|value| value == "1");
@@ -128,5 +203,50 @@ mod tests {
         );
         assert!(config.reduced_motion && config.continuing);
         assert_eq!(config.flat, Some(false));
+    }
+
+    /// The block `top-bar { context "<word>" }` in the records the host gives a plugin.
+    fn context_block(word: &str) -> String {
+        format!("N\t0\tcontext\t\t0\n@\t1\tconfig.kdl\nA\t\ts{word}\n")
+    }
+
+    #[test]
+    fn the_context_is_read_from_the_block_and_a_wrong_one_is_reported() {
+        let (config, problems) = parse(&context_block("kiosk"), &[]);
+        assert_eq!(config.context, Context::Kiosk);
+        assert!(problems.is_empty(), "{problems:?}");
+        for (word, context) in [
+            ("desktop", Context::Desktop),
+            ("locked", Context::Locked),
+            ("greeter", Context::Greeter),
+        ] {
+            let (config, problems) = parse(&context_block(word), &[]);
+            assert_eq!((config.context, problems.len()), (context, 0));
+        }
+        let (config, problems) = parse(&context_block("installer"), &[]);
+        assert_eq!(
+            config.context,
+            Context::Desktop,
+            "a wrong one changes nothing"
+        );
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("desktop"), "{problems:?}");
+    }
+
+    /// `DesktopLayout.allowed`: the table of what each context may show.
+    #[test]
+    fn each_context_allows_what_the_qml_layout_allows_it() {
+        use Widget::*;
+        let all = [Search, Notifications, Tray, Overflow, Privacy, Capture];
+        assert!(all.iter().all(|widget| Context::Desktop.allows(*widget)));
+        let allowed = |context: Context| -> Vec<Widget> {
+            all.iter()
+                .copied()
+                .filter(|widget| context.allows(*widget))
+                .collect()
+        };
+        assert_eq!(allowed(Context::Locked), [Notifications, Privacy]);
+        assert!(allowed(Context::Greeter).is_empty());
+        assert!(allowed(Context::Kiosk).is_empty());
     }
 }

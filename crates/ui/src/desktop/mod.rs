@@ -41,6 +41,8 @@ mod folder;
 mod graph;
 mod greeter;
 mod icon_burst;
+mod kiosk;
+mod kiosk_form;
 mod label;
 mod marquee;
 mod media_card;
@@ -125,6 +127,15 @@ pub use greeter::{
     session_gesture, session_network_pill, session_progress,
 };
 pub use icon_burst::{BURST_SCALE, IconBurst, burst_edge, icon_burst};
+pub use kiosk::{
+    CARD_RADIUS, KioskCard, KioskChrome, KioskEvent, KioskMetrics, KioskPageStack, KioskScreen,
+    PAGE_SLIDE, kiosk_backdrop, kiosk_card, kiosk_page_stack, kiosk_screen, kiosk_sweep,
+};
+pub use kiosk_form::{
+    KioskField, KioskLog, KioskNotice, KioskOption, KioskPill, KioskScroll, KioskSwitchRow,
+    KioskText, KioskTone, kiosk_badge, kiosk_chip, kiosk_field, kiosk_gutter, kiosk_log,
+    kiosk_notice, kiosk_option, kiosk_scroll, kiosk_switch_row, kiosk_text,
+};
 pub use label::{DisplayLabel, LABEL_MARGIN, display_label};
 pub use marquee::{MarqueeRun, MarqueeText, marquee_text, run_width};
 pub use media_card::{CompactMediaAction, CompactMediaCard, CompactMediaState, compact_media_card};

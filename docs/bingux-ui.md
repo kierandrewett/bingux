@@ -3131,6 +3131,13 @@ round text, `line_spacing(f)` is QML's proportional `lineHeight` (`f` times the 
 `leading_at(px)` is the multiple the text engine takes. The face is read once for the process, from the interface font's
 file (the same one the labels are drawn from), so no number is written down per face or per surface.
 
+Where the extra of a `lineHeight` above 1 goes differs. Qt puts each line at the top of its pitch, so the baseline is one ascent
+under the line's top and all the extra is under the glyphs. The text engine spreads the pitch over the face's ascent and descent in
+their proportion, so the first baseline is `ascent * pitch / (ascent + descent)` down, lower than Qt's by an amount that grows with
+the extra (2.7 px for a 51 px title at 1.05, 6.8 px for a 26 px lead at 1.25, 2.8 px for 13 px text at 1.2). A surface whose
+text must stand on the QML's baseline moves the paragraph up by that much: the kiosk card does it for its title and its lead
+(`style::desktop::px_qml_paragraph`, `line_height::skia_lift`), and measures its header with `KioskMetrics::header`.
+
 ### Selectable text
 
 `select_text(text)` (module `controls::select_text`) is the one control for

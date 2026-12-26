@@ -144,6 +144,7 @@ SKIP_FILES = {
     # rendered frame, which is what they check the tokens against.
     ROOT / "crates/ui/src/desktop/tests.rs",
     ROOT / "crates/ui/src/desktop/greeter_tests.rs",
+    ROOT / "crates/ui/src/desktop/kiosk_tests.rs",
     # Test fixtures that measure exact geometry or paint raw probe colours:
     # RTL mirror probes, a bright-red dialog under a menu, a blue test PNG.
     ROOT / "crates/ui/src/controls/hit_area_tests.rs",
@@ -612,6 +613,7 @@ RAW_PRESS_ALLOWED = {
     "crates/ui/src/desktop/notification.rs": "the notification card, its close button and its group toggle: the card carries the swipe-to-dismiss and the hover that shows the close button, and the two buttons are the shell's own hover and pressed fills over a card, which no library button draws",
     "crates/ui/src/desktop/search_preview.rs": "the launcher preview's toolbar buttons (a flat 28 px button that scales as it is pressed, with a glyph or a percentage and a turn) and its database table picker (a field-shaped button with the shell's elevated fill and outline): neither is a library button's shape",
     "crates/ui/src/desktop/tabs.rs": "a tab of the desktop's page tab strip: a selectable item with the shell's hover face and a sliding underline, as controls/tabs.rs is for the app's tab; no library button draws it",
+    "crates/ui/src/desktop/kiosk_form.rs": "the kiosk card's choice rows: a row with the white hover, selected and pressed layers of `SessionRow.qml` over an arbitrary picture, which no library button draws",
     "crates/ui/src/desktop/greeter.rs": "the login screen's own controls: the frosted pill buttons, the handle of the locked screen, the account rows and the power panel's rows answer on white ink over an arbitrary wallpaper, with translucent white hover, pressed and ring layers (`AuthButton.qml`, `AccountPicker.qml`, `BsmPowerMenu.qml`), which no library button draws",
     "crates/ui/src/desktop/menu/view.rs": "the shell's menu rows, its Back button and the buttons on a window row: the list's hover and pressed fills, the dock's ring and a button's lighter pressed fill, which no library row or button draws",
     "crates/ui/src/controls/checkbox.rs": "the checkbox",
