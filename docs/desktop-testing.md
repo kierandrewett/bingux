@@ -245,7 +245,7 @@ in 0.03%); a defect is slow again and again on the same kind of turn. The turn j
   of 7,384 turns, over 100 ms in one, never over 200 ms. A turn asleep for 50 to 100 ms with one or two switches is a slow turn of its kind.
 - A session whose canary was charged in more than a quarter of its bursts (20 or more of them) was run on a machine too busy for a verdict
   on 5 ms turns: it is left out, and a run with no session left is inconclusive. `assert_ok` then skips the test and `shell-budget.py`
-  exits 77, which `shell-session.sh` reports as "not judged" and does not count as a pass or a failure.
+  exits 77. `shell-session.sh` prints a `SKIPPED` line and exits 77 too when the tests passed, so that a caller that reads only the exit code does not count a run with no verdict as a pass; a test failure keeps its own code.
 - `BINGUX_BUDGET_GATE=1` (or `shell-budget.py --strict`, or `strict=True`) is the gate of an idle machine and the old meaning of the
   variable: any turn over the budget fails, no canary excuses it, and a busy canary does not make it inconclusive. The report says how
   many times the canary was charged, so a run that fails it on a machine that was not idle says so. `session.judge_turns()` honours it,
