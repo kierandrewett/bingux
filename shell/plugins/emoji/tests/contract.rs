@@ -16,17 +16,29 @@ use bingux_shell_emoji::model::Picker;
 use bingux_shell_emoji::store::Store;
 use bingux_shell_emoji::surface::{Core, Outside};
 use bingux_shell_host::stage::Stage;
+use bingux_shell_host::text_input::Caret;
 use bingux_shell_host::{Caps, Chores, Nid, OutputInfo};
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{GPU_KINDS, Rig, SOFTWARE_KINDS};
 
 const ONE: u64 = 30;
 
+/// The window the test's text field is in.
+const EDITOR: u64 = 7;
+
 #[derive(Default)]
 struct Told {
     chosen: Vec<String>,
-    /// What the typing program's start says: an error when it could not start.
-    typing: Option<String>,
+    /// What the compositor says of the keyboard: whether its window has an enabled text field, which window it is, and where the
+    /// caret is.
+    field: bool,
+    window: Option<u64>,
+    caret: Option<Caret>,
+    /// What the compositor was asked to type, and the reason it gives for refusing when a test sets one.
+    typed: Vec<String>,
+    refusal: Option<String>,
+    /// What the person was told of a choice that was not typed.
+    failed: Vec<String>,
     panels: Vec<bool>,
     warnings: Vec<String>,
 }
@@ -34,10 +46,34 @@ struct Told {
 struct Listener(Rc<RefCell<Told>>);
 
 impl Outside for Listener {
-    fn chosen(&self, emoji: &str) -> Result<(), String> {
-        let mut told = self.0.borrow_mut();
-        told.chosen.push(emoji.to_owned());
-        told.typing.clone().map_or(Ok(()), Err)
+    fn chosen(&self, emoji: &str) {
+        self.0.borrow_mut().chosen.push(emoji.to_owned());
+    }
+
+    fn caret(&self) -> Option<Caret> {
+        self.0.borrow().caret
+    }
+
+    fn text_field(&self) -> bool {
+        self.0.borrow().field
+    }
+
+    fn focused_window(&self) -> Option<u64> {
+        self.0.borrow().window
+    }
+
+    fn commit(&self, text: &str, done: Box<dyn FnOnce(Result<(), String>)>) -> Result<(), String> {
+        let refusal = {
+            let mut told = self.0.borrow_mut();
+            told.typed.push(text.to_owned());
+            told.refusal.clone()
+        };
+        done(refusal.map_or(Ok(()), Err));
+        Ok(())
+    }
+
+    fn failed(&self, reason: &str) {
+        self.0.borrow_mut().failed.push(reason.to_owned());
     }
 
     fn panel(&self, open: bool) {
@@ -99,7 +135,7 @@ fn setup(kinds: &[&str], name: &str) -> Setup {
             let names: Vec<&str> = kinds.iter().map(String::as_str).collect();
             caps(&names)
         }),
-        Box::new(Listener(Rc::clone(&told))),
+        Rc::new(Listener(Rc::clone(&told))),
     );
     rig.start();
     rig.turn();
@@ -252,47 +288,152 @@ fn the_shortcut_toggles_and_escape_closes() {
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
+/// Presses Right (one emoji along) and Return in the open card, which chooses the second emoji of the grid.
+fn choose_second(s: &mut Setup) {
+    let card = open_card(&s.rig);
+    for key in ["Right", "Return"] {
+        s.rig.comp.key(card.0, key, "", true);
+        s.rig.comp.key(card.0, key, "", false);
+    }
+    s.rig.advance(Duration::from_millis(400));
+}
+
+/// The compositor's view once the card gave the keyboard back and the app enabled its field again.
+fn field_is_back(s: &Setup, window: u64) {
+    {
+        let mut told = s.told.borrow_mut();
+        told.window = Some(window);
+        told.field = true;
+    }
+    s.core.text_field_changed();
+}
+
 #[test]
-fn a_choice_is_kept_announced_and_typed_and_closes_the_card() {
+fn a_choice_is_kept_announced_and_closes_the_card_and_is_typed_when_the_field_is_back() {
     let mut s = setup(&GPU_KINDS, "choose");
+    {
+        let mut told = s.told.borrow_mut();
+        told.field = true;
+        told.window = Some(EDITOR);
+    }
     s.core.open();
     s.rig.turn();
-    let card = open_card(&s.rig);
-    s.rig.comp.key(card.0, "Right", "", true);
-    s.rig.comp.key(card.0, "Right", "", false);
-    s.rig.comp.key(card.0, "Return", "", true);
-    s.rig.comp.key(card.0, "Return", "", false);
-    s.rig.advance(Duration::from_millis(400));
+    // The card has the keyboard: the app's field is off and no window has it.
+    {
+        let mut told = s.told.borrow_mut();
+        told.field = false;
+        told.window = None;
+    }
+    choose_second(&mut s);
     assert_eq!(s.told.borrow().chosen, ["😃"]);
     assert!(
         !s.core.is_open(),
         "the card closes so the keyboard is back in the app when the text is typed"
     );
+    assert!(s.core.is_typing(), "the choice waits for the field");
+    assert!(
+        s.told.borrow().typed.is_empty(),
+        "nothing is typed before the field is back"
+    );
+    field_is_back(&s, EDITOR);
+    assert_eq!(s.told.borrow().typed, ["😃"]);
+    assert!(!s.core.is_typing());
     let kept = Store::new(s.state.clone()).load_recent();
     assert_eq!(kept, ["😃"], "the recents are on disk");
     assert!(s.told.borrow().warnings.is_empty());
+    assert!(s.told.borrow().failed.is_empty());
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
 #[test]
-fn a_typing_program_that_cannot_start_leaves_the_card_up_with_the_reason_in_the_footer() {
-    let mut s = setup(&GPU_KINDS, "no-typing");
-    s.told.borrow_mut().typing =
-        Some("Could not insert: the typing program did not start.".to_owned());
+fn a_card_opened_with_no_text_field_has_nothing_to_type_into_and_says_so_when_a_choice_is_made() {
+    let mut s = setup(&GPU_KINDS, "no-field");
+    s.core.open();
+    s.rig.turn();
+    choose_second(&mut s);
+    assert_eq!(
+        s.told.borrow().chosen,
+        ["😃"],
+        "the choice is still announced"
+    );
+    assert!(!s.core.is_typing(), "there is no field to wait for");
+    assert_eq!(
+        s.told.borrow().failed,
+        ["No text field has the keyboard: focus one and choose again."]
+    );
+    assert!(s.told.borrow().typed.is_empty());
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn a_wait_for_the_field_ends_when_another_window_takes_the_keyboard() {
+    let mut s = setup(&GPU_KINDS, "window-moved");
+    {
+        let mut told = s.told.borrow_mut();
+        told.field = true;
+        told.window = Some(EDITOR);
+    }
+    s.core.open();
+    s.rig.turn();
+    {
+        let mut told = s.told.borrow_mut();
+        told.field = false;
+        told.window = None;
+    }
+    choose_second(&mut s);
+    assert!(s.core.is_typing());
+    // Another window gets the keyboard, and it has a field of its own: the choice is not typed there.
+    s.told.borrow_mut().window = Some(EDITOR + 1);
+    s.core.focus_changed();
+    assert!(!s.core.is_typing());
+    field_is_back(&s, EDITOR + 1);
+    assert!(s.told.borrow().typed.is_empty());
+    assert_eq!(
+        s.told.borrow().failed,
+        ["Another window took the keyboard: focus the text field and choose again."]
+    );
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn the_card_opens_above_the_caret_of_the_text_field_and_the_status_says_so() {
+    let mut s = setup(&GPU_KINDS, "caret");
+    s.told.borrow_mut().caret = Some(Caret {
+        x: 900.0,
+        y: 600.0,
+        width: 2.0,
+        height: 18.0,
+    });
     s.core.open();
     s.rig.turn();
     let card = open_card(&s.rig);
-    s.rig.comp.key(card.0, "Return", "", true);
-    s.rig.comp.key(card.0, "Return", "", false);
-    s.rig.advance(Duration::from_millis(400));
-    assert!(
-        s.core.is_open(),
-        "the QML's failed insertion leaves the picker up"
-    );
-    assert_eq!(
-        s.core.picker().error(),
-        "Could not insert: the typing program did not start."
-    );
+    let frame = s.rig.comp.parent_of(card.0).expect("the card's frame");
+    let place = |key: &str| {
+        let own = |id: u64| match s.rig.comp.value(id, key) {
+            Some(MirrorValue::Double(value)) => value,
+            None => 0.0,
+            other => panic!("{key} of node {id} is {other:?}"),
+        };
+        own(frame) + own(card.0)
+    };
+    // 24 px left of the caret, and the card's bottom 12 px above the caret's line (408 high).
+    assert_eq!(place("x"), 876.0);
+    assert_eq!(place("y"), 180.0);
+    let rect = s.core.rect().expect("the card's rectangle");
+    assert_eq!((rect.x, rect.y), (876.0, 180.0));
+    let caret = s.core.caret().expect("the caret that placed the card");
+    assert_eq!((caret.x, caret.y, caret.height), (900.0, 600.0, 18.0));
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn a_card_with_no_caret_goes_to_its_resting_place_and_says_it_has_none() {
+    let mut s = setup(&GPU_KINDS, "no-caret");
+    s.core.open();
+    s.rig.turn();
+    assert!(s.core.caret().is_none());
+    let rect = s.core.rect().expect("the card's rectangle");
+    assert_eq!((rect.x, rect.y), (740.0, 215.0));
     let _ = std::fs::remove_dir_all(&s.state);
 }
 

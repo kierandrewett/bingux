@@ -18,18 +18,20 @@
 //! | ----------------------------- | ---------- | -------------------------------------------------------------------------------- |
 //! | `emoji::open`                 | export     | opens the picker if it is closed; answers its status                              |
 //! | `emoji::close`                | export     | closes it                                                                         |
-//! | `emoji::status`               | export     | JSON: `visible`, `count`, `results`, `activations`, `query`, `selected`, `error`, `tone`, `category`, `x`, `y`, `width`, `height` |
+//! | `emoji::status`               | export     | JSON: `visible`, `count`, `results`, `activations`, `query`, `selected`, `error`, `tone`, `category`, `x`, `y`, `width`, `height`, `caret` (the caret that placed the card, or null), `typing` (a choice waits for a text field) |
 //! | `bingux.emoji.chosen`         | event out  | the emoji that was chosen (text)                                                  |
 //! | `bingux.panel.opened/closed`  | event out  | `"emoji"` when the card came or went                                              |
 //! | `bingux.panel.opened`         | event in   | another panel opened, so the picker closes                                        |
 //!
 //! # Inserting the choice
 //!
-//! A choice goes into the text field of the app that had the keyboard before the picker. The picker closes, which gives the keyboard
-//! back; when the compositor says the window has an enabled text field again (the seat's `text_input`), the picker asks it to type
-//! the emoji there (`Seat.commit_text`), at the caret. A choice that no text field takes within three seconds is dropped, and a
-//! notification says so (`bingux-shell-client notify-message`, found by `BINGUX_SHELL_CLIENT`, else
-//! `<prefix>/libexec/bingux/bingux-shell-client` from the block's `prefix`, else on `PATH`). `design/surfaces/emoji.md` says more.
+//! A choice goes into the text field of the app that had the keyboard before the picker. The picker reads whether that window had an
+//! enabled text field when the card opens; with none, a choice has nothing to type into and a notification says so
+//! (`bingux-shell-client notify-message`, found by `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client` from the
+//! block's `prefix`, else on `PATH`). With one, the picker closes, which gives the keyboard back; when the compositor says the window
+//! has an enabled text field again (the seat's `text_input`), the picker asks it to type the emoji there (`Seat.commit_text`), at the
+//! caret. No clock ends the wait: it ends when another window has the keyboard (the seat's `focus`), and the choice is dropped with
+//! the same notification. `design/surfaces/emoji.md` says more.
 
 pub mod catalogue;
 pub mod insert;
@@ -86,14 +88,8 @@ impl Outside for Events {
         text_input::commit_text(&self.host, text, done).map_err(|error| error.to_string())
     }
 
-    fn after(&self, ms: u32, run: Box<dyn FnOnce()>) -> Box<dyn FnOnce()> {
-        let timer = self.host.after(ms, move |_| run());
-        Box::new(move || {
-            // A timer that has fired is already gone; stopping it twice is the only error there is.
-            if let Ok(timer) = timer {
-                let _ = timer.unsubscribe();
-            }
-        })
+    fn focused_window(&self) -> Option<u64> {
+        text_input::focused_window(&self.host)
     }
 
     fn failed(&self, reason: &str) {
@@ -129,6 +125,7 @@ impl Outside for Events {
 fn status(core: &Core) -> String {
     let picker = core.picker();
     let rect = core.rect();
+    let caret = core.caret();
     serde_json::json!({
         "visible": core.is_open(),
         "count": picker.catalogue_len(),
@@ -143,6 +140,8 @@ fn status(core: &Core) -> String {
         "y": rect.map_or(0.0, |r| r.y),
         "width": rect.map_or(0.0, |r| r.width),
         "height": rect.map_or(0.0, |r| r.height),
+        "caret": caret.map(|c| serde_json::json!({"x": c.x, "y": c.y, "width": c.width, "height": c.height})),
+        "typing": core.is_typing(),
     })
     .to_string()
 }
@@ -288,6 +287,11 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
         let core = Rc::clone(core);
         let changed: Rc<dyn Fn()> = Rc::new(move || core.text_field_changed());
         text_input::on_text_field_change(host, &changed)?;
+    }
+    {
+        let core = Rc::clone(core);
+        let changed: Rc<dyn Fn()> = Rc::new(move || core.focus_changed());
+        text_input::on_focus_change(host, &changed)?;
     }
     Ok(())
 }
