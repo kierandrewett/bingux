@@ -1565,6 +1565,24 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let hub = Hub::new(Model::new());
     let plugin = Plugin::new(Some(host.clone()), hub.clone(), prefs::state_dir());
     plugin.read_prefs();
+    // The block's one setting: where the card runs. A session before a login, or over a locked one, shows only what it grants.
+    let context = g.config().ok().and_then(|block| {
+        block
+            .get("context")
+            .ok()
+            .flatten()
+            .and_then(|node| node.string().ok().map(str::to_owned))
+    });
+    match context.as_deref() {
+        None | Some("desktop") => {}
+        Some("locked" | "greeter" | "kiosk") => hub.data(|data| data.restricted = true),
+        Some(other) => host.say(
+            LogLevel::Warn,
+            &format!(
+                "control-centre: `context` is one of desktop, locked, greeter, kiosk, not `{other}`"
+            ),
+        ),
+    }
     // The session manager's monitor is attached before any request can be made (`BsmDesktop.qml`).
     plugin.start_monitor();
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));

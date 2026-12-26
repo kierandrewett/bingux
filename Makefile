@@ -29,7 +29,7 @@ all: native shell shell-plugins daemons
 # The shell's surfaces that are Gnoblin plugins: one library each (libbingux_shell_<name>.so), loaded by the compositor and linked
 # against Gnoblin's own libraries, which GNOBLIN_PREFIX names (the prefix that holds bin/gnoblin and lib/libgnoblin-core.so.1;
 # GNOBLIN_LIB_DIR when they are somewhere else, such as lib64). The names are SHELL_PLUGINS in scripts/install-shell.py.
-SHELL_PLUGIN_CRATES ?= capture control-centre dock emoji notifications osd search sidebar switcher top-bar wallpaper window-frames window-tools
+SHELL_PLUGIN_CRATES ?= capture control-centre dock emoji greetd-greeter notifications osd search sidebar switcher top-bar wallpaper window-frames window-tools
 GNOBLIN_LIB_DIR ?= $(if $(GNOBLIN_PREFIX),$(GNOBLIN_PREFIX)/lib)
 shell-plugins:
 	@test -n '$(GNOBLIN_LIB_DIR)' || { echo 'make shell-plugins: set GNOBLIN_PREFIX to the Gnoblin install the plugins are built for (GNOBLIN_LIB_DIR if its libraries are not in PREFIX/lib)' >&2; exit 1; }
@@ -273,7 +273,7 @@ check-static:
 	python3 tests/qmldir-complete.py
 	node --test tests/bsm-session.test.mjs tests/bsm-readiness.test.mjs tests/desktop-layout.test.mjs tests/control-layout.test.mjs
 
-# The login greeter (QML, driven with the built bingux-shell) and the bsm greeter
+# The bsm greeter
 # (`bingux-bsm-greeter`, against the fake bsm control server), in headless Sway. Needs sway,
 # grim and wtype. shell-archive.py installs the build into a scratch prefix and runs the
 # production greeters from the packed archive. The lock screen is a Rust program with its own session
@@ -282,7 +282,6 @@ SHELL_BIN = $(abspath $(BUILD_DIR))/bingux-shell/quickshell/src/bingux-shell
 check-session: native daemons shell
 	mkdir -p $(BUILD_DIR)/qml/Bingux/Wayland
 	cp $(BUILD_DIR)/wayland-sync/libbinguxwaylandsync.so native/wayland-sync/qmldir $(BUILD_DIR)/qml/Bingux/Wayland/
-	QS_TEST_BIN=$(SHELL_BIN) BINGUX_SESSION_BIN=$(CARGO_TARGET)/release/bingux-session python3 tests/greeter-ui.py
 	BINGUX_BSM_GREETER_BIN=$(CARGO_TARGET)/release/bingux-bsm-greeter python3 tests/bsm-greeter-session.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/identify.py
 	QS_TEST_BIN=$(SHELL_BIN) python3 tests/pad-help.py

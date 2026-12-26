@@ -18,6 +18,8 @@ _spec = importlib.util.spec_from_file_location("install_shell", ROOT / "scripts/
 install_shell = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(install_shell)
 SHELL_PLUGINS = install_shell.SHELL_PLUGINS
+# The plugins of gnoblin/bingux.kdl: the others run in a session of their own and have their block there.
+DESKTOP_PLUGINS = tuple(name for name in SHELL_PLUGINS if name not in install_shell.OWN_SESSION_PLUGINS)
 
 
 def library_name(plugin):
@@ -71,11 +73,10 @@ BUILD_OUTPUTS = (
 
 # What only the Bingux OS image installs (--os-image): the login screen and its system files.
 OS_IMAGE_FILES = (
-    "usr/bin/bingux-greeter",
     "usr/bin/bingux-greeter-session",
     "usr/bin/bingux-bsm-greeter",
     "usr/libexec/bingux/bingux-bsm-greeter",
-    "usr/share/bingux/greeter/gnoblin.lua",
+    "usr/share/bingux/greeter/gnoblin.kdl",
     "usr/share/bingux/greeter/greetd.toml",
     "usr/share/polkit-1/rules.d/50-bingux-greeter.rules",
     "usr/lib/tmpfiles.d/bingux-greeter.conf",
@@ -98,13 +99,13 @@ class InstallTest(unittest.TestCase):
     def check_session_file(self, kdl, plugin_dir, bin_dir, libexec_dir):
         """What every copy of gnoblin/bingux.kdl holds, with the paths of its install written in."""
         blocks = dict(re.findall(r"^([a-z][a-z0-9-]*) \{\n(.*?)^\}", kdl, re.M | re.S))
-        for name in SHELL_PLUGINS:
+        for name in DESKTOP_PLUGINS:
             self.assertIn(block_name(name), blocks, f"the plugin {name} has no block")
             self.assertIn(f'    path "{plugin_dir}/{library_name(name)}"\n', blocks[block_name(name)])
         # A block with a `path` is a plugin that ships: no other one, and none twice.
         self.assertEqual(
             sorted(name for name, body in blocks.items() if "    path " in body),
-            sorted(block_name(name) for name in SHELL_PLUGINS),
+            sorted(block_name(name) for name in DESKTOP_PLUGINS),
         )
         # The plugins that start a Bingux program say the prefix they are installed under (the plugin cannot learn it itself).
         prefix = bin_dir.removesuffix("/bin")
@@ -406,12 +407,11 @@ class InstallTest(unittest.TestCase):
             )
             for path in OS_IMAGE_FILES:
                 self.assertTrue((stage / path).exists(), path)
-            self.assertEqual(os.readlink(stage / "usr/bin/bingux-greeter"), "bingux-shell")
             dropin = (stage / "usr/lib/systemd/user/bingux.target.d/10-bingux-os.conf").read_text()
             self.assertIn("Wants=bingux-greeter-export.service bingux-greeter-export.path", dropin)
             # The greeter account has no profile: its scripts name the install's own programs.
             greeter = (stage / "usr/bin/bingux-greeter-session").read_text()
-            self.assertIn("/usr/share/bingux/greeter/gnoblin.lua", greeter)
+            self.assertIn("/usr/share/bingux/greeter/gnoblin.kdl", greeter)
             self.assertNotIn(str(stage), greeter)
 
     def test_os_image_is_refused_for_a_user_install(self):

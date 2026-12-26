@@ -160,9 +160,6 @@ SessionRow 1.0 SessionRow.qml
 SessionShadow 1.0 SessionShadow.qml
 StatusBar 1.0 StatusBar.qml
 SessionSlider 1.0 SessionSlider.qml
-GreeterAuthentication 1.0 GreeterAuthentication.qml
-GreeterCatalog 1.0 GreeterCatalog.qml
-GreeterScreen 1.0 GreeterScreen.qml
 NotesSlashMenu 1.0 NotesSlashMenu.qml
 
 

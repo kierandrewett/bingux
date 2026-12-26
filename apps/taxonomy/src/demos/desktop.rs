@@ -1393,6 +1393,152 @@ fn greeter_progress(
     .into_element()
 }
 
+/// The specimen's 16:9 display, a laptop's, under a 32 px bar.
+const KIOSK_DISPLAY: (f32, f32) = (1280.0, 800.0);
+
+fn kiosk_specimen(wide: bool) -> Element {
+    let metrics = if wide {
+        KioskMetrics::wide(KIOSK_DISPLAY, 32.0)
+    } else {
+        KioskMetrics::compact(KIOSK_DISPLAY, 32.0, 120.0)
+    };
+    let chrome = KioskChrome {
+        title: "Welcome to Bingux".to_owned(),
+        lead: "Choose a language for the installer and the installed system.".to_owned(),
+        back: true,
+        primary: "Continue".to_owned(),
+        secondary: "Try Bingux".to_owned(),
+        secondary_visible: true,
+        ..KioskChrome::default()
+    };
+    let body = rect()
+        .width(Size::fill())
+        .child(
+            kiosk_option("English (United Kingdom)", 1.0, |()| {})
+                .selected(true)
+                .ticked(true),
+        )
+        .child(kiosk_option("Deutsch (Deutschland)", 1.0, |()| {}).detail("German"));
+    desktop_scope(
+        kiosk_screen(
+            metrics,
+            kiosk_card(metrics, chrome, body, |_: KioskEvent| {}),
+        )
+        .into_element(),
+    )
+    .into_element()
+}
+
+pub const KIOSK: &[Spec] = &[
+    Spec::forced("The wide card on a screen", || kiosk_specimen(true)),
+    Spec::forced("The compact card on a narrow screen", || {
+        kiosk_specimen(false)
+    }),
+    Spec::live("A page change fades and slides", || {
+        let tokens = use_tokens();
+        let mut second = use_state(|| false);
+        let page = |text: &'static str| kiosk_text(text, 1.0).tone(KioskTone::Text).into_element();
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S4), w(Dim::Menu)])
+                .child(session_button("Next page", move |()| second.set(!second())))
+                .child(
+                    rect()
+                        // ui-lint: allow(a specimen's own size: the stack fills the room it is given)
+                        .height(Size::px(60.0))
+                        .child(kiosk_page_stack(
+                            if second() { "two" } else { "one" },
+                            true,
+                            if second() {
+                                page("The second page")
+                            } else {
+                                page("The first page")
+                            },
+                        )),
+                ),
+        )
+    }),
+    Spec::forced("Notices, one for each tone", || {
+        let tokens = use_tokens();
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S2), w(Dim::Menu)])
+                .child(kiosk_notice(
+                    KioskTone::Info,
+                    "Good to know",
+                    "Nothing is written until you confirm.",
+                    1.0,
+                ))
+                .child(kiosk_notice(
+                    KioskTone::Success,
+                    "Ready",
+                    "The disk has room.",
+                    1.0,
+                ))
+                .child(kiosk_notice(
+                    KioskTone::Warning,
+                    "Check the clock",
+                    "The time zone is a guess.",
+                    1.0,
+                ))
+                .child(kiosk_notice(
+                    KioskTone::Danger,
+                    "This erases data",
+                    "Installing erases the whole disk.",
+                    1.0,
+                )),
+        )
+    }),
+    Spec::live("Choice rows, a switch row and a field", || {
+        let tokens = use_tokens();
+        let mut name = use_state(|| "bingux".to_owned());
+        let mut on = use_state(|| true);
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S2), w(Dim::Menu)])
+                .child(
+                    kiosk_option("English (United Kingdom)", 1.0, |()| {})
+                        .selected(true)
+                        .ticked(true),
+                )
+                .child(
+                    kiosk_option("Keyboard", 1.0, |()| {})
+                        .detail("Not available")
+                        .enabled(false),
+                )
+                .child(
+                    kiosk_switch_row("Set the clock automatically", on(), 1.0, move |value| {
+                        on.set(value)
+                    })
+                    .note("Uses the network."),
+                )
+                .child(
+                    kiosk_field(name(), 1.0, move |text: String| name.set(text))
+                        .caption("Computer name")
+                        .placeholder("bingux"),
+                ),
+        )
+    }),
+    Spec::forced("A scrolling body and the install log", || {
+        let tokens = use_tokens();
+        let rows = rect()
+            .width(Size::fill())
+            .children((0..12).map(|row| kiosk_text(format!("Row {row}"), 1.0).into_element()));
+        let lines: Vec<String> = (0..40).map(|n| format!("[copy] line {n}")).collect();
+        on_stage(
+            rect()
+                .tw(&tokens, &[flex_col(), gap(S4), w(Dim::Menu)])
+                .child(
+                    rect()
+                        // ui-lint: allow(a specimen's own size: the body is as tall as the page it scrolls in)
+                        .height(Size::px(120.0))
+                        .child(kiosk_scroll(rows, 1.0)),
+                )
+                .child(kiosk_log(Rc::new(lines), 1.0, 120.0)),
+        )
+    }),
+];
+
 pub const GREETER: &[Spec] = &[
     Spec::forced("The buttons and the network mark of the corners", || {
         on_stage(

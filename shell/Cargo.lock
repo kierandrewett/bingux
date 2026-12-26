@@ -513,6 +513,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-greetd-greeter"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-hello"
 version = "0.1.0"
 dependencies = [

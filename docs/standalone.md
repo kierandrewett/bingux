@@ -64,7 +64,6 @@ symlinks to the binary and select the same modes:
 | Command              | Mode       | Entry file          |
 | -------------------- | ---------- | ------------------- |
 | `bingux`             | `desktop`  | `shell.qml`         |
-| `bingux-greeter`     | `greeter`  | `GreeterShell.qml`  |
 | `bingux-popouts`     | `popouts`  | `PopoutsShell.qml`  |
 | `bingux-search-ui`   | `search`   | `SearchShell.qml`   |
 | `bingux-switcher-ui` | `switcher` | `SwitcherShell.qml` |
@@ -72,9 +71,8 @@ symlinks to the binary and select the same modes:
 `bingux-lock` is not one of them. The lock screen is a Rust program, `shell/lock`,
 installed as its own binary (see [locking](locking.md)).
 
-`bingux-greeter` is the login screen of Bingux OS; only the image's install
-(`make install OS_IMAGE=1`) creates that link. The shell archive holds its entry
-file in every install.
+The login screen of Bingux OS is not a mode of `bingux-shell`: it is the `greetd-greeter` plugin of the greeter session's Gnoblin
+(`design/surfaces/greetd-greeter.md`), which the image's install (`make install OS_IMAGE=1`) configures.
 
 On first start the binary unpacks the archive into
 `$XDG_CACHE_HOME/bingux/shell/<content id>/` (or `/tmp/bingux-shell-<uid>`

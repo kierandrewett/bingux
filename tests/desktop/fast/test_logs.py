@@ -145,3 +145,46 @@ def test_a_named_callback_line_is_read_too(tmp_path: Path):
     log.write_text(named.format(asleep=250000) + "\n")
     with pytest.raises(AssertionError, match=r"1 error line\(s\)[\s\S]*asleep for 250 ms"):
         logs.scan_logs({"gnoblin.log": log}).assert_clean()
+
+
+STRIKE = (
+    "ERROR  compositor/core         the plugin greetd-greeter: the callback post of generation 21 ran past its 2s budget; strike 1 within "
+    "30 s (three degrade the plugin); a native callback cannot be interrupted, so the plugin host thread stays held until it returns  "
+    'plugin="greetd-greeter" generation=21'
+)
+HELD = (
+    "WARN   compositor/core         shell: slow callback (wall time over 100 ms; the compositor strikes one at 2000 ms): "
+    "wall_us=2077298 cpu_us=76812 runnable_wait_us=2000491 asleep_us={asleep} voluntary_switches={switches} forced_switches=3 "
+    'major_faults=0 pump_us=2077251 arm_us=46 prepare_us=0 watch_looks=1 watch_gap_ms=2070  generation=21 plugin="{plugin}"'
+)
+
+
+def scan(tmp_path: Path, *lines: str) -> logs.LogReport:
+    log = tmp_path / "gnoblin.log"
+    log.write_text("\n".join(lines) + "\n")
+    return logs.scan_logs({"gnoblin.log": log})
+
+
+def test_the_compositors_strike_on_a_callback_that_only_waited_for_a_cpu_is_the_machines(tmp_path: Path):
+    between = "WARN   compositor/core         the plugin greetd-greeter: post of generation 21 returned after 2.1s"
+    report = scan(tmp_path, STRIKE, between, HELD.format(asleep=0, switches=0, plugin="greetd-greeter"))
+    report.assert_clean()
+    assert [finding.kind for finding in report.findings] == ["allowed"]
+    assert "no wait of the code" in report.findings[0].reason
+
+
+def test_the_strike_stays_an_error_when_the_callback_slept_or_its_line_is_not_there(tmp_path: Path):
+    slept = scan(tmp_path, STRIKE, HELD.format(asleep=1900000, switches=4, plugin="greetd-greeter"))
+    assert [finding.kind for finding in slept.findings] == ["error", "error"], (
+        "the sleep is the finding, and the strike is its cost"
+    )
+    assert [finding.kind for finding in scan(tmp_path, STRIKE).findings] == ["error"], (
+        "nothing says what the callback did"
+    )
+    other = scan(tmp_path, STRIKE, HELD.format(asleep=0, switches=0, plugin="top-bar"))
+    assert [finding.kind for finding in other.findings] == ["error"], "another plugin's callback is not this one"
+    short = HELD.replace("wall_us=2077298", "wall_us=900000")
+    assert [
+        finding.kind
+        for finding in scan(tmp_path, STRIKE, short.format(asleep=0, switches=0, plugin="greetd-greeter")).findings
+    ] == ["error"]

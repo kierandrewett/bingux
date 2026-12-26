@@ -27,10 +27,10 @@ distro/
 distro/build.sh --gnoblin ~/dev/gnoblin
 ```
 
-- The Gnoblin checkout must contain greeter mode (`gnoblin --greeter`), which
-  is on the `feat/greeter-mode` branch until it reaches Gnoblin's `main`, and
-  the session-lock fixes (`a05f29ae`, `2317ff42`, `4f33ee52`): without them the
-  lock screen stays black and unlocking crashes the compositor.
+- The Gnoblin checkout must contain the session-lock fixes (`a05f29ae`,
+  `2317ff42`, `4f33ee52`): without them the lock screen stays black and
+  unlocking crashes the compositor. The greeter session runs
+  `gnoblin --config`; it needs no greeter mode.
 - Both checkouts must be committed: the Bingux archive comes from
   `scripts/make-source-archive.sh` and the Gnoblin bundle from Gnoblin's
   `scripts/build-release-assets.sh --source-only`, which archive `HEAD`.
@@ -123,7 +123,7 @@ QEMU runs of the tests below):
 ## Kiosk flow
 
 1. Power on the image; systemd-boot (UEFI) or syslinux (BIOS) waits 5 s.
-2. `greetd` starts the Gnoblin greeter session with `bingux-greeter`. Sign in
+2. `greetd` starts the Gnoblin greeter session, whose `greetd-greeter` plugin draws the login screen. Sign in
    as `live` / `live` (the live account, created before greetd starts).
 3. Signing in starts a Gnoblin session with the Bingux shell. Lock with
    `gnoblinctl session lock`; log out with `gnoblinctl session logout`.
@@ -200,9 +200,9 @@ tests/distro-branding.py [--iso ISO] [--root DIR]   # no "Arch" in names the use
 ```
 
 Screenshots for the docs come from `tests/installer-shots.py` (written to
-`build/installer-shots`, or `BINGUX_INSTALLER_SHOTS`), `tests/greeter-ui.py`
-(`build/kiosk-shots`, or `BINGUX_GREETER_SHOTS`). Convert the PNGs to webp before
-committing them under `docs/images/`.
+`build/installer-shots`, or `BINGUX_INSTALLER_SHOTS`) and from the greeter's session
+test (`tests/desktop/session/test_greetd_greeter.py`, which saves them under its
+artefact folder). Convert the PNGs to webp before committing them under `docs/images/`.
 
 Both start QEMU headless (KVM when `/dev/kvm` is writable), press keys and
 take screenshots through the QEMU monitor, and write their results to
