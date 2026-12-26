@@ -1706,6 +1706,36 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
 }
 
 #[test]
+fn a_click_on_the_corner_a_card_is_rounded_away_from_is_an_outside_click() {
+    // A menu that opens with its corner at the pointer is under the pointer's next click at the same place: the compositor
+    // hit-tests the node's rectangle, so the corner the card is cut away from has to count as outside, or the click does nothing.
+    let mut popups = with_popup(|| {
+        let mut spec = plain_popup();
+        spec.look.radius = 20.0;
+        spec
+    });
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    pointer(rig, node, "press", 30.0, 30.0, 0x111);
+    pointer(rig, node, "release", 30.0, 30.0, 0x111);
+    rig.turn();
+    assert!(rig.comp.exists(node.0), "a click where the card is drawn is the card's");
+
+    pointer(rig, node, "press", 1.0, 1.0, 0x111);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "closing waits for the release, as it does for the catcher"
+    );
+    pointer(rig, node, "release", 1.0, 1.0, 0x111);
+    rig.turn();
+    assert!(
+        !rig.comp.exists(node.0),
+        "a click at the corner the rounding cuts away closes the menu"
+    );
+}
+
+#[test]
 fn a_grab_is_held_while_the_popup_is_open_and_released_when_it_closes() {
     let mut popups = with_popup(|| PopupSpec {
         grab: true,

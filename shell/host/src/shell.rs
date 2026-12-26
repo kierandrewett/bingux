@@ -32,7 +32,7 @@ use crate::inset::Insets;
 use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
-use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
+use crate::stage::{Event, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Stage, Timed, Val};
 use crate::timing::{self, Over, Painted, Part, Timing};
 
 /// How long a burst of output changes is waited out before the nodes follow it.
@@ -1428,6 +1428,14 @@ impl<S: Stage> Shell<S> {
                     }
                     return;
                 }
+                // A press where a card's rounded corner cuts the card away is outside it: the compositor hit-tests the node's whole
+                // rectangle, and a menu that opens with its corner at the pointer would take the next click at the same place.
+                if self.on_cut_corner(&event) {
+                    if event.kind == "release" {
+                        self.dismiss_all(now);
+                    }
+                    return;
+                }
                 let Some(input) = self.input.map(&event, now) else {
                     return;
                 };
@@ -1565,6 +1573,39 @@ impl<S: Stage> Shell<S> {
         if let Some(popup) = target {
             let id = popup.id;
             self.close_popup(id, now);
+        }
+    }
+
+    /// Whether a press or release of `event` is on a menu card at a point its corners cut away: inside the node's rectangle, outside
+    /// the rounded shape the card is drawn in. A free card (a toast) has no outside click and is left alone.
+    fn on_cut_corner(&self, event: &NodeEvent) -> bool {
+        if !matches!(event.kind.as_str(), "press" | "release") {
+            return false;
+        }
+        let Some(popup) = self
+            .popups
+            .iter()
+            .find(|p| p.node == event.node && p.is_open() && !p.spec.free)
+        else {
+            return false;
+        };
+        let (width, height) = (popup.rect.width, popup.rect.height);
+        let radius = popup.spec.look.radius.min(width / 2.0).min(height / 2.0);
+        if radius <= 0.0 {
+            return false;
+        }
+        let centre = |at: f64, extent: f64| {
+            if at < radius {
+                Some(radius)
+            } else if at > extent - radius {
+                Some(extent - radius)
+            } else {
+                None
+            }
+        };
+        match (centre(event.x, width), centre(event.y, height)) {
+            (Some(cx), Some(cy)) => (event.x - cx).hypot(event.y - cy) > radius,
+            _ => false,
         }
     }
 
