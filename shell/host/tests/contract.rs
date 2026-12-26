@@ -1088,7 +1088,7 @@ fn corners_shadows_borders_and_blur_are_node_effects_in_paint_order() {
     assert_eq!(
         blur.program.len(),
         9,
-        "the blur plugin's plan for its defaults"
+        "gnoblin::blur plan for the defaults"
     );
     assert_eq!(blur.pad, 58.0);
     assert!(

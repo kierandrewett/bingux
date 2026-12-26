@@ -24,7 +24,7 @@ use bingux_ui::embed::{
     resolve_popup,
 };
 
-use crate::blur::Blur;
+use crate::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };

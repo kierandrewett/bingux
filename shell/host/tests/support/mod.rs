@@ -676,14 +676,15 @@ fn effect_properties(fx: &Fx) -> gnoblin_tree_client::tree_mirror::effect::Prope
             colour: colour.hex(),
             ..Properties::default()
         },
-        Fx::Program { passes, pad } => Properties {
+        Fx::Blur(plan) => Properties {
             kind: "program".to_owned(),
-            pad: *pad,
-            program: passes
+            pad: plan.pad,
+            program: plan
+                .passes
                 .iter()
                 .map(|pass| gnoblin_proto::tree::effect_pass::Properties {
                     source: pass.source.clone(),
-                    first: pass.first.clone(),
+                    first: pass.first.spelling(),
                     downscale: u64::from(pass.downscale),
                     params: pass.params.clone(),
                     ..Default::default()

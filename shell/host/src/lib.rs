@@ -21,7 +21,6 @@
 //! The crate names no Freya type and no Skia type: a renderer arrives as a [`Content`].
 
 pub mod args;
-pub mod blur;
 pub mod chores;
 pub mod content;
 pub mod curve;
@@ -51,7 +50,8 @@ pub mod stall;
 pub mod timing;
 pub mod worker;
 
-pub use blur::Blur;
+/// How the blur behind a surface looks: Gnoblin's own blur settings (`gnoblin::blur`).
+pub use gnoblin::blur::Settings as Blur;
 pub use chores::Chores;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
 pub use curve::Curve;

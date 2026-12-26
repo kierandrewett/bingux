@@ -10,9 +10,7 @@ use std::rc::Rc;
 
 use gnoblin::stdlib::Desks;
 use gnoblin::stdlib::prelude::*;
-use gnoblin::tree::{
-    Effect, EffectKind, Node, NodeId, Pixels, PluginValue, ProgramPass, Timing, Value,
-};
+use gnoblin::tree::{Effect, EffectKind, Node, NodeId, Pixels, PluginValue, Timing, Value};
 use gnoblin::{CoreError, ErrorKind, Gnoblin, Host, LogLevel, Subscription};
 
 use crate::log::Say;
@@ -302,17 +300,7 @@ fn effect(fx: &Fx) -> Effect {
             colour: colour.hex(),
             ..Effect::new(EffectKind::Background)
         },
-        Fx::Program { passes, pad } => Effect::program(
-            passes
-                .iter()
-                .map(|pass| ProgramPass {
-                    downscale: pass.downscale,
-                    params: pass.params.clone(),
-                    ..ProgramPass::new(&pass.source, &pass.first)
-                })
-                .collect(),
-            *pad,
-        ),
+        Fx::Blur(plan) => Effect::blur(plan),
     }
 }
 
@@ -474,7 +462,7 @@ impl Stage for GnoblinStage {
 
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         timed(|| {
-            let program = |fx: &&Fx| matches!(fx, Fx::Program { .. });
+            let program = |fx: &&Fx| matches!(fx, Fx::Blur(_));
             let wants_programs = effects.iter().any(|fx| program(&fx));
             if wants_programs && !self.programs_refused {
                 let all: Vec<Effect> = effects.iter().map(effect).collect();
