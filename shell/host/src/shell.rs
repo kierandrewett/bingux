@@ -2913,20 +2913,26 @@ impl<S: Stage> Shell<S> {
         }
     }
 
-    /// Writes a number to a popup, translating a global `x` or `y` to the output's own: a card's place is its frame's, and its
-    /// frame's top is half a [`PIVOT_BAND`] above the card's top edge.
+    /// Shows or hides a popup: the card's node and the live window views over it.
     fn popup_visible(&mut self, id: PopupId, visible: bool) {
         let Some(popup) = self.popups.iter().find(|p| p.id == id && p.is_open()) else {
             return;
         };
-        if let Err(error) = self.stage.set(popup.node, "visible", Val::Bool(visible)) {
-            self.log(
-                Level::Warn,
-                &format!("shell: a popup could not be shown or hidden: {error}"),
-            );
+        let nodes: Vec<Nid> = std::iter::once(popup.node)
+            .chain(popup.views.iter().copied())
+            .collect();
+        for node in nodes {
+            if let Err(error) = self.stage.set(node, "visible", Val::Bool(visible)) {
+                self.log(
+                    Level::Warn,
+                    &format!("shell: a popup could not be shown or hidden: {error}"),
+                );
+            }
         }
     }
 
+    /// Writes a number to a popup, translating a global `x` or `y` to the output's own: a card's place is its frame's, and its
+    /// frame's top is half a [`PIVOT_BAND`] above the card's top edge.
     fn popup_number(&mut self, id: PopupId, property: &'static str, value: f64) {
         let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
             return;

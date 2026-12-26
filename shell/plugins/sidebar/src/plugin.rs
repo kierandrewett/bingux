@@ -2,7 +2,8 @@
 //!
 //! The controller ([`Core`]) knows the sidebar's rules and not the host; this is where its parts meet it. [`install`] makes the
 //! surfaces on any stage (the contract tests make them on Gnoblin's test compositor), and [`run`] adds what a running compositor
-//! gives: the exports, the events, the full-screen windows and the preferences file.
+//! gives: the exports, the events, the full-screen windows and the preferences file. It hears `bingux.panel.opened` and `closed` for
+//! `capture` and puts itself away (the pill, the edge sensor and the panel) while the capture selector is open.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

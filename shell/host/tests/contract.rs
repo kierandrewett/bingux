@@ -1689,8 +1689,7 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
 }
 
 #[test]
-fn a_popup_that_asks_for_it_closes_on_the_press_outside_and_one_that_does_not_waits_for_the_release()
- {
+fn a_popup_that_asks_for_it_closes_on_the_press_outside() {
     // `ShellPopup.qml:177-181`: `onPressed: root.visible = false`.
     let mut popups = with_popup(|| PopupSpec {
         dismiss_on_press: true,

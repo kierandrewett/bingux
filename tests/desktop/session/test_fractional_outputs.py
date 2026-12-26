@@ -78,8 +78,10 @@ def call(session: Session, *args: str) -> str:
 
 def test_the_toast_the_emoji_card_and_the_capture_selector_on_outputs_at_1_25_and_1_5(two):
     session = two()
-    scales = sorted(round(float(o["scale"]), 2) for o in session._objects("output") if "scale" in o)
-    assert not scales or scales == [1.25, 1.5], scales
+    outputs = session._objects("output")
+    reported = [output.get("scale", output.get("output_scale")) for output in outputs]
+    assert None not in reported, f"every output reports its scale: {outputs}"
+    assert sorted(round(float(scale), 2) for scale in reported) == [1.25, 1.5], reported
     session.run(
         ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", OBJECT, "--method",
          f"{NOTIFICATIONS}.Notify", "--", "test", "0", "", "Fractional", "a toast", "@as []", "{}", "0"]
