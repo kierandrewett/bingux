@@ -785,6 +785,16 @@ def card_of(frames: list[Frame], before: Screenshot, region: Box, after: float =
     return Card(best.shot, best.box, before, region, psm=6, pad=0)
 
 
+# How long after a key a picture that was started then must still show the label for the label to count as held: its hold is
+# 1200 ms, and the picture is of the screen at some moment after it was started.
+HOLD_SEEN = 0.9
+
+
+def label_up_after(frames: list[Frame], moment: float) -> bool:
+    """Whether a picture that was started at or after `moment` (a `time.monotonic()` value) has the label in it."""
+    return any(f.box is not None and f.started >= moment for f in frames)
+
+
 def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
     session = start(workspaces=True)
     time.sleep(2.0)
@@ -814,16 +824,24 @@ def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
 def test_the_label_goes_by_itself_after_the_hold(start):
     session = start(workspaces=True)
     before = blank(session)
-    sent, delivered = switch_to(session, 2)
-    frames = watch(session, before)
+    sent = delivered = 0.0
+    frames: list[Frame] = []
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        # The label of the last attempt has gone (the watch ends when it has); the next change is the other way.
+        sent, delivered = switch_to(session, 2 if attempt % 2 else 1)
+        frames = watch(session, before)
+        if label_up_after(frames, sent + HOLD_SEEN):
+            break
     shown = [f for f in frames if f.box is not None]
     assert shown, "the label never came up"
+    # A picture that was started `n` s after the key and has the label shows it was up `n` s after the key, whatever else a busy
+    # machine delayed; one attempt can miss that on a slow machine and says nothing then, so it is made again.
+    assert label_up_after(frames, sent + HOLD_SEEN), (
+        f"it stays 1200 ms (`WorkspaceChangeState.qml` holdDuration): no picture started {HOLD_SEEN} s after the key had it, "
+        f"in {CLICK_ATTEMPTS} attempts"
+    )
     gone = frames[-1]
     assert gone.box is None, "the label went by itself"
-    # The frame that found it gone was read before it came back, so it came back no sooner than the label went.
-    assert gone.at - sent >= 1.1, (
-        f"it stays 1200 ms (`WorkspaceChangeState.qml` holdDuration): found gone {gone.at - sent:.2f} s after the key"
-    )
     last = shown[-1].started - delivered
     assert last <= 3.0, (
         f"and goes soon after, with its 180 ms fade: still up in a frame started {last:.2f} s after the key"
@@ -833,23 +851,63 @@ def test_the_label_goes_by_itself_after_the_hold(start):
 def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start):
     session = start(workspaces=True)
     before = blank(session)
-    first_sent, _ = switch_to(session, 2)
-    # The second change comes while the first label is up (it holds 1200 ms) and late enough that a hold that was not restarted
-    # would end well before the second one does.
-    time.sleep(0.6)
-    second_sent, second_delivered = switch_to(session, 3)
-    frames = watch(session, before)
-    card = card_of(frames, before, change_region(session), after=second_delivered + 0.15)
-    assert card.has("Workspace 3") and card.has("Chat"), f"the new change replaced the words: {card.reads()!r}"
-    assert not card.has("Mail"), f"nothing of the first change is left beside it: {card.reads()!r}"
+    region = change_region(session)
+    frames: list[Frame] = []
+    after = 0.0
+    first_sent = second_sent = 0.0
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        if attempt > 1:
+            # The pictures of the last attempt did not show what the test needs: back to the first workspace, and wait for the
+            # label of that change to go too.
+            switch_to(session, 1)
+            session.wait_until(
+                lambda: session.capture().changed_box(before, region) is None, 15, "the label of the way back to go"
+            )
+        first_sent, _ = switch_to(session, 2)
+        # The second change comes while the first label is up (it holds 1200 ms) and late enough that a hold that was not
+        # restarted would end well before the second one does.
+        time.sleep(0.6)
+        second_sent, second_delivered = switch_to(session, 3)
+        frames = watch(session, before)
+        after = second_delivered + 0.15
+        # Up in a picture started after the first hold would have ended (with a margin) and after the second hold had run for
+        # `HOLD_SEEN` s: the second change restarted the hold and it ran its own 1200 ms.
+        # The first label was surely up when the second key came: a first label that had gone by then is not replaced.
+        replaced = second_delivered - first_sent <= 1.0
+        if (
+            replaced
+            and label_up_after(frames, after)
+            and label_up_after(frames, max(first_sent + 1.4, second_sent + HOLD_SEEN))
+        ):
+            break
+    assert replaced, f"the second key never came while the first label was up, in {CLICK_ATTEMPTS} attempts"
+    # A slow machine can take the label's whole second hold between two pictures; an attempt without those pictures says
+    # nothing about the label, so it is made again.
+    seen = [f for f in frames if f.box is not None and f.started >= after]
+    assert seen, f"no picture of the second label was started after the second change, in {CLICK_ATTEMPTS} attempts"
+    assert label_up_after(frames, max(first_sent + 1.4, second_sent + HOLD_SEEN)), (
+        f"the second change restarted the hold and it ran its own 1200 ms: no picture started after the first hold's end "
+        f"(first key + 1.4 s) and {HOLD_SEEN} s after the second key had the label, in {CLICK_ATTEMPTS} attempts"
+    )
+
+    def differing(frame: Frame) -> int:
+        return int((np.abs(frame.shot.pixels.astype(int) - before.pixels.astype(int)).max(axis=2) > 25).sum())
+
+    # A card the compositor has drawn before its words are laid out is an outline without words: the pictures with the most pixels
+    # are read, most first, until one has the words of the second change.
+    reads: list[str] = []
+    said = False
+    for frame in sorted(seen, key=differing, reverse=True)[:8]:
+        card = Card(frame.shot, frame.box, before, region, psm=6, pad=0)
+        reads.append(card.reads())
+        assert not card.has("Mail"), f"nothing of the first change is left beside it: {reads!r}"
+        if card.has("Workspace 3") and card.has("Chat"):
+            Image.fromarray(frame.shot.pixels).save(session.artefacts / "workspace-replaced.png")
+            said = True
+            break
+    assert said, f"the new change replaced the words: {reads!r}"
     gone = frames[-1]
     assert gone.box is None, "the label went by itself"
-    assert gone.at - first_sent >= 1.2 + 0.4, (
-        f"the second change restarted the hold: found gone {gone.at - first_sent:.2f} s after the first key"
-    )
-    assert gone.at - second_sent >= 1.1, (
-        f"and it ran its own 1200 ms: found gone {gone.at - second_sent:.2f} s after the second key"
-    )
 
 
 def focused(session: Session, client) -> bool:
@@ -892,8 +950,11 @@ def test_the_label_takes_no_click_and_not_the_keyboard(start):
         switch_to(session, 2)
         time.sleep(3.0)
         switch_to(session, 1)
-        time.sleep(0.3)
-        assert focused(session, other), "the label did not take the keyboard from the window that had it"
+        # The keyboard is read until it is back on the second window, with nothing between the key and the click: a window
+        # that is slow to take it back says nothing about the label, and one that never does fails after 10 s.
+        session.wait_until(
+            lambda: focused(session, other), 10, "the label to leave the keyboard with the window that had it"
+        )
         session.click(*point, settle=0.0)
         # The label is up in the first picture taken after the click, so it was up when the click came.
         clicked = session.capture().changed_box(rest, label) is not None
