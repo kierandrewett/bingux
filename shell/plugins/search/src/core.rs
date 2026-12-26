@@ -183,7 +183,7 @@ pub struct Core {
     tip: Tip,
     /// What the dock keeps under the card (`dockSafeInset`, `shell.qml:209`): its edge when it is shown, else 0. A cell the plugin
     /// shares, so an update that comes while the core is borrowed is kept, and the next turn of an open card finds it
-    /// ([`Core::keep_clear_of_dock`]); the QML's `searchUsableBottom` is a live binding to it.
+    /// (the next turn's `settle`); the QML's `searchUsableBottom` is a live binding to it.
     dock: Rc<Cell<f64>>,
     me: Weak<RefCell<Core>>,
     edit_serial: u64,
@@ -268,19 +268,6 @@ impl Core {
     /// The cell the dock's inset is kept in, for the plugin to write when it hears the dock while the core is borrowed.
     pub fn dock_cell(&self) -> Rc<Cell<f64>> {
         Rc::clone(&self.dock)
-    }
-
-    /// The dock's edge changed (`bingux_shell_host::dock_edge`): the card keeps clear of what it says, also while it is open.
-    pub fn follow_dock(&mut self, edge: &Edge) {
-        self.dock.set(edge.search_inset());
-        self.keep_clear_of_dock();
-    }
-
-    /// Takes the dock's inset the card has not laid out for yet, and moves an open card to it.
-    pub fn keep_clear_of_dock(&mut self) {
-        if self.take_dock() && self.model.is_open() {
-            self.settle(self.now);
-        }
     }
 
     /// Lays the card out for the dock's inset as it is now; whether that was a change.

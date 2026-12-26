@@ -131,13 +131,9 @@ impl Search {
     }
 
     /// The dock's edge changed: the card keeps clear of it, an open one too (`searchUsableBottom` is a live binding). The value is
-    /// kept whether or not the core is free; a core that is borrowed now (this came in the middle of its turn) lays the card out
-    /// for it at the end of that turn.
+    /// kept, and the woken turn lays the card out for it with that turn's clock.
     pub fn dock_changed(&self, edge: &Edge) {
         self.dock.set(edge.search_inset());
-        if let Ok(mut core) = self.core.try_borrow_mut() {
-            core.keep_clear_of_dock();
-        }
         self.late.wake();
     }
 }
