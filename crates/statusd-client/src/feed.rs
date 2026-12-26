@@ -164,10 +164,14 @@ mod tests {
     fn no_daemon_is_down() {
         let directory = tempfile::tempdir().expect("a directory");
         let mut seen = Vec::new();
-        run(&directory.path().join("nothing.sock"), |message| {
-            seen.push(message);
-            false
-        });
+        run(
+            &directory.path().join("nothing.sock"),
+            Detail::Everything,
+            |message| {
+                seen.push(message);
+                false
+            },
+        );
         assert_eq!(seen, [Message::Down]);
     }
 
