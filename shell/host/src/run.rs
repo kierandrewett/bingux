@@ -276,9 +276,8 @@ fn warm_fonts(host: &Host) -> Option<crate::worker::Worker> {
 /// fail on; with `BINGUX_SHELL_TIMING=1` each entry logs `shell-entry plugin=<plugin> cpu_us=<n>` at info level.
 pub fn timed_entry<T>(g: &Gnoblin, plugin: &str, entry: impl FnOnce() -> T) -> T {
     let meter = Meter::start();
-    let before = timing::thread_cpu();
     let result = entry();
-    let cpu = timing::thread_cpu().saturating_sub(before);
+    let cpu = meter.cpu();
     let budget = timing::budget_from_env();
     if cpu > budget {
         g.say(

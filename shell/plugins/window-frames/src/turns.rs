@@ -13,9 +13,9 @@
 //! budget and its own `shell-turn` lines.
 
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use bingux_shell_host::timing::{BUDGET, Meter, thread_cpu};
+use bingux_shell_host::timing::{BUDGET, Meter};
 
 /// Where a turn's line goes: `true` for a warning.
 pub type Log = Box<dyn Fn(bool, &str)>;
@@ -58,10 +58,8 @@ impl Turns {
         }
         self.depth.set(1);
         let meter = Meter::start();
-        let (started, cpu_started) = (Instant::now(), thread_cpu());
         let result = body();
-        let cpu = thread_cpu().saturating_sub(cpu_started);
-        let wall = started.elapsed();
+        let (cpu, wall) = (meter.cpu(), meter.wall());
         self.depth.set(0);
         self.report(what, cpu, wall, &meter);
         result
@@ -93,6 +91,8 @@ impl Turns {
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    use bingux_shell_host::timing::thread_cpu;
 
     use super::*;
 
