@@ -164,6 +164,12 @@ window-state {
     focus-new-windows "allow"
     // Drag a window to a screen edge to tile it, as in GNOME.
     edge-tiling true
+    // A window that maximises grows to the work area, and one that is restored shrinks back, with the client drawing each size.
+    // The reference session's compositor did the same over 250 ms on ease-out-quad (`1 - (1 - t)^2`: 36% of the way after a fifth
+    // of the time). Fullscreen does not play it (`design/surfaces/window-tools.md`, "Window state").
+    maximize-motion true
+    maximize-duration 250
+    maximize-easing "ease-out-quad"
 }
 
 // The window look of the reference session (the shell's Quickshell session on Gnoblin): rounded corners, soft shadows and a thin
