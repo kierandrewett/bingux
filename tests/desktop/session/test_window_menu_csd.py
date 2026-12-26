@@ -1,13 +1,15 @@
 """The window menu of a window that draws its own title bar (GTK 4 and libadwaita: `xdg_toplevel.show_window_menu`, or the GTK shell's
 `titlebar_gesture`), in a real Gnoblin session with the `window-tools` plugin.
 
-A right click on such a header bar has to open the menu the first time, and every time after it.
+A right click on such a header bar has to open the menu the first time, and every time after it: on a small GTK 4 client
+and on the real Nautilus.
 
 The clicks are a person's: a press, 80 ms, a release, then a wait for the card, and Escape before the next.
 """
 
 from __future__ import annotations
 
+import subprocess
 import time
 from pathlib import Path
 
@@ -34,7 +36,7 @@ def plugin_state(session: Session, name: str) -> str | None:
 def start(request, plugin_stack, artifact_root):
     sessions: list[Session] = []
 
-    def start() -> Session:
+    def start(alive: int = 1500) -> Session:
         tools = plugin_stack.shell_plugin("bingux-shell-window-tools")
         frames = plugin_stack.shell_plugin("bingux-shell-window-frames")
         if tools is None or frames is None:
@@ -50,7 +52,7 @@ def start(request, plugin_stack, artifact_root):
                 renderer=request.config.getoption("--renderer"),
                 plugins=(
                     shipped_plugin("bingux-window-frames", frames),
-                    Block("window-management", (("check-alive-timeout", 1500),)),
+                    Block("window-management", (("check-alive-timeout", alive),)),
                     native_plugin("window-tools", tools),
                 ),
             ),
@@ -61,7 +63,9 @@ def start(request, plugin_stack, artifact_root):
         sessions.append(session)
         session.start()
         for name in ("bingux-window-frames", "window-tools"):
-            session.wait_until(lambda name=name: plugin_state(session, name) == "running", 60, f"the {name} plugin to run")
+            session.wait_until(
+                lambda name=name: plugin_state(session, name) == "running", 60, f"the {name} plugin to run"
+            )
         return session
 
     yield start
@@ -74,7 +78,9 @@ def card_drawn(session: Session, before, region: tuple[int, int, int, int]) -> b
     """Whether a card is drawn in `region`: a good part of it differs from `before`, which was taken with no card up."""
     left, top, right, bottom = region
     shot = session.capture()
-    diff = np.abs(shot.pixels[top:bottom, left:right, :3].astype(int) - before.pixels[top:bottom, left:right, :3].astype(int))
+    diff = np.abs(
+        shot.pixels[top:bottom, left:right, :3].astype(int) - before.pixels[top:bottom, left:right, :3].astype(int)
+    )
     return float((diff.max(axis=-1) > 8).mean()) > 0.3
 
 
@@ -86,6 +92,22 @@ def close_menu(session: Session, closed, what: str) -> None:
         if closed():
             return
     raise AssertionError(f"Escape did not close the menu of {what}")
+
+
+def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> None:
+    """Right clicks at (x, y), one after another: each opens the window menu's card, and Escape closes it before the next."""
+    region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
+    session.move(x, y)
+    for attempt in range(CLICKS):
+        before = session.settled()
+        session.click(button="right", settle=0.2)
+        session.wait_until(
+            lambda: card_drawn(session, before, region),
+            8,
+            f"click {attempt} on the header bar of {what} to open the window menu",
+            interval=0.2,
+        )
+        close_menu(session, lambda: not card_drawn(session, before, region), f"click {attempt}")
 
 
 def test_every_right_click_on_a_gtk_header_bar_opens_the_window_menu_the_first_time(start):
@@ -101,16 +123,32 @@ def test_every_right_click_on_a_gtk_header_bar_opens_the_window_menu_the_first_t
     time.sleep(2)
     window = next(w for w in session.windows() if w["id"] == client.window["id"])
     # The middle of the header bar, away from its buttons.
-    x, y = int(window["x"] + window["width"] / 2), int(window["y"]) + 24
-    region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
-    session.move(x, y)
-    for attempt in range(CLICKS):
-        before = session.settled()
-        session.click(button="right", settle=0.2)
-        session.wait_until(
-            lambda: card_drawn(session, before, region),
-            8,
-            f"click {attempt} on the header bar to open the window menu",
-            interval=0.2,
-        )
-        close_menu(session, lambda: not card_drawn(session, before, region), f"click {attempt}")
+    right_clicks_open_the_card(session, int(window["x"] + window["width"] / 2), int(window["y"]) + 24, "a GTK window")
+
+
+def test_every_right_click_on_the_nautilus_header_bar_opens_the_window_menu_the_first_time(start):
+    """Nautilus is slow to start on a loaded machine: its not-responding dialog would cover the header, so the check is given time."""
+    if subprocess.run(["which", "nautilus"], capture_output=True).returncode != 0:
+        pytest.skip("Nautilus is not installed")
+    session = start(alive=60000)
+    env = {"GTK_A11Y": "none", "NO_AT_BRIDGE": "1", "GDK_BACKEND": "wayland"}
+    client = session.launch(["nautilus", "--new-window", session.home], env=env, name="nautilus", timeout=90)
+    session.wait_until(
+        lambda: next((w for w in session.windows() if w["id"] == client.window["id"] and w["width"] > 300), None),
+        60,
+        "the Nautilus window to be sized",
+    )
+    # A click before the folder has loaded lands on a view that is still being made.
+    session.wait_until(
+        lambda: next(
+            (w for w in session.windows() if w["id"] == client.window["id"] and w["title"] != "Loading…"), None
+        ),
+        60,
+        "Nautilus to load its folder",
+    )
+    time.sleep(3)
+    window = next(w for w in session.windows() if w["id"] == client.window["id"])
+    session.screenshot("nautilus-header")
+    # The middle of Nautilus's header is its path bar, which takes a right click for itself. The title above the sidebar is empty
+    # header: about 89 px right of the window's left edge and 23 px below its top.
+    right_clicks_open_the_card(session, int(window["x"]) + 89, int(window["y"]) + 23, "Nautilus")
