@@ -18,7 +18,6 @@ use super::menu::{DeskMenuAt, desk_menu, desk_menu_item};
 use super::paint;
 use super::search_row::{RowIcon, file_icon_of};
 use super::symbolic::symbolic_icon;
-use super::table::SIDEWAYS_NOTCH;
 use super::tooltip::AnchorRect;
 use crate::app_icon::app_icon;
 use crate::controls::{SpinnerSize, spinner};
@@ -443,7 +442,6 @@ fn grid(view: &DbView, zoom: f32, viewport_width: f32, tokens: &crate::theme::To
     };
     ScrollView::new()
         .expanded()
-        .horizontal_wheel_step(SIDEWAYS_NOTCH)
         .child(
             rect()
                 .width(Size::px(column * columns))
@@ -706,7 +704,6 @@ impl Component for PreviewPane {
                 let content_width = (widest + 16.0).max(viewport.0.max(viewport_width + 16.0));
                 ScrollView::new_controlled(scroll)
                     .expanded()
-                    .horizontal_wheel_step(SIDEWAYS_NOTCH)
                     .on_sized(move |event: Event<SizedEventData>| {
                         port.set_if_modified((event.area.width(), event.area.height()));
                     })

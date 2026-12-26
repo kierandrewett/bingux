@@ -127,10 +127,6 @@ task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream l
   `VirtualScrollView` drop pending travel on reversal as `ScrollView` does.
   Not the default yet: the `scroll_probe` example compares the three.
   `ScrollController::motion()` reports the spring's velocity.
-- `freya-components/src/scrollviews/scrollview.rs`: `ScrollView::horizontal_wheel_step(px)`. A notch of a mouse's
-  sideways wheel moves the content `px` instead of `BINGUX_WHEEL_STEP` (a line event is scaled by `px / step` after the
-  wheel feel). Pixel deltas and a Shift-swapped vertical wheel are unchanged. The desk table and the search preview's
-  panes set 136, as `HorizontalWheelScroll.qml` does.
 - `freya-components/src/scrollviews/shared.rs`, `scrollbar.rs`,
   `scrollview.rs` and `virtual_scrollview.rs`: an auto-hidden scrollbar stays
   for 3 s after the last scroll or pointer movement, then fades out over

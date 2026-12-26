@@ -32,11 +32,6 @@ pub const HEADING_HEIGHT: f32 = 34.0;
 /// The corner radius of the heading row, a heading's two ends and a row's fill.
 const CORNER: f32 = 6.0;
 
-/// Logical pixels one notch of a mouse's sideways wheel moves a wide view: `angleDelta.x / 120 * 136` in
-/// `HorizontalWheelScroll.qml`, used by the data table and the search preview's panes. The window's own step
-/// (`BINGUX_WHEEL_STEP`, 64) stays the step of the vertical wheel.
-pub(super) const SIDEWAYS_NOTCH: f32 = 136.0;
-
 /// The width of a column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeskColumn {
@@ -391,7 +386,6 @@ impl<T: 'static> Component for DeskTable<T> {
             ScrollView::new()
                 // ui-lint: allow(the scroll view's own axis, not a box style)
                 .direction(Direction::Horizontal)
-                .horizontal_wheel_step(SIDEWAYS_NOTCH)
                 .scroll_with_arrows(false)
                 .child(table)
                 .into_element()

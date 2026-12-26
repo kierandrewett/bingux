@@ -63,9 +63,6 @@ pub struct ScrollView {
     scrollbar_inset_top: f32,
     scroll_controller: Option<ScrollController>,
     invert_scroll_wheel: bool,
-    /// Pixels one notch of a sideways wheel moves the content, where the owner wants other than
-    /// `BINGUX_WHEEL_STEP` (Bingux patch).
-    horizontal_wheel_step: Option<f32>,
     drag_scrolling: bool,
     on_sized: Option<EventHandler<Event<SizedEventData>>>,
     scrollbar: Callback<ScrollBarContext, Element>,
@@ -101,7 +98,6 @@ impl Default for ScrollView {
             scrollbar_inset_top: 0.,
             scroll_controller: None,
             invert_scroll_wheel: false,
-            horizontal_wheel_step: None,
             drag_scrolling: true,
             on_sized: None,
             scrollbar: ScrollBar::default_renderer(),
@@ -172,16 +168,6 @@ impl ScrollView {
     /// Inverts the direction of the mouse wheel relative to the content.
     pub fn invert_scroll_wheel(mut self, invert_scroll_wheel: impl Into<bool>) -> Self {
         self.invert_scroll_wheel = invert_scroll_wheel.into();
-        self
-    }
-
-    /// Sets the distance in logical pixels one notch of a mouse's sideways wheel moves the content
-    /// (Bingux patch; the vertical step stays `BINGUX_WHEEL_STEP`). Only a notched wheel's
-    /// horizontal movement is scaled: pixel deltas (a touchpad) and a vertical wheel swapped to
-    /// the horizontal axis by Shift are unchanged. The wheel feel (acceleration) still applies,
-    /// on top of this step.
-    pub fn horizontal_wheel_step(mut self, px: f32) -> Self {
-        self.horizontal_wheel_step = Some(px);
         self
     }
 
@@ -305,7 +291,6 @@ impl Component for ScrollView {
 
         let scroll_with_arrows = self.scroll_with_arrows;
         let invert_scroll_wheel = self.invert_scroll_wheel;
-        let horizontal_wheel_step = self.horizontal_wheel_step;
         // Bingux patch: captured for the pointer handler, which runs later.
         let scrollbar_inset_bottom = self.scrollbar_inset_bottom;
         let scrollbar_inset_top = self.scrollbar_inset_top;
@@ -362,14 +347,6 @@ impl Component for ScrollView {
                 y: y_movement,
                 animate,
             } = super::wheel_accel::apply(&wheel_state, e.source, x_movement, y_movement);
-            // Bingux patch: the owner's sideways notch. A line event arrives as notches times
-            // `BINGUX_WHEEL_STEP`, so the owner's step is that distance times the ratio.
-            let x_movement = match horizontal_wheel_step {
-                Some(step) if e.source == WheelSource::Line && !invert_direction => {
-                    x_movement * (f64::from(step) / super::wheel_accel::px_per_detent()) as f32
-                }
-                _ => x_movement,
-            };
             if std::env::var_os("BINGUX_SCROLL_DEBUG").is_some() {
                 eprintln!(
                     "[scroll] t={:.0}ms wheel src={:?} dy={:.1} rendered_y={:.1} target_y={:.1}",
