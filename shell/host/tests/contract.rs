@@ -2298,17 +2298,17 @@ fn input_paints_only_what_the_content_says_changed() {
 }
 
 #[test]
-fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one() {
+fn two_pictures_that_leave_in_one_transaction_each_reach_the_compositor_with_their_own_damage() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
     rig.shell.add_surface(bar_spec(), probe_factory(&seen));
     rig.start();
     rig.turn();
     let node = rig.node("bar DP-1");
-    let before = rig.stage().picture_writes(node);
+    let before = rig.stage().picture_damage(node).len();
 
-    // Two turns before the compositor takes a transaction: it keeps the last write of a property, so the first picture is
-    // never seen, and the second's rows are whole but its damage is only what changed since the first.
+    // Two turns before the compositor takes a transaction: a picture's rows are whole but its damage is only what changed since
+    // the picture before it, so the compositor must see both writes, in order.
     seen.borrow_mut().damage = Some(vec![[0, 0, 64, 8]]);
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
@@ -2316,25 +2316,12 @@ fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one()
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
     rig.stage().sync();
+    let damage = rig.stage().picture_damage(node);
     assert_eq!(
-        rig.stage().picture_writes(node),
-        before + 1,
-        "the two pictures went as one write"
+        damage[before..],
+        [vec![[0, 0, 64, 8]], vec![[128, 16, 64, 8]]],
+        "both pictures went, each naming only what it changed"
     );
-    let mut damage = picture(&mut rig, node).damage;
-    damage.sort_unstable();
-    assert_eq!(
-        damage,
-        [[0, 0, 64, 8], [128, 16, 64, 8]],
-        "the picture the compositor has names what the dropped one changed as well"
-    );
-
-    // Once the compositor has answered, a picture names only what it changed.
-    rig.turn();
-    seen.borrow_mut().damage = Some(vec![[300, 0, 10, 10]]);
-    rig.shell.handle().repaint(node);
-    rig.turn();
-    assert_eq!(picture(&mut rig, node).damage, [[300, 0, 10, 10]]);
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
 
