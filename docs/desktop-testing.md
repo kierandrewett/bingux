@@ -758,7 +758,7 @@ Four things the harness has learned the hard way, the first two handled in `Sess
   the first capture of a frame that changed (the GLES renderer's copy). A duration taken between the return of the first capture
   that has the card and the return of the first that has not measured up to 0.4 s less than what was on screen. A test of how long something
   is on show, or how soon it comes up, takes captures of its region back to back from a loop inside the session that stamps each
-  with its start and end (`Watch` in `session/test_osd.py`), and reasons with the bounds those stamps give: it was on show at
+  with its start and end (`Watch` in `bxdesktop/watch.py`), and reasons with the bounds those stamps give: it was on show at
   least from the end of the first capture that has it to the start of the last, and at most from the start of the capture before
   to the end of the first without it.
 - An effect shorter than a capture (260 ms against a `grim` run of 100 ms or more) is not caught by counting the frames taken in a
