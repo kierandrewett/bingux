@@ -1,8 +1,8 @@
 # Vendored Freya crates
 
-Copies of `freya-core`, `freya-winit`, `freya-components` and `freya-animation` 0.5.0-rc.10, plus
+Copies of `freya-core`, `freya-winit`, `freya-components`, `freya-animation` and `freya-edit` 0.5.0-rc.10, plus
 `torin` and `winit`, used through `[patch.crates-io]` in `crates/ui` and every app in `apps/`.
-Every manifest lists all six, so the whole Freya stack resolves one `freya-core`; a manifest that
+Every manifest lists all seven, so the whole Freya stack resolves one `freya-core`; a manifest that
 patches only some of them fails to build.
 The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel for a desktop:
 
@@ -403,6 +403,9 @@ the window it grew from, focus swallowed between a window and its popups), `exte
 - `freya-components/src/cursor_blink.rs`: a `Timeout` of its own in place of `freya_sdk::timeout::Timeout`, which stamps the
   real `Instant` and so never reported its time as elapsed under a test clock. `freya-components` still lists `freya-sdk` in its
   manifest (the lock files of every app would change if it left); nothing in it uses the crate any more.
-- Not patched: `freya-edit`'s undo grouping (`editor_history.rs`) stamps the real `Instant`; under a test clock two edits always group.
+- `freya-edit` (a copy of the crate without its `tests/` directory; its unit tests are in the source files):
+  `src/editor_history.rs` stamps a transaction with `freya_core::clock::now()` and measures the grouping window with
+  `clock::elapsed`, where upstream reads the real `Instant`. Under a test clock two edits group while the clock stands still
+  and part once a step has passed the window (`bingux-ui`'s `controls::text_field` tests type into a field across a step).
 - `freya-core/src/bingux_input.rs`: with the `test-harness` feature the held modifiers (`set_live_modifiers`, `live_modifiers`) are per thread
   instead of one process-wide atomic: tests run side by side in one process, and one test's Alt held was seen by another.

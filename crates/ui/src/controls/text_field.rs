@@ -1251,3 +1251,7 @@ mod focus_tests;
 #[cfg(all(test, feature = "testing"))]
 #[path = "text_field_chord_tests.rs"]
 mod chord_tests;
+
+#[cfg(all(test, feature = "testing"))]
+#[path = "text_field_undo_tests.rs"]
+mod undo_tests;
