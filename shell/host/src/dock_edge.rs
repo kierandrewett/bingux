@@ -238,6 +238,19 @@ mod tests {
         assert_eq!(small.search_inset(), 104.0);
     }
 
+    /// The host has no bingux-ui of its own, so it holds the dock's two figures as numbers; the design system's tokens are the
+    /// same ones.
+    #[cfg(feature = "embed")]
+    #[test]
+    fn the_dock_figures_are_the_design_systems() {
+        use bingux_ui::style::Desk;
+        assert_eq!(PADDING, f64::from(Desk::DOCK_PADDING));
+        assert_eq!(
+            EXCLUSIVE_HEIGHT + f64::from(Desk::GAP),
+            f64::from(Desk::POPUP_SAFE_BOTTOM)
+        );
+    }
+
     #[test]
     fn a_hidden_dock_frees_search_only() {
         let hidden = edge(96.0, false);

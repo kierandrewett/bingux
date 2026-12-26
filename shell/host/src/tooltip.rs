@@ -299,6 +299,13 @@ impl TooltipCard {
         }
     }
 
+    /// Forgets the bubble's measure, so that the next card opens at its first size: a driver whose bubbles say different words each
+    /// time wants the measure of the words, not of the bubble before.
+    pub fn forget_size(&mut self) {
+        self.size = (0.0, 0.0);
+        self.measured.set((0.0, 0.0));
+    }
+
     /// The bubble measured itself: the card becomes that size and goes where the bubble hangs.
     pub fn adopt(&mut self, handle: &Handle, output: Rect, size: (f32, f32)) {
         self.size = size;
@@ -433,7 +440,13 @@ impl HoverTip {
         self.anchor = None;
         self.due = None;
         self.leaving = None;
+        self.close(handle);
+    }
+
+    /// Takes the card away with its measure.
+    fn close(&mut self, handle: &Handle) {
         self.card.close_now(handle);
+        self.card.forget_size();
     }
 
     /// Opens the card when the delay is over, follows the bubble's measure, and closes it once it has faded out.
@@ -470,7 +483,7 @@ impl HoverTip {
         if self.card.is_open() {
             if self.leaving.is_some_and(|end| now >= end) {
                 self.leaving = None;
-                self.card.close_now(handle);
+                self.close(handle);
             } else {
                 self.card.set_flat(flat);
                 if let Some(anchor) = self.anchor {
