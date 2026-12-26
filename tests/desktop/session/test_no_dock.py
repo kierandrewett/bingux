@@ -8,8 +8,6 @@ a short output, where the room the dock leaves a card is what limits it, and mea
 
 from __future__ import annotations
 
-import time
-
 import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import SessionConfig, native_plugin
@@ -65,7 +63,7 @@ def session(request, plugin_stack, artifact_root):
         running.wait_until(lambda name=name: plugin_state(running, name) == "running", 30, f"{name} to run")
     output = running._objects("output")[0]["id"]
     running.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}@60.000", "scale=1")
-    time.sleep(1.0)
+    running.wait_until(lambda: running.size[3] == 600, 30, "the output to take its mode")
     running.relayout()
     yield running
     running.stop()
@@ -80,8 +78,8 @@ def test_a_session_with_no_dock_lays_out_as_the_qml_with_the_dock_off(session):
     # One notification for each of 40 applications: a group of one is a row, so the history's list is tall enough to stop at the room.
     for index in range(40):
         notify(session, f"Note {index}", f"App{index}")
-    time.sleep(1.5)
     toasts = (width - 440, 0, width, height - 110)
+    session.wait_until(lambda: not session.capture().is_blank(toasts, spread=3), 30, "the toasts to show", interval=0.5)
     session.wait_until(lambda: session.capture().is_blank(toasts, spread=3), 60, "the toasts to go", interval=1.0)
     blank = session.settled().pixels.copy()
     # The OSD: `dockTopFromBottom` 96 + the dock's padding 8 + 16 (`shell.qml:334`), as the default dock puts it.
