@@ -355,6 +355,23 @@ impl PopupSpec {
             clip: None,
         }
     }
+
+    /// A free card exactly at `rect` that only shows something: it takes no pointer, no keyboard and no Escape, and the
+    /// pointer goes through it to what is beneath. A tooltip, an icon that follows a drag and the effect of a launch are such
+    /// cards.
+    pub fn overlay(name: &str, rect: Rect) -> Self {
+        let mut spec = Self::new(
+            name,
+            Rect::new(rect.x, rect.y, 0.0, 0.0),
+            (rect.width, rect.height),
+        );
+        spec.rect = Some(rect);
+        spec.free = true;
+        spec.input = false;
+        spec.keyboard = false;
+        spec.close_on_escape = false;
+        spec
+    }
 }
 
 /// A compositor-side motion of one numeric property of a node.

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::embed::{EmbedContent, chrome_look, menu_look, menu_tokens};
+use bingux_shell_host::tooltip::{HoverTip, hang};
 use bingux_shell_host::{
     Attach, Button, Caps, Chores, Content, Cursor, Damage, Frame, Handle, Input, Modifiers, Motion,
     OutputCache, OutputInfo, PopupId, PopupSpec, Rect, TouchPhase, Waker,
@@ -29,7 +30,6 @@ use crate::options::{Kind, Options, Target};
 use crate::region::{Handle as RegionHandle, Region};
 use crate::state::{Escape, Press, State};
 use crate::store::Store;
-use crate::tip::Tip;
 use crate::tool::{Capabilities, Pointer, Screen, TakeRequest, Tool, Window};
 use crate::worker::{Event, Found, Frozen, Job, Worker};
 
@@ -225,8 +225,8 @@ pub struct Core {
     settling: Cell<bool>,
     waker: RefCell<Option<Waker>>,
     /// The toolbar's tooltip, and whether its tree draws the flat palette.
-    tip: RefCell<Tip>,
-    flat: Shared<bool>,
+    tip: RefCell<HoverTip>,
+    flat: Cell<bool>,
     /// How many times the tool was asked to open, for the status.
     activations: Cell<u64>,
     /// The folder chooser that is up, by the number of its request. An answer of any other number is of a chooser the selector it was
@@ -289,8 +289,8 @@ impl Core {
             frame: Cell::new(now),
             settling: Cell::new(false),
             waker: RefCell::new(None),
-            tip: RefCell::new(Tip::default()),
-            flat: Shared::new(false),
+            tip: RefCell::new(HoverTip::new("bingux-capture-tip")),
+            flat: Cell::new(false),
             activations: Cell::new(0),
             picking_folder: Cell::new(None),
             choosers: Cell::new(0),
@@ -1083,9 +1083,13 @@ impl Core {
             .as_ref()
             .and_then(|bar| outputs.get(bar.output))
             .map(|o| Rect::new(o.x, o.y, o.width, o.height));
-        self.tip
-            .borrow_mut()
-            .pump(now, &self.handle, output, &self.flat);
+        self.tip.borrow_mut().pump(
+            now,
+            &self.handle,
+            output,
+            self.flat.get(),
+            |output, anchor, bubble| hang(output, anchor, bubble, true),
+        );
     }
 
     /// What the toolbar's buttons do.
@@ -1398,13 +1402,7 @@ impl Core {
         let mut guides = Vec::new();
         for output in self.outputs_in_order() {
             let rect = Rect::new(output.x, output.y, output.width, output.height);
-            let mut spec = PopupSpec::new("bingux-capture-guide", rect, (rect.width, rect.height));
-            spec.rect = Some(rect);
-            spec.free = true;
-            spec.keyboard = false;
-            spec.grab = false;
-            spec.close_on_escape = false;
-            spec.input = false;
+            let mut spec = PopupSpec::overlay("bingux-capture-guide", rect);
             let (left, top) = (region.x - output.x, region.y - output.y);
             let (right, bottom) = (left + region.width, top + region.height);
             let (left, top) = (left.clamp(0.0, output.width), top.clamp(0.0, output.height));

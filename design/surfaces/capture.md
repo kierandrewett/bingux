@@ -210,7 +210,7 @@ card's moving edge (`:1160-1167,1329-1333`).
 The mode buttons, the shutter, the cursor and settings toggles and the close button have the QML's tooltips (`ShellTooltip`): "Screenshot",
 "Recording", "Take screenshot (Enter)" or "Preparing capture…" while the worker has not said it can capture, "Mouse cursor included" or
 "hidden", "Capture settings" and "Cancel (Esc)". The bubble is `tooltip_bubble`, in a free card of its own that takes no pointer
-(`src/tip.rs`): it comes after 500 ms of rest, at once when the pointer goes to another button while one is up, hangs 3 px over the button
+(`HoverTip` in `shell/host/src/tooltip.rs`): it comes after 500 ms of rest, at once when the pointer goes to another button while one is up, hangs 3 px over the button
 (under it when there is no room), and fades out over 160 ms. The target buttons and the settings page's controls have none in the QML either.
 
 ## Keys

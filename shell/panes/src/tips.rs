@@ -7,14 +7,10 @@
 
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::tooltip::{COOLDOWN, DELAY};
 use bingux_ui::desktop::AnchorRect;
 
 use crate::ui::Tip;
-
-/// How long the pointer rests before a tooltip shows when none is warm (`Theme.tooltipDelay`).
-pub const DELAY: Duration = Duration::from_millis(500);
-/// How long after one hides the next shows at once (`Theme.tooltipCooldown`).
-pub const WARM: Duration = Duration::from_millis(1000);
 
 /// What the plugin is to do with the tooltip window.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +65,7 @@ impl<Source: Clone + PartialEq> Tips<Source> {
         self.shown.is_some()
             || self
                 .hidden_at
-                .is_some_and(|at| now.duration_since(at) < WARM)
+                .is_some_and(|at| now.duration_since(at) < COOLDOWN)
     }
 
     /// The pointer came to `source`'s control, or its tooltip's words changed.
@@ -278,7 +274,7 @@ mod tests {
         assert!(matches!(shown.as_slice(), [Change::Show { .. }]), "at once");
         // A second after it went, the shell is cold again.
         tips.release(Source::Keyboard, next);
-        let cold = next + WARM;
+        let cold = next + COOLDOWN;
         assert!(
             tips.request(Source::Bell, anchor(0.0), Tip::new("Notifications"), cold)
                 .is_empty()

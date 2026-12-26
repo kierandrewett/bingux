@@ -49,6 +49,8 @@ pub mod sound;
 pub mod stage;
 pub mod stall;
 pub mod timing;
+#[cfg(feature = "embed")]
+pub mod tooltip;
 pub mod worker;
 
 pub use blur::Blur;

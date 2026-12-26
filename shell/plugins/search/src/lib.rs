@@ -38,7 +38,6 @@ pub mod preview_card;
 pub mod protocol;
 pub mod tap;
 pub mod thumbs;
-pub mod tip;
 pub mod ui;
 pub mod view;
 pub mod words;
