@@ -294,9 +294,8 @@ file icon. There is no custom PDF artwork.
 The background index skips dependency and cache directories such as node_modules.
 
 Web actions use compact 38px single-line rows: engine icon, query, and engine
-label. DuckDuckGo uses the OS icon if installed, otherwise its unmodified official
-SVG, bundled locally so opening search never fetches an icon over the network.
-The asset source is https://duckduckgo.com/assets/logo_header.v109.svg.
+label. The icon is the Bingux set's globe (`web-browser-symbolic`), tinted like every symbolic icon, so opening search
+never fetches an icon over the network and no search engine's logo is bundled.
 
 ## Custom provider layouts
 

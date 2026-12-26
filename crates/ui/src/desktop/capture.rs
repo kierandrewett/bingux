@@ -946,17 +946,17 @@ impl Component for TargetButton {
         let (name, icon, text_id) = match target {
             CaptureTarget::Region => (
                 "CaptureTargetRegion",
-                "capture-selection",
+                "capture-selection-symbolic",
                 i18n_id!("ui-capture-target-region"),
             ),
             CaptureTarget::Screen => (
                 "CaptureTargetScreen",
-                "capture-screen",
+                "capture-screen-symbolic",
                 i18n_id!("ui-capture-target-screen"),
             ),
             CaptureTarget::Window => (
                 "CaptureTargetWindow",
-                "capture-window",
+                "capture-window-symbolic",
                 i18n_id!("ui-capture-target-window"),
             ),
         };
@@ -1068,12 +1068,12 @@ impl Component for ModeButton {
         let (name, icon, text_id) = match kind {
             CaptureKind::Screenshot => (
                 "CaptureModeScreenshot",
-                "capture-camera",
+                "camera-photo-symbolic",
                 i18n_id!("ui-capture-kind-screenshot"),
             ),
             CaptureKind::Recording => (
                 "CaptureModeRecording",
-                "capture-video",
+                "video-generic-symbolic",
                 i18n_id!("ui-capture-kind-recording"),
             ),
         };
@@ -1459,7 +1459,7 @@ impl Component for OptionsPage {
             )
             .child(IconButton {
                 name: "CaptureSettingsBack",
-                icon: "capture-back",
+                icon: "go-previous-symbolic",
                 label: crate::tr!("ui-capture-back"),
                 icon_size: 20.0,
                 chosen: false,
@@ -1784,7 +1784,7 @@ impl Component for CaptureToolbar {
                     .tw(&tokens, &[flex_row(), gap(Space::new(4.0, 4.0))])
                     .child(IconButton {
                         name: "CaptureCursorToggle",
-                        icon: "capture-cursor",
+                        icon: "capture-cursor-symbolic",
                         label: if view.cursor {
                             crate::tr!("ui-capture-cursor-on")
                         } else {
@@ -1804,7 +1804,7 @@ impl Component for CaptureToolbar {
                     })
                     .child(IconButton {
                         name: "CaptureSettingsToggle",
-                        icon: "capture-settings",
+                        icon: "preferences-other-symbolic",
                         label: crate::tr!("ui-capture-settings"),
                         icon_size: 18.0,
                         chosen: progress > 0.5,
@@ -1955,7 +1955,7 @@ impl Component for CaptureCloseButton {
                 }
             })
             .child(
-                symbolic_icon("capture-close")
+                symbolic_icon("window-close-symbolic")
                     .edge(18.0)
                     .colour(DeskPaint::Text.color(&tokens)),
             )

@@ -5049,9 +5049,8 @@ a card reads because the height depends on how the text wraps. Their facts are i
   "Workspace N: name".
 
 `marquee_text` and the two sliders take their text and fills from the same tokens as the
-rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one),
-the capture tool's `capture-*.svg` glyphs and the search engine logo, which belong to the capture
-and search surfaces.
+rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one).
+The capture tool and the search rows draw icons of the set like every other surface; no surface keeps its own icon files.
 
 The tokens, by file: `style/desktop.rs` holds `DeskPaint`, `DeskMotion`, `Curve`, `Desk` (the
 fixed numbers), `POPUP_SHADOW`, `CONTENT_SHADOW`, the desktop spaces and the type styles;

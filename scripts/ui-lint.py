@@ -38,6 +38,11 @@ One more covers the QML shell (shell/bingux): every icon name its QML, JavaScrip
 asks for, and every one the daemons send it, is a Bingux icon (shell/bingux/icons) or is
 mapped to one in BinguxIconAliases.js; none is left to the Adwaita theme. `--self-test` runs
 that check on a small tree and fails unless a bogus name is reported.
+
+One more covers the Rust shell and the apps: bingux-ui draws an icon name it does not have as the generic executable glyph, so
+every `"..-symbolic"` literal of the shell plugins, helpers, lock screen, bingux-ui's desktop and shell components and the apps
+is a file of crates/ui/icons or an alias the symbolic table maps to one, and every name a plugin builds from pieces is listed
+in RUST_ICONS_DYNAMIC and checked the same way.
 """
 
 import re
@@ -854,14 +859,149 @@ def shell_icon_self_test() -> list[str]:
     return failures
 
 
+# ---------------------------------------------------------------------------------------------
+# The icon names of the Rust shell and the apps. bingux-ui draws a name it does not have as the generic executable glyph, so a
+# misspelt or removed name shows a wrong icon and no error. Every `"..-symbolic"` literal of the shell plugins, helpers, host,
+# lock screen and panes, of bingux-ui's desktop and shell components and of the apps is a file of crates/ui/icons, or an alias
+# the symbolic table maps to one. Code after `#[cfg(test)]` is not read: a test may ask for a name that does not exist.
+
+RUST_ICON_ROOTS = ("shell", "crates/ui/src/desktop", "crates/ui/src/shell", "crates/ui/src/embed", "apps", "helpers")
+# A name that is asked for on purpose, with the reason.
+RUST_ICON_ALLOWED = {
+    "no-such-icon-symbolic": "the taxonomy shows what a name the set lacks draws",
+}
+
+# Names the Rust sources make from pieces, which no literal shows: the file, the text that builds them (the check fails when it
+# moves, so the list cannot go stale) and the names it makes.
+_LEVELS = range(0, 101, 10)
+_BATTERY = [f"battery-level-{level}-symbolic" for level in _LEVELS] + [
+    f"battery-level-{level}-charging-symbolic" for level in _LEVELS
+]
+_SIGNALS = [f"network-wireless-signal-{word}-symbolic" for word in ("excellent", "good", "ok", "weak")]
+RUST_ICONS_DYNAMIC = (
+    ("shell/plugins/control-centre/src/model.rs", 'format!("battery-level-{level}-symbolic")', _BATTERY),
+    ("shell/plugins/top-bar/src/model.rs", 'format!("battery-level-{level}{bolt}-symbolic")', _BATTERY),
+    ("shell/plugins/control-centre/src/ui/pages.rs", 'format!("network-wireless-signal-{word}-symbolic")', _SIGNALS),
+    ("shell/plugins/control-centre/src/ui/pages.rs", 'format!("power-profile-{profile}-symbolic")', _POWER_PROFILES),
+    ("shell/plugins/top-bar/src/system.rs", 'format!("power-profile-{name}-symbolic")', _POWER_PROFILES),
+    (
+        "shell/plugins/control-centre/src/ui/pages.rs",
+        'format!("{name}-symbolic")',
+        [
+            f"{name}-symbolic"
+            for name in (
+                "audio-headset",
+                "audio-headphones",
+                "audio-card",
+                "audio-speakers",
+                "input-keyboard",
+                "input-mouse",
+                "input-gaming",
+                "input-tablet",
+                "input-touchpad",
+                "computer",
+                "phone",
+                "tablet",
+                "printer",
+                "camera-photo",
+                "camera-video",
+            )
+        ],
+    ),
+    (
+        "shell/plugins/search/src/view.rs",
+        'format!("{name}-symbolic")',
+        ["weather-clear-symbolic", "accessories-calculator-symbolic"],
+    ),
+)
+
+
+def rust_icon_problems(root: Path = ROOT, dynamic=RUST_ICONS_DYNAMIC) -> list[str]:
+    names = {path.stem for path in (root / "crates/ui/icons").glob("*.svg")}
+    table = (root / "crates/ui/src/desktop/symbolic.rs").read_text()
+    aliases = dict(re.findall(r'\(\s*"([a-z0-9-]+-symbolic)",\s*"([a-z0-9-]+-symbolic)",?\s*\)', table))
+    found = []
+    for alias, target in sorted(aliases.items()):
+        if target not in names:
+            found.append(
+                f"crates/ui/src/desktop/symbolic.rs: the alias {alias} maps to {target}, which is not a file of crates/ui/icons"
+            )
+
+    def check_name(where: str, name: str) -> None:
+        if name not in RUST_ICON_ALLOWED and (aliases.get(name) or name) not in names:
+            found.append(
+                f"{where}: asks for the icon {name}, which the Bingux icon set does not have; "
+                "add it to scripts/icons/labels.tsv or use one it has"
+            )
+
+    for top in RUST_ICON_ROOTS:
+        for path in sorted((root / top).rglob("*.rs")):
+            relative = path.relative_to(root)
+            if "target" in relative.parts or "tests" in relative.parts or path.name.endswith("tests.rs"):
+                continue
+            text = path.read_text(errors="replace")
+            text = text.split("#[cfg(test)]", 1)[0]
+            for line, string in source_strings(text, single_quotes=False):
+                if SYMBOLIC_NAME.match(string):
+                    check_name(f"{relative}:{line}", string)
+    for filename, anchor, built in dynamic:
+        path = root / filename
+        if not path.is_file() or anchor not in path.read_text(errors="replace"):
+            found.append(
+                f"{filename}: no longer contains {anchor}, which ui-lint's RUST_ICONS_DYNAMIC "
+                "lists as building icon names; update the list"
+            )
+        for name in built:
+            check_name(f"{filename} ({anchor})", name)
+    return found
+
+
+def rust_icon_self_test() -> list[str]:
+    """The check on a small tree: a name the set lacks must fail, a name it has or maps must pass."""
+    import tempfile
+
+    failures = []
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "crates/ui/icons").mkdir(parents=True)
+        (root / "crates/ui/icons/go-next-symbolic.svg").write_text("<svg/>")
+        (root / "crates/ui/src/desktop").mkdir(parents=True)
+        (root / "crates/ui/src/desktop/symbolic.rs").write_text(
+            'const ALIASES: &[(&str, &str)] = &[\n    ("go-forward-symbolic", "go-next-symbolic"),\n];\n'
+        )
+        plugin = root / "shell/plugins/demo/src"
+        plugin.mkdir(parents=True)
+        source = plugin / "lib.rs"
+        source.write_text(
+            'fn icons() -> [&str; 2] { ["go-next-symbolic", "go-forward-symbolic"] }\n'
+            '// "commented-symbolic" is prose\n'
+            '#[cfg(test)]\nmod tests { const TEST_ONLY: &str = "not-in-the-set-symbolic"; }\n'
+        )
+        if rust_icon_problems(root, dynamic=()):
+            failures.append(
+                "a Rust tree whose names the set has or maps was reported: "
+                + "; ".join(rust_icon_problems(root, dynamic=()))
+            )
+        source.write_text('fn icon() -> &str { "bogus-rust-symbolic" }\n')
+        if not any("bogus-rust-symbolic" in problem for problem in rust_icon_problems(root, dynamic=())):
+            failures.append("a Rust file that asks for bogus-rust-symbolic was not reported")
+        (root / "crates/ui/src/desktop/symbolic.rs").write_text(
+            'const ALIASES: &[(&str, &str)] = &[\n    ("go-forward-symbolic", "go-nowhere-symbolic"),\n];\n'
+        )
+        source.write_text("fn icon() {}\n")
+        if not any("go-nowhere-symbolic" in problem for problem in rust_icon_problems(root, dynamic=())):
+            failures.append("a Rust alias to an icon the set lacks was not reported")
+    return failures
+
+
 def main() -> int:
     if "--self-test" in sys.argv[1:]:
-        failures = shell_icon_self_test() + literal_text.self_test()
+        failures = shell_icon_self_test() + rust_icon_self_test() + literal_text.self_test()
         for failure in failures:
             print(f"ui-lint --self-test: {failure}")
         if not failures:
             print(
-                "ui-lint --self-test: the shell icon check fails on a name the Bingux set lacks; "
+                "ui-lint --self-test: the shell icon checks (QML and Rust) fail on a name the Bingux set lacks; "
                 "the literal text check fails on every planted literal, plural and hand-written unit"
             )
         return 1 if failures else 0
@@ -889,7 +1029,7 @@ def main() -> int:
     panics = panic_problems()
     abouts = about_problems()
     loops = loop_problems()
-    icons = shell_icon_problems()
+    icons = shell_icon_problems() + rust_icon_problems()
     literals = literal_text.problems()
     everything = problems + launches + blocking + panics + abouts + loops + icons + literals
     for problem in everything:

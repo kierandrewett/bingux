@@ -204,40 +204,20 @@ pub(super) const SET: &[(&str, &[u8])] = &[
         include_bytes!("../../icons/camera-web-symbolic.svg"),
     ),
     (
-        "capture-back",
-        include_bytes!("../../icons/capture-back.svg"),
+        "capture-cursor-symbolic",
+        include_bytes!("../../icons/capture-cursor-symbolic.svg"),
     ),
     (
-        "capture-camera",
-        include_bytes!("../../icons/capture-camera.svg"),
+        "capture-screen-symbolic",
+        include_bytes!("../../icons/capture-screen-symbolic.svg"),
     ),
     (
-        "capture-close",
-        include_bytes!("../../icons/capture-close.svg"),
+        "capture-selection-symbolic",
+        include_bytes!("../../icons/capture-selection-symbolic.svg"),
     ),
     (
-        "capture-cursor",
-        include_bytes!("../../icons/capture-cursor.svg"),
-    ),
-    (
-        "capture-screen",
-        include_bytes!("../../icons/capture-screen.svg"),
-    ),
-    (
-        "capture-selection",
-        include_bytes!("../../icons/capture-selection.svg"),
-    ),
-    (
-        "capture-settings",
-        include_bytes!("../../icons/capture-settings.svg"),
-    ),
-    (
-        "capture-video",
-        include_bytes!("../../icons/capture-video.svg"),
-    ),
-    (
-        "capture-window",
-        include_bytes!("../../icons/capture-window.svg"),
+        "capture-window-symbolic",
+        include_bytes!("../../icons/capture-window-symbolic.svg"),
     ),
     (
         "changes-prevent-symbolic",
