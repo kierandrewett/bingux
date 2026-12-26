@@ -23,7 +23,9 @@ use crate::surface::use_tokens;
 const FRAME: Duration = Duration::from_millis(16);
 
 /// The time a test hands a root: the test clock when the test installed one (`crate::clock::install()` before the root
-/// is made), the wall clock otherwise.
+/// is made), the wall clock otherwise. The tests that stay on the wall clock prove something about real time: a host
+/// woken from another thread (`DemandHost`, a task that ends on a worker), typefaces made on another thread, and the
+/// pictures a worker rasterises (`until_whole`), which are waited for by their own state, never by a sleep of a fixed length.
 fn now() -> Instant {
     crate::clock::now()
 }
@@ -34,6 +36,21 @@ fn pass(by: Duration) {
         crate::clock::advance(by);
     } else {
         std::thread::sleep(by);
+    }
+}
+
+/// On the test clock, gives the work a root has handed to another thread (the process's font warm-up, an icon rasterised
+/// on a worker) the real time it needs, taking the turns that deliver what comes back without moving the clock: no step of
+/// the clock gives a worker any CPU, so a frame that waited for one by letting time pass would be quiet on a loaded machine
+/// and not on an idle one. The wait ends when the work does, or after 20 s of wall time for work that never will.
+fn land(root: &mut EmbedRoot) {
+    if !crate::clock::active() {
+        return;
+    }
+    let end = crate::clock::real_now() + Duration::from_secs(20);
+    while root.workers_busy() && crate::clock::real_now() < end {
+        std::thread::sleep(Duration::from_micros(500));
+        root.tick(now());
     }
 }
 
@@ -48,6 +65,7 @@ fn settle(root: &mut EmbedRoot, pixels: &mut Vec<u8>) -> Damage {
     let mut last = Damage::default();
     let mut quiet = 0;
     for _ in 0..60 {
+        land(root);
         root.tick(now());
         let damage = root.render(pixels);
         if damage.is_empty() {
@@ -66,6 +84,7 @@ fn settle(root: &mut EmbedRoot, pixels: &mut Vec<u8>) -> Damage {
 
 /// One tick and one frame, whatever is due.
 fn frame(root: &mut EmbedRoot, pixels: &mut [u8]) -> Damage {
+    land(root);
     root.tick(now());
     root.render(pixels)
 }
@@ -186,6 +205,7 @@ impl Component for Rows {
 
 #[test]
 fn nothing_changed_is_no_damage_and_a_hover_damages_the_control_under_the_pointer() {
+    let _clock = crate::clock::install();
     let mut root = EmbedRoot::new(|| Rows.into_element(), (400.0, 300.0), 1.0, appearance());
     let mut pixels = vec![0; root.pixel_buffer_len()];
     // `settle` returns the damage of the last frame that had any, which is a later frame when something
@@ -263,6 +283,7 @@ impl Component for Tap {
 /// release is measured against what the press did to the tree's pressed nodes, so the press must have been delivered.
 #[test]
 fn a_press_and_a_release_with_no_tick_between_are_a_click() {
+    let _clock = crate::clock::install();
     let count = Rc::new(RefCell::new(0));
     let page = Tap(count.clone());
     let mut root = EmbedRoot::new(
@@ -312,6 +333,7 @@ impl Component for Recorder {
 
 #[test]
 fn keys_reach_the_focused_control_with_their_modifiers() {
+    let _clock = crate::clock::install();
     let log = Rc::new(RefCell::new(Vec::new()));
     let page = Recorder(log.clone());
     let mut root = EmbedRoot::new(
@@ -385,6 +407,7 @@ fn keys_reach_the_focused_control_with_their_modifiers() {
 
 #[test]
 fn the_modifiers_of_a_key_event_are_the_ones_a_pointer_handler_sees_held() {
+    let _clock = crate::clock::install();
     let root_mods = Modifiers {
         alt: true,
         ..Modifiers::default()
@@ -417,6 +440,7 @@ impl Component for Field {
 
 #[test]
 fn typing_reaches_a_focused_text_field_and_asks_for_the_keyboard() {
+    let _clock = crate::clock::install();
     let held = Rc::new(RefCell::new(String::new()));
     let page = Field(held.clone());
     let mut root = EmbedRoot::new(
@@ -520,6 +544,7 @@ impl PopupBackend for TestHost {
 
 #[test]
 fn a_menu_goes_to_the_hosts_popup_backend_and_is_drawn_in_a_second_root() {
+    let _clock = crate::clock::install();
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
     root.set_popup_backend(host.clone());
@@ -654,6 +679,7 @@ fn press_key(
 
 #[test]
 fn the_keys_a_host_sends_to_the_opener_move_the_highlight_in_the_menus_popup_root() {
+    let _clock = crate::clock::install();
     let (mut root, mut pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
     let idle = popup_pixels.clone();
     press_key(
@@ -688,6 +714,7 @@ fn the_keys_a_host_sends_to_the_opener_move_the_highlight_in_the_menus_popup_roo
 
 #[test]
 fn enter_chooses_the_highlighted_row_and_closes_the_menu() {
+    let _clock = crate::clock::install();
     let (mut root, mut pixels, mut popup, mut popup_pixels, host) = open_page_menu();
     press_key(
         &mut root,
@@ -718,6 +745,7 @@ fn enter_chooses_the_highlighted_row_and_closes_the_menu() {
 
 #[test]
 fn a_root_with_no_popup_backend_draws_its_menu_inside_itself() {
+    let _clock = crate::clock::install();
     let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -730,6 +758,7 @@ fn a_root_with_no_popup_backend_draws_its_menu_inside_itself() {
 
 #[test]
 fn what_a_tree_asks_of_its_window_goes_to_the_host() {
+    let _clock = crate::clock::install();
     #[derive(PartialEq, Clone)]
     struct Titled;
     impl Component for Titled {
@@ -751,6 +780,7 @@ fn what_a_tree_asks_of_its_window_goes_to_the_host() {
 
 #[test]
 fn a_dropped_root_leaves_nothing_behind() {
+    let _clock = crate::clock::install();
     let mut ids = Vec::new();
     for _ in 0..3 {
         let mut root = EmbedRoot::new(|| Rows.into_element(), (200.0, 100.0), 1.0, appearance());
@@ -776,6 +806,7 @@ const LOWER_IN_THE_CARD: (f32, f32) = (60.0, 70.0);
 
 #[test]
 fn a_popup_root_whose_opener_is_gone_takes_no_input_runs_nothing_and_draws_nothing() {
+    let _clock = crate::clock::install();
     let (root, _pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
     let opener = root.id();
     assert!(!popup.orphaned());
@@ -799,6 +830,7 @@ fn a_popup_root_whose_opener_is_gone_takes_no_input_runs_nothing_and_draws_nothi
 
 #[test]
 fn what_a_backend_tells_an_opener_that_is_gone_is_not_delivered() {
+    let _clock = crate::clock::install();
     let (root, _pixels, _popup, _popup_pixels, host) = open_page_menu();
     drop(root);
     let asked = host.asked.borrow();
@@ -831,6 +863,7 @@ impl Component for ButtonBar {
 
 #[test]
 fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
+    let _clock = crate::clock::install();
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(
         || ButtonBar.into_element(),
@@ -881,6 +914,7 @@ fn a_menu_opened_by_a_click_on_its_button_takes_the_arrow_keys() {
 
 #[test]
 fn a_popup_root_that_was_kept_shows_the_next_open_of_its_menu_as_a_new_one_does() {
+    let _clock = crate::clock::install();
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(
         || ButtonBar.into_element(),
@@ -1030,6 +1064,7 @@ fn reopen_and_compare(host: &TestHost, kept: &mut EmbedRoot, saved: &[u8]) -> (V
 
 #[test]
 fn a_kept_root_shows_a_menu_whose_rows_changed_between_opens_as_a_new_root_does() {
+    let _clock = crate::clock::install();
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(
         || CountingBar.into_element(),
@@ -1062,6 +1097,7 @@ fn a_kept_root_shows_a_menu_whose_rows_changed_between_opens_as_a_new_root_does(
 
 #[test]
 fn a_kept_root_whose_last_frame_had_a_lit_row_shows_no_lit_row_when_it_opens_again() {
+    let _clock = crate::clock::install();
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(
         || ButtonBar.into_element(),
@@ -1091,6 +1127,7 @@ fn a_kept_root_whose_last_frame_had_a_lit_row_shows_no_lit_row_when_it_opens_aga
 
 #[test]
 fn a_kept_root_of_a_menu_closed_by_choosing_a_row_shows_it_at_rest_when_it_opens_again() {
+    let _clock = crate::clock::install();
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(
         || ButtonBar.into_element(),
@@ -1127,6 +1164,7 @@ fn a_kept_root_of_a_menu_closed_by_choosing_a_row_shows_it_at_rest_when_it_opens
 
 #[test]
 fn a_resize_and_a_new_scale_are_a_whole_new_frame() {
+    let _clock = crate::clock::install();
     let mut root = EmbedRoot::new(|| Rows.into_element(), (200.0, 100.0), 1.0, appearance());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -1144,6 +1182,7 @@ fn a_resize_and_a_new_scale_are_a_whole_new_frame() {
 
 #[test]
 fn a_new_accent_repaints_the_root() {
+    let _clock = crate::clock::install();
     let mut root = EmbedRoot::new(|| Swatch.into_element(), (120.0, 80.0), 1.0, appearance());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -1164,6 +1203,7 @@ fn a_new_accent_repaints_the_root() {
 /// and a root that is gone is no longer written to.
 #[test]
 fn a_shared_value_the_host_writes_renders_the_root_again() {
+    let _clock = crate::clock::install();
     let shared = Shared::new(false);
     let reader = shared.clone();
     let mut root = EmbedRoot::new(
@@ -1199,6 +1239,7 @@ fn a_shared_value_the_host_writes_renders_the_root_again() {
 /// and the card, drawn by a root of its own that reads them, is drawn again in the new scheme.
 #[test]
 fn a_new_scheme_repaints_the_popup_of_the_root_that_opened_it() {
+    let _clock = crate::clock::install();
     let (mut root, mut pixels, mut popup, mut popup_pixels, _host) = open_page_menu();
     let before = popup_pixels.clone();
     let mut other = appearance();
@@ -1395,6 +1436,7 @@ mod desk_menu {
     /// `wants_keyboard` still counts the fading card.
     #[test]
     fn a_right_click_while_a_dismissed_menu_fades_out_opens_the_next_at_once() {
+        let _clock = crate::clock::install();
         let mut open = open();
         assert!(open.root.menus_open(), "the first menu is up");
         open.host.asked.borrow()[0].1.notify(PopupEvent::Dismissed);
@@ -1424,6 +1466,7 @@ mod desk_menu {
     /// every root the desktop's regular density, so no plugin has to wrap its card in a scope.
     #[test]
     fn a_narrow_menu_card_draws_the_desktops_14_px_text_at_1x_and_2x() {
+        let _clock = crate::clock::install();
         for scale in [1.0, 2.0] {
             let open = open_in((8.0, 8.0), (4.0, 4.0), scale);
             assert_eq!(open.popup.size().0, 220.0 + 2.0 * GUTTER);
@@ -1446,6 +1489,7 @@ mod desk_menu {
     /// The same for a root the host makes as a surface: a 220 px wide one draws 14 px text.
     #[test]
     fn a_narrow_root_draws_the_desktops_14_px_text_at_1x_and_2x() {
+        let _clock = crate::clock::install();
         for scale in [1.0, 2.0] {
             let root = EmbedRoot::new(
                 || {
@@ -1485,6 +1529,7 @@ mod desk_menu {
     /// 14 px body text, not the phone's 15 px.
     #[test]
     fn a_component_of_a_narrow_root_reads_the_regular_density_at_1x_and_2x_and_after_a_touch() {
+        let _clock = crate::clock::install();
         for scale in [1.0, 2.0] {
             let mut root =
                 EmbedRoot::new(|| Note.into_element(), (220.0, 60.0), scale, appearance());
@@ -1501,6 +1546,7 @@ mod desk_menu {
 
     #[test]
     fn the_menu_is_asked_of_the_backend_where_the_pointer_was_and_drawn_in_a_second_root() {
+        let _clock = crate::clock::install();
         let open = open();
         let asked = open.host.asked.borrow();
         assert_eq!(asked.len(), 1);
@@ -1542,6 +1588,7 @@ mod desk_menu {
 
     #[test]
     fn a_pointer_moving_over_a_row_lights_it_in_the_popups_root() {
+        let _clock = crate::clock::install();
         let mut open = open();
         // The row's right end holds no text: the same x on two rows differs only by the fill.
         let x = GUTTER + 190.0;
@@ -1583,6 +1630,7 @@ mod desk_menu {
 
     #[test]
     fn the_arrows_the_host_sends_to_the_opener_light_the_rows_of_the_popup_in_order() {
+        let _clock = crate::clock::install();
         let mut open = open();
         let x = GUTTER + 190.0;
         let idle = weight(open.pixel(x, row_y(0)));
@@ -1611,6 +1659,7 @@ mod desk_menu {
 
     #[test]
     fn enter_runs_the_lit_row_and_closes_the_menu() {
+        let _clock = crate::clock::install();
         let mut open = open();
         open.key("Down");
         open.key("Down");
@@ -1626,6 +1675,7 @@ mod desk_menu {
 
     #[test]
     fn right_opens_a_submenu_as_a_page_and_left_comes_back_then_closes() {
+        let _clock = crate::clock::install();
         let mut open = open();
         open.key("Up");
         open.key("Right");
@@ -1649,6 +1699,7 @@ mod desk_menu {
 
     #[test]
     fn left_on_a_page_goes_back_and_on_the_first_page_closes() {
+        let _clock = crate::clock::install();
         let mut open = open();
         open.key("Up");
         open.key("Right");
@@ -1666,6 +1717,7 @@ mod desk_menu {
 
     #[test]
     fn escape_closes_the_menu_from_a_page() {
+        let _clock = crate::clock::install();
         let mut open = open();
         open.key("Up");
         open.key("Right");
@@ -1677,6 +1729,7 @@ mod desk_menu {
     /// The press and the release go in with no tick between, as a quick click is delivered in one turn of a host.
     #[test]
     fn a_click_on_a_row_in_the_popup_runs_it_and_a_click_on_a_submenu_row_opens_its_page() {
+        let _clock = crate::clock::install();
         let mut open = open();
         open.popup.pointer_move(60.0, MORE);
         open.popup.pointer_down(60.0, MORE, PointerButton::Left);
@@ -1700,6 +1753,7 @@ mod desk_menu {
 
     #[test]
     fn a_press_outside_the_card_closes_the_menu_and_runs_nothing() {
+        let _clock = crate::clock::install();
         let mut open = open();
         open.root.pointer_move(700.0, 500.0);
         open.root.pointer_down(700.0, 500.0, PointerButton::Left);
@@ -1923,8 +1977,13 @@ impl DemandHost {
                 if !root.render(&mut self.pixels).is_empty() {
                     self.frames += 1;
                 }
-                last = now;
-            } else if until_quiet && now.duration_since(last) >= Self::QUIET {
+                // The quiet starts when the turn is over, not when it began: a render that a loaded machine takes long over
+                // is not a stretch in which the root asked for nothing.
+                last = Instant::now();
+            } else if until_quiet
+                && root.next_frame_due().is_none()
+                && now.duration_since(last) >= Self::QUIET
+            {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -2137,6 +2196,7 @@ fn a_root_at_rest_never_wakes_its_host() {
 /// is not quiet: it runs on the animation clock, which the host ticks for, and a write then needs no wake.
 #[test]
 fn a_pointer_over_a_row_of_an_app_menu_wakes_the_quiet_opener_which_then_lights_the_row() {
+    let _clock = crate::clock::install();
     use std::sync::atomic::{AtomicUsize, Ordering};
     let host = Rc::new(TestHost::default());
     let mut root = EmbedRoot::new(|| Page.into_element(), (800.0, 600.0), 1.0, appearance());
@@ -2253,6 +2313,7 @@ impl Component for PixmapPage {
 
 #[test]
 fn an_icon_made_from_pixels_is_drawn_in_its_colours() {
+    let _clock = crate::clock::install();
     let mut root = EmbedRoot::new(
         || PixmapPage.into_element(),
         (40.0, 40.0),
@@ -2319,6 +2380,7 @@ impl Component for Buttons {
 
 #[test]
 fn a_pill_answers_the_left_the_right_and_the_middle_button_once_each() {
+    let _clock = crate::clock::install();
     let heard = Rc::new(Cell::new([0; 3]));
     let page = Buttons(heard.clone());
     let mut root = EmbedRoot::new(
@@ -2398,6 +2460,7 @@ fn text_coloured(name: &'static str) -> usize {
 
 #[test]
 fn an_app_icon_named_after_a_bundled_symbolic_glyph_is_drawn_from_the_set_in_the_text_colour() {
+    let _clock = crate::clock::install();
     // A notification from the shell itself names `dialog-error-symbolic`; the icon theme's file for it is a fixed dark fill, or the
     // theme has none and the slot is blank, so the name is drawn from the bundled set before the theme is asked.
     let found = text_coloured("dialog-error-symbolic");
@@ -2431,6 +2494,7 @@ fn outside_the_corners(
 /// outside the bubble's rounded corners is clear, as the card is laid over the desktop and the desktop must show through.
 #[test]
 fn a_tooltip_buffer_is_clear_outside_the_rounded_corners_of_its_bubble() {
+    let _clock = crate::clock::install();
     for scale in [1.0_f64, 2.0] {
         let mut root = EmbedRoot::new(
             || {
@@ -2487,6 +2551,7 @@ fn a_tooltip_buffer_is_clear_outside_the_rounded_corners_of_its_bubble() {
 /// the window's own backdrop (black, behind a window's page) is not in it.
 #[test]
 fn an_embed_root_with_an_empty_page_is_clear() {
+    let _clock = crate::clock::install();
     let mut root = EmbedRoot::new(|| rect().into_element(), (64.0, 32.0), 1.0, appearance());
     let mut pixels = Vec::new();
     settle(&mut root, &mut pixels);
@@ -2918,16 +2983,19 @@ mod dialog_keys {
 
     #[test]
     fn shift_tab_walks_the_controls_of_a_card_backwards_and_wraps_at_the_first() {
+        let _clock = crate::clock::install();
         walk_back(true);
     }
 
     #[test]
     fn shift_tab_moves_back_when_the_host_heard_no_shift_key() {
+        let _clock = crate::clock::install();
         walk_back(false);
     }
 
     #[test]
     fn tab_and_shift_tab_are_each_others_undo_and_tab_wraps_at_the_last() {
+        let _clock = crate::clock::install();
         let mut root = card();
         let mut pixels = Vec::new();
         settle(&mut root, &mut pixels);

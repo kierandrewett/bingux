@@ -916,6 +916,18 @@ impl Core {
                 .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
     }
 
+    /// Whether work the root handed to another thread is still out (tests): the root waits for the process's font
+    /// warm-up, a job of the task pool it submitted has not finished, or a picture (an icon on a worker) has not landed.
+    /// A test on the test clock gives that work the real time it needs, since no step of the clock does.
+    #[cfg(all(test, feature = "testing"))]
+    pub(crate) fn workers_busy(&self) -> bool {
+        self.pending
+            || crate::task::jobs_in_flight() > 0
+            || self
+                .runner
+                .run_in(|| AssetCacher::try_get().is_some_and(|cacher| cacher.loading() > 0))
+    }
+
     /// Where the pixels of each picture in the asset cache are (icons and graphs rasterised on a worker): what the cache holds is the
     /// pictures a tree shows, and a test looks at who made their buffers.
     pub(crate) fn picture_addresses(&self) -> Vec<usize> {

@@ -781,6 +781,12 @@ impl EmbedRoot {
         self.core.is_whole()
     }
 
+    /// Whether work handed to another thread is still out; see `EmbedCore::workers_busy` (tests).
+    #[cfg(all(test, feature = "testing"))]
+    pub(crate) fn workers_busy(&self) -> bool {
+        self.core.workers_busy()
+    }
+
     /// Where the pixels of each picture the root has cached are, as addresses: for the test that checks which thread made them
     /// (`tests/pixel_arena.rs`).
     #[doc(hidden)]
