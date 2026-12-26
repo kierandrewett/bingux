@@ -37,9 +37,20 @@ _prctl = _libc.prctl
 _prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
 _prctl.restype = ctypes.c_int
 
-# `setpriv --pdeathsig KILL` as a command prefix: a shell loop writes it before the `dd` it runs, so the kernel ends that `dd` when
-# the shell dies. (`PR_SET_PDEATHSIG` is not inherited across a fork.) Empty where util-linux's `setpriv` is not installed.
-DIE_WITH_PARENT_PREFIX = "setpriv --pdeathsig KILL " if shutil.which("setpriv") else ""
+# A command prefix that makes the program it starts die with the shell that runs it: a shell loop writes it before the `dd` it
+# runs, so the kernel ends that `dd` when the shell dies. (`PR_SET_PDEATHSIG` is not inherited across a fork.) The shell is the
+# program's parent, so the prefix is used as a simple command of that shell's own script, where `$$` is the shell.
+#
+# `setpriv --pdeathsig KILL` alone is not enough: a parent that died before `setpriv` ran its `prctl` never sends the signal, and the
+# program lives on for ever as a child of init (seen under load: a `sleep 600` left behind by a killed test process). So `setpriv`
+# starts a `sh` that, once the signal is set, checks that its parent is still the shell (`$PPID` is `$$` of the shell, which is
+# passed as `$0`) and only then runs the program. A dead parent leaves `$PPID` as init or the reaper, never the shell.
+# Empty where util-linux's `setpriv` is not installed.
+DIE_WITH_PARENT_PREFIX = (
+    """setpriv --pdeathsig KILL sh -c '[ "$PPID" = "$0" ] || exit 126; exec "$@"' "$$" """
+    if shutil.which("setpriv")
+    else ""
+)
 
 # Started and not yet stopped, by PID. The `atexit` hook ends what is left.
 _live: dict[int, subprocess.Popen] = {}
@@ -101,15 +112,35 @@ def _signal_group(process: subprocess.Popen, signum: int) -> None:
         pass
 
 
-def _alive(process: subprocess.Popen) -> bool:
-    """Whether the process, or anything left in its group, still runs (a zombie counts until it is reaped)."""
-    if getattr(process, "own_group", False):
+def _group_members(pgid: int) -> list[int]:
+    """The processes of process group `pgid` that are not zombies. A zombie runs nothing and only waits to be reaped: where the
+    reaper of orphans does not reap (some containers), waiting for it to go would take the whole grace for nothing."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
         try:
-            os.killpg(process.pid, 0)
-        except (ProcessLookupError, PermissionError):
-            return process.poll() is None
-        return True
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as stat:
+                text = stat.read()
+        except OSError:  # gone since the listing
+            continue
+        # After the command's closing parenthesis: the state, the parent and the group.
+        state, _parent, group = text[text.rindex(")") + 2 :].split()[:3]
+        if group == str(pgid) and state != "Z":
+            found.append(int(name))
+    return found
+
+
+def _alive(process: subprocess.Popen) -> bool:
+    """Whether the process, or anything left in its group, still runs."""
+    if getattr(process, "own_group", False):
+        return process.poll() is None or bool(_group_members(process.pid))
     return process.poll() is None
+
+
+def _group_has_members(process: subprocess.Popen) -> bool:
+    """Whether anything runs in the process group the process led."""
+    return bool(getattr(process, "own_group", False)) and bool(_group_members(process.pid))
 
 
 def terminate_all(processes: Iterable[subprocess.Popen], grace: float = 5.0) -> None:
@@ -137,6 +168,12 @@ def terminate_all(processes: Iterable[subprocess.Popen], grace: float = 5.0) -> 
         except subprocess.TimeoutExpired:  # unreachable after SIGKILL; never hang a teardown on it
             pass
         _live.pop(process.pid, None)
+    # Reaping the leader does not end the rest of its group: a process that has been sent SIGKILL dies when it next runs, which on a
+    # busy machine can be a moment later, so a caller that looks right after this returns would still find it. The group's last member
+    # is gone once the kernel has no process left in it.
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and any(_group_has_members(p) for p in processes):
+        time.sleep(0.005)
 
 
 def terminate(process: subprocess.Popen, grace: float = 5.0) -> None:

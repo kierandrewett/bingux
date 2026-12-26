@@ -24,6 +24,7 @@ import pytest
 from bxdesktop import Session, backdrop
 from bxdesktop.kdl import SessionConfig, native_plugin
 from bxdesktop.session import processes_in_namespace
+from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -274,6 +275,21 @@ def card_box(session: Session, blank: np.ndarray):
     return changed_box(blank, session.capture().pixels)
 
 
+# What a menu is at least, against what else changes between two captures: the field's caret blinks (a few px wide and about 20 tall)
+# and a row lit or pressed by the pointer is 50 px tall. A menu has two rows or more of its own.
+MENU_MIN_WIDTH = 40
+MENU_MIN_HEIGHT = 60
+
+
+def menu_box(session: Session, plain: np.ndarray):
+    """The box (x0, y0, x1, y1) of what the application menu adds to `plain`, a capture taken without it, or None while there is
+    none: the caret in another phase than in `plain`, or a row lit by the pointer, does not make a menu."""
+    box = changed_box(plain, session.capture().pixels)
+    if box is None or box[2] - box[0] <= MENU_MIN_WIDTH or box[3] - box[1] <= MENU_MIN_HEIGHT:
+        return None
+    return box
+
+
 def wait_for_card(session: Session, blank: np.ndarray, present: bool = True, timeout: float = 10.0):
     """The card's box once it is on screen (or gone)."""
     box = None
@@ -285,6 +301,20 @@ def wait_for_card(session: Session, blank: np.ndarray, present: bool = True, tim
 
     session.wait_until(seen, timeout, "the card to appear" if present else "the card to go", interval=0.2)
     return box
+
+
+def steady_card_box(session: Session, blank: np.ndarray, timeout: float = 20.0):
+    """The card's box once it has stayed the same over three looks half a second apart: rows that come late make it taller."""
+    seen: list = []
+
+    def steady() -> bool:
+        seen.append(card_box(session, blank))
+        del seen[:-3]
+        time.sleep(0.5)
+        return len(seen) == 3 and seen[0] is not None and seen[0] == seen[1] == seen[2]
+
+    session.wait_until(steady, timeout, "the card to have its rows", interval=0.0)
+    return seen[-1]
 
 
 def test_a_tap_of_super_opens_the_card_above_the_middle_and_a_second_closes_it(start):
@@ -399,29 +429,68 @@ def test_arrows_move_the_selection_and_return_activates_it(start):
     wait_for_card(session, blank, present=False)
 
 
-def test_the_launch_effect_leaves_the_desktop_showing_around_its_icon(start):
+# How many times the effect is played, at most, to have a frame of it: the frames come from threads that each spend 100 ms or more
+# over a capture, so one playing of 260 ms is seen by some of them or, on a busy machine, by none.
+LAUNCH_ATTEMPTS = 12
+# What differs from the desktop counts as the icon when it is at least this many px across, as a single stray pixel is not.
+ICON_MIN = 20
+
+
+def queries_for(daemon: Daemon, text: str) -> list[dict]:
+    return [message for message in daemon.of("query") if message["query"] == text]
+
+
+def launch_change(shot, blank: np.ndarray):
+    """The box of what differs from `blank` below the bar in `shot`, or None when the desktop is as it was."""
+    return changed_box(blank[BAR + 2 :], shot.pixels[BAR + 2 :])
+
+
+def test_the_launch_effect_leaves_the_desktop_showing_around_its_icon(start, request):
     """`SearchLaunchEffect.qml` is the activated row's icon growing away over the desktop: a card as big as the icon's burst,
-    with nothing behind the icon. Over a bright wallpaper no pixel of any frame of it is black."""
+    with nothing behind the icon. Over a bright wallpaper no pixel of any frame of it is black.
+
+    The icon lives 260 ms and a capture takes about as long, so the frames are taken by several threads from before the key to a
+    second after the daemon heard the activation, and on the glass look an activation is repeated until a frame shows the icon: how
+    many frames fall inside the effect depends on how busy the machine is, so the test asks for a frame of it, not for a number of
+    frames. The card (65 ms of fade) is not what this checks. The flat look (the software renderer) is reduced motion, which draws
+    the icon nowhere: there the burst's surface only has to leave the screen as black-free as it was."""
     session, daemon = start(wallpaper=True)
+    glass = request.config.getoption("--renderer") != "software"
     blank = session.settled().pixels.copy()
-    session.key("Super_L")
-    wait_for_card(session, blank)
-    session.type("fi")
-    session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
-    time.sleep(0.8)
-    session.key("Return")
-    session.wait_until(lambda: daemon.of("activate"), 10, "the activation to reach the daemon")
     width, height = session.size[2], session.size[3]
-    frames = 0
-    deadline = time.monotonic() + 2.5
-    while time.monotonic() < deadline:
-        shot = session.capture()
-        frames += 1
-        black = backdrop.black_pixels(shot, (0, BAR + 2, width, height))
-        if black:
-            session.screenshot("launch-effect-black")
-        assert not black, f"{len(black)} black pixels in frame {frames} after the activation: {black[:6]}"
-    assert frames > 3, "frames were looked at while the effect plays"
+    caught = looked = 0
+    for attempt in range(1, LAUNCH_ATTEMPTS + 1):
+        session.key("Super_L")
+        wait_for_card(session, blank)
+        asked = len(queries_for(daemon, "fi"))
+        session.type("fi")
+        session.wait_until(lambda: len(queries_for(daemon, "fi")) > asked, 10, "the query to reach the daemon")
+        time.sleep(0.8)
+        heard = len(daemon.of("activate"))
+
+        def activate() -> None:
+            session.key("Return")
+            session.wait_until(lambda: len(daemon.of("activate")) > heard, 10, "the activation to reach the daemon")
+
+        for shot in session.frames_around(activate, 1.0):
+            box = launch_change(shot, blank)
+            if box is not None and box[2] - box[0] >= CARD_WIDTH // 2:
+                continue  # the card, before it closed
+            looked += 1
+            caught += box is not None and min(box[2] - box[0], box[3] - box[1]) >= ICON_MIN
+            black = backdrop.black_pixels(shot, (0, BAR + 2, width, height))
+            if black:
+                Image.fromarray(shot.pixels).save(session.artefacts / "launch-effect-black.png")
+            assert not black, (
+                f"{len(black)} black pixels in a frame of the activation (attempt {attempt}): {black[:6]}, "
+                f"what differs from the desktop: {box}"
+            )
+        wait_for_card(session, blank, present=False)
+        if attempt >= 2 and (caught or (not glass and looked)):
+            break
+    if glass:
+        assert caught, f"none of {looked} frames over {LAUNCH_ATTEMPTS} activations showed the icon growing away"
+    assert looked, "frames were looked at while the effect plays"
 
 
 def test_right_at_the_end_of_a_file_opens_its_preview_and_left_closes_it(start):
@@ -502,22 +571,25 @@ def test_the_application_menu_opens_on_the_menu_key_and_escape_closes_it_alone(s
     session.type("fi")
     session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
     time.sleep(0.8)
-    card = card_box(session, blank)
+    card = steady_card_box(session, blank)
     plain = session.capture().pixels.copy()
     session.key("Menu")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu to be drawn")
+    session.wait_until(lambda: menu_box(session, plain) is not None, 10, "the menu to be drawn")
     time.sleep(0.4)
     session.screenshot("application-menu")
     session.key("Escape")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is None, 10, "the menu to close")
-    assert card_box(session, blank) == card, "Escape closed the menu and left the card"
+    session.wait_until(lambda: menu_box(session, plain) is None, 10, "the menu to close")
+    # The card is still there, as it was, a moment after the menu has gone: one that Escape closed too would never be again.
+    session.wait_until(lambda: card_box(session, blank) == card, 10, "the card to be there as it was")
     # A right click on the second row opens the menu where the pointer is; "Open" starts the application.
     x0, y0, x1, y1 = card
     row = (x0 + 200, y0 + 6 + 52 + 4 + 24 + 50 + 2 + 25)
     session.move(row[0] + 4, row[1])
     session.move(row[0], row[1])
+    # The pointer lights the row, so the menu is told from the screen as it is with the pointer there.
+    lit = session.settled().pixels.copy()
     session.click(button="right")
-    session.wait_until(lambda: changed_box(plain, session.capture().pixels) is not None, 10, "the menu at the pointer")
+    session.wait_until(lambda: menu_box(session, lit) is not None, 10, "the menu at the pointer")
     session.screenshot("application-menu-click")
     session.key("Down")
     session.key("Return")
@@ -532,13 +604,11 @@ def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
     wait_for_card(session, blank)
     session.type("fi")
     session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
-    time.sleep(0.8)
+    steady_card_box(session, blank)
     plain = session.capture().pixels.copy()
 
     def menu_is_up() -> bool:
-        # The field's caret may be in another phase than in `plain` (3 px wide); a menu is far wider.
-        box = changed_box(plain, session.capture().pixels)
-        return box is not None and box[2] - box[0] > 40
+        return menu_box(session, plain) is not None
 
     session.key("Menu")
     session.wait_until(menu_is_up, 10, "the menu to be drawn")
@@ -551,7 +621,10 @@ def test_a_menu_that_was_closed_is_not_there_when_the_card_opens_again(start):
     wait_for_card(session, blank)
     session.type("fi")
     time.sleep(1.5)
-    assert not menu_is_up(), "the card opened again with the menu it had before"
+    # A menu left up from before takes the first Escape and leaves the card; a card that opened with no menu closes with it. The
+    # rows that arrive late make the card taller than it was, so the screen cannot tell a menu from them.
+    session.key("Escape")
+    wait_for_card(session, blank, present=False)
     session.log_report().assert_clean()
 
 

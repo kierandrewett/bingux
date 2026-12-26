@@ -741,7 +741,13 @@ def test_a_stack_of_one_application_shows_the_next_card_when_its_head_is_dragged
     assert held.changed_fraction(resting, (left, top, right, bottom), tolerance=12) > 0.03, (
         "dragging the head shows what is under it"
     )
+    assert history(session)["count"] == 3, "a drag that is not far enough dismisses nothing"
+    # The pointer rests on the head where the drag ended, and a card under the pointer is drawn hovered (`NotificationStack.qml:846`
+    # lightens it, `:976-984` swaps its time for the close button), which `resting` is not: the pointer goes away before the column
+    # is compared, so what is left to differ is where the head is.
+    session.move(left - 300, y)
     back = session.settled(COLUMN)
+    save(back, session, "stack-released")
     assert back.changed_fraction(resting, COLUMN, tolerance=12) < 0.02, (
         "a drag that is not far enough puts the head back"
     )

@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 
 use bingux_shell_host::LateWaker;
 use bingux_statusd_client::feed::{self, Message};
+use bingux_statusd_client::record::Detail;
 
 use crate::wire;
 
@@ -28,7 +29,11 @@ pub fn start(path: Option<PathBuf>, wake: &LateWaker) -> Feed {
     if let Some(path) = path {
         let _ = std::thread::Builder::new()
             .name("panes-metrics".to_owned())
-            .spawn(move || feed::run(&path, |message| sender.send(message).is_ok()));
+            .spawn(move || {
+                feed::run(&path, Detail::Everything, |message| {
+                    sender.send(message).is_ok()
+                })
+            });
     }
     Feed { receiver }
 }

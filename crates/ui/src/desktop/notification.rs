@@ -114,7 +114,8 @@ pub struct GroupToggle {
 /// What a swipe reports.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Swipe {
-    /// The card should be `offset` px to the right of its place, following the pointer.
+    /// The pointer moved `offset` px to the right since the press (to the left when negative), with the offset of the
+    /// card's surface added back. The host places the card from it.
     Moved(f32),
     /// The pointer was released after a swipe.
     Released,
@@ -298,7 +299,8 @@ impl NotificationCard {
         self
     }
 
-    /// How far the card is swiped, so the pointer's drag is measured from it.
+    /// How far the card's surface is moved by its swipe: a toast's popup follows the pointer, and the pointer is
+    /// measured in that surface, so this is added back. A card that a host moves inside its surface leaves it at 0.
     pub fn offset(mut self, offset: f32) -> Self {
         self.offset = offset;
         self
@@ -786,7 +788,7 @@ impl Component for NotificationCard {
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 pressing.set(true);
                 swiping.set(false);
-                origin.set(event.element_location().x as f32);
+                origin.set(event.global_location().x as f32);
                 press.begin(&event, None);
                 let _ = &swipe_down;
             })
@@ -798,13 +800,14 @@ impl Component for NotificationCard {
                 let Some(handler) = &swipe_move else {
                     return;
                 };
-                // The pointer is measured in the card's own frame, which moves with the card: the offset
-                // already applied is added back.
-                let local = event.element_location().x as f32;
-                let moved = local - origin() + applied;
+                // The pointer is measured in the surface, not in the card's frame. The frame moves with the swipe, so a
+                // frame-relative pointer feeds the offset back into the swipe whenever the layout and the offset come
+                // from different frames, and the card runs ahead of the pointer. A surface that moves with the swipe
+                // (a toast's popup) adds its offset back.
+                let moved = event.global_location().x as f32 - origin() + applied;
                 if swiping() || moved.abs() >= SWIPE_THRESHOLD && moved > 0.0 {
                     swiping.set(true);
-                    handler.call(Swipe::Moved(moved.max(0.0)));
+                    handler.call(Swipe::Moved(moved));
                 }
             })
             .on_global_pointer_up(move |_| {

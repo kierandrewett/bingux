@@ -197,6 +197,9 @@ impl Component for HistoryCard {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let mut slide = use_state(|| Slide::Resting);
+        // Where the card was when the drag started: the pointer is measured from the press, and a card that is sliding
+        // back is not at 0.
+        let mut from = use_state(|| 0.0_f32);
         let playing = slide().plays();
         let progress = use_tween_curve(
             if playing { 1.0 } else { 0.0 },
@@ -232,10 +235,10 @@ impl Component for HistoryCard {
             }
         });
 
+        // The card moves inside its surface, so it reports the pointer's travel and the offset is added here.
         let card = self
             .card
             .clone()
-            .offset(shown)
             .on_dismiss(move |()| {
                 let current = *slide.peek();
                 if !matches!(current, Slide::Leaving(_) | Slide::Gone) {
@@ -245,7 +248,12 @@ impl Component for HistoryCard {
             .on_swipe(move |swipe: Swipe| {
                 let current = *slide.peek();
                 slide.set(match swipe {
-                    Swipe::Moved(offset) => current.moved(offset),
+                    Swipe::Moved(moved) => {
+                        if !matches!(current, Slide::Dragging(_)) {
+                            from.set(shown);
+                        }
+                        current.moved((*from.peek() + moved).max(0.0))
+                    }
                     Swipe::Released => current.released(),
                 });
             });

@@ -29,9 +29,11 @@ impl Metrics {
                     *last_sampled = record.sampled_at;
                     self.history = append(&self.history, point_of(&record.sample, now_ms));
                     self.sample = Some(record.sample);
+                    // Only a new sample is a sign of life: a record that repeats one must not keep a feed that stopped sampling
+                    // available (`Metrics.qml`: `ingest` changes nothing for a sample it has).
+                    self.available = true;
+                    self.chart_time = now_ms;
                 }
-                self.available = true;
-                self.chart_time = now_ms;
                 if record.hardware.is_some() {
                     self.hardware = record.hardware;
                 }
@@ -85,9 +87,26 @@ mod tests {
         metrics.apply(record(99.0, Some(1)), &mut last, 6_000);
         assert_eq!(metrics.history.len(), 1);
         assert_eq!(metrics.sample.as_ref().and_then(|s| s.cpu), Some(12.0));
-        assert_eq!(metrics.chart_time, 6_000, "the feed is alive all the same");
+        assert_eq!(
+            metrics.chart_time, 5_000,
+            "a repeated sample is no sign of life"
+        );
         metrics.apply(record(30.0, Some(2)), &mut last, 7_000);
         assert_eq!(metrics.history.len(), 2);
+    }
+
+    #[test]
+    fn a_repeated_sample_does_not_make_an_unavailable_feed_available() {
+        let mut metrics = Metrics::default();
+        let mut last = None;
+        metrics.apply(record(12.0, Some(1)), &mut last, 5_000);
+        metrics.apply(Message::Down, &mut last, 9_000);
+        // The daemon gives a new client its latest record: the same sample as before the gap.
+        metrics.apply(record(12.0, Some(1)), &mut last, 9_500);
+        assert!(!metrics.available);
+        metrics.apply(record(13.0, Some(2)), &mut last, 11_000);
+        assert!(metrics.available);
+        assert_eq!(metrics.chart_time, 11_000);
     }
 
     #[test]

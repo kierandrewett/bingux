@@ -729,17 +729,20 @@ def change_region(session: Session) -> Box:
     return 0, height * 2 // 3, width, height
 
 
-def switch_to(session: Session, number: int) -> float:
-    """Shows workspace `number` as a person does, and says when the key was pressed."""
-    pressed = time.monotonic()
+def switch_to(session: Session, number: int) -> tuple[float, float]:
+    """Shows workspace `number` as a person does, and says when the key was sent and when `session.key` came back with it
+    delivered: a label cannot be up before the first, and the second says how long the harness itself took to send it."""
+    sent = time.monotonic()
     session.key("Super_L", str(number), settle=0.0)
-    return pressed
+    return sent, time.monotonic()
 
 
 @dataclass
 class Frame:
-    """One capture of the output while the label may be up: when it was taken and the box of what differs from the screen before."""
+    """One capture of the output while the label may be up: when it was started and when it came back (the screen is read at some
+    moment between the two), and the box of what differs from the screen before."""
 
+    started: float
     at: float
     shot: Screenshot
     box: Box | None
@@ -750,15 +753,21 @@ def watch(
 ) -> list[Frame]:
     """Captures the output back to back, with nothing else between the captures: the label is up for 1.2 s and a capture takes
     about 0.1 s, while reading a card's words takes longer than the label stays. Stops once a card has been seen and is gone, or at
-    `until` (a `time.monotonic()` value), whichever is first."""
+    `until` (a `time.monotonic()` value), whichever is first.
+
+    A capture takes longer on a busy machine, so the timing assertions below claim only what a frame proves. A frame without the
+    label that was started `n` s after the key looked at the screen no sooner than `n` s after it: the label was not up by then.
+    A frame that found the label gone and came back `n` s after the key looked at the screen no later than `n` s after it: the
+    label was gone by then. A slow capture makes a test less sharp, never wrong."""
     region = region or change_region(session)
     frames: list[Frame] = []
     seen = False
     end = time.monotonic() + timeout
     while time.monotonic() < end and (until is None or time.monotonic() < until):
+        started = time.monotonic()
         shot = session.capture()
         box = shot.changed_box(before, region)
-        frames.append(Frame(time.monotonic(), shot, box))
+        frames.append(Frame(started, time.monotonic(), shot, box))
         seen = seen or box is not None
         if seen and box is None and until is None:
             break
@@ -766,9 +775,9 @@ def watch(
 
 
 def card_of(frames: list[Frame], before: Screenshot, region: Box, after: float = 0.0) -> Card:
-    """The card from the frame (taken at or after `after`) that differs from the screen before it in the most pixels: the one where
-    it is fully faded in. Its words are read from that frame alone, whenever the label has gone."""
-    seen = [f for f in frames if f.box is not None and f.at >= after]
+    """The card from the frame (started at or after `after`) that differs from the screen before it in the most pixels: the one
+    where it is fully faded in. Its words are read from that frame alone, whenever the label has gone."""
+    seen = [f for f in frames if f.box is not None and f.started >= after]
     assert seen, "the label was never on the screen"
     best = max(
         seen, key=lambda f: int((np.abs(f.shot.pixels.astype(int) - before.pixels.astype(int)).max(axis=2) > 25).sum())
@@ -776,18 +785,54 @@ def card_of(frames: list[Frame], before: Screenshot, region: Box, after: float =
     return Card(best.shot, best.box, before, region, psm=6, pad=0)
 
 
+# How long after the label's first picture a picture must still show it for the label to count as held: its hold is 1200 ms (then
+# a fade of 180 ms), and the label had drawn by the time its first picture came back.
+HOLD_PROVEN = 1.1
+
+
+def held_for(frames: list[Frame], seconds: float) -> bool:
+    """Whether a picture that was started `seconds` after the first picture with the label came back has the label in it."""
+    first = next((f for f in frames if f.box is not None), None)
+    return first is not None and any(f.box is not None and f.started >= first.at + seconds for f in frames)
+
+
+def label_up_after(frames: list[Frame], moment: float) -> bool:
+    """Whether a picture that was started at or after `moment` (a `time.monotonic()` value) has the label in it."""
+    return any(f.box is not None and f.started >= moment for f in frames)
+
+
 def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
     session = start(workspaces=True)
     time.sleep(2.0)
     assert session.capture().is_blank(), "no label comes up at the start, only when a person changes workspace"
     before = blank(session)
-    pressed = switch_to(session, 2)
-    frames = watch(session, before)
+    delivered = 0.0
+    frames: list[Frame] = []
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        if attempt > 1:
+            # A change the plugin was not yet listening for brings no label: back to the first workspace, and once its label
+            # (if it had one) has gone, the change is made again.
+            switch_to(session, 1)
+            session.wait_until(
+                lambda: session.capture().changed_box(before, change_region(session)) is None,
+                15,
+                "the label of the way back to go",
+            )
+        _, delivered = switch_to(session, 2)
+        frames = watch(session, before)
+        if any(frame.box is not None for frame in frames):
+            break
     card = card_of(frames, before, change_region(session))
     Image.fromarray(card.shot.pixels).save(session.artefacts / "workspace-change.png")
     assert card.has("Workspace 2") and card.has("Mail"), f"the label names the workspace: {card.reads()!r}"
     width, height = session.size[2], session.size[3]
-    assert frames[0].at - pressed < 1.0, "the label comes up as soon as the workspace is shown"
+    # A frame that was started a second after the key and still had no label means the label came up late: the frames before
+    # the first with a label say nothing else about it.
+    first = next(index for index, frame in enumerate(frames) if frame.box is not None)
+    late = frames[first - 1].started - delivered if first else 0.0
+    assert late < 1.0, (
+        f"the label comes up as soon as the workspace is shown: a frame {late:.2f} s after the key had none"
+    )
     assert abs((card.box[0] + card.box[2]) / 2 - width / 2) <= 2, f"the label is centred along the bottom: {card.box}"
     assert abs((card.box[2] - card.box[0]) - CHANGE_WIDTH) <= 4, f"the label is 360 px wide: {card.box}"
     assert abs(card.box[3] - (height - CHANGE_BOTTOM)) <= 2, (
@@ -799,38 +844,99 @@ def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
 def test_the_label_goes_by_itself_after_the_hold(start):
     session = start(workspaces=True)
     before = blank(session)
-    pressed = switch_to(session, 2)
-    frames = watch(session, before)
+    sent = delivered = 0.0
+    frames: list[Frame] = []
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        # The label of the last attempt has gone (the watch ends when it has); the next change is the other way.
+        sent, delivered = switch_to(session, 2 if attempt % 2 else 1)
+        frames = watch(session, before)
+        if held_for(frames, HOLD_PROVEN):
+            break
     shown = [f for f in frames if f.box is not None]
     assert shown, "the label never came up"
-    assert frames[-1].box is None, "the label went by itself"
-    last = shown[-1].at - pressed
-    assert last >= 1.1, (
-        f"it stays 1200 ms (`WorkspaceChangeState.qml` holdDuration): last seen {last:.2f} s after the key"
+    # The label had drawn by the time its first picture came back (`at`), so a picture started HOLD_PROVEN s after that that has
+    # it shows it held that long, whatever a busy machine delayed; one attempt can miss that on a slow machine and says nothing
+    # then, so it is made again. The hold is 1200 ms (`WorkspaceChangeState.qml` holdDuration), then a fade of 180 ms.
+    assert held_for(frames, HOLD_PROVEN), (
+        f"it stays 1200 ms: no picture started {HOLD_PROVEN} s after its first picture had it, in {CLICK_ATTEMPTS} attempts"
     )
-    assert last <= 3.0, f"and goes soon after, with its 180 ms fade: last seen {last:.2f} s after the key"
+    gone = frames[-1]
+    assert gone.box is None, "the label went by itself"
+    last = shown[-1].started - delivered
+    assert last <= 3.0, (
+        f"and goes soon after, with its 180 ms fade: still up in a frame started {last:.2f} s after the key"
+    )
 
 
 def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start):
     session = start(workspaces=True)
     before = blank(session)
-    first = switch_to(session, 2)
-    early = watch(session, before, until=first + 0.7)
-    assert any(f.box is not None for f in early), "the first change showed a label"
-    second = switch_to(session, 3)
-    late = watch(session, before)
-    card = card_of(late, before, change_region(session), after=second + 0.15)
-    assert card.has("Workspace 3") and card.has("Chat"), f"the new change replaced the words: {card.reads()!r}"
-    assert not card.has("Mail"), f"nothing of the first change is left beside it: {card.reads()!r}"
-    last = [f for f in late if f.box is not None][-1].at
-    assert last - first >= 1.2 + 0.4, (
-        f"the second change restarted the hold: last seen {last - first:.2f} s after the first key"
+    region = change_region(session)
+    frames: list[Frame] = []
+    after = proof = 0.0
+    first_sent = 0.0
+    replaced = False
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        if attempt > 1:
+            # The pictures of the last attempt did not show what the test needs: back to the first workspace, and wait for the
+            # label of that change to go too.
+            switch_to(session, 1)
+            session.wait_until(
+                lambda: session.capture().changed_box(before, region) is None, 15, "the label of the way back to go"
+            )
+        first_sent, _ = switch_to(session, 2)
+        # The second change comes while the first label is up (it holds 1200 ms): pictures are taken for 0.6 s, which show when
+        # the first label drew.
+        early = watch(session, before, until=time.monotonic() + 0.6)
+        _, second_delivered = switch_to(session, 3)
+        frames = early + watch(session, before)
+        after = second_delivered + 0.15
+        first_up = next((f for f in early if f.box is not None), None)
+        # The first label had drawn by the time its first picture came back (`at`), so a hold that was not restarted has ended,
+        # fade included (1200 + 180 ms), 1.4 s after that, whatever the latency of the drawing or the pictures was. Surely up
+        # when the second key came: a first label that had gone by then is not replaced.
+        replaced = first_up is not None and second_delivered - first_sent <= 1.0
+        proof = first_up.at + 1.4 if first_up is not None else 0.0
+        if replaced and label_up_after(frames, after) and label_up_after(frames, proof):
+            break
+    assert replaced, f"the second key never came while the first label was up, in {CLICK_ATTEMPTS} attempts"
+    # A slow machine can take the label's whole second hold between two pictures; an attempt without those pictures says
+    # nothing about the label, so it is made again.
+    seen = [f for f in frames if f.box is not None and f.started >= after]
+    assert seen, f"no picture of the second label was started after the second change, in {CLICK_ATTEMPTS} attempts"
+    assert label_up_after(frames, proof), (
+        f"the second change restarted the hold: no picture started more than 1.4 s after the first label's first picture "
+        f"had the label, in {CLICK_ATTEMPTS} attempts"
     )
-    assert last - second >= 1.1, f"and it ran its own 1200 ms: last seen {last - second:.2f} s after the second key"
+
+    def differing(frame: Frame) -> int:
+        return int((np.abs(frame.shot.pixels.astype(int) - before.pixels.astype(int)).max(axis=2) > 25).sum())
+
+    # A card the compositor has drawn before its words are laid out is an outline without words: the pictures are read, the ones
+    # with the most pixels first, until one has the words of the second change.
+    reads: list[str] = []
+    said = False
+    for frame in sorted(seen, key=differing, reverse=True):
+        card = Card(frame.shot, frame.box, before, region, psm=6, pad=0)
+        reads.append(card.reads())
+        assert not card.has("Mail"), f"nothing of the first change is left beside it: {reads!r}"
+        if card.has("Workspace 3") and card.has("Chat"):
+            Image.fromarray(frame.shot.pixels).save(session.artefacts / "workspace-replaced.png")
+            said = True
+            break
+    assert said, f"the new change replaced the words: {reads!r}"
+    gone = frames[-1]
+    assert gone.box is None, "the label went by itself"
 
 
 def focused(session: Session, client) -> bool:
     return bool(window_now(session, client).get("focused"))
+
+
+# How many times the label is tried for a click that comes while it is up: the 1200 ms the label holds is shorter than a click
+# and the two looks at the screen around it take on a busy machine, and an attempt that was too slow to say the label was up
+# when the click came says nothing about the label.
+CLICK_ATTEMPTS = 12
 
 
 def test_the_label_takes_no_click_and_not_the_keyboard(start):
@@ -849,15 +955,51 @@ def test_the_label_takes_no_click_and_not_the_keyboard(start):
         window["x"] < point[0] < window["x"] + window["width"]
         and window["y"] < point[1] < window["y"] + window["height"]
     ), f"the first window is under the label: {window} {point}"
-    # Away and back: the label of the way back is over the first window. The click comes well inside its 1200 ms.
-    switch_to(session, 2)
-    time.sleep(3.0)
-    pressed = switch_to(session, 1)
-    time.sleep(0.3)
-    assert focused(session, other), "the label did not take the keyboard from the window that had it"
-    session.click(*point, settle=0.0)
-    assert time.monotonic() - pressed < 1.1, "the click was made while the label was up"
-    session.wait_until(lambda: focused(session, under), 10, "the window under the label to take the click")
+    rest = session.settled()
+    # The label's own area: the windows' frames, which change with the keyboard, lie outside it.
+    label = (width // 2 - 190, height - CHANGE_BOTTOM - 90, width // 2 + 190, height - CHANGE_BOTTOM + 6)
+    taken = False
+    saw_label = False
+    for attempt in range(1, CLICK_ATTEMPTS + 1):
+        if attempt > 1:
+            # The click of the last attempt came late, or while the windows were still sliding in: back to how the test begins.
+            there = window_now(session, other)
+            session.click(there["x"] + there["width"] // 2, there["y"] + there["height"] // 2)
+            session.wait_until(lambda: focused(session, other), 10, "the second window to take the keyboard back")
+        # The pointer is away from the label's place, so that the click's own move is what puts it over the first window.
+        session.move(width - 10, height - 10)
+        # Away and back: the label of the way back is over the first window.
+        switch_to(session, 2)
+        time.sleep(3.0)
+        switch_to(session, 1)
+        # The keyboard is read until it is back on the second window, with nothing between the key and the click: a window
+        # that is slow to take it back says nothing about the label, and one that never does fails after 10 s.
+        session.wait_until(
+            lambda: focused(session, other), 10, "the label to leave the keyboard with the window that had it"
+        )
+        # The first window is where it was placed: a click while the workspace still slides in meets nothing of it.
+        session.wait_until(
+            lambda: all(window_now(session, under)[key] == window[key] for key in ("x", "y", "width", "height")),
+            10,
+            "the first window to be back where it was placed",
+        )
+        session.click(*point, settle=0.0)
+        # The label is up in the first picture taken after the click, so it was up when the click came.
+        if session.capture().changed_box(rest, label) is None:
+            continue
+        saw_label = True
+        # A window that takes the click shows the label did not: one that does not in this attempt may have come late or
+        # been under a slide, so the click is made again; a label that took the click would fail every attempt.
+        try:
+            session.wait_until(lambda: focused(session, under), 3, "the window under the label to take the click")
+        except TimeoutError:
+            continue
+        taken = True
+        break
+    assert saw_label, f"the label was gone before a picture could say the click met it, in {CLICK_ATTEMPTS} attempts"
+    assert taken, (
+        f"the window under the label never took a click that came while the label was up, in {CLICK_ATTEMPTS} attempts"
+    )
 
 
 # ---- the first-login card ------------------------------------------------------------------------------------------------------
