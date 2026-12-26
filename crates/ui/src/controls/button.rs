@@ -2,7 +2,7 @@
 //! and the square `IconButton`.
 
 use super::default_mark::{Face, default_mark};
-use super::press::{is_right_click, use_hold, use_press};
+use super::press::{PressWiring, is_right_click, use_hold, use_press, use_pressable};
 use super::tooltip::{TipSide, hover_tip, hover_tip_in};
 use crate::shell::menu::MenuItem;
 use crate::shell::overlays::Overlays;
@@ -153,8 +153,7 @@ impl Component for ActionButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let fitted = crate::rows::use_row_fitted();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let core = use_focus_core();
         let focus = use_focus(a11y_id);
@@ -166,7 +165,6 @@ impl Component for ActionButton {
         });
         let on_press = self.on_press.clone();
         let on_key = on_press.clone();
-        let press = use_press();
         let usable = use_enabled(self.enabled);
         let enabled = usable && !self.loading;
         let filled = self.accent || self.destructive;
@@ -262,7 +260,7 @@ impl Component for ActionButton {
                     justify(Align::Center),
                     px(S3),
                     gap(S2),
-                    surface(base, hovering(), pressing(), false),
+                    surface(base, pointer.hovering(), pointer.pressing(), false),
                 ],
             )
             // A flat button has no fill, so a minimum width would only centre
@@ -275,32 +273,14 @@ impl Component for ActionButton {
             })
             .maybe(!usable, |element| element.opacity(0.5))
             .maybe(enabled, |element| {
-                element
-                    .on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        if !press.tap(&event) {
-                            return;
-                        }
-                        press_focus(&core, a11y_id);
-                        on_press.call(());
-                    })
+                pointer
+                    .attach(
+                        element,
+                        PressWiring::new(move || {
+                            press_focus(&core, a11y_id);
+                            on_press.call(());
+                        }),
+                    )
                     .on_key_down(move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();
@@ -375,15 +355,13 @@ impl Component for RowButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let fitted = crate::rows::use_row_fitted();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let core = use_focus_core();
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(true);
         let on_press = self.on_press.clone();
         let on_key = on_press.clone();
-        let press = use_press();
         let base = if self.prominent {
             Paint::Transparent
         } else {
@@ -406,36 +384,18 @@ impl Component for RowButton {
                 &[
                     center(),
                     px(S3),
-                    surface(base, hovering(), pressing(), false),
+                    surface(base, pointer.hovering(), pointer.pressing(), false),
                 ],
             )
             .maybe(enabled, |element| {
-                element
-                    .on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        if !press.tap(&event) {
-                            return;
-                        }
-                        press_focus(&core, a11y_id);
-                        on_press.call(());
-                    })
+                pointer
+                    .attach(
+                        element,
+                        PressWiring::new(move || {
+                            press_focus(&core, a11y_id);
+                            on_press.call(());
+                        }),
+                    )
                     .on_key_down(move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();

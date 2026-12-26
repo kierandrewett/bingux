@@ -30,7 +30,7 @@ use super::symbolic::symbolic_icon;
 use super::tooltip::AnchorRect;
 use crate::app_icon::app_icon;
 use crate::component::ComponentName;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_pressable};
 use crate::i18n_id;
 use crate::motion::use_tween_curve;
 use crate::style::desktop::{
@@ -859,12 +859,9 @@ struct IconButton {
 impl Component for IconButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let on_press = self.on_press.clone();
         let tip = self.tip.clone();
-        let tip_out = self.tip.clone();
         let mut area = use_state(Area::default);
         let base = if self.chosen {
             Paint::Desk(DeskPaint::Hover)
@@ -872,13 +869,13 @@ impl Component for IconButton {
             Paint::Transparent
         };
         let state = ControlState {
-            hovered: hovering(),
-            pressed: pressing(),
+            hovered: pointer.hovering(),
+            pressed: pointer.pressing(),
             selected: false,
             enabled: true,
             focused: false,
         };
-        control_surface(&tokens, base, state, Radius::Inner)
+        let button = control_surface(&tokens, base, state, Radius::Inner)
             .component(self.name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
@@ -888,36 +885,20 @@ impl Component for IconButton {
                 &tokens,
                 &[flex_row(), items(Align::Center), justify(Align::Center)],
             )
-            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
-            .on_pointer_enter(move |_| {
-                hovering.set(true);
-                if let Some(tip) = &tip {
-                    tip.show(area());
-                }
-            })
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-                if let Some(tip) = &tip_out {
-                    tip.hide();
-                }
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
+            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area));
+        pointer
+            .attach(
+                button,
+                PressWiring::new(move || on_press.call(())).on_hover(move |over| {
+                    if let Some(tip) = &tip {
+                        if over {
+                            tip.show(area());
+                        } else {
+                            tip.hide();
+                        }
+                    }
+                }),
+            )
             .child(
                 symbolic_icon(self.icon)
                     .edge(self.icon_size)
@@ -938,9 +919,7 @@ struct TargetButton {
 impl Component for TargetButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let target = self.target;
         let on_press = self.on_press.clone();
         let (name, icon, text_id) = match target {
@@ -961,8 +940,8 @@ impl Component for TargetButton {
             ),
         };
         let state = ControlState {
-            hovered: hovering(),
-            pressed: pressing(),
+            hovered: pointer.hovering(),
+            pressed: pointer.pressing(),
             selected: false,
             enabled: self.enabled,
             focused: false,
@@ -979,7 +958,7 @@ impl Component for TargetButton {
         };
         let enabled = self.enabled;
         let text = crate::i18n::text(text_id);
-        control_surface(&tokens, base, state, Radius::Control)
+        let button = control_surface(&tokens, base, state, Radius::Control)
             .component(name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(text.clone())
@@ -992,30 +971,12 @@ impl Component for TargetButton {
                     justify(Align::Center),
                     gap(S2),
                 ],
+            );
+        pointer
+            .attach(
+                button,
+                PressWiring::new(move || on_press.call(target)).enabled(enabled),
             )
-            .on_pointer_enter(move |_| hovering.set(true))
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                if enabled {
-                    pressing.set(true);
-                    press.begin(&event, None);
-                }
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if enabled && press.tap(&event) {
-                    on_press.call(target);
-                }
-            })
             .child(
                 symbolic_icon(icon)
                     .size(IconSize::Large)
@@ -1051,8 +1012,7 @@ struct ModeButton {
 impl Component for ModeButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let kind = self.kind;
         let enabled = self.enabled;
         let on_press = self.on_press.clone();
@@ -1063,7 +1023,6 @@ impl Component for ModeButton {
                 CaptureKind::Recording => i18n_id!("ui-capture-kind-recording"),
             }),
         };
-        let tip_out = tip.clone();
         let mut area = use_state(Area::default);
         let (name, icon, text_id) = match kind {
             CaptureKind::Screenshot => (
@@ -1079,7 +1038,7 @@ impl Component for ModeButton {
         };
         let fill_colour = if self.checked {
             DeskPaint::Text.color(&tokens)
-        } else if hovering() && enabled {
+        } else if pointer.hovering() && enabled {
             DeskPaint::Hover.color(&tokens)
         } else {
             Paint::Transparent.color(&tokens)
@@ -1090,7 +1049,7 @@ impl Component for ModeButton {
         } else {
             DeskPaint::Text.color(&tokens)
         };
-        rect()
+        let button = rect()
             .component(name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(crate::i18n::text(text_id))
@@ -1107,29 +1066,20 @@ impl Component for ModeButton {
                     fill(fill_colour),
                 ],
             )
-            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
-            .on_pointer_enter(move |_| {
-                hovering.set(true);
-                tip.show(area());
-            })
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                tip_out.hide();
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                if enabled {
-                    press.begin(&event, None);
-                }
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| press.release())
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if enabled && press.tap(&event) {
-                    on_press.call(kind);
-                }
-            })
+            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area));
+        pointer
+            .attach(
+                button,
+                PressWiring::new(move || on_press.call(kind))
+                    .enabled(enabled)
+                    .on_hover(move |over| {
+                        if over {
+                            tip.show(area());
+                        } else {
+                            tip.hide();
+                        }
+                    }),
+            )
             .child(symbolic_icon(icon).size(IconSize::Control).colour(ink))
     }
 }
@@ -1179,26 +1129,23 @@ struct Shutter {
 impl Component for Shutter {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let enabled = self.enabled;
         let on_press = self.on_press.clone();
         let tip = self.tip.clone();
-        let tip_out = self.tip.clone();
         let mut area = use_state(Area::default);
         let disc = match self.kind {
             CaptureKind::Screenshot => DeskPaint::Text,
             CaptureKind::Recording => DeskPaint::RecordingIndicator,
         };
-        let opacity = if pressing() && enabled {
+        let opacity = if pointer.pressing() && enabled {
             0.65
-        } else if hovering() && enabled {
+        } else if pointer.hovering() && enabled {
             0.85
         } else {
             1.0
         };
-        rect()
+        let shutter = rect()
             .component("CaptureShutter")
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
@@ -1216,34 +1163,20 @@ impl Component for Shutter {
                     border(Line::Ring(paint(DeskPaint::Text))),
                 ],
             )
-            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
-            .on_pointer_enter(move |_| {
-                hovering.set(true);
-                tip.show(area());
-            })
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-                tip_out.hide();
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                if enabled {
-                    pressing.set(true);
-                    press.begin(&event, None);
-                }
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if enabled && press.tap(&event) {
-                    on_press.call(());
-                }
-            })
+            .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area));
+        pointer
+            .attach(
+                shutter,
+                PressWiring::new(move || on_press.call(()))
+                    .enabled(enabled)
+                    .on_hover(move |over| {
+                        if over {
+                            tip.show(area());
+                        } else {
+                            tip.hide();
+                        }
+                    }),
+            )
             .child(
                 rect()
                     .width(Size::px(SHUTTER_DISC))
@@ -1272,13 +1205,11 @@ struct OptionRow {
 impl Component for OptionRow {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let interactive = self.on_press.is_some();
         let state = ControlState {
-            hovered: hovering() && interactive,
-            pressed: pressing() && interactive,
+            hovered: pointer.hovering() && interactive,
+            pressed: pointer.pressing() && interactive,
             selected: false,
             enabled: true,
             focused: false,
@@ -1340,31 +1271,16 @@ impl Component for OptionRow {
             .maybe_child(trailing)
             .maybe_child(chevron);
         if interactive {
-            row.a11y_role(AccessibilityRole::Button)
-                .a11y_alt(self.title.clone())
-                .on_pointer_enter(move |_| hovering.set(true))
-                .on_pointer_leave(move |_| {
-                    hovering.set(false);
-                    pressing.set_if_modified(false);
-                })
-                .on_pointer_down(move |event: Event<PointerEventData>| {
-                    event.stop_propagation();
-                    pressing.set(true);
-                    press.begin(&event, None);
-                })
-                .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-                .on_global_pointer_up(move |_| {
-                    press.release();
-                    pressing.set_if_modified(false);
-                })
-                .on_press(move |event: Event<PressEventData>| {
-                    event.stop_propagation();
-                    if press.tap(&event) {
+            pointer
+                .attach(
+                    row.a11y_role(AccessibilityRole::Button)
+                        .a11y_alt(self.title.clone()),
+                    PressWiring::new(move || {
                         if let Some(on_press) = &on_press {
                             on_press.call(());
                         }
-                    }
-                })
+                    }),
+                )
                 .into_element()
         } else {
             row.into_element()
@@ -1896,23 +1812,20 @@ pub struct CaptureCloseButton {
 impl Component for CaptureCloseButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let on_press = self.on_press.clone();
         let tip = TipHook {
             on_tip: self.on_tip.clone(),
             text: crate::tr!("ui-capture-cancel-hint"),
         };
-        let tip_out = tip.clone();
-        let colour = if pressing() {
+        let colour = if pointer.pressing() {
             DeskPaint::CaptureClosePressed
-        } else if hovering() {
+        } else if pointer.hovering() {
             DeskPaint::CaptureCloseHover
         } else {
             DeskPaint::CaptureClose
         };
-        rect()
+        let button = rect()
             .component("CaptureClose")
             .expanded()
             .a11y_role(AccessibilityRole::Button)
@@ -1925,35 +1838,21 @@ impl Component for CaptureCloseButton {
                     justify(Align::Center),
                     fill(colour.color(&tokens)),
                 ],
+            );
+        pointer
+            .attach(
+                button,
+                PressWiring::new(move || on_press.call(())).on_hover(move |over| {
+                    if over {
+                        tip.show(Area::new(
+                            (0.0, 0.0).into(),
+                            (CLOSE_SIDE, CLOSE_SIDE).into(),
+                        ));
+                    } else {
+                        tip.hide();
+                    }
+                }),
             )
-            .on_pointer_enter(move |_| {
-                hovering.set(true);
-                tip.show(Area::new(
-                    (0.0, 0.0).into(),
-                    (CLOSE_SIDE, CLOSE_SIDE).into(),
-                ));
-            })
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-                tip_out.hide();
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
             .child(
                 symbolic_icon("window-close-symbolic")
                     .edge(18.0)

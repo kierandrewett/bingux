@@ -28,7 +28,7 @@ use super::symbolic::symbolic_icon;
 use super::tooltip::{AnchorRect, tooltip_bubble};
 use crate::component::ComponentName;
 use crate::controls::path_label::text_width;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_press, use_pressable};
 use crate::format::{Date, DatePart, HourCycle, Moment, Time, TimePrecision, Zone};
 use crate::layers;
 use crate::layout::divider_in;
@@ -507,17 +507,15 @@ impl Component for SessionLink {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let palette = use_session_palette(&tokens);
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
-        let press = use_press();
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let focused = focus() == Focus::Keyboard;
-        let fill_colour = if pressing() {
+        let fill_colour = if pointer.pressing() {
             palette.link_pressed
-        } else if hovering() || focused {
+        } else if pointer.hovering() || focused {
             palette.link_hover
         } else {
             palette.link_rest
@@ -538,32 +536,14 @@ impl Component for SessionLink {
         } else {
             face
         };
-        face.component("SessionLink")
+        let link = face
+            .component("SessionLink")
             .a11y_id(a11y_id)
             .a11y_focusable(use_enabled(true))
             .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(self.text.clone())
-            .on_pointer_enter(move |_| hovering.set(true))
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
+            .a11y_alt(self.text.clone());
+        pointer
+            .attach(link, PressWiring::new(move || on_press.call(())))
             .on_key_down(move |event: Event<KeyboardEventData>| {
                 // `SessionLink.qml` is an `AbstractButton`: Space activates it and Return does not.
                 if matches!(&event.key, Key::Character(text) if text == " ") {
@@ -1823,12 +1803,10 @@ impl Component for SessionLayoutPill {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let overlays = use_overlays();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let mut area = use_state(Area::default);
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
-        let press = use_press();
         let view = &self.view;
         let enabled = !view.choices.is_empty() && !view.busy;
         let open = overlays.desk_menu_open();
@@ -1888,7 +1866,7 @@ impl Component for SessionLayoutPill {
         let on_key = toggle.clone();
 
         // The bubble comes after 500 ms of rest, or at once soon after another (`BarTooltip.qml`), and not while the menu is up.
-        let tip_wanted = enabled && hovering() && !open;
+        let tip_wanted = enabled && pointer.hovering() && !open;
         let tip_name = view
             .current
             .and_then(|index| view.choices.get(index))
@@ -1928,8 +1906,8 @@ impl Component for SessionLayoutPill {
             None => crate::tr!("ui-session-layout-pill-none"),
         };
         let state = BarState {
-            hovered: enabled && hovering(),
-            pressed: enabled && pressing(),
+            hovered: enabled && pointer.hovering(),
+            pressed: enabled && pointer.pressing(),
             selected: open,
             focused: enabled && focus() == Focus::Keyboard,
         };
@@ -1970,30 +1948,14 @@ impl Component for SessionLayoutPill {
             .a11y_alt(name)
             .on_sized(move |event: Event<SizedEventData>| area.set_if_modified(event.area))
             .maybe(enabled, |pill| {
-                pill.on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        if press.tap(&event) {
+                pointer
+                    .attach(
+                        pill,
+                        PressWiring::new(move || {
                             toggle();
                             a11y_id.request_focus();
-                        }
-                    })
+                        }),
+                    )
                     .on_key_down(move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();

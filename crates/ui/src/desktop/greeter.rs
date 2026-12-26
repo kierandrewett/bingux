@@ -22,7 +22,7 @@ use super::session::{
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
 use crate::controls::path_label::text_width;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_press, use_pressable};
 use crate::motion::{use_cycle_while, use_tween_eased, use_tween_with};
 use crate::style::desktop::{
     CLEAR, DESK_SMALL, SessionLook, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMI_BOLD, black, clipped,
@@ -183,18 +183,16 @@ impl Component for SessionButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let palette = use_session_palette(&tokens);
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
-        let press = use_press();
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let enabled = self.enabled;
         let ring = focus() == Focus::Keyboard;
-        let tint = if pressing() {
+        let tint = if pointer.pressing() {
             white(0.34)
-        } else if hovering() || ring {
+        } else if pointer.hovering() || ring {
             white(0.26)
         } else if self.primary {
             white(0.22)
@@ -258,30 +256,8 @@ impl Component for SessionButton {
             .a11y_alt(self.name.clone().unwrap_or_else(|| self.text.clone()))
             .child(glass(BUTTON_HEIGHT / 2.0, tint, outline, content))
             .maybe(enabled, |button| {
-                button
-                    .on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event)
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        if press.tap(&event) {
-                            on_press.call(());
-                        }
-                    })
+                pointer
+                    .attach(button, PressWiring::new(move || on_press.call(())))
                     .on_key_down(move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();
@@ -442,15 +418,13 @@ impl Component for SessionHandle {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let palette = use_session_palette(&tokens);
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
-        let press = use_press();
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let ring = focus() == Focus::Keyboard;
-        let lit = hovering() || ring;
+        let lit = pointer.hovering() || ring;
         let quick = DeskMotion::Quick.duration(&tokens);
         let opacity = use_tween_with(0.62, if lit { 1.0 } else { 0.62 }, quick, Function::Linear);
         let style = label_style(TextSize::Dense, WEIGHT_NORMAL);
@@ -462,7 +436,7 @@ impl Component for SessionHandle {
                 .height(Size::px(HANDLE_HEIGHT))
                 .tw(&tokens, &[flex_row(), center(), gap(Space::new(6.0, 6.0))]),
             HANDLE_HEIGHT / 2.0,
-            if pressing() {
+            if pointer.pressing() {
                 white(0.3)
             } else if lit {
                 white(0.18)
@@ -485,34 +459,16 @@ impl Component for SessionHandle {
         } else {
             face
         };
-        face.component("SessionHandle")
+        // The press is the handle's, not the swipe area's: a drag that begins on it is not a swipe.
+        let handle = face
+            .component("SessionHandle")
             .opacity(opacity)
             .a11y_id(a11y_id)
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(text)
-            .on_pointer_enter(move |_| hovering.set(true))
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                // The press is the handle's, not the swipe area's: a drag that begins on it is not a swipe.
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
+            .a11y_alt(text);
+        pointer
+            .attach(handle, PressWiring::new(move || on_press.call(())))
             .on_key_down(move |event: Event<KeyboardEventData>| {
                 if is_activation_key(&event.key) {
                     event.stop_propagation();
@@ -1385,15 +1341,13 @@ struct PanelRow {
 impl Component for PanelRow {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
-        let press = use_press();
+        let pointer = use_pressable();
         let focus = use_focus(self.a11y_id);
         let danger = DeskPaint::Danger.color(&tokens);
         let ink = if self.destructive { danger } else { white(1.0) };
-        let fill_colour = if pressing() {
+        let fill_colour = if pointer.pressing() {
             white(0.30)
-        } else if hovering() {
+        } else if pointer.hovering() {
             white(0.12)
         } else if self.destructive {
             danger.with_af32(0.1)
@@ -1442,32 +1396,14 @@ impl Component for PanelRow {
         } else {
             face
         };
-        face.component("PanelRow")
+        let row = face
+            .component("PanelRow")
             .a11y_id(self.a11y_id)
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::Button)
-            .a11y_alt(self.title.clone())
-            .on_pointer_enter(move |_| hovering.set(true))
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
-                    on_press.call(());
-                }
-            })
+            .a11y_alt(self.title.clone());
+        pointer
+            .attach(row, PressWiring::new(move || on_press.call(())))
             .on_key_down(move |event: Event<KeyboardEventData>| match &event.key {
                 Key::Named(NamedKey::ArrowDown) => {
                     event.stop_propagation();

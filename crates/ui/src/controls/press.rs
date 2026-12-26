@@ -10,11 +10,16 @@
 //!
 //! A control calls `begin` on its pointer down, `moved` from
 //! `on_global_pointer_move`, `release` from `on_global_pointer_up`, and
-//! checks `tap` before acting in `on_press`.
+//! checks `tap` before acting in `on_press`. A plain pressable face does not
+//! write those handlers itself: [`Pressable::attach`] wires them, with the
+//! hover and held state, from one [`PressWiring`].
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use freya::prelude::*;
+
+use crate::surface::Interaction;
 
 /// How long a touch must rest before it counts as a long press.
 pub(crate) const LONG_PRESS: Duration = Duration::from_millis(500);
@@ -140,6 +145,120 @@ impl Press {
         if let Some(handle) = timer_state.write().take() {
             handle.cancel();
         }
+    }
+}
+
+/// The pointer state of one pressable face: an [`Interaction`] (whether the pointer is over it, whether it is held down) and the
+/// touch state that tells a tap from a drag. A face that needs only the hover and held state, and acts on its own press, uses
+/// the [`Interaction`] alone. Copy, so each handler takes its own. [`attach`](Self::attach) wires an element to all three, so a
+/// face does not write its own enter, leave, down, move, up and press handlers.
+#[derive(Clone, Copy)]
+pub(crate) struct Pressable {
+    face: Interaction,
+    press: Press,
+}
+
+/// The pointer state for the calling component. Call it during render.
+pub(crate) fn use_pressable() -> Pressable {
+    Pressable {
+        face: Interaction::use_interaction(),
+        press: use_press(),
+    }
+}
+
+/// What a pressable face does: its action, whether it acts, and what else hears the pointer arrive and leave (a tooltip).
+pub(crate) struct PressWiring {
+    enabled: bool,
+    on_hover: Option<Rc<dyn Fn(bool)>>,
+    on_press: Rc<dyn Fn()>,
+}
+
+impl PressWiring {
+    /// A face that runs `on_press` on a click, a tap or an assistive press.
+    pub(crate) fn new(on_press: impl Fn() + 'static) -> Self {
+        Self {
+            enabled: true,
+            on_hover: None,
+            on_press: Rc::new(on_press),
+        }
+    }
+
+    /// Whether a press acts. A disabled face still takes the press, so it does not fall through to what is under it.
+    pub(crate) fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Runs `on_hover` with `true` when the pointer arrives, after the hover state is set, and with `false` when it leaves.
+    pub(crate) fn on_hover(mut self, on_hover: impl Fn(bool) + 'static) -> Self {
+        self.on_hover = Some(Rc::new(on_hover));
+        self
+    }
+}
+
+impl Pressable {
+    /// Whether the pointer is over the face.
+    pub(crate) fn hovering(self) -> bool {
+        self.face.hovering()
+    }
+
+    /// Whether the face is held down.
+    pub(crate) fn pressing(self) -> bool {
+        self.face.pressing()
+    }
+
+    /// Wires `element` to the pointer state and to `wiring`. A press does not reach what is under the element. A touch that
+    /// strays past the slop does not act.
+    pub(crate) fn attach<E>(self, element: E, wiring: PressWiring) -> E
+    where
+        E: EventHandlersExt,
+    {
+        let Self {
+            face:
+                Interaction {
+                    mut hovering,
+                    mut pressing,
+                },
+            press,
+        } = self;
+        let PressWiring {
+            enabled,
+            on_hover,
+            on_press,
+        } = wiring;
+        let hover_out = on_hover.clone();
+        element
+            .on_pointer_enter(move |_| {
+                hovering.set(true);
+                if let Some(on_hover) = &on_hover {
+                    on_hover(true);
+                }
+            })
+            .on_pointer_leave(move |_| {
+                hovering.set(false);
+                pressing.set_if_modified(false);
+                if let Some(on_hover) = &hover_out {
+                    on_hover(false);
+                }
+            })
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                event.stop_propagation();
+                if enabled {
+                    pressing.set(true);
+                    press.begin(&event, None);
+                }
+            })
+            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
+            .on_global_pointer_up(move |_| {
+                press.release();
+                pressing.set_if_modified(false);
+            })
+            .on_press(move |event: Event<PressEventData>| {
+                event.stop_propagation();
+                if enabled && press.tap(&event) {
+                    on_press();
+                }
+            })
     }
 }
 
