@@ -25,7 +25,8 @@ not open the card: it starts `bingux-shell-client insert-text EMOJI` (`shell/too
 `<prefix>/libexec/bingux/bingux-shell-client`, else `PATH`) and, when the program ends well, says "Emoji inserted". The picker is gone and
 the app has the keyboard, so its text input is enabled; the compositor activates the input method the program holds, and the program
 commits the string and the serial and ends. A choice that failed stays kept for another press (`nativeInsertionFailed` leaves
-`pendingNativeText`). The program is a program for the reason the capture tool's is (`capture.md`, "Why a separate program"): a plugin
+`pendingNativeText`); a press while the program runs does nothing (`inserting`, `:279`). Every notice is sent as `ShellNotifications.send`
+sends it (`shell_notify.py`): the `dialog-error-symbolic` icon, the `device.error` category and an HTML-escaped body. The program is a program for the reason the capture tool's is (`capture.md`, "Why a separate program"): a plugin
 cannot be a Wayland client of its own compositor.
 
 **When it cannot.** The program waits three seconds for a text field. With none, or with another input method already bound (IBus,
@@ -132,7 +133,7 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 
 ## Not done
 
-The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`), drawn by the picker's own tree (`hover_tip`).
+The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`), drawn by the picker's own tree (`hover_tip`), inside the card and below the control. **Differs from the QML**, whose tips are popups above the control and outside the card ("Skin tone" over the card's top edge, the category name over its tab): a card cannot draw outside its own surface. The tone button's tip is held back while the tone row is open (`!tonePopup.opened`).
 
 - Caret placement, above. **Gnoblin gap**, not worked around: `text_input_v3` gives the compositor the caret rectangle
   (`set_cursor_rectangle`), and Gnoblin gives a plugin no call that reads it, so the card cannot be put at the caret, nor can the QML's

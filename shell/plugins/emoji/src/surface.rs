@@ -61,13 +61,14 @@ pub fn place(output: &OutputInfo) -> Rect {
 
 /// What the plugin outside the card is told.
 pub trait Outside {
-    /// An emoji was chosen: it is announced and kept to be typed when the shortcut is pressed again, after the card has closed
-    /// and the app has the keyboard back (`EmojiPicker.qml:225-231`). The reason it could not be kept, which the footer shows
-    /// (the QML's `insertionFailed`).
-    fn chosen(&self, emoji: &str) -> Result<(), String>;
-    /// The shortcut was pressed while a choice waits to be typed (`insertStagedEmoji`): the choice is typed into the focused text
-    /// field and the card does not open. `false` when no choice waits.
-    fn insert_staged(&self) -> bool;
+    /// An emoji was chosen: it is announced, and a notice asks for the shortcut again (`EmojiPicker.qml:225-231`).
+    fn chosen(&self, emoji: &str);
+    /// Starts the program that types `emoji` into the focused text field (`insertStagedEmoji`) and returns at once. `done` is called
+    /// on the plugin thread when the program has ended, with whether it typed the text; it is not called when the program did not start
+    /// (`false` is passed then).
+    fn type_text(&self, emoji: &str, done: Box<dyn FnOnce(bool)>);
+    /// The staged emoji was typed: a notice says so.
+    fn inserted(&self);
     /// The card opened (`true`) or went (`false`).
     fn panel(&self, open: bool);
     /// A problem worth a log line.
@@ -91,6 +92,10 @@ pub struct Core {
     waker: RefCell<Option<Waker>>,
     /// How many times the picker was asked to open, for the status.
     activations: Cell<u64>,
+    /// The emoji that was chosen and waits for the shortcut to be pressed again (`pendingNativeText`).
+    staged: RefCell<Option<String>>,
+    /// Whether the program that types the staged emoji is running (`inserting`): a press of the shortcut meanwhile does nothing.
+    inserting: Cell<bool>,
 }
 
 impl Core {
@@ -117,6 +122,8 @@ impl Core {
             current: Cell::new(None),
             waker: RefCell::new(None),
             activations: Cell::new(0),
+            staged: RefCell::default(),
+            inserting: Cell::new(false),
         })
     }
 
@@ -169,9 +176,36 @@ impl Core {
     pub fn toggle(self: &Rc<Self>) {
         if self.is_open() {
             self.close();
-        } else if !self.outside.insert_staged() {
+        } else if !self.insert_staged() {
             self.open();
         }
+    }
+
+    /// The shortcut while a choice waits: types it into the focused text field and does not open the card. A second press while the
+    /// program runs is taken and does nothing (`EmojiPicker.qml:279`, `... || inserting`). `false` when no choice waits.
+    fn insert_staged(self: &Rc<Self>) -> bool {
+        let Some(emoji) = self.staged.borrow().clone() else {
+            return false;
+        };
+        if self.inserting.replace(true) {
+            return true;
+        }
+        let core = Rc::downgrade(self);
+        self.outside.type_text(
+            &emoji,
+            Box::new(move |typed| {
+                let Some(core) = core.upgrade() else {
+                    return;
+                };
+                core.inserting.set(false);
+                // A failure leaves the choice for another try (`nativeInsertionFailed` leaves `pendingNativeText`).
+                if typed {
+                    *core.staged.borrow_mut() = None;
+                    core.outside.inserted();
+                }
+            }),
+        );
+        true
     }
 
     /// Opens the card on an output with an empty query. Nothing happens when it is up.
@@ -349,15 +383,10 @@ impl Core {
             Verdict::Close => self.close(),
             Verdict::Chose(emoji) => {
                 self.save_recent();
-                match self.outside.chosen(&emoji) {
-                    // The keyboard goes back to the app before the text is typed: the picker is gone.
-                    Ok(()) => self.close(),
-                    // The QML's failed insertion: the footer says why and the picker stays (`insertionFailed`).
-                    Err(message) => {
-                        self.picker.borrow_mut().fail(&message);
-                        self.publish();
-                    }
-                }
+                *self.staged.borrow_mut() = Some(emoji.clone());
+                self.outside.chosen(&emoji);
+                // The keyboard goes back to the app before the text is typed: the picker is gone.
+                self.close();
             }
         }
     }

@@ -25,11 +25,12 @@ const ONE: u64 = 30;
 #[derive(Default)]
 struct Told {
     chosen: Vec<String>,
-    /// What keeping a choice says: an error when it could not be kept.
-    typing: Option<String>,
-    /// The choice that waits for the shortcut, and what each press of it typed.
-    staged: Option<String>,
-    inserted: Vec<String>,
+    /// What each start of the typing program was asked to type.
+    typed: Vec<String>,
+    /// The exits of the typing programs that were started and have not ended: a test ends one with `done(typed)`.
+    pending: Vec<Box<dyn FnOnce(bool)>>,
+    /// How many times the notice that the choice was typed was posted.
+    inserted: u32,
     panels: Vec<bool>,
     warnings: Vec<String>,
 }
@@ -37,23 +38,18 @@ struct Told {
 struct Listener(Rc<RefCell<Told>>);
 
 impl Outside for Listener {
-    fn chosen(&self, emoji: &str) -> Result<(), String> {
-        let mut told = self.0.borrow_mut();
-        told.chosen.push(emoji.to_owned());
-        let kept = told.typing.clone().map_or(Ok(()), Err);
-        if kept.is_ok() {
-            told.staged = Some(emoji.to_owned());
-        }
-        kept
+    fn chosen(&self, emoji: &str) {
+        self.0.borrow_mut().chosen.push(emoji.to_owned());
     }
 
-    fn insert_staged(&self) -> bool {
+    fn type_text(&self, emoji: &str, done: Box<dyn FnOnce(bool)>) {
         let mut told = self.0.borrow_mut();
-        let Some(emoji) = told.staged.take() else {
-            return false;
-        };
-        told.inserted.push(emoji);
-        true
+        told.typed.push(emoji.to_owned());
+        told.pending.push(done);
+    }
+
+    fn inserted(&self) {
+        self.0.borrow_mut().inserted += 1;
     }
 
     fn panel(&self, open: bool) {
@@ -63,6 +59,12 @@ impl Outside for Listener {
     fn warn(&self, text: &str) {
         self.0.borrow_mut().warnings.push(text.to_owned());
     }
+}
+
+/// The typing program that was started ends, having typed the text or not.
+fn end_typing(s: &Setup, typed: bool) {
+    let done = s.told.borrow_mut().pending.remove(0);
+    done(typed);
 }
 
 struct Setup {
@@ -288,16 +290,14 @@ fn a_choice_is_kept_announced_and_typed_and_closes_the_card() {
     assert_eq!(kept, ["😃"], "the recents are on disk");
     assert!(s.told.borrow().warnings.is_empty());
     assert!(
-        s.told.borrow().inserted.is_empty(),
+        s.told.borrow().typed.is_empty(),
         "nothing is typed until the shortcut is pressed again"
     );
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
-#[test]
-fn the_shortcut_after_a_choice_types_it_and_does_not_open_the_card() {
-    // `EmojiPicker.qml:225-231,371-373`: choose hides the card; the next `Super+.` inserts the staged emoji, the one after opens.
-    let mut s = setup(&GPU_KINDS, "staged");
+/// Chooses the first emoji with Return: the card goes and the choice waits for the shortcut.
+fn choose_first(s: &mut Setup) {
     s.core.open();
     s.rig.turn();
     let card = open_card(&s.rig);
@@ -305,38 +305,63 @@ fn the_shortcut_after_a_choice_types_it_and_does_not_open_the_card() {
     s.rig.comp.key(card.0, "Return", "", false);
     s.rig.advance(Duration::from_millis(400));
     assert!(!s.core.is_open());
+}
+
+#[test]
+fn the_shortcut_after_a_choice_types_it_and_does_not_open_the_card() {
+    // `EmojiPicker.qml:225-231,371-373`: choose hides the card; the next `Super+.` inserts the staged emoji, the one after opens.
+    let mut s = setup(&GPU_KINDS, "staged");
+    choose_first(&mut s);
     s.core.toggle();
     s.rig.advance(Duration::from_millis(100));
-    assert_eq!(s.told.borrow().inserted, ["😀"], "the choice is typed");
+    assert_eq!(s.told.borrow().typed, ["😀"], "the choice is typed");
     assert!(!s.core.is_open(), "the card stays away");
+    end_typing(&s, true);
+    assert_eq!(s.told.borrow().inserted, 1, "the notice says it was typed");
     s.core.toggle();
     s.rig.advance(Duration::from_millis(100));
     assert!(
         s.core.is_open(),
         "with nothing waiting the shortcut opens it"
     );
+    assert_eq!(s.told.borrow().typed.len(), 1, "and types nothing");
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
 #[test]
-fn a_typing_program_that_cannot_start_leaves_the_card_up_with_the_reason_in_the_footer() {
-    let mut s = setup(&GPU_KINDS, "no-typing");
-    s.told.borrow_mut().typing =
-        Some("Could not insert: the typing program did not start.".to_owned());
-    s.core.open();
-    s.rig.turn();
-    let card = open_card(&s.rig);
-    s.rig.comp.key(card.0, "Return", "", true);
-    s.rig.comp.key(card.0, "Return", "", false);
-    s.rig.advance(Duration::from_millis(400));
-    assert!(
-        s.core.is_open(),
-        "the QML's failed insertion leaves the picker up"
-    );
+fn a_second_press_while_the_typing_program_runs_starts_no_second_program() {
+    // `EmojiPicker.qml:279`: `insertStagedEmoji` returns at once while `inserting`.
+    let mut s = setup(&GPU_KINDS, "inserting");
+    choose_first(&mut s);
+    s.core.toggle();
+    s.core.toggle();
+    s.core.toggle();
     assert_eq!(
-        s.core.picker().error(),
-        "Could not insert: the typing program did not start."
+        s.told.borrow().typed,
+        ["😀"],
+        "three presses before the program ends start one program"
     );
+    assert!(!s.core.is_open(), "and the presses are taken: no card");
+    end_typing(&s, true);
+    assert_eq!(s.told.borrow().inserted, 1);
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+#[test]
+fn a_typing_program_that_did_not_type_leaves_the_choice_for_another_press() {
+    // `nativeInsertionFailed` leaves `pendingNativeText`.
+    let mut s = setup(&GPU_KINDS, "failed-typing");
+    choose_first(&mut s);
+    s.core.toggle();
+    end_typing(&s, false);
+    assert_eq!(s.told.borrow().inserted, 0, "nothing was typed, no notice");
+    s.core.toggle();
+    assert_eq!(
+        s.told.borrow().typed,
+        ["😀", "😀"],
+        "the next press tries again"
+    );
+    assert!(!s.core.is_open());
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
