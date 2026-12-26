@@ -137,8 +137,22 @@ fn hardware_of(value: &Value) -> Option<Hardware> {
     })
 }
 
-/// Checks a line as the contract says and reads it. `None` when it does not match.
+/// How much of a record a reader keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    /// The readings and the layouts only: the hardware and process lists are neither checked nor kept.
+    Readings,
+    /// The record whole.
+    Everything,
+}
+
+/// Checks a line as the contract says and reads it whole. `None` when it does not match.
 pub fn parse(line: &str) -> Option<Record> {
+    parse_with(line, Detail::Everything)
+}
+
+/// Checks a line as the contract says and reads as much of it as `detail` says. `None` when it does not match.
+pub fn parse_with(line: &str, detail: Detail) -> Option<Record> {
     if line.len() > LARGEST_RECORD {
         return None;
     }
@@ -189,9 +203,10 @@ pub fn parse(line: &str) -> Option<Record> {
             cores.push((id, usage));
         }
     }
+    // A reader that draws only the readings does not check or keep the daemon's hardware and process lists.
     let hardware = match extra.get("hardware") {
-        None => None,
-        Some(hardware) => Some(hardware_of(hardware)?),
+        Some(hardware) if detail == Detail::Everything => Some(hardware_of(hardware)?),
+        _ => None,
     };
     let key = |name: &str| non_negative(extra.get(name));
     let sample = Sample {
@@ -295,6 +310,18 @@ mod tests {
         assert_eq!(hardware.processes.len(), 1);
         assert_eq!(hardware.processes[0].name, "gnoblin");
         assert_eq!(hardware.storage[0].path, "/");
+    }
+
+    #[test]
+    fn a_reader_of_the_readings_keeps_no_hardware_and_does_not_check_it() {
+        let readings = parse_with(RECORDED, Detail::Readings).expect("a record");
+        let whole = parse(RECORDED).expect("a record");
+        assert_eq!(readings.hardware, None);
+        assert_eq!(readings.sample, whole.sample);
+        assert_eq!(readings.sampled_at, whole.sampled_at);
+        let broken = RECORDED.replace("\"cpuModel\":\"Test CPU\"", "\"cpuModel\":5");
+        assert!(parse(&broken).is_none(), "the whole record checks it");
+        assert!(parse_with(&broken, Detail::Readings).is_some());
     }
 
     #[test]

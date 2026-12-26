@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bingux_statusd_client::feed;
 use bingux_statusd_client::monitor::{DEFAULT_MONITORS, Monitor};
 use bingux_statusd_client::preferences;
+use bingux_statusd_client::record::Detail;
 use bingux_ui::session_lock::Poster;
 
 use crate::app::Msg;
@@ -31,7 +32,12 @@ pub fn listen(poster: Poster<Msg>) {
     };
     let _ = std::thread::Builder::new()
         .name("lock-statusd".to_owned())
-        .spawn(move || feed::run(&path, |message| poster.post(Msg::Statusd(message))));
+        .spawn(move || {
+            // The lock draws the readings and the layouts: the daemon's hardware and process lists are not kept in it.
+            feed::run(&path, Detail::Readings, |message| {
+                poster.post(Msg::Statusd(message))
+            })
+        });
 }
 
 /// The monitors the pill shows: the choices of `~/.config/bingux/monitors.ini`, which the bar of the desktop keeps, or the

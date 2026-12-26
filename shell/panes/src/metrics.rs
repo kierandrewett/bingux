@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 
 use bingux_shell_host::LateWaker;
 use bingux_statusd_client::feed::{self, Message};
+use bingux_statusd_client::record::Detail;
 
 use crate::wire;
 
