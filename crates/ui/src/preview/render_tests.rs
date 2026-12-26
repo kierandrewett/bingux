@@ -23,8 +23,9 @@ use crate::style::*;
 const POPUP: (f32, f32) = (1100.0, 820.0);
 const PHONE: (f32, f32) = (390.0, 800.0);
 const PANE: (f32, f32) = (380.0, 600.0);
-/// How long a test waits for the helper to start and decode.
-const PATIENCE: Duration = Duration::from_secs(25);
+/// How long a test waits for the helper to start and decode: a cap on real time, not a pace (a test goes on as soon as
+/// what it waits for is there), so a machine under load costs a slow test and not a failed one.
+const PATIENCE: Duration = Duration::from_secs(180);
 
 static DIRECTORY: LazyLock<PathBuf> = LazyLock::new(|| {
     let dir = std::env::temp_dir().join(format!("bingux-preview-render-{}", std::process::id()));
@@ -193,6 +194,14 @@ fn until(shot: &mut Snapshot, what: &str, done: impl Fn(&mut Snapshot) -> bool) 
     );
 }
 
+/// Lets `span` of real time go by, and then takes the turns that deliver what the helper said in it. The film plays in a
+/// helper process on the wall clock, so a test that proves a film is paused or idle has to wait out a real stretch; the
+/// steps of the test clock are no time to it.
+fn real_time_passes(shot: &mut Snapshot, span: Duration) {
+    std::thread::sleep(span);
+    shot.settle(Duration::from_millis(150));
+}
+
 /// The clock label that shows the position, "0:01" and so on: the first label
 /// of that shape.
 fn position(shot: &mut Snapshot) -> Option<String> {
@@ -226,9 +235,9 @@ fn a_film_in_a_popup_plays_pauses_and_seeks() {
 
     // K pauses (Space closes a popup): the clock stops.
     shot.key(Key::Character("k".into()));
-    shot.settle(Duration::from_millis(700));
+    real_time_passes(&mut shot, Duration::from_millis(700));
     let paused_at = position(&mut shot).expect("a clock");
-    shot.settle(Duration::from_millis(1200));
+    real_time_passes(&mut shot, Duration::from_millis(1200));
     assert_eq!(
         position(&mut shot).as_deref(),
         Some(paused_at.as_str()),
@@ -258,7 +267,7 @@ fn a_docked_pane_shows_the_first_frame_and_waits_to_be_asked() {
     until(&mut shot, "the compact bar", |shot| {
         position(shot).is_some()
     });
-    shot.settle(Duration::from_millis(1800));
+    real_time_passes(&mut shot, Duration::from_millis(1800));
     assert_eq!(
         position(&mut shot).as_deref(),
         Some("0:00"),

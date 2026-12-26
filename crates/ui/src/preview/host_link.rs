@@ -52,8 +52,13 @@ pub fn allow_helpers(count: usize) {
     LIMIT.fetch_max(count, Ordering::Relaxed);
 }
 
-/// How long the helper has to open a file before the link gives up.
-const OPEN_TIME: Duration = Duration::from_secs(15);
+/// How long the helper has to open a file before the link gives up. A test run shares its machine with other work and
+/// starts a helper for every preview test at once, so a test build gives the helper far more time than a person waits.
+const OPEN_TIME: Duration = if cfg!(test) {
+    Duration::from_secs(180)
+} else {
+    Duration::from_secs(15)
+};
 /// How long a closing helper has to leave before it is killed.
 const LEAVE_TIME: Duration = Duration::from_millis(600);
 /// The most packets waiting to be sent.
