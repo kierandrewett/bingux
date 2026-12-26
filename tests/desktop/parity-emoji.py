@@ -78,6 +78,8 @@ def main() -> int:
                 # The tooltip of the tone button after the rest of 500 ms, and of a category tab.
                 session.move(1144, 251, settle=1.4)
                 save(session, directory, "x-emoji-tone-tooltip")
+                session.move(845, 293, settle=1.4)
+                save(session, directory, "x-emoji-category-tooltip")
                 session.move(1200, 100, settle=0.4)
                 # The row of tones: Tab to the button, Return opens the row, two Rights move the ring.
                 session.key("Tab", settle=0.3)
@@ -107,6 +109,16 @@ def main() -> int:
                 session.type("zzzz")
                 time.sleep(0.6)
                 save(session, directory, "x-emoji-no-match")
+                # The reference's own steps: a click on the first emoji, then the recents tab of the card opened again.
+                session.key("Escape", settle=0.6)
+                session.gnoblinctl("plugin", "call", "emoji::open")
+                time.sleep(1.2)
+                session.click(777, 338, settle=1.0)
+                save(session, directory, "x-emoji-chosen-two-step")
+                session.gnoblinctl("plugin", "call", "emoji::open")
+                time.sleep(1.2)
+                session.click(807, 293, settle=0.8)
+                save(session, directory, "x-emoji-recents-clicked")
         finally:
             session.stop()
             shutil.rmtree(state, ignore_errors=True)
