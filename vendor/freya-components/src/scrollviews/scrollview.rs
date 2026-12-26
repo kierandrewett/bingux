@@ -168,7 +168,6 @@ impl ScrollView {
         self
     }
 
-    /// Inverts the direction of the mouse wheel relative to the content.
     /// A notch of a separate horizontal line wheel moves the content `step` px instead of the global wheel step (Bingux patch,
     /// `HorizontalWheelScroll.qml:11`). A touchpad's pixel deltas, vertical notches and a shift-turned vertical wheel are unchanged.
     pub fn line_step_x(mut self, step: f32) -> Self {
@@ -176,6 +175,7 @@ impl ScrollView {
         self
     }
 
+    /// Inverts the direction of the mouse wheel relative to the content.
     pub fn invert_scroll_wheel(mut self, invert_scroll_wheel: impl Into<bool>) -> Self {
         self.invert_scroll_wheel = invert_scroll_wheel.into();
         self
@@ -357,7 +357,13 @@ impl Component for ScrollView {
                     if !invert_direction
                         && matches!(e.source, freya_core::events::data::WheelSource::Line) =>
                 {
-                    x_movement * step / freya_core::bingux_input::wheel_step() as f32
+                    // The global step is clamped to 8 or more today; the guard keeps a later change of that from dividing by zero.
+                    let unit = freya_core::bingux_input::wheel_step() as f32;
+                    if unit > 0.0 {
+                        x_movement * step / unit
+                    } else {
+                        x_movement
+                    }
                 }
                 _ => x_movement,
             };
