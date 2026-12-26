@@ -154,7 +154,8 @@ impl OsdReading {
         let height = if self.has_level() && !self.icon_only() {
             Desk::OSD_HEIGHT
         } else {
-            Desk::OSD_HEIGHT - 20.0
+            // Without a bar the card loses the column's gap and the track.
+            Desk::OSD_HEIGHT - space::PAD.fixed_px() - Dim::SliderTrackActive.px()
         };
         (width, height)
     }
