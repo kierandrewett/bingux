@@ -60,6 +60,24 @@ fn reveal_of(travel: f32) -> f32 {
     1.0 - (1.0 - fraction).powi(3)
 }
 
+/// How tall the card at `depth` of a collapsed stack is drawn while the head is dragged `advance` (0 to 1) of the way: the card under
+/// a group of two grows (or shrinks) from the head's height `head` to its own `natural` one as it is uncovered, and every other card
+/// is the head's height (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
+/// The list's layout keeps the head's height: only the drawing changes. `natural` is `0` until the card has been drawn once.
+pub(crate) fn back_height(
+    depth: usize,
+    count: usize,
+    head: f32,
+    natural: f32,
+    advance: f32,
+) -> f32 {
+    if depth == 1 && count == 2 && natural > 0.0 {
+        head + (natural - head) * advance
+    } else {
+        head
+    }
+}
+
 /// The history centre's list (`NotificationHistoryPopup.qml`): the groups, then "Clear all", or "No notifications".
 pub fn notification_history(groups: Vec<HistoryGroup>) -> NotificationHistory {
     NotificationHistory {
@@ -295,11 +313,7 @@ impl Component for CardStack {
             // The card under a group of two grows (or shrinks) from the head's height to its own as it is uncovered
             // (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
             // The list's layout keeps the head's height: only the drawing changes.
-            let tall = if depth == 1 && self.count == 2 && natural() > 0.0 {
-                height() + (natural() - height()) * advance
-            } else {
-                height()
-            };
+            let tall = back_height(depth, self.count, height(), natural(), advance);
             let back = outlined_frame(
                 rect()
                     .width(Size::px(width))
@@ -363,8 +377,13 @@ impl Component for NotificationHistory {
         let tokens = use_tokens();
         let mut content_height = use_state(|| 0.0_f32);
         let mut controller = use_hook(|| ScrollController::new(0, 0));
-        // The QML's wheel moves the list in 110 ms along out cubic (`NotificationStack.qml:400-401`).
-        controller.ease_in(WHEEL_SECONDS);
+        // The QML's wheel moves the list in 110 ms along out cubic (`NotificationStack.qml:400-401`), and at once with reduced motion
+        // (`duration: Theme.reducedMotion ? 0 : 110`, true on the software renderer too, `Theme.qml:223`).
+        controller.ease_in(if tokens.reduced_motion {
+            0.0
+        } else {
+            WHEEL_SECONDS
+        });
         let make = |key: &str, data: &CardData| {
             let (activate, action) = (self.on_activate.clone(), self.on_action.clone());
             let (card_key, action_key) = (key.to_owned(), key.to_owned());

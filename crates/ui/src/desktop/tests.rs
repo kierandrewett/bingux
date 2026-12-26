@@ -2071,6 +2071,140 @@ fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
     );
 }
 
+/// How far the history's list has gone, as a share of where one wheel notch takes it, after each 16 ms step of the animation clock,
+/// with the most motion (`hi`) and the least (`lo`) the clock can have played by then: a step moves a motion by the time since its last
+/// tick, capped at 34 ms, and the first tick of a motion counts as nothing.
+fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
+    let mut shot = render(
+        "history-wheel",
+        || history_long(220.0),
+        (420.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        flat,
+    );
+    let top = |shot: &mut Shot| area_of(&shot.tree(), None, Some("Download finished")).min_y();
+    let start = top(&mut shot);
+    let at = (M + 100.0) * shot.scale;
+    shot.shot.scroll(at, at, -100.0);
+    let (mut hi, mut moved) = (0.0_f32, Vec::new());
+    for _ in 0..8 {
+        let began = std::time::Instant::now();
+        shot.shot.settle(Duration::from_millis(16));
+        let y = top(&mut shot);
+        hi += (began.elapsed().as_secs_f32() * 1000.0).min(34.0);
+        moved.push((start - y, hi, (hi - 34.0).max(0.0)));
+    }
+    shot.shot.settle(Duration::from_millis(600));
+    let end = start - top(&mut shot);
+    assert!(end > 40.0, "a wheel notch moves the list: {end}");
+    moved
+        .into_iter()
+        .map(|(by, hi, lo)| (by / end, hi, lo))
+        .collect()
+}
+
+/// `NotificationStack.qml:400-401,420,428`: a wheel notch moves the history over 110 ms along out cubic; with reduced motion
+/// (`Theme.reducedMotion`, which the software renderer sets) it moves at once. Read through the list the plugin draws, the
+/// clock's own steps counted.
+#[test]
+fn the_histories_wheel_runs_out_cubic_over_110_ms_and_at_once_with_reduced_motion() {
+    let out_cubic = |ms: f32| 1.0 - (1.0 - (ms / 110.0).min(1.0)).powi(3);
+    let eased = history_wheel_run(false);
+    for (share, hi, lo) in &eased {
+        assert!(
+            *share <= out_cubic(*hi) + 0.04 && *share >= out_cubic(*lo) - 0.04,
+            "{share:.2} of the notch after {lo:.0}..{hi:.0} ms of motion: out cubic over 110 ms gives {:.2}..{:.2}",
+            out_cubic(*lo),
+            out_cubic(*hi)
+        );
+    }
+    assert!(
+        eased
+            .iter()
+            .any(|(share, _, _)| *share > 0.0 && *share < 0.97),
+        "the list is on its way for a while: {eased:?}"
+    );
+    let reduced = history_wheel_run(true);
+    assert!(
+        reduced.iter().skip(2).all(|(share, _, _)| *share > 0.99),
+        "with reduced motion the notch is taken at the next tick: {reduced:?}"
+    );
+}
+
+fn faded_card_below_the_viewport_edge() -> Element {
+    rect()
+        .width(Size::px(100.0))
+        .height(Size::px(80.0))
+        .background(Color::WHITE)
+        .edge_fade(EdgeFade {
+            top: 0.0,
+            top_strength: 0.0,
+            bottom: 64.0,
+            bottom_strength: 1.0,
+            bottom_shift: -10.0,
+        })
+        .into_element()
+}
+
+/// `NotificationStack.qml:346-377`: one mask over the whole viewport, its ramp 64 px long and ending at the viewport's edge. A
+/// toast that ends 10 px short of that edge (`bottom_shift = -10`) is cut by the ramp's part that lies in it: the ramp starts 26 px
+/// down the card (`80 + 10 - 64`) and has gone 83 % of the way, to a mask of 0.17, at the card's last row.
+#[test]
+fn a_card_that_ends_short_of_the_viewports_edge_draws_its_share_of_the_ramp() {
+    let size = (200.0, 160.0);
+    let mut shot = render(
+        "fade-shifted-below",
+        faded_card_below_the_viewport_edge,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let bitmap = shot.bitmap();
+    let outside = bitmap.at(M + 150.0, M + 40.0).r() as f32;
+    let alpha = |y: f32| (bitmap.at(M + 50.0, M + y).r() as f32 - outside) / (255.0 - outside);
+    // The smoothstep of the mask: 1 - (y - 26) / 64, at the rows below.
+    let smooth = |mask: f32| mask * mask * (3.0 - 2.0 * mask);
+    for y in [20.0_f32, 40.0, 60.0, 79.0] {
+        let want = smooth((1.0 - (y - 26.0) / 64.0).clamp(0.0, 1.0));
+        assert!(
+            (alpha(y) - want).abs() < 0.07,
+            "row {y} of the card shows {:.2} of what is drawn there, the QML's mask gives {want:.2}",
+            alpha(y)
+        );
+    }
+}
+
+/// `NotificationStack.qml:553`: the card under the head of a group of two takes the height of its own contents as it is uncovered,
+/// and cards of larger groups, and those further down, stay the head's.
+#[test]
+fn the_card_under_a_group_of_two_grows_to_its_own_height_as_it_is_uncovered() {
+    use super::notification_history::back_height;
+    let (head, natural) = (80.0, 140.0);
+    assert_eq!(back_height(1, 2, head, natural, 0.0), head, "covered");
+    assert_eq!(back_height(1, 2, head, natural, 1.0), natural, "uncovered");
+    let half = back_height(1, 2, head, natural, 0.5);
+    assert!(head < half && half < natural, "half way: {half}");
+    assert_eq!(
+        back_height(1, 3, head, natural, 1.0),
+        head,
+        "a group of three"
+    );
+    assert_eq!(
+        back_height(2, 2, head, natural, 1.0),
+        head,
+        "a card further down"
+    );
+    assert_eq!(
+        back_height(1, 2, head, 0.0, 1.0),
+        head,
+        "before it was drawn"
+    );
+    // A shorter one shrinks to its own.
+    assert_eq!(back_height(1, 2, 140.0, 80.0, 1.0), 80.0);
+}
+
 const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
 
 fn card_long_action() -> Element {
