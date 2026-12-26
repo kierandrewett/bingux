@@ -173,7 +173,8 @@ the dock's badges, rolling in the direction of the value change. It separates th
 percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
 Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.
 
-The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels, 120 px above the bottom edge of every
+The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels with a level bar, 360 by 80 without one, and 80 by 80 when it is the icon alone (an action the
+hardware cannot do); on an output narrower than 392 px it is as wide as the output less 32. It sits 120 px above the bottom edge of every
 output (the dock and the sidebar are not plugins yet, so it does not move for them). A card shown while another is up keeps the
 same card: its bar slides to the new level over 120 ms and its count rolls, and the 1.5 second clock restarts. It takes no input:
 a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, motion and the differences from the QML that remain.
@@ -905,8 +906,8 @@ later). Older compositors send no activation event, so no label is shown.
 With the `window-tools` plugin on ([Window tools](#window-tools)) the label is its workspace change card, and the text above is what
 the plugin does too, with these differences: it follows the `shown` signal of each Gnoblin workspace rather than the windows
 subscription (so it needs no API version), it numbers the changes itself as they arrive (a change is never older than the one before),
-and it stands `dock-clearance` (the `window-tools` block's key, default 104 logical pixels, the same key as the OSD's) and 16 pixels
-up from the bottom of the output instead of reading the dock's measured top edge. The card is a free popup that takes no input and
+and it stands 16 pixels over the dock's measured top edge plus the dock's padding of 8 (`bingux_shell_host::dock_edge`: 120 pixels up
+with the default dock, and while no dock reports), as the OSD does. The card is a free popup that takes no input and
 no keyboard, so a click under it reaches the window; it fades in over 160 ms and out over 180 ms, and appears and goes at once when
 the renderer draws no effects or motion is reduced. `tests/desktop/session/test_window_tools.py` has its session tests; the regression
 test below is the Quickshell shell's.

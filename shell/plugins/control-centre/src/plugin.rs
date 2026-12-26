@@ -153,6 +153,8 @@ pub struct Plugin {
     dock: Cell<f64>,
     /// The session manager's part: whether it hosts the session, the requests asked of it and the monitor that follows them.
     hosting: RefCell<hosted::Hosting>,
+    /// The look at `bingux.toml` and the state file that makes the card follow a change made while it runs.
+    prefs_watch: RefCell<Option<bingux_config::Watch>>,
 }
 
 #[derive(Default)]
@@ -202,6 +204,7 @@ impl Plugin {
             sources: RefCell::default(),
             ctx: RefCell::default(),
             hosting: RefCell::new(hosted::Hosting::from_env()),
+            prefs_watch: RefCell::default(),
         });
         plugin.show_manager();
         *plugin.me.borrow_mut() = Rc::downgrade(&plugin);
@@ -226,7 +229,61 @@ impl Plugin {
         self.hub.data(|data| {
             data.shown = loaded.shown;
             data.order = loaded.order;
+            data.groups = loaded.groups;
             data.awake_available = work::awake_available();
+        });
+    }
+
+    /// Reads the preferences again when `bingux.toml` or the state file changed (`BinguxPreferences.qml:259-266`): a thread of the
+    /// `bingux-config` watch looks at the files, reads them when they changed and queues what it made; the plugin thread only
+    /// applies the newest in the turn the wake asks for.
+    fn follow_prefs<S: bingux_shell_host::Stage>(
+        self: &Rc<Self>,
+        shell: &mut bingux_shell_host::Shell<S>,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::channel::<prefs::Loaded>();
+        let late = bingux_shell_host::LateWaker::new();
+        shell.bind(&late);
+        let paths = vec![
+            bingux_config::config_path(),
+            self.state_dir.join("controls.json"),
+        ];
+        let state_dir = self.state_dir.clone();
+        match bingux_config::watch(paths, Duration::from_millis(500), move || {
+            let _ = sender.send(prefs::load(&state_dir));
+            late.wake();
+        }) {
+            Ok(watch) => *self.prefs_watch.borrow_mut() = Some(watch),
+            Err(error) => {
+                if let Some(host) = &self.host {
+                    host.say(
+                        LogLevel::Warn,
+                        &format!(
+                            "control-centre: changes of bingux.toml are not followed: {error}"
+                        ),
+                    );
+                }
+            }
+        }
+        let me = Rc::downgrade(self);
+        shell.on_wake(move || {
+            if let Some(loaded) = receiver.try_iter().last()
+                && let Some(plugin) = me.upgrade()
+            {
+                plugin.apply_prefs(loaded);
+            }
+        });
+    }
+
+    /// Puts preferences the watch read into the model: what is read from the system stays, and a reading equal to what the model
+    /// holds changes nothing (the model repaints only on a difference), so the importer rewriting the file does not touch a card
+    /// that is mid-motion.
+    pub fn apply_prefs(&self, loaded: prefs::Loaded) {
+        self.prefs_configured.set(loaded.configured);
+        self.hub.data(|data| {
+            data.shown = loaded.shown;
+            data.order = loaded.order;
+            data.groups = loaded.groups;
         });
     }
 
@@ -235,6 +292,7 @@ impl Plugin {
         shell: &mut bingux_shell_host::Shell<S>,
     ) {
         *self.handle.borrow_mut() = Some(shell.handle());
+        self.follow_prefs(shell);
         let caps = Caps::read(shell.stage());
         self.flat.set(!caps.program);
         self.hub.attach(shell.waker());

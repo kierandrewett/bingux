@@ -40,6 +40,7 @@ impl Desktop for Focus {
             title: "Terminal".to_owned(),
             app_id: "terminal".to_owned(),
             facts: bingux_shell_window_tools::rows::Facts {
+                can: bingux_shell_window_tools::rows::Can::default(),
                 minimised: false,
                 maximised: false,
                 above: false,

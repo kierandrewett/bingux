@@ -2199,6 +2199,9 @@ fn osd_muted() -> Element {
 fn osd_status() -> Element {
     osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
 }
+fn osd_unavailable() -> Element {
+    osd_card(OsdReading::status("action-unavailable-symbolic", "")).into_element()
+}
 fn osd_amplified() -> Element {
     osd_card(OsdReading::new(
         "audio-volume-overamplified-symbolic",
@@ -2497,7 +2500,8 @@ fn a_live_osd_icon_is_the_accent() {
     ));
 }
 
-/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+/// A status has no bar and no number, and is 80 tall (`OsdCard.qml:67`: the row's 48 and 16 px of padding each side): the row
+/// fills the card between the padding.
 #[test]
 fn a_status_osd_has_no_bar_and_centres_its_row() {
     let mut shot = render(
@@ -2511,20 +2515,53 @@ fn a_status_osd_has_no_bar_and_centres_its_row() {
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
     let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
-    // The row is 48 tall at 26 to 74; the old track's place is the card.
-    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
-    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    // The row is 48 tall at 16 to 64; the card ends at 80, under the bar's old place there is the stage.
+    assert_close("no track", shot.at(M + 300.0, M + 70.0), card);
     assert_close(
-        "the tile is centred",
-        shot.at(M + 18.0, M + 50.0),
+        "below the card",
+        shot.at(M + 20.0, M + 83.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    assert_close(
+        "the tile fills the row",
+        shot.at(M + 18.0, M + 40.0),
         over(palette.tile, card),
     );
-    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert_close("above the tile", shot.at(M + 18.0, M + 10.0), card);
     assert!(
-        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
         "a status icon is the accent"
     );
     shot.show("status");
+}
+
+/// `OsdCard.qml:30,66-67,111,125`: an action the hardware cannot do is the icon alone on an 80 px square: the tile is transparent (the
+/// card's own colour shows through) and the icon is the accent, because only a name that contains `muted` dims it.
+#[test]
+fn an_unavailable_osd_is_the_icon_alone_in_the_accent_on_an_80_px_square() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "osd-unavailable",
+            osd_unavailable,
+            OSD_SIZE,
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("the card's own fill", shot.at(M + 40.0, M + 8.0), card);
+        assert_close("the tile is transparent", shot.at(M + 18.0, M + 40.0), card);
+        assert_close("right of the square", shot.at(M + 90.0, M + 40.0), stage);
+        assert_close("below the square", shot.at(M + 40.0, M + 85.0), stage);
+        assert!(
+            osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
+            "the icon is the accent"
+        );
+        shot.show("unavailable");
+    }
 }
 
 /// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to
@@ -4428,6 +4465,59 @@ fn a_page_wider_than_the_viewport_pans_sideways() {
     shot.show("pan");
 }
 
+/// A database table of six columns, 840 px of grid in a viewport of about 500: the columns are 140 px each at least.
+fn pane_database_wide() -> Element {
+    pane(
+        PaneBody::Database(DbView {
+            columns: ["id", "name", "email", "city", "country", "phone"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: vec![
+                ["1", "Ada", "ada@example.com", "London", "UK", "555-0100"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ],
+            ..db_view()
+        }),
+        false,
+    )
+}
+
+/// `HorizontalWheelScroll.qml:11` over the search preview (`SearchPreview.qml` page pan, `PreviewDatabase.qml` grid): a notch of a
+/// mouse's sideways line wheel moves the content `angleDelta.x / 120 * 136` px, at scale 1 and at scale 2, and a notch back
+/// returns it. The page is the 1400 px one with its message 708 px along; the grid has six 140 px columns.
+#[test]
+fn one_notch_of_a_sideways_line_wheel_pans_a_preview_page_and_a_database_grid_136_px() {
+    for (what, build, probe) in [
+        ("page", pane_wide as fn() -> Element, "FAR RIGHT"),
+        ("grid", pane_database_wide, "phone"),
+    ] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render(
+                "search-preview-notch",
+                build,
+                PANE_SIZE,
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let at = (f64::from(M + 250.0), f64::from(M + 250.0));
+            let start = left_of(&mut shot, probe);
+            line_wheel_at(&mut shot, at, -1.0, 1);
+            let moved = start - left_of(&mut shot, probe);
+            assert!(
+                (moved - 136.0).abs() < 1.0,
+                "a notch pans the {what} 136 px at scale {scale}: {moved}"
+            );
+            line_wheel_at(&mut shot, at, 1.0, 1);
+            assert!(
+                (left_of(&mut shot, probe) - start).abs() < 1.0,
+                "a notch back returns the {what} at scale {scale}"
+            );
+        }
+    }
+}
+
 fn db_view() -> DbView {
     DbView {
         tables: vec!["users".to_owned(), "orders".to_owned()],
@@ -5056,6 +5146,36 @@ fn a_workspace_change_card_is_two_lines_on_a_card_with_16_px_of_padding() {
             "both lines start 16 px in: {muted:?} {text:?}"
         );
         shot.show("work");
+    }
+}
+
+thread_local! {
+    static CHANGE_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+fn a_measured_workspace_change() -> Element {
+    workspace_change_card(2, "Work")
+        .on_size(|size: (f32, f32)| CHANGE_SIZE.with(|held| held.set(size)))
+        .into_element()
+}
+
+/// The QML card is `content.implicitHeight + 2 x osdPadding` (`WorkspaceChangeSurface.qml:53`): a 12 px `Text` is 15 px tall, a 16 px
+/// one 20, 4 px between them (`spaceSmall`) and 16 px of padding at each side, so 71 px, not the 70 that fractional lines gave.
+#[test]
+fn a_workspace_change_card_is_71_px_tall() {
+    for (scheme, flat, scale) in LOOKS {
+        CHANGE_SIZE.with(|held| held.set((0.0, 0.0)));
+        let _shot = render(
+            "workspace-change-size",
+            a_measured_workspace_change,
+            (400.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let (width, height) = CHANGE_SIZE.with(std::cell::Cell::get);
+        assert_eq!(width, 360.0, "the card is the OSD's width");
+        assert_eq!(height, 71.0, "15 + 4 + 20 + 32 px");
     }
 }
 
@@ -7157,6 +7277,56 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
         assert!(
             (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
             "it stops at the origin"
+        );
+    }
+}
+
+/// Turns a mouse's sideways line wheel by `notches` over the table, as a window's event reaches the tree: a notch is the global
+/// wheel step in logical pixels (`bingux_input::wheel_step`, as `EmbedCore::scroll` makes it), the source is `Line`.
+fn line_wheel(shot: &mut Shot, notches: f64, times: usize) {
+    line_wheel_at(shot, WHEEL_AT, notches, times);
+}
+
+/// [`line_wheel`] with the pointer at `at`, in logical pixels.
+fn line_wheel_at(shot: &mut Shot, at: (f64, f64), notches: f64, times: usize) {
+    use freya_core::events::data::WheelSource;
+    use freya_core::integration::*;
+    for _ in 0..times {
+        let step = freya_core::bingux_input::wheel_step();
+        shot.shot.runner().send_event(PlatformEvent::Wheel {
+            name: WheelEventName::Wheel,
+            scroll: (notches * step, 0.0).into(),
+            cursor: at.into(),
+            source: WheelSource::Line,
+        });
+        shot.shot.settle(Duration::from_millis(100));
+    }
+}
+
+/// `HorizontalWheelScroll.qml:11`: a notch of a mouse's sideways line wheel moves the table `angleDelta.x / 120 * 136` px, at scale
+/// 1 and at scale 2, where a touchpad's pixel delta is used as it is (the test above moves 50 px for a delta of 50).
+#[test]
+fn one_notch_of_a_sideways_line_wheel_moves_a_wide_table_136_px() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "table-notch",
+            wide_table,
+            (600.0, 240.0),
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let start = left_of(&mut shot, "Alpha");
+        line_wheel(&mut shot, -1.0, 1);
+        let moved = start - left_of(&mut shot, "Alpha");
+        assert!(
+            (moved - 136.0).abs() < 1.0,
+            "a notch moves the table 136 px at scale {scale}: {moved}"
+        );
+        line_wheel(&mut shot, 1.0, 1);
+        assert!(
+            (left_of(&mut shot, "Alpha") - start).abs() < 1.0,
+            "a notch back returns it"
         );
     }
 }

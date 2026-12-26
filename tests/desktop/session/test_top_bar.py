@@ -555,6 +555,121 @@ def test_no_keyboard_layout_selector_is_drawn_while_the_compositor_lists_no_layo
     session.log_report().assert_clean()
 
 
+# ---- the saved layout --------------------------------------------------------------------------------------------------------
+
+BELL_FIRST = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search"]\ntop-center = ["clock"]\ntop-right = ["notifications", "controls"]\ndock = []\nsidebar = []\n'
+)
+
+
+def tooltip_says(session: Session, control: str, phrase: str) -> None:
+    """Rests the pointer on `control`'s default place and waits for the tooltip that appears under it to say `phrase`."""
+    before = idle(session)
+    x, y = centre(session, control)
+    session.move(x, y)
+    wait_for_tooltip(session, before, control)
+    find_on_screen(session, phrase, below_bar(session))
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    time.sleep(0.6)
+
+
+def test_a_saved_layout_orders_the_right_zone_and_leaves_out_what_it_does_not_name(start):
+    """`StatusBar.qml:58-61`, `shell.qml:866-875`: the right zone follows `desktop.layout["top-right"]`. With the bell named before
+    the Control Centre cluster, the cluster is at the right edge (the bell's default place says "Control centre" in its tooltip,
+    where the default bar says "Notifications"), and the readout, which the layout does not name, is not drawn."""
+    default = start("-default")
+    quiet = idle(default)
+    assert quiet.distinct_colours(control_box(default, "metrics", 10)) > 3, "the default bar draws the readout"
+    tooltip_says(default, "bell", "Notifications")
+    saved = start("-saved", files={".config/bingux/bingux.toml": BELL_FIRST})
+    shot = idle(saved)
+    saved.screenshot("saved-layout")
+    assert shot.distinct_colours(control_box(saved, "metrics", 10)) <= 3, "the readout is not named, so it is not drawn"
+    tooltip_says(saved, "bell", "Control centre")
+    saved.log_report().assert_clean()
+
+
+def test_a_change_of_the_saved_layout_while_the_bar_runs_is_followed(start):
+    """`BinguxPreferences.qml:259-266`: the bar re-lays out when `bingux.toml` changes under it, with no restart. The readout is
+    drawn at first; after the layout is written without it, it is gone."""
+    session = start("-live")
+    assert idle(session).distinct_colours(control_box(session, "metrics", 10)) > 3, "the readout is drawn"
+    path = session.root / "home" / ".config" / "bingux" / "bingux.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(BELL_FIRST)
+
+    def gone():
+        return idle(session).distinct_colours(control_box(session, "metrics", 10)) <= 3
+
+    session.wait_until(gone, 20, "the bar to follow the layout written under it", interval=0.5)
+    session.screenshot("followed-layout")
+    session.log_report().assert_clean()
+
+
+CUSTOM = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search", "spacer:1", "label:1"]\ntop-center = ["clock"]\n'
+    'top-right = ["notifications", "controls"]\ndock = []\nsidebar = []\n\n'
+    '[desktop.widget_options."label:1"]\nlabel = "Hello bar"\n'
+)
+
+
+def test_a_custom_layout_draws_a_spacer_and_a_label_in_the_left_zone_and_keeps_the_clock_centred(start):
+    session = start("-custom", files={".config/bingux/bingux.toml": CUSTOM})
+    shot = idle(session)
+    session.screenshot("custom-layout")
+    # Search (48 px), a 20 px spacer, then the label starting 6 px in: ink from x 74 on, none in the spacer.
+    assert shot.is_blank((50, 8, 66, 24)), "the spacer is empty"
+    assert shot.distinct_colours((74, 8, 150, 24)) > 3, "the label is drawn"
+    assert shot.distinct_colours(control_box(session, "clock", 20)) > 3, "the clock stays in the middle"
+    session.log_report().assert_clean()
+
+
+WORKSPACES = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search"]\ntop-center = ["clock"]\ntop-right = ["workspaces", "controls", "notifications"]\n'
+    "dock = []\nsidebar = []\n"
+)
+
+
+def test_the_workspace_button_names_the_active_workspace_and_lists_the_workspaces(start):
+    """`WorkspaceWidget.qml`: the grid icon and "N · Name" of the active workspace in a button left of the Control Centre cluster;
+    a press opens the list of workspaces under it, and Escape closes it."""
+    session = start("-workspaces", files={".config/bingux/bingux.toml": WORKSPACES})
+    shot = idle(session)
+    session.screenshot("workspace-button")
+    # The cluster is 112 px wide at 52 px from the right edge, the bell 48: the button ends 2 px left of them.
+    right = width_of(session) - (48 + 2 + 112 + 2)
+    assert shot.distinct_colours((right - 60, 8, right - 4, 24)) > 3, "the workspace button draws its label"
+    before = idle(session)
+    session.click(right - 40, BAR_HEIGHT // 2)
+    shown = popup_shot(session, before)
+    session.screenshot("workspace-list")
+    assert shown.changed_fraction(before, below_bar(session)) > 0.002, "the list is under the bar"
+    session.key("Escape")
+    gone(session, before)
+    session.log_report().assert_clean()
+
+
+DISPLAY = (
+    "[desktop]\n\n[desktop.layout]\n"
+    'top-left = ["search"]\ntop-center = ["clock"]\ntop-right = ["controls", "notifications"]\n'
+    'dock = []\nsidebar = []\n\n[desktop.widget_options.controls]\ndisplay = "text"\n'
+)
+
+
+def test_a_display_mode_replaces_a_controls_native_look_with_its_text(start):
+    """`DesktopLayout.presentation`: `display = "text"` shows "Control centre" in the cluster's place, so the pill is wider than
+    the native 112 px and the bell moves with it."""
+    session = start("-display", files={".config/bingux/bingux.toml": DISPLAY})
+    shot = idle(session)
+    session.screenshot("display-text")
+    bell_left = width_of(session) - 48
+    assert shot.distinct_colours((bell_left - 140, 8, bell_left - 10, 24)) > 3, "the label is drawn left of the bell"
+    session.log_report().assert_clean()
+
+
 # ---- the tray ---------------------------------------------------------------------------------------------------------------
 
 ORANGE = (255, 122, 0)

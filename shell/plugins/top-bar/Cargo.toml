@@ -13,6 +13,8 @@ path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# `desktop.layout` and the bar's saved order, the files the QML shell read.
+bingux-config = { path = "../../../crates/config" }
 bingux-shell-host = { path = "../../host", features = ["embed"] }
 bingux-ui.workspace = true
 # The monitor and the calendar, shared with the sidebar.

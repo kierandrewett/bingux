@@ -9,7 +9,7 @@ below are from `shell/bingux` before the removal; `git log --diff-filter=D -- sh
 
 | Surface      | Band    | Anchors | Size    | Margin from the bottom | Takes input | Draws        |
 | ------------ | ------- | ------- | ------- | ---------------------- | ----------- | ------------ |
-| `bingux-osd` | overlay | bottom  | 360x100 | dock's edge + 24       | no          | one OSD card |
+| `bingux-osd` | overlay | bottom  | 360x100 at start; then the card on show: 360x100, 360x80, 80x80, narrower on a narrow output | dock's edge + 24       | no          | one OSD card |
 
 - The QML had one full-output transparent window per screen (`OsdSurface.qml:15-66`), unmapped while idle. The plugin has a
   buffer node tight to the card on every output, fully transparent while idle, so hit tests and blur never see an output-sized
@@ -30,28 +30,28 @@ dockPadding + gap * 2` (`shell.qml:354`, `Dock.qml:446`, `Theme.qml:214`) = 88 +
 
 Drawn by `bingux_ui::desktop::osd_card` (taxonomy: Containers, Desktop surfaces, "On-screen display card").
 
-| Fact          | Value                                                                                                                                | QML                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Size          | 360 wide (less when the output is narrower than 392), 100 tall whatever it shows                                                     | `OsdCard.qml:71-74`, `Theme.qml:254` |
-| Fill          | `popupSurface`, rgba(48,48,48) at 0.8; flat palette `#2c2c2c`                                                                        | `:76`, `Theme.qml:101`               |
-| Edge          | 1 px `outline` just inside, 1 px `panelOuterOutline` (black at 0.5) just outside, corners of 24                                      | `:77-78`, `PanelOutline.qml`         |
-| Shadow, blur  | none                                                                                                                                 | no effect in the file                |
-| Content inset | 16 px each side, vertically centred, 12 px between the row and the bar                                                               | `:104-111`                           |
-| Row           | the tile, then the text column taking what is left (`fillWidth`), then the percentage flush with the right content edge, 12 px apart | `:113-168`                           |
-| Tile          | 48x48, radius 8, `elevated`                                                                                                          | `:117-121`                           |
-| Icon          | 24 px, accent; `muted` ink when the name contains `muted` or the action is unavailable                                               | `:122-127`                           |
-| Title         | 16 px semibold, `text`, one line, elided                                                                                             | `:132-142`                           |
-| Detail        | 12 px, `muted`, one line, elided, hidden when empty; 4 px under the title                                                            | `:143-153`                           |
-| Percentage    | 20 px semibold, tabular figures, `text`, a rolling count (no stepping), shown only with a level                                      | `:155-168`                           |
-| Bar           | 8 px, radius 4; track `outline`, fill accent; `level / maximum` capped at the full track                                             | `:170-199`                           |
-| Notch         | 2 px in the card's own colour at `1 / maximum` of the track, only when `maximum > 1`                                                 | `:192-198`                           |
+| Fact          | Value                                                                                                                                | QML                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Size          | 360 wide (less when the output is narrower than 392), 100 tall with a bar and 80 without; the icon alone is 80 square (`iconOnly`)   | `OsdCard.qml:30,66-67`       |
+| Fill          | `popupSurface`, rgba(48,48,48) at 0.8; flat palette `#2c2c2c`                                                                        | `:76`, `Theme.qml:101`       |
+| Edge          | 1 px `outline` just inside, 1 px `panelOuterOutline` (black at 0.5) just outside, corners of 24                                      | `:77-78`, `PanelOutline.qml` |
+| Shadow, blur  | none                                                                                                                                 | no effect in the file        |
+| Content inset | 16 px each side, vertically centred, 12 px between the row and the bar                                                               | `:104-111`                   |
+| Row           | the tile, then the text column taking what is left (`fillWidth`), then the percentage flush with the right content edge, 12 px apart | `:113-168`                   |
+| Tile          | 48x48, radius 8, `elevated`                                                                                                          | `:117-121`                   |
+| Icon          | 24 px, accent; `muted` ink when the name contains `muted` (an action that is unavailable is the accent)                              | `:122-127`                   |
+| Title         | 16 px semibold, `text`, one line, elided                                                                                             | `:132-142`                   |
+| Detail        | 12 px, `muted`, one line, elided, hidden when empty; 4 px under the title                                                            | `:143-153`                   |
+| Percentage    | 20 px semibold, tabular figures, `text`, a rolling count (no stepping), shown only with a level                                      | `:155-168`                   |
+| Bar           | 8 px, radius 4; track `outline`, fill accent; `level / maximum` capped at the full track                                             | `:170-199`                   |
+| Notch         | 2 px in the card's own colour at `1 / maximum` of the track, only when `maximum > 1`                                                 | `:192-198`                   |
 
 Text comes from the reading's icon name (`OsdReading::title` and `detail`, `:35-56`): `audio-input-` and `microphone-` give
 "Microphone", `audio-` "Volume", `display-brightness` "Brightness", `keyboard-brightness` "Keyboard brightness",
 `action-unavailable-symbolic` "{label} unavailable" (or "Action unavailable"), and anything else its label (or "System control").
 A name containing `muted` adds the detail "Muted"; otherwise a label that differs from the title is the detail. The percentage is
 `round(max(0, level) * 100)`, not scaled by the maximum, so 1.25 reads "125%". A `maximum` of 0 counts as 1. A negative level or
-maximum is a status: no bar and no number, and the card keeps its height. A screen reader gets the title and the percentage.
+maximum is a status: no bar and no number, and the card is 80 tall. `action-unavailable-symbolic`, and a status with no label whose icon names no control, is the icon alone in the accent on a transparent tile, 80 by 80, with no text (`OsdCard.qml:30,66,111,125`); a screen reader says "Action unavailable". The surface takes the size of the card on show (`Osd::fit`, `set_surface`), no wider than the narrowest output leaves (its width less 32); the sidebar's inset does not narrow it further. A screen reader gets the title and the percentage.
 
 **A card shows whole.** The icon is a raster made on a worker, and the QML's card has its icon in its first frame. Before its first
 record the plugin's root draws `osd_idle`, which rasterises the icons the desktop's senders ask for (the audio service's volume and
@@ -132,7 +132,8 @@ osd {
   service (`service.rs`, `audio.rs`). The daemon's `osd-v2.sock` now serves only the lock screen's copy of the card.
 - Brightness has no producer, as in the QML (`docs/desktop-shell.md`, "OSD socket protocol v2"). The card supports it and `osd::show` accepts it.
 - The sidebar's inset waits for the sidebar plugin.
-- `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette, volume keys that change the sink) belongs to the
-  lock plugin. The card has the palette (`OsdPalette::session`); the keys need Gnoblin's key sessions, which are not in the SDK.
-- An output narrower than 392 logical pixels gets the full 360 px card (the QML shrank it).
+- `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette) belongs to the lock (`shell/lock/src/osd.rs`). The lock
+  handles the volume and microphone keys itself with `wpctl` (`osd::Action::of`, `app.rs`), because Gnoblin's key bindings do not run while the
+  session is locked; the card comes from the daemon's record. This line used to say the keys were missing.
+- The narrowing follows the narrowest output's width, not the room a sidebar leaves on its output: one surface size serves every output.
 - The workspace-change label (`WorkspaceChangeSurface.qml`) is part of the `window-tools` surface, not of this one.

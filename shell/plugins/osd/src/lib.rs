@@ -6,11 +6,12 @@
 //! }
 //! ```
 //!
-//! The block takes no other key. The card is 360 by 100 logical pixels, centred along the bottom of each output, 16 pixels over
-//! the dock: it keeps the room the dock's top edge leaves under it plus the dock's padding of 8, which the dock publishes
-//! (`bingux_shell_host::dock_edge`) and the card follows as the dock's icons grow and shrink, so 120 pixels up with the default
-//! dock, and as the QML did (`dockTopFromBottom + dockPadding`) while no dock reports. It is a tight `overlay` buffer node that
-//! takes no input and never the keyboard, so a click goes through
+//! The block takes no other key. The card is 360 by 100 logical pixels with a level bar, 80 tall without one and 80 square for an
+//! action that is unavailable (the surface takes the size of the card on show, and no more than the narrowest output leaves:
+//! `OsdCard.qml:66-67`), centred along the bottom of each output, 16 pixels over the dock: it keeps the room the dock's top edge
+//! leaves under it plus the dock's padding of 8, which the dock publishes (`bingux_shell_host::dock_edge`) and the card follows as
+//! the dock's icons grow and shrink, so 120 pixels up with the default dock, and as the QML did (`dockTopFromBottom +
+//! dockPadding`) while no dock reports. It is a tight `overlay` buffer node that takes no input and never the keyboard, so a click goes through
 //! it to the window below. Its look (corners of 24, the two 1 px outlines) is node effects; the picture is [`OsdCard`].
 //!
 //! Environment, read once as the QML shell reads it: `BINGUX_REDUCED_MOTION=1` plays every motion in no time. The
@@ -78,6 +79,35 @@ impl Placement {
 pub struct Osd {
     hub: Rc<Hub>,
     placement: Rc<Placement>,
+    /// The size the surface was last given.
+    sized: Rc<Cell<(u32, u32)>>,
+    /// The card last shown: what the surface is sized to again when an output's width changes.
+    last: Rc<RefCell<Option<OsdReading>>>,
+}
+
+/// Gives the surface the size the card of `reading` has on the outputs `hub` knows, if that is not the size it has.
+fn fit_to(
+    hub: &Hub,
+    surface: &RefCell<Option<(Handle, SurfaceId)>>,
+    sized: &Cell<(u32, u32)>,
+    reading: &OsdReading,
+) {
+    let (width, height) = reading.card_size(hub.free_width());
+    let size = (width.round() as u32, height.round() as u32);
+    if sized.get() == size {
+        return;
+    }
+    if let Some((handle, id)) = surface.borrow().as_ref() {
+        sized.set(size);
+        handle.set_surface(
+            *id,
+            Some(Size {
+                width: size.0,
+                height: size.1,
+            }),
+            None,
+        );
+    }
 }
 
 impl Default for Osd {
@@ -95,6 +125,8 @@ impl Osd {
                 inset: Cell::new(Edge::absent().card_inset()),
                 surface: RefCell::new(None),
             }),
+            sized: Rc::new(Cell::new(Self::full_size())),
+            last: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -110,6 +142,20 @@ impl Osd {
         }
     }
 
+    fn full_size() -> (u32, u32) {
+        (
+            Dim::DeskOsd.px().round() as u32,
+            Desk::OSD_HEIGHT.round() as u32,
+        )
+    }
+
+    /// Gives the surface the size the card of `reading` has: 100 px tall with a bar and 80 without, the icon alone 80 square,
+    /// and no wider than the narrowest output leaves (`OsdCard.qml:66-67`). Every output's surface takes it.
+    fn fit(&self, reading: &OsdReading) {
+        *self.last.borrow_mut() = Some(reading.clone());
+        fit_to(&self.hub, &self.placement.surface, &self.sized, reading);
+    }
+
     /// The surface's spec: bottom centre, tight to the card, above the dock, taking no input.
     pub fn spec(&self) -> SurfaceSpec {
         let mut spec = SurfaceSpec::new(
@@ -117,8 +163,8 @@ impl Osd {
             Band::Overlay,
             Anchor::BOTTOM,
             Size {
-                width: Dim::DeskOsd.px().round() as u32,
-                height: Desk::OSD_HEIGHT.round() as u32,
+                width: Self::full_size().0,
+                height: Self::full_size().1,
             },
         );
         spec.margin = self.placement.margin();
@@ -138,10 +184,23 @@ impl Osd {
             }),
         );
         *self.placement.surface.borrow_mut() = Some((shell.handle(), surface));
+        // An output that goes or changes its mode moves the narrowest width: the surface follows without waiting for the next card.
+        let (hub, placement, sized, last) = (
+            Rc::downgrade(&self.hub),
+            Rc::clone(&self.placement),
+            Rc::clone(&self.sized),
+            Rc::clone(&self.last),
+        );
+        self.hub.set_refit(Box::new(move || {
+            if let (Some(hub), Some(reading)) = (hub.upgrade(), last.borrow().clone()) {
+                fit_to(&hub, &placement.surface, &sized, &reading);
+            }
+        }));
     }
 
     /// Shows `reading` on the outputs `targets` names, from `now`.
     pub fn show(&self, monitor: u32, targets: Targets, reading: OsdReading, now: Instant) {
+        self.fit(&reading);
         self.hub.state.borrow_mut().show(
             Record {
                 monitor,

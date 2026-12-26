@@ -467,6 +467,91 @@ fn a_tile_runs_from_the_top_of_its_padding_its_icon_row_first_and_its_labels_und
     );
 }
 
+fn grouped(sections: &[&str], header: &[&str], audio: &[&str]) -> Data {
+    let own = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    Data {
+        groups: bingux_shell_control_centre::layout::Groups {
+            sections: own(sections),
+            header: own(header),
+            audio: own(audio),
+        },
+        ..reference()
+    }
+}
+
+fn press(frame: &mut Frame, at: (f32, f32)) {
+    frame.root.pointer_move(at.0, at.1);
+    frame.paint();
+    frame
+        .root
+        .pointer_down(at.0, at.1, bingux_ui::embed::PointerButton::Left);
+    frame.paint();
+    frame
+        .root
+        .pointer_up(at.0, at.1, bingux_ui::embed::PointerButton::Left);
+    frame.paint();
+}
+
+/// `ControlCentreOverview.qml:33-38,75`: a saved `controlLayout` names the sections that show. With only the tiles there is no
+/// header, no volume rows, no divider, no media card and no customise button, so the card is much shorter than the default's 553.
+#[test]
+fn a_saved_layout_leaves_out_the_sections_it_does_not_name() {
+    for look in &LOOKS {
+        let data = grouped(
+            &["controls-tiles"],
+            &bingux_shell_control_centre::layout::HEADER,
+            &bingux_shell_control_centre::layout::AUDIO,
+        );
+        let height = frame(data, View::default(), look, 1.0).card_height();
+        assert!(
+            height < 553.0 - 150.0,
+            "{}: only the tiles are left, the card is {height} high",
+            look.name
+        );
+    }
+}
+
+/// The sections stand in the order the layout lists them: with the header last, the settings button is not under the card's top.
+#[test]
+fn a_saved_layout_orders_the_sections() {
+    let data = grouped(
+        &["controls-tiles", "controls-header"],
+        &bingux_shell_control_centre::layout::HEADER,
+        &bingux_shell_control_centre::layout::AUDIO,
+    );
+    let mut frame = frame(data, View::default(), &LOOKS[1], 1.0);
+    press(&mut frame, (304.0, 32.0));
+    assert!(
+        !frame
+            .recorder
+            .calls
+            .borrow()
+            .iter()
+            .any(|call| call == "settings "),
+        "the header is under the tiles now, not at the top: {:?}",
+        frame.recorder.calls.borrow()
+    );
+}
+
+/// `ControlLayout.items(groupedLayout, "controls-header")`: the header holds the members the layout lists, in its order. With
+/// the lock alone it is the first button, where the account button is by default.
+#[test]
+fn a_saved_layout_chooses_and_orders_the_headers_members() {
+    let data = grouped(
+        &bingux_shell_control_centre::layout::SECTIONS,
+        &["control-lock"],
+        &bingux_shell_control_centre::layout::AUDIO,
+    );
+    let mut frame = frame(data, View::default(), &LOOKS[1], 1.0);
+    press(&mut frame, (32.0, 32.0));
+    let calls = frame.recorder.calls.borrow().clone();
+    assert!(calls.iter().any(|call| call == "lock"), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call == "settings users"),
+        "the account button is not in the header: {calls:?}"
+    );
+}
+
 #[test]
 fn pressing_the_tiles_and_buttons_asks_for_what_the_qml_asks_for() {
     let mut frame = frame(reference(), View::default(), &LOOKS[1], 1.0);

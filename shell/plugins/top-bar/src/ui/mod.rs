@@ -34,6 +34,7 @@ pub enum Slot {
     Controls,
     Bell,
     More,
+    Workspaces,
     Capture,
     Privacy(usize),
     Tray(String),
@@ -59,6 +60,8 @@ pub trait Actions: bingux_shell_panes::ui::Actions {
     fn tray_menu_event(&self, key: &str, id: i32, event: bingux_sni::MenuEvent);
     /// A layout of the keyboard menu was chosen (an index into the sources).
     fn select_keyboard(&self, index: usize);
+    /// A workspace of the workspace button's list was chosen: the compositor shows it (`WorkspaceState.switchTo`).
+    fn select_workspace(&self, id: &str);
     /// The wheel turned over a tray item (`delta` is up positive).
     fn tray_scroll(&self, key: &str, delta: f64);
     /// The wheel turned over the sound icon of the controls pill: the volume steps.

@@ -63,6 +63,8 @@ pub struct ScrollView {
     scrollbar_inset_top: f32,
     scroll_controller: Option<ScrollController>,
     invert_scroll_wheel: bool,
+    /// Pixels a notch of a sideways line wheel moves (Bingux patch); `None` is the global wheel step.
+    line_step_x: Option<f32>,
     drag_scrolling: bool,
     on_sized: Option<EventHandler<Event<SizedEventData>>>,
     scrollbar: Callback<ScrollBarContext, Element>,
@@ -98,6 +100,7 @@ impl Default for ScrollView {
             scrollbar_inset_top: 0.,
             scroll_controller: None,
             invert_scroll_wheel: false,
+            line_step_x: None,
             drag_scrolling: true,
             on_sized: None,
             scrollbar: ScrollBar::default_renderer(),
@@ -162,6 +165,13 @@ impl ScrollView {
     /// below a header that floats over the content (Bingux patch).
     pub fn scrollbar_inset_top(mut self, px: f32) -> Self {
         self.scrollbar_inset_top = px;
+        self
+    }
+
+    /// A notch of a separate horizontal line wheel moves the content `step` px instead of the global wheel step (Bingux patch,
+    /// `HorizontalWheelScroll.qml:11`). A touchpad's pixel deltas, vertical notches and a shift-turned vertical wheel are unchanged.
+    pub fn line_step_x(mut self, step: f32) -> Self {
+        self.line_step_x = Some(step);
         self
     }
 
@@ -291,6 +301,7 @@ impl Component for ScrollView {
 
         let scroll_with_arrows = self.scroll_with_arrows;
         let invert_scroll_wheel = self.invert_scroll_wheel;
+        let line_step_x = self.line_step_x;
         // Bingux patch: captured for the pointer handler, which runs later.
         let scrollbar_inset_bottom = self.scrollbar_inset_bottom;
         let scrollbar_inset_top = self.scrollbar_inset_top;
@@ -338,6 +349,23 @@ impl Component for ScrollView {
                 (e.delta_y as f32, e.delta_x as f32)
             } else {
                 (e.delta_x as f32, e.delta_y as f32)
+            };
+
+            // Bingux patch: a notch of a sideways line wheel is `line_step_x` px, not the global wheel step.
+            let x_movement = match line_step_x {
+                Some(step)
+                    if !invert_direction
+                        && matches!(e.source, freya_core::events::data::WheelSource::Line) =>
+                {
+                    // The global step is clamped to 8 or more today; the guard keeps a later change of that from dividing by zero.
+                    let unit = freya_core::bingux_input::wheel_step() as f32;
+                    if unit > 0.0 {
+                        x_movement * step / unit
+                    } else {
+                        x_movement
+                    }
+                }
+                _ => x_movement,
             };
 
             // Bingux patch: the wheel feel (current, raw or accelerated) decides the

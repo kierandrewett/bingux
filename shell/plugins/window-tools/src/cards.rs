@@ -46,8 +46,9 @@ pub enum Place {
     Bottom { bottom: f64, width: f64 },
 }
 
-/// The height a workspace change card is guessed to have until its layout says: two lines and 32 px of padding.
-const CHANGE_GUESS_HEIGHT: f64 = 72.0;
+/// The height a workspace change card has before its layout says (it is the same after): two text lines of whole pixels, 15 and 20
+/// (`WorkspaceChangeSurface.qml`'s `Text` heights for 12 and 16 px), the 4 px between them and 16 px of padding each side.
+const CHANGE_GUESS_HEIGHT: f64 = 71.0;
 
 impl Place {
     /// The size a card is given until its layout says how big it is.

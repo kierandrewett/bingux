@@ -141,6 +141,12 @@ task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream l
   `ScrollView::scrollbar_inset_top(px)` does the same at the top
   (`start_inset`), so the bar starts below a header that floats over the
   content.
+- `freya-components/src/scrollviews/scrollview.rs`: `ScrollView::line_step_x(px)`
+  makes a notch of a sideways *line* wheel (a separate horizontal wheel, not a
+  touchpad, not a vertical notch and not a shift-turned vertical wheel) move the
+  content `px` instead of the global wheel step (`BINGUX_WHEEL_STEP`): the
+  movement is scaled by `px / wheel_step()`, and left as it is when the step is
+  not positive. The default is `None`, the upstream behaviour.
 - `freya-components/src/scrollviews/scrollbar.rs`: the track is placed by an
   absolute `left(-20)` (`top(-20)` for a horizontal bar) instead of an
   `offset_x`/`offset_y` on the absolute box (upstream). A right to left window

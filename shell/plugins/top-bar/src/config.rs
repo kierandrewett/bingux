@@ -8,11 +8,12 @@
 //! }
 //! ```
 
+use crate::layout::Arrangement;
 use bingux_shell_panes::monitor::{DEFAULT_MONITORS, Monitor};
 use gnoblin::config::Block;
 
 /// The plugin's settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// `desktop.clockSeconds`: the clock shows seconds and ticks every second.
     pub clock_seconds: bool,
@@ -22,6 +23,9 @@ pub struct Config {
     pub controls: Vec<String>,
     /// The monitors the pill shows, in `Monitor::ALL` order.
     pub monitors: Vec<Monitor>,
+    /// What stands in each zone of the bar: from `desktop.layout`, or the order saved in `top-bar.ini` (`StatusBar.qml:58-61`,
+    /// `shell.qml:795-875`); the default until the plugin reads them. The plugin keeps it up to date in the model.
+    pub arrangement: Arrangement,
     /// `BINGUX_REDUCED_MOTION=1`.
     pub reduced_motion: bool,
     /// `BINGUX_SOFTWARE_RENDERING=1`: the flat palette; unset, the renderer decides.
@@ -37,6 +41,7 @@ impl Default for Config {
             metrics: true,
             controls: vec!["vpn".to_owned(), "dnd".to_owned()],
             monitors: DEFAULT_MONITORS.to_vec(),
+            arrangement: Arrangement::default(),
             reduced_motion: false,
             flat: None,
             continuing: false,

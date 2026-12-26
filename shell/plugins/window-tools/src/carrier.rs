@@ -104,9 +104,12 @@ impl Component for OpenMenu {
                             label,
                             action,
                             checked,
+                            enabled,
                         } => {
                             let (action, choose) = (*action, Rc::clone(&request.choose));
-                            desk_menu_item(*label, move |()| choose(action)).checked(*checked)
+                            desk_menu_item(*label, move |()| choose(action))
+                                .checked(*checked)
+                                .enabled(*enabled)
                         }
                         Row::Separator => desk_menu_separator(),
                     })

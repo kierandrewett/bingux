@@ -448,17 +448,31 @@ def test_a_pin_in_the_environment_wins_over_the_desktops_settings(start):
 
 def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
     session = start()
-    blank = session.settled().pixels.copy()
-    shot, box = card_box(session, blank, "display-brightness-symbolic", "")
-    x0, y0, x1, y1 = box
-    track = shot.pixels[y0 + 1 + 80, x0 + 1 + 20 : x0 + 1 + 340, :3].astype(int)
-    assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
+    session.settled()
+    show(session, "display-brightness-symbolic", "")
+    time.sleep(0.5)
+    shot = session.capture()
     session.screenshot("status")
+    # The cards share one bottom edge, BOTTOM_GAP above the output's: a card with a bar is 100 tall and a status card 80. The
+    # geometry is read from that, not from a search of the screen, whose box depends on how far the card's fade-in has got.
+    _, _, width, height = session.size
+    bottom, left = height - BOTTOM_GAP, (width - CARD[0]) // 2
+    # A bar's track is 8 px tall and sits 16 px (the card's padding) above the bottom edge, so it covers the rows `bottom - 24` to
+    # `bottom - 16`: this row is its middle. It runs from 16 px inside the card's left edge to 16 px inside its right edge, so a
+    # row from 4 px in crosses the padding, the track and the padding again: on a card with a bar it is not one colour.
+    probe = (bottom - 20, slice(left + 4, left + 356), slice(0, 3))
+    track = shot.pixels[probe].astype(int)
+    assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
     time.sleep(2.0)
     show(session, "audio-volume-muted-symbolic", "Speakers", 0.0, 1.0)
     time.sleep(0.5)
     muted = session.capture()
-    tile = muted.pixels[y0 + 1 + 28 : y0 + 1 + 52, x0 + 1 + 28 : x0 + 1 + 52, :3].astype(int)
+    with_bar = muted.pixels[probe].astype(int)
+    assert np.abs(with_bar - with_bar[0]).max() > 8, (
+        "the same row crosses a track on a card with a bar: the probe can see one"
+    )
+    top = bottom - CARD[1]
+    tile = muted.pixels[top + 28 : top + 52, left + 28 : left + 52, :3].astype(int)
     assert tile.max() > 140 and not (tile[..., 2] - tile[..., 0] > 60).any(), "the muted icon is grey, not the accent"
     session.screenshot("muted")
 

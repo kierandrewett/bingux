@@ -73,6 +73,10 @@ mod workspace_change;
 #[cfg(all(test, feature = "testing"))]
 mod tests;
 
+/// Pixels a notch of a mouse's separate horizontal line wheel moves a table or a preview sideways
+/// (`HorizontalWheelScroll.qml:11`: `angleDelta.x / 120 * 136`). A touchpad's pixel delta is used as it is.
+pub(crate) const SIDEWAYS_NOTCH: f32 = 136.0;
+
 pub use crate::style::desktop::ICON_SHADOW;
 pub use accent::{IconAccent, icon_accent, prefetch_icon_accent};
 pub use bar::{

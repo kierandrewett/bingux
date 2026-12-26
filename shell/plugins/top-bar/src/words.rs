@@ -41,6 +41,14 @@ pub fn tip_for(slot: &Slot, model: &Model) -> Option<Tip> {
             Some(Tip::new("Notifications").supporting(unread))
         }
         Slot::More => Some(Tip::new("More status controls")),
+        // `tooltipText` of the button (`WorkspaceWidget.qml:61`): the active workspace's number and name.
+        Slot::Workspaces => {
+            let rows = model.workspaces.peek();
+            Some(Tip::new(match rows.iter().find(|row| row.active) {
+                Some(row) => format!("Workspace {}: {}", row.number, row.name),
+                None => crate::model::workspace_label(&rows),
+            }))
+        }
         Slot::Capture => Some(Tip::new(capture_text(&model.capture.peek()))),
         Slot::Privacy(index) => {
             let privacy = model.privacy.peek();
@@ -82,6 +90,7 @@ pub fn suppressed(slot: &Slot, model: &Model) -> bool {
     let open = model.open.peek();
     match slot {
         Slot::Metrics => open.contains(&Panel::Metrics),
+        Slot::Workspaces => open.contains(&Panel::Workspaces),
         Slot::Tray(key) => {
             let tray = model.tray.peek();
             tray.iter()

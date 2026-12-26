@@ -892,7 +892,11 @@ Not done, with the reason:
 - The system monitors popup (`SystemMetricsPopup.qml`): the top-bar plugin owns it (`design/surfaces/top-bar.md`).
 - The restricted contexts (lock, greeter, kiosk): those surfaces are not plugins of the desktop session. The session manager's
   requests are ported for the desktop session it hosts (`src/bsm.rs`, `src/plugin/hosted.rs`; `BSM_SESSION_ID`, `BINGUX_BSMCTL`).
-- The layout editor and the saved placement of controls in other zones: the QML has no way to turn the editor on (§0).
+- The layout editor and the saved placement of controls in other zones: the QML has no way to turn the editor on (§0). What it saved
+  is read: `desktop.control_layout` orders and hides the overview's sections and the header's and volume rows' members
+  (`layout::Groups`, `ui/overview.rs`), and a change of `bingux.toml` while the card runs is followed (a `bingux-config` `Watch` wakes
+  the shell, `Plugin::reload_prefs` reads on the plugin thread). `desktop.layout` placing a `control-*` widget in the bar is drawn by
+  no plugin: the bar draws its own items only (`design/surfaces/top-bar.md`), and the sidebar and the dock have their own keys.
 
 ## Tests
 

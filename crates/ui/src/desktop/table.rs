@@ -387,6 +387,7 @@ impl<T: 'static> Component for DeskTable<T> {
                 // ui-lint: allow(the scroll view's own axis, not a box style)
                 .direction(Direction::Horizontal)
                 .scroll_with_arrows(false)
+                .line_step_x(super::SIDEWAYS_NOTCH)
                 .child(table)
                 .into_element()
         } else {

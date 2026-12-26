@@ -626,6 +626,7 @@ dependencies = [
 name = "bingux-shell-top-bar"
 version = "0.1.0"
 dependencies = [
+ "bingux-config",
  "bingux-shell-host",
  "bingux-shell-panes",
  "bingux-sni",

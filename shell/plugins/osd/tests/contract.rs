@@ -455,3 +455,101 @@ fn a_status_card_is_a_card_with_no_level() {
         Some(MirrorValue::Text("Brightness".to_owned()))
     );
 }
+
+/// `OsdCard.qml:66-67`: the card is 100 px tall with a bar, 80 without, and the icon alone is 80 square. The surface takes the
+/// size of the card on show.
+#[test]
+fn the_surface_takes_the_size_of_the_card_on_show() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let size = |rig: &Rig| {
+        (
+            rig.comp.number(node.0, "width"),
+            rig.comp.number(node.0, "height"),
+        )
+    };
+    assert_eq!(size(&rig), (360.0, 100.0));
+    for (reading, wanted) in [
+        (
+            OsdReading::status("display-brightness-symbolic", ""),
+            (360.0, 80.0),
+        ),
+        (
+            OsdReading::status("action-unavailable-symbolic", ""),
+            (80.0, 80.0),
+        ),
+        (volume(0.5), (360.0, 100.0)),
+    ] {
+        osd.show(0, Targets::All, reading, rig.now);
+        for _ in 0..20 {
+            rig.turn();
+        }
+        assert_eq!(size(&rig), wanted);
+    }
+}
+
+/// An output narrower than 392 px leaves less than 360 px: the card is as wide as the output less a padding unit at each side.
+#[test]
+fn a_narrow_output_shrinks_the_card() {
+    let mut rig = Rig::new(&[(ONE, "DP-1", (0.0, 0.0, 300.0, 600.0), 1.0)]);
+    let osd = setup(&mut rig);
+    osd.show(0, Targets::All, volume(0.5), rig.now);
+    for _ in 0..20 {
+        rig.turn();
+    }
+    let node = rig.node("bingux-osd DP-1");
+    assert_eq!(rig.comp.number(node.0, "width"), 268.0);
+}
+
+/// A removed output no longer narrows the card, and a card on show follows an output that changes its mode: the width is the
+/// narrowest of the outputs there are now, not of every output the plugin ever saw.
+#[test]
+fn the_card_width_follows_the_outputs_there_are() {
+    let mut rig = Rig::new(&[
+        (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
+        (TWO, "", (1920.0, 0.0, 300.0, 600.0), 1.0),
+    ]);
+    let osd = setup(&mut rig);
+    osd.show(0, Targets::All, volume(0.5), rig.now);
+    for _ in 0..20 {
+        rig.turn();
+    }
+    let wide = rig.node("bingux-osd DP-1");
+    assert_eq!(
+        rig.comp.number(wide.0, "width"),
+        268.0,
+        "the narrow output (which names no connector) sets the width"
+    );
+    // The narrow output widens: the card on show follows, with no new card.
+    rig.comp
+        .external_set(TWO, "width", MirrorValue::Double(1280.0));
+    for _ in 0..20 {
+        rig.turn();
+    }
+    assert_eq!(
+        rig.comp.number(wide.0, "width"),
+        360.0,
+        "a mode change re-fits"
+    );
+    // The output narrows again and then goes: nothing remembers it.
+    rig.comp
+        .external_set(TWO, "width", MirrorValue::Double(300.0));
+    for _ in 0..20 {
+        rig.turn();
+    }
+    assert_eq!(rig.comp.number(wide.0, "width"), 268.0);
+    rig.comp.destroy(TWO);
+    for _ in 0..20 {
+        rig.turn();
+    }
+    osd.show(0, Targets::All, volume(0.6), rig.now);
+    for _ in 0..20 {
+        rig.turn();
+    }
+    assert_eq!(
+        rig.comp.number(wide.0, "width"),
+        360.0,
+        "the removed output no longer narrows the card"
+    );
+}

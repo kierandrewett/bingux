@@ -32,6 +32,7 @@ impl Actions for Recorded {
     fn hover(&self, _: Slot, _: bool) {}
     fn tray_click(&self, _: &str, _: TrayClick) {}
     fn tray_menu_event(&self, _: &str, _: i32, _: bingux_sni::MenuEvent) {}
+    fn select_workspace(&self, _id: &str) {}
     fn select_keyboard(&self, _: usize) {}
     fn tray_scroll(&self, _: &str, _: f64) {}
     fn volume(&self, _: f64) {}

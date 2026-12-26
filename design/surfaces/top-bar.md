@@ -66,8 +66,46 @@ top-bar {
 ```
 
 The environment variables `BINGUX_REDUCED_MOTION`, `BINGUX_SOFTWARE_RENDERING` and `BINGUX_CONTINUING` are read as the QML
-reads them. Custom layouts (`desktop.layout`), widget options, spacers, panel widgets and extension widgets are not ported:
-the layout is the default one.
+reads them.
+
+The bar's zones follow the files the QML shell read (`StatusBar.qml:58-61`; `orderedControls`, `zoneFor`, `chosen`, the spacing and
+decoration instances of `shell.qml:722-875`): `desktop.layout` and `desktop.widget_options` of `bingux.toml` when a layout is saved,
+else the `order` of `top-bar.ini` that a drag in the QML bar left (`layout::arrange`). The files are watched (a `bingux-config`
+`Watch` on its own thread, 500 ms): it reads them when they change and queues the result, and the plugin thread replaces the
+model's `arrangement` in the turn the wake asks for, so a layout written while the bar runs is drawn at once (the QML re-read on
+change too). A saved layout that is the default one (the search button at the left, the clock in the middle, nothing in the dock,
+no spacer, decoration or other widget in the three zones) is laid out as the native bar is, the controls of its `top-right` in its
+order; any other is laid out as three rows (`leftControls` at the left edge, `centerControls` centred, `rightControls` at the right,
+`Bar::custom`), each 2 px between items, with:
+
+- the search button, the clock and the eight controls in whichever zone the layout puts them (More in the right zone unless the
+  layout puts it elsewhere); a control the layout names nowhere is not drawn;
+- `spacer:N` (a gap of `widget_options["spacer:N"].width`, 20 by default), `spring:N` (a gap that shares the room a zone has left, 8
+  px at least; a zone with a spring is as wide as `zoneBudget` says) and the decorations `label:N` (`widget_options.label`, "Label")
+  and `icon:N` (`widget_options.icon`, "starred-symbolic"), 6 px in from each side;
+- the overflow rule of a custom layout (`overflowItems`, `shell.qml:952-985`): the zone that lacks room moves its tray, then its
+  metrics, then its last items into More: a control, the search button, the clock, the workspace button or a decoration (not a
+  spacer or a spring), and More's list draws whichever moved (`Bar::item`);
+- the workspace button (`workspaces`, `WorkspaceWidget.qml`): the grid icon and "N \u00b7 Name" of the active workspace ("No
+  workspaces" with none), 8 px in from each side and 32 px at least, tooltip "Workspace N: Name"; a press opens the list as a card (`menus::workspace_list`): 240 px wide, the rows 36 px tall and 2 px apart
+  (`ActionButton.qml:30`, `WorkspaceWidget.qml:83`) in the popup's 16 px of padding, scrolling past 480 px, each a `desk_button` with
+  the grid icon and "N Name" at the left, flat except the active workspace's (`flat: !modelData.active`, `:98-99`); a row shows that
+  workspace (`Workspaces::show_by_id`) and closes the list (`:100-104`). The card opens and closes with the popup motion of every
+  card of the bar. A layout that names `workspaces` stays native when the rest is native, as the QML's `nativeTopBarLayout` does
+  (`Control::Workspaces` in the right zone's order). The widget is in no default layout, as in the QML (`chosen`, `shell.qml:803`);
+- the display modes (`DesktopLayout.presentation`, `layout::faces`): the mode is the widget's own `display` in `widget_options`
+  unless it is absent or `inherit`, else its zone's `containers[zone].display`, else `native`; `icons` shows the icon, `text` the
+  text, anything else both, and a set `label` or `icon` makes the widget custom in any mode. It applies to the search button, the clock,
+  the metrics pill, the Control Centre pill, the bell and the tray (each tray item shows its own icon and name unless a person set
+  them), as the QML's `appearance` calls do; the recording indicator, the privacy marks, the keyboard selector and More have no
+  presentation in the QML and none here.
+
+Not drawn, because the surface they belong to is not the bar: the `dock` and `sidebar` zones (the dock and the sidebar are plugins of
+their own and take their layout from their own keys), the `control-centre` zone and the `control-*` and `controls-*` widgets
+(`ControlCentreOverview` places them in the card, see `design/surfaces/control-centre.md`), the sidebar's panel widgets
+(`terminal`, `notes`, ...) and `extension:` widgets. Extensions are out of scope by decision: "QML shell extensions are not ported;
+Gnoblin plugins take their place" (`design/shell.md`, "Native plugins", and the `Extension*.qml` rows of its audit table). A name of
+that kind in a bar zone is left out.
 
 ## Data sources
 
