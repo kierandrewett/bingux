@@ -15,7 +15,7 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use bingux_shell_host::timing::{BUDGET, thread_cpu};
+use bingux_shell_host::timing::{BUDGET, Meter, thread_cpu};
 
 /// Where a turn's line goes: `true` for a warning.
 pub type Log = Box<dyn Fn(bool, &str)>;
@@ -57,27 +57,30 @@ impl Turns {
             return body();
         }
         self.depth.set(1);
+        let meter = Meter::start();
         let (started, cpu_started) = (Instant::now(), thread_cpu());
         let result = body();
         let cpu = thread_cpu().saturating_sub(cpu_started);
         let wall = started.elapsed();
         self.depth.set(0);
-        self.report(what, cpu, wall);
+        self.report(what, cpu, wall, &meter);
         result
     }
 
-    fn report(&self, what: &str, cpu: Duration, wall: Duration) {
+    fn report(&self, what: &str, cpu: Duration, wall: Duration, meter: &Meter) {
         let line = format!(
             "turn={what} total_us={} cpu_us={}",
             wall.as_micros(),
             cpu.as_micros(),
         );
         if cpu > self.budget {
+            // The thread's run-queue wait and switches tell the turn from a stall of the machine (`bingux_shell_host::timing`).
             (self.log)(
                 true,
                 &format!(
-                    "shell: slow turn (budget {} us of cpu): window-frames {line}",
-                    self.budget.as_micros()
+                    "shell: slow turn (budget {} us of cpu): window-frames {line} {}",
+                    self.budget.as_micros(),
+                    meter.spent().turn_fields()
                 ),
             );
         } else if self.every {

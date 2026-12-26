@@ -47,11 +47,7 @@ mkdir -p "$BINGUX_TEST_ARTIFACTS"
 cd "$repo/tests/desktop"
 status=0
 python3 -m pytest ${BINGUX_SHELL_TESTS:-session} --renderer "$renderer" --require-desktop "$@" || status=$?
-# The turn budget (design/shell.md, "Native plugins"). CPU time inflates on a busy machine, so the verdict counts only when
-# BINGUX_BUDGET_GATE=1, which is for an idle one (docs/desktop-testing.md, "The turn budget"); otherwise the counts are a report.
-if [ "${BINGUX_BUDGET_GATE:-0}" = 1 ]; then
-    python3 "$repo/tests/desktop/shell-budget.py" "$BINGUX_TEST_ARTIFACTS" || status=$?
-else
-    python3 "$repo/tests/desktop/shell-budget.py" "$BINGUX_TEST_ARTIFACTS" || true
-fi
+# The turn budget (design/shell.md, "Native plugins"), judged against the stalls that the stall canary measured on this machine
+# (docs/desktop-testing.md, "The turn budget"): the verdict counts on a busy machine too.
+python3 "$repo/tests/desktop/shell-budget.py" "$BINGUX_TEST_ARTIFACTS" || status=$?
 exit "$status"
