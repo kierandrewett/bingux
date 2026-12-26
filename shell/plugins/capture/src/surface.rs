@@ -2253,8 +2253,8 @@ impl Content for BarContent {
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
         let damage = self.inner.render(frame);
-        // Tab past the toolbar's last button, or Shift+Tab past its first, reaches the close card (`StatusBar`-less QML: the close
-        // button is one more Tab stop of the toolbar's window).
+        // Tab past the toolbar's last button, or Shift+Tab past its first, reaches the close card: in the QML the close button is
+        // one more Tab stop of the toolbar's window.
         if self.inner.take_focus_left().is_some() {
             self.core.focus_close();
         }
@@ -2298,8 +2298,8 @@ struct PlainContent {
     keys: Option<CloseKeys>,
 }
 
-/// The close card's keys: Escape closes the tool, as the toolbar's does, and Tab or Shift+Tab, which wrap round its one button,
-/// give the keyboard back to the toolbar.
+/// The close card's keys: the tool's own (Escape, Return, the arrows) are the toolbar's, and Tab or Shift+Tab, which wrap round its
+/// one button, give the keyboard back to the toolbar.
 struct CloseKeys {
     core: std::rc::Weak<Core>,
 }
@@ -2310,19 +2310,26 @@ impl Content for PlainContent {
     }
 
     fn input(&mut self, input: &Input) {
+        // The tool's own keys (`CaptureTool.qml:705-725` are application shortcuts, so they act whichever button has the focus):
+        // the card hands them to the toolbar's handler, so Escape goes back from the settings page before it closes, Return takes
+        // the capture and the arrows nudge the region.
         if let (
             Some(keys),
             Input::Key {
                 key,
                 pressed: true,
-                repeat: false,
+                repeat,
+                modifiers,
                 ..
             },
         ) = (&self.keys, input)
-            && key == "Escape"
+            && matches!(
+                key.as_str(),
+                "Escape" | "Return" | "KP_Enter" | "Left" | "Right" | "Up" | "Down"
+            )
             && let Some(core) = keys.core.upgrade()
+            && core.key(key, modifiers, *repeat)
         {
-            core.close();
             return;
         }
         self.inner.input(input);

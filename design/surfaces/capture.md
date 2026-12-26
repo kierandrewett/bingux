@@ -296,13 +296,13 @@ for. A selector with no frozen picture is not held.
   `activeFocusOnTab` buttons are (`ActionButton.qml:23`); the toolbar's buttons were not focusable before, so Tab never moved.
 - The close button is the toolbar's last Tab stop, as in the QML: when Tab (or Shift+Tab) wraps the toolbar's focus round, the tree
   says so (`EmbedRoot::take_focus_left`, from Freya's focus move) and the plugin moves the keyboard to the close card with
-  `Handle::focus_popup`; Tab on the card, which wraps its one button, gives it back. Escape on the card closes the tool.
+  `Handle::focus_popup`; Tab on the card, which wraps its one button, gives it back. The tool's own keys act whichever button has the keyboard, as the QML's application shortcuts do: the card hands Escape (back from the settings page, else close), Return (take) and the arrows (nudge the region) to the toolbar's handler.
 - The bar's recording indicator (the countdown, "Starting…", the time, "Saving…" and the stop) is the top bar's: it follows `bingux.capture.state` and a press on it
   calls `capture::stop` (`shell/plugins/top-bar/src/recording.rs`). While the pointer rests on the indicator of a recording the worker can cut
   (`cleanStop` in the status), the bar keeps the time it came and the recording's elapsed text, says "Stop at M:SS · Trim this hover and click"
   in the tooltip, and passes the time to `capture::stop`, which leaves it in `NAME.stop` for the worker's trim.
 - Several outputs at different, fractional scales: each output's overlay and the toolbar's card are made at that output's scale
-  (`output.scale`, `surface.rs`), but no session has drawn two outputs at different fractional scales, so it is untested, not known to work.
+  (`output.scale`, `surface.rs`); `tests/desktop/session/test_fractional_outputs.py` draws two outputs at 1.25 and 1.5 and checks each surface's buffer scale against its output.
 - What "What Gnoblin lacks" lists.
 
 ## Tests
