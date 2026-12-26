@@ -562,7 +562,7 @@ differ by a few levels), and do not take a colour seen through the glass for the
 behind the switcher's strip is tinted, not painted over). Find a card by what differs from the screen before it came, tell the
 shadow (the old colour scaled down) from the card, and read a card's text, which is light on both.
 
-Three things the harness has learned the hard way, the first two handled in `Session` and worth knowing:
+Four things the harness has learned the hard way, the first two handled in `Session` and worth knowing:
 
 - Mutter drops the first few key events of a new RemoteDesktop session. The harness sends four harmless Shift taps
   before it hands over.
@@ -575,6 +575,10 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   with its start and end (`Watch` in `session/test_osd.py`), and reasons with the bounds those stamps give: it was on show at
   least from the end of the first capture that has it to the start of the last, and at most from the start of the capture before
   to the end of the first without it.
+- An effect shorter than a capture (260 ms against a `grim` run of 100 ms or more) is not caught by counting the frames taken in a
+  fixed window: how many fall inside it depends on how busy the machine is. `Session.frames_around(action, seconds)` takes frames
+  from several threads that start apart, and a test that needs a frame of the effect plays it again until one has it
+  (`LAUNCH_ATTEMPTS` in `session/test_search.py`).
 
 ## Log policy
 

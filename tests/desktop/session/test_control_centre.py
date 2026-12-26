@@ -25,7 +25,6 @@ import json
 import os
 import re
 import stat
-import threading
 import time
 from pathlib import Path
 
@@ -642,42 +641,6 @@ def card_extent(shot, session: Session) -> tuple[int, int]:
     return (rows[0], rows[-1]) if rows else (0, 0)
 
 
-SAMPLERS = 8
-
-
-def frames_around(session: Session, action, seconds: float) -> list:
-    """Screenshots taken by `SAMPLERS` threads, from before `action` runs until `seconds` after it returned, in the order they came back.
-
-    A screenshot is of the screen at one moment inside a `grim` run, and a run takes 100 ms or more (a few hundred on a loaded
-    machine, and a click or a `gnoblinctl` call takes as long again), so a thread that starts after the action has returned misses
-    a 160 ms motion, and one thread that was already capturing sees it once or twice, or not at all. Threads that start apart
-    read the screen at moments that are spread out, so together they see a motion in most openings; a test that needs one frame of
-    it opens the card again, up to `ATTEMPTS` times.
-    """
-    shots: list = []
-    done = threading.Event()
-    lock = threading.Lock()
-
-    def grab(number: int) -> None:
-        time.sleep(0.02 * number)
-        while not done.is_set():
-            shot = session.capture(f"grim-sampler-{number}", level=1)
-            with lock:
-                shots.append(shot)
-
-    threads = [threading.Thread(target=grab, args=(number,)) for number in range(SAMPLERS)]
-    for thread in threads:
-        thread.start()
-    try:
-        action()
-        time.sleep(seconds)
-    finally:
-        done.set()
-        for thread in threads:
-            thread.join()
-    return shots
-
-
 ATTEMPTS = 8
 
 
@@ -699,7 +662,7 @@ def flat(request) -> None:
 
 def opening_extents(session: Session, box, closed) -> list[tuple[int, int]]:
     """The card's extent in each frame of one opening, after it was closed and the screen was `closed`."""
-    shots = frames_around(session, lambda: request(session, "open"), 1.0)
+    shots = session.frames_around(lambda: request(session, "open"), 1.0)
     later(session, box, closed)
     return [card_extent(shot, session) for shot in shots]
 
@@ -759,7 +722,7 @@ def test_the_flat_card_opens_at_once(start, flat):
     assert final.changed_fraction(empty, box) > 0.3, "the card is drawn"
     request(session, "close")
     gone = later(session, box, final)
-    shots = frames_around(session, lambda: request(session, "open"), 1.0)
+    shots = session.frames_around(lambda: request(session, "open"), 1.0)
     later(session, box, gone)
     kinds = [
         "gone"
@@ -785,7 +748,7 @@ def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
     heights: list[int] = []
     page_bottom = bottom
     for attempt in range(ATTEMPTS):
-        shots = frames_around(session, lambda: press(session, NETWORK_CHEVRON, settle=0.0), 1.0)
+        shots = session.frames_around(lambda: press(session, NETWORK_CHEVRON, settle=0.0), 1.0)
         page = later(session, box, overview)
         _, page_bottom = card_extent(page, session)
         assert page_bottom < bottom - 20, "the Network page is shorter than the overview"

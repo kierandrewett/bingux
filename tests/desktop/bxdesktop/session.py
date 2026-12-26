@@ -33,6 +33,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1188,6 +1189,38 @@ class Session:
         imaging.Image.fromarray(shot.pixels).save(path)
         shot.path = path
         return shot
+
+    def frames_around(self, action, seconds: float, samplers: int = 8) -> list[imaging.Screenshot]:
+        """Screenshots taken by `samplers` threads, from before `action` runs until `seconds` after it returned, in the order they came back.
+
+        A screenshot is of the screen at one moment inside a `grim` run, and a run takes 100 ms or more (a few hundred on a loaded
+        machine, and a click or a `gnoblinctl` call takes as long again), so a thread that starts after the action has returned misses
+        a 160 ms motion, and one thread that was already capturing sees it once or twice, or not at all. Threads that start apart
+        read the screen at moments that are spread out, so together they see a motion in most runs of it; a test that needs one frame
+        of it runs the action again, up to a number of attempts of its own.
+        """
+        shots: list[imaging.Screenshot] = []
+        done = threading.Event()
+        lock = threading.Lock()
+
+        def grab(number: int) -> None:
+            time.sleep(0.02 * number)
+            while not done.is_set():
+                shot = self.capture(f"grim-sampler-{number}", level=1)
+                with lock:
+                    shots.append(shot)
+
+        threads = [threading.Thread(target=grab, args=(number,)) for number in range(samplers)]
+        for thread in threads:
+            thread.start()
+        try:
+            action()
+            time.sleep(seconds)
+        finally:
+            done.set()
+            for thread in threads:
+                thread.join()
+        return shots
 
     # -- logs ----------------------------------------------------------------
 
