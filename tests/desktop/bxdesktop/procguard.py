@@ -112,26 +112,35 @@ def _signal_group(process: subprocess.Popen, signum: int) -> None:
         pass
 
 
-def _alive(process: subprocess.Popen) -> bool:
-    """Whether the process, or anything left in its group, still runs (a zombie counts until it is reaped)."""
-    if getattr(process, "own_group", False):
+def _group_members(pgid: int) -> list[int]:
+    """The processes of process group `pgid` that are not zombies. A zombie runs nothing and only waits to be reaped: where the
+    reaper of orphans does not reap (some containers), waiting for it to go would take the whole grace for nothing."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
         try:
-            os.killpg(process.pid, 0)
-        except (ProcessLookupError, PermissionError):
-            return process.poll() is None
-        return True
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as stat:
+                text = stat.read()
+        except OSError:  # gone since the listing
+            continue
+        # After the command's closing parenthesis: the state, the parent and the group.
+        state, _parent, group = text[text.rindex(")") + 2 :].split()[:3]
+        if group == str(pgid) and state != "Z":
+            found.append(int(name))
+    return found
+
+
+def _alive(process: subprocess.Popen) -> bool:
+    """Whether the process, or anything left in its group, still runs."""
+    if getattr(process, "own_group", False):
+        return process.poll() is None or bool(_group_members(process.pid))
     return process.poll() is None
 
 
 def _group_has_members(process: subprocess.Popen) -> bool:
-    """Whether anything is left in the process group the process led (a zombie counts until its parent or init reaps it)."""
-    if not getattr(process, "own_group", False):
-        return False
-    try:
-        os.killpg(process.pid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
+    """Whether anything runs in the process group the process led."""
+    return bool(getattr(process, "own_group", False)) and bool(_group_members(process.pid))
 
 
 def terminate_all(processes: Iterable[subprocess.Popen], grace: float = 5.0) -> None:
