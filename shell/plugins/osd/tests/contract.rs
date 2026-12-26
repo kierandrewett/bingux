@@ -190,7 +190,8 @@ fn the_dock_edge_moves_the_card_with_the_dock_and_back_when_the_dock_goes() {
     osd.follow_dock(&dock_at(72.0));
     rig.turn();
     assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 96.0);
-    // No dock reports: the QML's default.
+    // No dock reports: the QML with `desktop.dock` off, where `dockTopFromBottom` is still the settled dock's 96 (`Dock.qml:446`) and
+    // the card stands 96 + 8 + 16 up (`shell.qml:334`).
     osd.follow_dock(&Edge::absent());
     rig.turn();
     assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 120.0);

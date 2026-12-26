@@ -429,7 +429,7 @@ fn the_card_keeps_clear_of_the_dock_the_dock_reports_also_while_it_is_open() {
     rig.turn();
     let cut = rig.shell.popup_rect(popups[0]).expect("a placed card");
     assert_eq!((cut.y, foot(cut)), (40.0, 1080.0 - 700.0 - 8.0));
-    // The dock goes: the card has its room back, as for a session with no dock report.
+    // The dock goes: the card has its room back, as in the QML with `desktop.dock` off (`max(104, 96)`, `shell.qml:541`).
     plugin.follow_dock(&Edge::absent());
     rig.turn();
     let back = rig.shell.popup_rect(popups[0]).expect("a placed card");

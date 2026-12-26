@@ -8,7 +8,7 @@
 //!
 //! - **Export [`EXPORT`]** takes no arguments and answers the dock's [`Edge`] as one JSON text ([`Edge::encode`]).
 //! - **Event [`CHANGED`]** takes no arguments. The dock emits it after the answer changed, and when it goes (a reload or turning
-//!   the plugin off), so a reader that asks again finds no export and takes the QML's value for a session with no dock report.
+//!   the plugin off), so a reader that asks again finds no export and takes [`Edge::absent`], the QML's layout with `desktop.dock` off.
 //!
 //! [`Publisher`] is the dock's half and [`follow`] the reader's. Nothing polls: a reader sleeps until the event.
 //!
@@ -31,10 +31,10 @@ pub const CHANGED: &str = "bingux.dock.edge-changed";
 /// `Theme.dockPadding` (`Theme.qml:214`): what the dock's window has above and below its surface, over the QML's `padding - spaceSmall`.
 pub const PADDING: f64 = 8.0;
 /// `Theme.dockExclusiveHeight` (`Theme.qml:215`): the room the default dock reserves, 88 and a padding on each side. The popups that
-/// keep clear of the dock never keep less, and what the QML shows no dock for ([`Edge::absent`]) clears.
+/// keep clear of the dock never keep less, and what the QML shows no dock for ([`Edge::absent`]) clears (but search).
 pub const EXCLUSIVE_HEIGHT: f64 = 104.0;
-/// The edge of the default dock (`dockSurface.height` 88 and the 8 under it): what the QML's popups clear before the dock has
-/// reported.
+/// The edge of the default dock (`dockSurface.height` 88 and the 8 under it): `Dock.qml:446` with the dock's window settled and
+/// `margins.bottom` 0, which is also what it reads while `desktop.dock` is off.
 pub const DEFAULT_TOP: f64 = 96.0;
 
 /// Where the dock's top edge is.
@@ -49,13 +49,19 @@ pub struct Edge {
 }
 
 impl Edge {
-    /// What a plugin takes when no dock reports: the QML's defaults, which every `dockSafeInset` property of its surfaces had,
-    /// `Theme.dockExclusiveHeight`, in the dock's own terms (a dock of the default size, shown).
+    /// What a plugin takes while no dock reports (the plugin is not loaded, has not answered yet, or has gone): the QML session
+    /// with `desktop.dock` off, the only state the QML had without a dock. There `Dock` is not visible (`shell.qml:1324`,
+    /// `dock.startupReady && profileSettings.dockEnabled`), and its `dockTopFromBottom` (`Dock.qml:446`) is still what it is for a
+    /// settled dock of the default size: 104 high with the surface's 88 centred in it, so 96 from the bottom. Each reader's own
+    /// formula then gives the QML's numbers: the cards stand 104 over the bottom (`shell.qml:334`), the popups keep 104
+    /// (`shell.qml:541,574`), and search keeps nothing (`shell.qml:209`: `dock.visible ? .. : 0`). The few frames before the QML
+    /// dock has started, when the slide-in has its `dockTopFromBottom` near 0, are the slide-in and not a layout, and are not
+    /// followed (see [`Publisher`]: the edge it publishes is the settled one).
     pub fn absent() -> Self {
         Self {
             output: String::new(),
             top: DEFAULT_TOP,
-            visible: true,
+            visible: false,
         }
     }
 
@@ -216,12 +222,23 @@ mod tests {
     }
 
     #[test]
-    fn no_dock_clears_what_the_default_dock_does() {
+    fn no_dock_lays_out_as_the_qml_with_the_dock_off() {
         let none = Edge::absent();
-        // `Theme.dockExclusiveHeight` for the popups and search, `dockTopFromBottom + dockPadding` for the cards.
-        assert_eq!(none.popup_inset(), 104.0);
-        assert_eq!(none.search_inset(), 104.0);
+        assert!(!none.visible, "`dock.visible` is false without a dock");
+        // `dockTopFromBottom + dockPadding` for the cards, `Theme.dockExclusiveHeight` for the popups (`shell.qml:334,541,574`),
+        // and nothing for search while the dock is not visible (`shell.qml:209`).
         assert_eq!(none.card_inset(), 104.0);
+        assert_eq!(none.popup_inset(), 104.0);
+        assert_eq!(none.search_inset(), 0.0);
+        // And it is what a dock the user turned off publishes, as the QML's number does (`prefs.enabled` false at 96).
+        assert_eq!(
+            none,
+            Edge {
+                output: String::new(),
+                top: 96.0,
+                visible: false
+            }
+        );
     }
 
     #[test]

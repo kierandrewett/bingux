@@ -905,8 +905,8 @@ later). Older compositors send no activation event, so no label is shown.
 With the `window-tools` plugin on ([Window tools](#window-tools)) the label is its workspace change card, and the text above is what
 the plugin does too, with these differences: it follows the `shown` signal of each Gnoblin workspace rather than the windows
 subscription (so it needs no API version), it numbers the changes itself as they arrive (a change is never older than the one before),
-and it stands `dock-clearance` (the `window-tools` block's key, default 104 logical pixels, the same key as the OSD's) and 16 pixels
-up from the bottom of the output instead of reading the dock's measured top edge. The card is a free popup that takes no input and
+and it stands 16 pixels over the dock's measured top edge and its padding of 8 (the dock publishes the edge, `bingux.dock.edge`; with no
+dock reporting the card is 120 logical pixels up, as in the QML with `desktop.dock` off). The card is a free popup that takes no input and
 no keyboard, so a click under it reaches the window; it fades in over 160 ms and out over 180 ms, and appears and goes at once when
 the renderer draws no effects or motion is reduced. `tests/desktop/session/test_window_tools.py` has its session tests; the regression
 test below is the Quickshell shell's.
