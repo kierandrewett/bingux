@@ -51,8 +51,6 @@ TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 # The variables of the run's own environment that reach every session in it.
 RUN_VARIABLES = ("RUST_BACKTRACE", "GNOBLIN_LOG", "BINGUX_SHELL_TIMING", "BINGUX_SHELL_STALL_MS")
 RENDERERS = ("software", "gles", "vulkan")
-# The stall canary of each session of this run that has ended, by the session's artefact directory (`Session.canary`).
-RUN_CANARIES: dict[str, Canary] = {}
 
 
 def slowed_programs(setting: str | None = None) -> dict[str, str]:
@@ -838,7 +836,6 @@ class Session:
             procguard.terminate(self._canary, grace=2.0)
             self._canary = None
         self._collect_logs()
-        RUN_CANARIES[str(self.artefacts)] = Canary.read(self.root / "logs" / "canary.log")
         # What the session left behind, read after everything in it has ended and before its root goes.
         left = {
             name: (self.root / name).read_text(errors="replace") if (self.root / name).is_file() else None
@@ -1254,15 +1251,14 @@ class Session:
         return scan_logs(self._live_logs(), since or {})
 
     def canary(self) -> Canary:
-        """What the stall canary measured beside this session, pooled with the sessions of this run that ended before it: how often
-        and by how much this machine charged a running thread CPU time it did not use (`bxdesktop.logs.judge_turns`). The stall rate
-        belongs to the machine and the minutes, not the session, and a short session has too few bursts to say much alone."""
-        own = Canary.read(self.log_path("canary.log"))
-        earlier = [canary for key, canary in RUN_CANARIES.items() if key != str(self.artefacts)]
-        return Canary.pooled([*earlier, own])
+        """What the stall canary measured beside this session: how often and by how much this machine charged a running thread CPU time
+        it did not use while the session ran (`bxdesktop.logs.judge_turns`). Only this session's own canary counts: the stall rate
+        belongs to the machine and the minutes, and a noisy session before this one says nothing about these."""
+        return Canary.read(self.log_path("canary.log"))
 
     def judge_turns(self, since: dict[str, int] | None = None) -> TurnVerdict:
-        """The verdict on the plugin thread's turns in the session's logs (from `since`, a `log_cursor`): see `bxdesktop.logs.judge_turns`."""
+        """The verdict on the plugin thread's turns in the session's logs (from `since`, a `log_cursor`): see `bxdesktop.logs.judge_turns`.
+        `BINGUX_BUDGET_GATE=1` makes it the strict gate of an idle machine."""
         return self.log_report(since).judge_turns(self.canary())
 
     # -- between tests -------------------------------------------------------

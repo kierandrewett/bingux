@@ -48,6 +48,14 @@ cd "$repo/tests/desktop"
 status=0
 python3 -m pytest ${BINGUX_SHELL_TESTS:-session} --renderer "$renderer" --require-desktop "$@" || status=$?
 # The turn budget (design/shell.md, "Native plugins"), judged against the stalls that the stall canary measured on this machine
-# (docs/desktop-testing.md, "The turn budget"): the verdict counts on a busy machine too.
-python3 "$repo/tests/desktop/shell-budget.py" "$BINGUX_TEST_ARTIFACTS" || status=$?
+# (docs/desktop-testing.md, "The turn budget"): the verdict counts on a busy machine too. BINGUX_BUDGET_GATE=1 is the gate of an idle
+# machine (any turn over the budget fails). Exit 77 is a skip: the canary saw a machine too busy for a verdict, and the run is not failed
+# for it (nor passed on it: the line says so).
+budget=0
+python3 "$repo/tests/desktop/shell-budget.py" "$BINGUX_TEST_ARTIFACTS" || budget=$?
+if [ "$budget" = 77 ]; then
+    echo "shell-session: the turn budget was not judged (the machine was too busy): not a pass"
+elif [ "$budget" != 0 ]; then
+    status=$budget
+fi
 exit "$status"

@@ -502,8 +502,10 @@ the numbers do not show. The rules instead:
   fail on one that the machine's stalls do not explain: on an oversubscribed virtual machine the host takes a running thread's CPU
   for tens of milliseconds at a time and the guest charges it to the thread, at random, so a slow turn is judged by repetition. A
   kind of turn (a plugin and the part of the turn the time went to) fails when it is slow more often than the stall rate that the
-  session's canary measures explains, and one turn too long for any stall the canary saw fails alone (`docs/desktop-testing.md`,
-  "The turn budget").
+  session's canary measures explains, and one turn too long for any stall the canary saw fails alone. A first picture and an entry are
+  kinds of their own with no slack, a kind slow in most of its turns fails, and `BINGUX_BUDGET_GATE=1` is the strict gate of an idle
+  machine where any turn over the budget fails (`docs/desktop-testing.md`, "The turn budget"). The meter that tells a stall from a
+  wait costs a turn two system calls and no allocation (`timing::Meter`).
 - A picture write has a budget of its own, because `Node::set_pixels` copies and encodes the _whole_ picture whatever its damage
   (measured 3.5 ms of CPU for each million pixels): 6 ms for each million pixels plus 1 ms (`timing::WRITE_MS_PER_MPX`). A slower
   write logs `shell: slow write`, and the session tests fail on one. Gnoblin PR 881 (open, not in the pin) uploads only damaged
