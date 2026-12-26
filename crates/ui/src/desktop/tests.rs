@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
+use freya_testing::prelude::{PlatformEvent, WheelEventName};
 
 use super::Tile;
 use super::*;
@@ -4076,6 +4077,68 @@ fn a_page_wider_than_the_viewport_pans_sideways() {
     shot.show("pan");
 }
 
+/// `SearchPreview.qml:295`: a notch of the sideways wheel pans the pages 136 px, as it moves a table.
+#[test]
+fn a_notch_of_the_sideways_wheel_pans_a_wide_page_by_136_px() {
+    let mut shot = render(
+        "search-preview-pan-notch",
+        pane_wide,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let at = ((M + 250.0) as f64, (M + 200.0) as f64);
+    let before = left_of(&mut shot, "FAR RIGHT");
+    notch_sideways(&mut shot, at, -1.0);
+    let moved = before - left_of(&mut shot, "FAR RIGHT");
+    assert!(
+        (moved - 136.0).abs() < 1.0,
+        "one notch pans the page 136 px: {moved}"
+    );
+    notch_sideways(&mut shot, at, -2.0);
+    let moved = before - left_of(&mut shot, "FAR RIGHT");
+    assert!(
+        (moved - 3.0 * 136.0).abs() < 1.0,
+        "three notches pan it 408 px: {moved}"
+    );
+}
+
+/// `PreviewDatabase.qml:73-85`: a table of a database wider than the pane pans sideways 136 px a notch, heading and rows together.
+#[test]
+fn a_notch_of_the_sideways_wheel_pans_a_wide_database_table_by_136_px() {
+    fn wide() -> Element {
+        pane(
+            PaneBody::Database(DbView {
+                columns: (0..6).map(|at| format!("col{at}")).collect(),
+                rows: vec![(0..6).map(|at| format!("val{at}")).collect()],
+                ..db_view()
+            }),
+            false,
+        )
+    }
+    let mut shot = render(
+        "search-preview-db-notch",
+        wide,
+        PANE_SIZE,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let at = ((M + 250.0) as f64, (M + 150.0) as f64);
+    let (heading, cell) = (left_of(&mut shot, "col0"), left_of(&mut shot, "val0"));
+    notch_sideways(&mut shot, at, -1.0);
+    let moved = heading - left_of(&mut shot, "col0");
+    assert!(
+        (moved - 136.0).abs() < 1.0,
+        "one notch pans the table 136 px: {moved}"
+    );
+    assert!(
+        ((cell - left_of(&mut shot, "val0")) - moved).abs() < 1.0,
+        "the rows move with the heading"
+    );
+}
+
 fn db_view() -> DbView {
     DbView {
         tables: vec!["users".to_owned(), "orders".to_owned()],
@@ -6764,6 +6827,19 @@ fn left_of(shot: &mut Shot, text: &str) -> f32 {
     area_of(&shot.tree(), None, Some(text)).min_x()
 }
 
+/// `notches` turns of a notched mouse wheel's sideways axis over `at`, as the window delivers them (a notch is
+/// `wheel_step()` px of a line event, positive to the left), then time for the glide to end.
+fn notch_sideways(shot: &mut Shot, at: (f64, f64), notches: f64) {
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (notches * freya_core::bingux_input::wheel_step(), 0.0).into(),
+        cursor: at.into(),
+        source: WheelSource::Line,
+    });
+    shot.shot.runner().sync_and_update();
+    shot.shot.settle(Duration::from_millis(800));
+}
+
 /// `HorizontalWheelScroll.qml`: a mouse's separate horizontal wheel moves a table that is wider than its viewport sideways, the
 /// heading row and the rows together, and stops at both ends.
 #[test]
@@ -6782,6 +6858,26 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
             left_of(&mut shot, "Gamma") > 590.0,
             "the third column starts out of the 600 px viewport"
         );
+        // One notch of the sideways wheel is 136 px (`HorizontalWheelScroll.qml`), not the window's 64, and it comes back.
+        notch_sideways(&mut shot, WHEEL_AT, -1.0);
+        let one = heading - left_of(&mut shot, "Alpha");
+        assert!(
+            (one - 136.0).abs() < 1.0,
+            "one notch moves the table 136 px sideways: {one}"
+        );
+        notch_sideways(&mut shot, WHEEL_AT, 1.0);
+        assert!(
+            (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
+            "a notch back is back at the origin"
+        );
+        // A touchpad's pixels are the same as before: 50 px of delta is 50 px of travel, in logical pixels.
+        wheel(&mut shot, -50.0, 0.0, 1);
+        let pixels = heading - left_of(&mut shot, "Alpha");
+        assert!(
+            (pixels - 50.0 / scale as f32).abs() < 1.0,
+            "50 px of touchpad delta moves the table 50 px at scale {scale}: {pixels}"
+        );
+        wheel(&mut shot, 50.0, 0.0, 1);
         // The wheel turned to the right: the view moves right and the content left.
         wheel(&mut shot, -50.0, 0.0, 2);
         let moved = heading - left_of(&mut shot, "Alpha");
