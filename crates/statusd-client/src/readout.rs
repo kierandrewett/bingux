@@ -2,8 +2,9 @@
 //!
 //! Pure functions of the model's numbers, so the words and the rounding are tested without a root.
 
-use crate::model::{Point, Sample};
+use crate::metrics::Metrics;
 use crate::monitor::Monitor;
+use crate::sample::{Point, Sample};
 
 /// What a missing reading is written as.
 pub const NONE: &str = "\u{2014}";
@@ -159,13 +160,84 @@ pub fn title(monitor: Monitor) -> &'static str {
     }
 }
 
+/// How a graph's top is chosen (`maximumFor`, `History.rateMaximum`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scale {
+    /// A fixed top: percentages, and the temperature.
+    Fixed(f64),
+    /// At least this, and the peak of the window when it is higher: the load.
+    AtLeast(f64),
+    /// The next power of two above the window's peak, at least 1024: the rates.
+    Rate,
+}
+
+/// The scale of a monitor's graph.
+pub fn scale(monitor: Monitor, logical_cpus: Option<usize>) -> Scale {
+    match monitor {
+        Monitor::Cpu | Monitor::Memory | Monitor::Swap => Scale::Fixed(100.0),
+        Monitor::Temperature => Scale::Fixed(120.0),
+        Monitor::Load => Scale::AtLeast(1.0_f64.max(logical_cpus.unwrap_or(1) as f64)),
+        _ => Scale::Rate,
+    }
+}
+
 /// The top of a graph for a monitor, or 0 for one that scales with its peak (`maximumFor`).
 pub fn maximum(monitor: Monitor, logical_cpus: Option<usize>, peak: f64) -> f64 {
-    match monitor {
-        Monitor::Cpu | Monitor::Memory | Monitor::Swap => 100.0,
-        Monitor::Temperature => 120.0,
-        Monitor::Load => 1.0_f64.max(logical_cpus.unwrap_or(1) as f64).max(peak),
-        _ => 0.0,
+    match scale(monitor, logical_cpus) {
+        Scale::Fixed(top) => top,
+        Scale::AtLeast(floor) => floor.max(peak),
+        Scale::Rate => 0.0,
+    }
+}
+
+/// The sparkline of a readout shows once the history spans this long (`SystemMetrics.qml`: `miniChart.visible`).
+pub const GRAPH_AFTER_MS: i64 = 10_000;
+
+/// Everything the bar draws of one monitor: the caption, the words of the value, the points of its sparkline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Readout {
+    pub caption: &'static str,
+    /// The value as written (`valueFor`), or a dash while the feed is unavailable.
+    pub value: String,
+    /// The widest the value can be written, so that the pill never changes width as the number moves.
+    pub reserved: &'static str,
+    /// The value split for a rolling number ([`split_value`]); `None` for a dash or `Off`.
+    pub number: Option<(f64, usize, String)>,
+    /// `(time in ms, plotted value)`, oldest first, for the graph.
+    pub points: Vec<(f64, Option<f64>)>,
+    /// The time the graph ends at, in milliseconds since the epoch.
+    pub end: f64,
+    /// The history is long enough to draw the graph.
+    pub graph: bool,
+    pub scale: Scale,
+    /// The line is drawn in the accent, not the text colour (the processor and the download).
+    pub accent: bool,
+}
+
+/// What the bar draws of `monitor` from the readings in `metrics` (`SystemMetrics.qml`: `Readout`).
+pub fn readout_of(monitor: Monitor, metrics: &Metrics) -> Readout {
+    let sample = metrics.sample.as_ref().filter(|_| metrics.available);
+    let value = sample.and_then(|sample| numeric(monitor, sample));
+    let swap_total = sample.and_then(|sample| sample.swap_total);
+    let written = text(monitor, value, swap_total);
+    let graph = metrics
+        .history
+        .first()
+        .is_some_and(|first| metrics.chart_time - first.at >= GRAPH_AFTER_MS);
+    Readout {
+        caption: caption(monitor),
+        number: split_value(&written),
+        value: written,
+        reserved: reserved(monitor),
+        points: metrics
+            .history
+            .iter()
+            .map(|point| (point.at as f64, plot(monitor, point)))
+            .collect(),
+        end: metrics.chart_time as f64,
+        graph,
+        scale: scale(monitor, sample.and_then(|sample| sample.logical_cpus)),
+        accent: matches!(monitor, Monitor::Cpu | Monitor::Receive),
     }
 }
 
@@ -293,6 +365,72 @@ mod tests {
         assert_eq!(maximum(Monitor::Load, Some(8), 12.0), 12.0);
         assert_eq!(maximum(Monitor::Load, None, 0.0), 1.0);
         assert_eq!(maximum(Monitor::Receive, None, 0.0), 0.0);
+    }
+
+    fn feed(cpu: f64, seconds: i64) -> Metrics {
+        let sample = Sample {
+            cpu: Some(cpu),
+            memory_total: 1000,
+            memory_used: 500,
+            logical_cpus: Some(4),
+            ..Sample::default()
+        };
+        let history = (0..=seconds)
+            .map(|second| Point {
+                at: second * 1000,
+                cpu: Some(cpu),
+                memory: Some(50.0),
+                ..Point::default()
+            })
+            .collect();
+        Metrics {
+            available: true,
+            sample: Some(sample),
+            hardware: None,
+            history,
+            chart_time: seconds * 1000,
+        }
+    }
+
+    #[test]
+    fn a_readout_carries_the_words_the_points_and_the_scale_of_its_monitor() {
+        let metrics = feed(37.4, 30);
+        let cpu = readout_of(Monitor::Cpu, &metrics);
+        assert_eq!(cpu.caption, "CPU");
+        assert_eq!(cpu.value, "37%");
+        assert_eq!(cpu.reserved, "100%");
+        assert_eq!(cpu.number, Some((37.0, 0, "%".to_owned())));
+        assert_eq!(cpu.points.len(), 31);
+        assert_eq!(cpu.points[30], (30_000.0, Some(37.4)));
+        assert_eq!(cpu.end, 30_000.0);
+        assert!(cpu.graph && cpu.accent);
+        assert_eq!(cpu.scale, Scale::Fixed(100.0));
+        let memory = readout_of(Monitor::Memory, &metrics);
+        assert_eq!(memory.caption, "RAM");
+        assert_eq!(memory.value, "500B");
+        assert!(!memory.accent);
+        assert_eq!(memory.points[0], (0.0, Some(50.0)));
+        assert_eq!(
+            readout_of(Monitor::Load, &metrics).scale,
+            Scale::AtLeast(4.0)
+        );
+        assert_eq!(readout_of(Monitor::Receive, &metrics).scale, Scale::Rate);
+    }
+
+    #[test]
+    fn the_graph_waits_for_ten_seconds_of_history() {
+        assert!(!readout_of(Monitor::Cpu, &feed(10.0, 9)).graph);
+        assert!(readout_of(Monitor::Cpu, &feed(10.0, 10)).graph);
+        assert!(!readout_of(Monitor::Cpu, &Metrics::default()).graph);
+    }
+
+    #[test]
+    fn an_unavailable_feed_writes_a_dash() {
+        let mut metrics = feed(10.0, 30);
+        metrics.available = false;
+        let cpu = readout_of(Monitor::Cpu, &metrics);
+        assert_eq!(cpu.value, NONE);
+        assert_eq!(cpu.number, None);
     }
 
     #[test]

@@ -88,11 +88,9 @@ dock {
     prefix "/usr"
 }
 
-// The volume and brightness card. `dock-clearance` is the room in logical pixels from the bottom edge to the top of the dock
-// that the card stays above.
+// The volume and brightness card. It stays above the dock, wherever the dock's top edge is: the dock publishes it.
 osd {
     path "/usr/lib/bingux/plugins/libbingux_shell_osd.so"
-    dock-clearance 104
 }
 
 // Alt+Tab and Super+Tab. Its two preferences (`enabled`, `showDelay`) are in `bingux/switcher.json` of the config directory.
@@ -132,12 +130,12 @@ bingux-window-frames {
     resize-reach 20
 }
 
-// Search, opened by a tap on Super. `bar-height` and `dock-clearance` are the room in logical pixels the top bar and the dock take.
+// Search, opened by a tap on Super. `bar-height` is the room in logical pixels the top bar takes; the room the dock takes is the
+// dock's published edge.
 search {
     path "/usr/lib/bingux/plugins/libbingux_shell_search.so"
     prefix "/usr"
     bar-height 32
-    dock-clearance 104
 }
 
 // The edge sidebar. It takes no settings here: `desktop.sidebar`, `desktop.sidebar_edge` and `desktop.layout.sidebar` are Bingux

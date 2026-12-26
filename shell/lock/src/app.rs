@@ -10,9 +10,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bingux_pam::{Conversation, Event as PamEvent, Kind, Outcome as PamOutcome, Secret, Service};
+use bingux_statusd_client::feed::Message as FeedMessage;
+use bingux_statusd_client::input::Layouts;
+use bingux_statusd_client::metrics::Metrics;
+use bingux_statusd_client::monitor::Monitor;
+use bingux_statusd_client::readout::{self, Readout, Scale};
 use bingux_ui::desktop::{
-    BarView, CardView, ClockFace, FieldText, FieldView, OsdReading, ScreenView, desktop_scope,
-    flat_desktop_scope, session_bar, session_osd, session_screen,
+    BarView, CardView, ClockFace, FieldText, FieldView, MetricReadout, MetricScale, OsdReading,
+    ScreenView, desktop_scope, flat_desktop_scope, session_bar, session_osd, session_screen,
 };
 use bingux_ui::embed::view::{Element, IntoElement};
 use bingux_ui::embed::{KeyEvent, Shared};
@@ -22,9 +27,10 @@ use bingux_ui::session_lock::{Control, LockApp, Output, Poster};
 use crate::account::{self, Account};
 use crate::clock;
 use crate::indicators;
-use crate::layouts::{self, Layouts};
+use crate::layouts;
 use crate::model::{Auth, Effect, Event, HINT_PASSWORD, Message, Outcome};
 use crate::osd::{self, Record, Requests};
+use crate::statusd;
 
 /// The PAM service of the password conversation (`data/pam/bingux-lock`).
 const PASSWORD_SERVICE: &str = "bingux-lock";
@@ -51,8 +57,11 @@ pub enum Msg {
     ExitPlayed,
     /// The icons of the controls cluster were read.
     Indicators(Vec<String>),
-    /// The keyboard layouts the daemon reported, or none while it is silent.
-    Layouts(Option<Layouts>),
+    /// The status daemon's feed said something: a record, which carries the readings of the monitor pill and the keyboard layouts,
+    /// or that it went quiet.
+    Statusd(FeedMessage),
+    /// The graphs of the monitor pill move their end (every 2 s).
+    Tick,
     /// A row of the layout menu was chosen.
     LayoutChosen(usize),
     /// The change of layout ended: whether `gnoblinctl` did it.
@@ -107,6 +116,10 @@ pub struct Lock {
     focus: Option<String>,
     requests: Requests,
     indicators: Vec<String>,
+    /// What the monitor pill shows, and the sample the history last took (`Desk::drain` in the shell's plugins).
+    metrics: Metrics,
+    last_sampled: Option<i64>,
+    monitors: Vec<Monitor>,
     layouts: Option<Layouts>,
     layout_busy: bool,
     layout_error: Option<String>,
@@ -164,6 +177,7 @@ impl Lock {
                 bar: BarView {
                     date: String::new(),
                     time: String::new(),
+                    metrics: None,
                     keyboard: None,
                     indicators: Vec::new(),
                 },
@@ -177,6 +191,9 @@ impl Lock {
             focus: None,
             requests: Requests::default(),
             indicators: Vec::new(),
+            metrics: Metrics::default(),
+            last_sampled: None,
+            monitors: statusd::monitors(),
             layouts: None,
             layout_busy: false,
             layout_error: None,
@@ -226,14 +243,22 @@ impl Lock {
         }
     }
 
-    /// The bar: the date and the time of the clock pill (`ddd d MMM` and `hh:mm`, never 12 hour) and the cluster.
+    /// The bar: the system monitors while the status daemon's feed is fresh, the date and the time of the clock pill (`ddd d MMM`
+    /// and `hh:mm`, never 12 hour), the keyboard layouts and the cluster.
     fn bar(&self, now: Moment) -> BarView {
         let face = clock::face(now, false);
         BarView {
             date: face.date,
             time: face.time,
+            metrics: self.metrics.available.then(|| {
+                self.monitors
+                    .iter()
+                    .map(|monitor| metric_readout(readout::readout_of(*monitor, &self.metrics)))
+                    .collect()
+            }),
             keyboard: self.layouts.as_ref().map(|layouts| {
-                layouts.view(
+                layouts::view(
+                    layouts,
                     self.layout_busy,
                     self.layout_error.clone(),
                     self.layout_cycle,
@@ -456,6 +481,25 @@ fn log_pam(conversation: &str, event: &PamEvent) {
     }
 }
 
+/// What the bar draws of one monitor's reading.
+fn metric_readout(readout: Readout) -> MetricReadout {
+    MetricReadout {
+        caption: readout.caption.to_owned(),
+        value: readout.value,
+        reserved: readout.reserved.to_owned(),
+        number: readout.number,
+        points: Rc::new(readout.points),
+        end: readout.end,
+        graph: readout.graph,
+        scale: match readout.scale {
+            Scale::Fixed(top) => MetricScale::Fixed(top),
+            Scale::AtLeast(floor) => MetricScale::AtLeast(floor),
+            Scale::Rate => MetricScale::Rate,
+        },
+        accent: readout.accent,
+    }
+}
+
 fn outcome_of(outcome: PamOutcome) -> Outcome {
     match outcome {
         PamOutcome::Success => Outcome::Success,
@@ -518,7 +562,8 @@ impl LockApp for Lock {
         self.read_account(&control.poster());
         osd::listen(control.poster());
         indicators::watch(control.poster());
-        layouts::listen(control.poster());
+        statusd::listen(control.poster());
+        control.after(statusd::TICK, Msg::Tick);
     }
 
     fn locked(&mut self, control: &mut Control<Msg>) {
@@ -595,7 +640,20 @@ impl LockApp for Lock {
                 self.feed(Event::Biometrics { fingerprint, face }, control)
             }
             Msg::Indicators(icons) => self.indicators = icons,
-            Msg::Layouts(layouts) => self.layouts = layouts,
+            Msg::Statusd(message) => {
+                // A record says whether the desktop state is available and lists the layouts if it is; a feed that went quiet
+                // takes the selector with it, as the pill (`Metrics.qml`: `desktopStateAvailable` needs `available`).
+                self.layouts = match &message {
+                    FeedMessage::Record(record) => record.layouts.clone(),
+                    FeedMessage::Down => None,
+                };
+                self.metrics
+                    .apply(message, &mut self.last_sampled, statusd::now_ms());
+            }
+            Msg::Tick => {
+                self.metrics.advance(statusd::now_ms());
+                control.after(statusd::TICK, Msg::Tick);
+            }
             Msg::LayoutChosen(index) => self.choose_layout(index, control),
             Msg::LayoutChanged(worked) => {
                 self.layout_busy = false;
@@ -637,5 +695,73 @@ impl LockApp for Lock {
     fn sync_failed(&mut self, control: &mut Control<Msg>) {
         self.feed(Event::SyncFailed, control);
         self.publish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bingux_statusd_client::monitor::DEFAULT_MONITORS;
+    use bingux_statusd_client::record::parse;
+
+    /// A record of the shape the daemon writes: the processor at 42 %, 4 of 8 GiB of memory, one layout.
+    const RECORD: &str = r#"{"protocolVersion":1,"type":"metrics","cpuPercent":42.0,"memoryTotalBytes":8589934592,"memoryUsedBytes":4294967296,"networkReceiveBytesPerSecond":null,"networkTransmitBytesPerSecond":null,"desktopStateAvailable":true,"inputSources":[{"type":"xkb","id":"gb","shortName":"en","displayName":"English (UK)"}],"currentInputSource":{"type":"xkb","id":"gb","shortName":"en","displayName":"English (UK)"},"extra":{"sampledAtMs":1}}"#;
+
+    fn lock() -> Lock {
+        let mut lock = Lock::new(Settings {
+            flat: true,
+            pam_dir: None,
+        });
+        lock.monitors = DEFAULT_MONITORS.to_vec();
+        lock
+    }
+
+    fn record() -> FeedMessage {
+        FeedMessage::Record(Box::new(parse(RECORD).expect("a record")))
+    }
+
+    #[test]
+    fn the_bar_has_no_monitor_pill_until_the_feed_has_a_record() {
+        let lock = lock();
+        let bar = lock.bar(Moment::now());
+        assert_eq!(bar.metrics, None);
+        assert_eq!(bar.keyboard, None);
+    }
+
+    #[test]
+    fn a_record_gives_the_pill_its_readings_and_the_selector_its_layouts() {
+        let mut lock = lock();
+        lock.layouts = match &record() {
+            FeedMessage::Record(record) => record.layouts.clone(),
+            FeedMessage::Down => None,
+        };
+        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        let bar = lock.bar(Moment::now());
+        let readouts = bar.metrics.expect("the pill");
+        let shown: Vec<(&str, &str)> = readouts
+            .iter()
+            .map(|readout| (readout.caption.as_str(), readout.value.as_str()))
+            .collect();
+        assert_eq!(shown, [("CPU", "42%"), ("RAM", "4.0G")]);
+        assert_eq!(bar.keyboard.expect("the selector").choices.len(), 1);
+    }
+
+    #[test]
+    fn a_feed_that_went_quiet_takes_the_pill_away() {
+        let mut lock = lock();
+        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        assert!(lock.bar(Moment::now()).metrics.is_some());
+        lock.metrics
+            .apply(FeedMessage::Down, &mut lock.last_sampled, 11_000);
+        assert_eq!(lock.bar(Moment::now()).metrics, None);
+    }
+
+    #[test]
+    fn the_tick_moves_the_end_of_the_graphs() {
+        let mut lock = lock();
+        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        assert!(lock.metrics.advance(7_000));
+        let readouts = lock.bar(Moment::now()).metrics.expect("the pill");
+        assert_eq!(readouts[0].end, 7_000.0);
     }
 }

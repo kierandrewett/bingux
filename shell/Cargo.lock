@@ -567,6 +567,7 @@ name = "bingux-shell-panes"
 version = "0.1.0"
 dependencies = [
  "bingux-shell-host",
+ "bingux-statusd-client",
  "bingux-system",
  "bingux-ui",
  "gnoblin",
@@ -600,6 +601,7 @@ dependencies = [
  "bingux-config",
  "bingux-shell-host",
  "bingux-shell-panes",
+ "bingux-statusd-client",
  "bingux-ui",
  "gnoblin",
  "gnoblin-proto",
@@ -629,6 +631,7 @@ dependencies = [
  "bingux-shell-host",
  "bingux-shell-panes",
  "bingux-sni",
+ "bingux-statusd-client",
  "bingux-system",
  "bingux-ui",
  "gnoblin",
@@ -690,6 +693,13 @@ dependencies = [
  "futures-lite",
  "serde",
  "zbus",
+]
+
+[[package]]
+name = "bingux-statusd-client"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

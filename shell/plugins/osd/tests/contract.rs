@@ -10,8 +10,9 @@ mod support;
 use std::time::Duration;
 
 use bingux_shell_host::Nid;
+use bingux_shell_host::dock_edge::Edge;
+use bingux_shell_osd::Osd;
 use bingux_shell_osd::state::Targets;
-use bingux_shell_osd::{Config, Osd};
 use bingux_ui::desktop::OsdReading;
 use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::{Rig, SOFTWARE_KINDS};
@@ -33,7 +34,7 @@ fn two_outputs() -> [Output; 2] {
 }
 
 fn setup(rig: &mut Rig) -> Osd {
-    let osd = Osd::new(Config::default());
+    let osd = Osd::new();
     osd.install(&mut rig.shell);
     rig.start();
     rig.turn();
@@ -146,15 +147,67 @@ fn each_output_has_a_tight_overlay_node_that_takes_no_input() {
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
+fn dock_at(top: f64) -> Edge {
+    Edge {
+        output: "DP-1".to_owned(),
+        top,
+        visible: true,
+    }
+}
+
 #[test]
-fn the_dock_clearance_moves_the_card() {
+fn the_card_stands_16_over_the_default_dock_while_none_reports() {
     let mut rig = Rig::new(&two_outputs());
-    let osd = Osd::new(Config { dock_clearance: 80 });
+    setup(&mut rig);
+    // The QML's `dockTopFromBottom + dockPadding + gap * 2` with the default dock: 88 + 8 + 8 + 16.
+    for name in ["bingux-osd DP-1", "bingux-osd HDMI-A-1"] {
+        let node = rig.node(name);
+        let height = rig.comp.number(node.0, "height");
+        let bottom = if name.ends_with("DP-1") {
+            1080.0
+        } else {
+            720.0
+        };
+        assert_eq!(
+            rig.comp.number(node.0, "y"),
+            bottom - height - 120.0,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_dock_edge_moves_the_card_with_the_dock_and_back_when_the_dock_goes() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let height = rig.comp.number(node.0, "height");
+    // An icon of 80: the dock's surface is 112 high and 8 off the edge, so the card is 120 + 8 + 16 up.
+    osd.follow_dock(&dock_at(120.0));
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 144.0);
+    // An icon of 32: the card keeps 72 + 8 + 16 over the output's edge, under the room of the default dock.
+    osd.follow_dock(&dock_at(72.0));
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 96.0);
+    // No dock reports: the QML's default.
+    osd.follow_dock(&Edge::absent());
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 120.0);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_dock_edge_known_before_the_card_is_installed_places_it_there() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = Osd::new();
+    osd.follow_dock(&dock_at(120.0));
     osd.install(&mut rig.shell);
     rig.start();
     rig.turn();
     let node = rig.node("bingux-osd DP-1");
-    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - 100.0 - 96.0);
+    let height = rig.comp.number(node.0, "height");
+    assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 144.0);
 }
 
 #[test]
@@ -248,6 +301,12 @@ fn a_card_says_what_it_shows() {
 fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
     let mut rig = Rig::new(&two_outputs());
     let osd = setup(&mut rig);
+    // The card is on show for 1.5 s from the moment it can be seen, which is some real time after it was asked for (its icon is
+    // rasterised on a worker), and how long that takes depends on the machine. So the test does not count on a quiet one: it
+    // notes when the card was asked for, lets the clock run in small steps until the fade-out is written, and checks the time that
+    // passed. The fade cannot start before 1.5 s after the request, and it is the one fade-out of the card. The cards of both
+    // outputs are waited for first: an icon rasterised late on the second output restarts the shared record's clock.
+    let asked = rig.now;
     show_and_wait(
         &mut rig,
         &osd,
@@ -255,11 +314,28 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
         volume(0.63),
         &["DP-1", "HDMI-A-1"],
     );
-    rig.advance(Duration::from_millis(1400));
     let node = rig.node("bingux-osd DP-1");
-    rig.comp.clear_sent();
-    rig.advance(Duration::from_millis(100));
-    let fade = timed(&rig, node, "opacity");
+    let step = Duration::from_millis(20);
+    let entrance_scales = timed(&rig, node, "scale").len();
+    let fade = loop {
+        let fades: Vec<_> = timed(&rig, node, "opacity")
+            .into_iter()
+            .filter(|(to, ..)| to == &vec![0.0])
+            .collect();
+        if !fades.is_empty() {
+            break fades;
+        }
+        assert!(
+            rig.now.duration_since(asked) < Duration::from_secs(10),
+            "the card never faded out"
+        );
+        rig.advance(step);
+    };
+    let seen = rig.now.duration_since(asked);
+    assert!(
+        seen >= Duration::from_millis(1500),
+        "the fade-out was written {seen:?} after the card was asked for, before its 1.5 s"
+    );
     assert_eq!(fade.len(), 1, "{fade:?}");
     assert_eq!((fade[0].0.clone(), fade[0].1), (vec![0.0], 0.18));
     let samples = &fade[0].2;
@@ -270,8 +346,9 @@ fn a_record_expires_after_a_second_and_a_half_and_fades_out_over_180_ms() {
             "sample {index} of {samples:?}"
         );
     }
-    assert!(
-        timed(&rig, node, "scale").is_empty(),
+    assert_eq!(
+        timed(&rig, node, "scale").len(),
+        entrance_scales,
         "the exit does not scale"
     );
 }

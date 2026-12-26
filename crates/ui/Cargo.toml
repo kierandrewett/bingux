@@ -27,6 +27,11 @@ required-features = ["embed"]
 name = "pixel_arena"
 required-features = ["embed"]
 
+# A measurement of the dock's icon effects through the embed renderer; ignored by default.
+[[test]]
+name = "dock_paint_cost"
+required-features = ["embed"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window

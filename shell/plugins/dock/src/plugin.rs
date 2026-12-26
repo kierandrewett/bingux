@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::popups::{MenuAction, Menus};
+use bingux_shell_host::dock_edge::{Edge as DockEdge, Publisher};
 use bingux_shell_host::embed::EmbedContent;
 use bingux_shell_host::panels;
 use bingux_shell_host::ready::Ready;
@@ -47,6 +48,9 @@ const POLL: Duration = Duration::from_millis(500);
 /// The least time between two turns of a motion: 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 const POLL_APPS: Duration = Duration::from_secs(2);
+/// How often the installed Steam games are read again (`Dock.qml`: a five minute timer), besides at start-up and when the installed
+/// applications change.
+const STEAM_EVERY: Duration = Duration::from_secs(300);
 /// How often a player card's playhead moves under reduced motion (`MediaControls.qml:143-146`: a one second timer). Otherwise
 /// it moves every frame, as the QML's frame animation does (`MediaControls.qml:139-142`).
 const PLAYHEAD_REDUCED: Duration = Duration::from_millis(1000);
@@ -121,6 +125,10 @@ struct Surfaces {
     applied: Applied,
     /// Whether the pill's node is shown.
     shown: bool,
+    /// Whether the three surfaces are shown at all: `desktop.dock` is on (the QML's `visible: startupReady && dockEnabled`).
+    enabled: bool,
+    /// Whether the zone reserves its room (as its size says), as last told to the host.
+    reserved: bool,
 }
 
 /// The plugin.
@@ -152,6 +160,8 @@ pub struct Plugin {
     /// When the model last ran: the next frame of a motion is 16 ms after it.
     last_turn: Cell<Instant>,
     ready: Option<Ready>,
+    /// The dock's top edge as the other plugins read it (`bingux_shell_host::dock_edge`), once the plugin runs.
+    edge: RefCell<Option<Publisher>>,
 }
 
 thread_local! {
@@ -234,6 +244,8 @@ impl Plugin {
                 handle: None,
                 node: None,
                 applied: Applied::default(),
+                enabled: true,
+                reserved: true,
                 shown: false,
             }),
             menus: RefCell::new(None),
@@ -248,6 +260,7 @@ impl Plugin {
             started: Cell::new(false),
             last_turn: Cell::new(Instant::now()),
             ready,
+            edge: RefCell::new(None),
         })
     }
 
@@ -598,6 +611,13 @@ impl Plugin {
         self.changed(now);
     }
 
+    /// The installed Steam games were read.
+    pub fn set_games(self: &Rc<Self>, games: Vec<crate::steam::Game>) {
+        let now = Instant::now();
+        self.dock.borrow_mut().set_games(games, now);
+        self.changed(now);
+    }
+
     pub fn set_notifications(self: &Rc<Self>, notifications: Vec<crate::matching::Notification>) {
         let now = Instant::now();
         self.dock.borrow_mut().set_notifications(notifications);
@@ -768,6 +788,7 @@ impl Plugin {
             state.set(strip);
         }
         self.sync_surfaces(now);
+        self.publish_edge();
         lap("surfaces");
         self.sync_folder(now);
         lap("folder");
@@ -888,13 +909,14 @@ impl Plugin {
     /// Puts the three surfaces where the model says: the dock as wide as its tiles, the gap under it, the zone as high as the
     /// window the QML's layer was.
     fn sync_surfaces(&self, now: Instant) {
-        let (rect, metrics, output, visible) = {
+        let (rect, metrics, output, visible, enabled) = {
             let dock = self.dock.borrow();
             (
                 dock.surface_rect(now),
                 dock.metrics(),
                 dock.output,
                 dock.visible(),
+                dock.prefs().enabled,
             )
         };
         let mut surfaces = self.surfaces.borrow_mut();
@@ -917,6 +939,7 @@ impl Plugin {
             bottom,
             zone: metrics.window_height().round() as u32,
         };
+        let zone_changed = applied.zone != surfaces.applied.zone;
         if applied != surfaces.applied {
             let size = Size {
                 width,
@@ -965,6 +988,54 @@ impl Plugin {
         {
             handle.set_number(node, "opacity", if visible { 1.0 } else { 0.0 });
             surfaces.shown = visible;
+        }
+        // `desktop.dock` off unmaps the QML's layer: nothing of the dock is drawn, hit or reserved. The three surfaces go and come
+        // back together, and the zone's room goes to 0 while they are away.
+        if surfaces.enabled != enabled {
+            for surface in [surfaces.pill, surfaces.gap, surfaces.zone]
+                .into_iter()
+                .flatten()
+            {
+                handle.set_surface_visible(surface, enabled);
+            }
+            surfaces.enabled = enabled;
+        }
+        if let Some(zone) = surfaces.zone
+            && (surfaces.reserved != enabled || (!enabled && zone_changed))
+        {
+            handle.set_reserved(zone, if enabled { None } else { Some(0) });
+            surfaces.reserved = enabled;
+        }
+    }
+
+    /// Tells the plugins that keep clear of the dock where its top edge is (`Dock.qml:446`, `dockTopFromBottom`): the surface's
+    /// height and the room under it, which follow the icon size, and whether the dock is shown. The slide-in is not in it: the
+    /// edge is the settled one, so a card placed while the dock enters does not follow the slide.
+    fn publish_edge(&self) {
+        let edge = {
+            let dock = self.dock.borrow();
+            let metrics = dock.metrics();
+            DockEdge {
+                output: self
+                    .output
+                    .borrow()
+                    .as_ref()
+                    .map(|output| output.connector.clone())
+                    .unwrap_or_default(),
+                top: metrics.bottom_gap() + metrics.surface_height(),
+                visible: dock.prefs().enabled && self.started.get(),
+            }
+        };
+        let mut published = self.edge.borrow_mut();
+        match published.as_ref() {
+            Some(publisher) => publisher.set(edge),
+            None => match Publisher::start(&self.host, edge) {
+                Ok(publisher) => *published = Some(publisher),
+                Err(error) => self.host.say(
+                    LogLevel::Warn,
+                    &format!("dock: the edge of the dock cannot be published: {error}"),
+                ),
+            },
         }
     }
 
@@ -1050,7 +1121,9 @@ impl Plugin {
             surfaces.gap = Some(gap_id);
             surfaces.zone = Some(zone_id);
         }
-        if let Some(ready) = &self.ready {
+        if self.dock.borrow().prefs().enabled
+            && let Some(ready) = &self.ready
+        {
             ready.launched(&[ROLE]);
         }
     }
@@ -1062,6 +1135,7 @@ impl Plugin {
         if *flat.peek() == caps.program {
             flat.set(!caps.program);
         }
+        self.dock.borrow_mut().set_icon_effects(caps.program);
         self.dock
             .borrow_mut()
             .set_reduced_motion(!caps.program || caps.reduced_motion);
@@ -1536,6 +1610,47 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
             &format!("dock: the applications cannot be watched: {error}"),
         ),
     }
+    // The installed Steam games (`steam-games.py`): read here, off the plugin thread, at start, every five minutes and when the
+    // applications change, and handed to the dock only when they differ from what it has.
+    let steam_poster = poster;
+    match Worker::spawn(
+        "dock-steam",
+        || {},
+        move |stop| {
+            let poster = steam_poster;
+            let dirs = Dirs::from_env();
+            let steam = crate::steam::Dirs::from_env();
+            let mut stamp_seen: Option<Vec<Option<std::time::SystemTime>>> = None;
+            let mut read_at: Option<Instant> = None;
+            let mut told: Option<Vec<crate::steam::Game>> = None;
+            loop {
+                let stamp = application_stamp(&dirs);
+                let due = read_at.is_none_or(|at| at.elapsed() >= STEAM_EVERY);
+                if due || stamp_seen.as_ref() != Some(&stamp) {
+                    stamp_seen = Some(stamp);
+                    read_at = Some(Instant::now());
+                    let games = crate::steam::installed_games(&steam);
+                    if told.as_ref() != Some(&games) {
+                        told = Some(games.clone());
+                        let _ = poster.post(move |_| {
+                            if let Some(plugin) = active() {
+                                plugin.set_games(games);
+                            }
+                        });
+                    }
+                }
+                if stop.sleep(POLL_APPS) {
+                    break;
+                }
+            }
+        },
+    ) {
+        Ok(worker) => workers.push(worker),
+        Err(error) => host.say(
+            LogLevel::Warn,
+            &format!("dock: the Steam games cannot be read: {error}"),
+        ),
+    }
     // The notifications plugin's per-app export: asked for now and again on each change it tells. A session without that
     // plugin has no export and no badges.
     {
@@ -1741,9 +1856,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     if !prefs.enabled {
         host.say(
             LogLevel::Info,
-            "dock: desktop.dock is off; the dock is not shown",
+            "dock: desktop.dock is off; the dock is hidden until it is turned on",
         );
-        return Ok(());
     }
     steps.lap("prefs");
     let live = Rc::new(Live::new(g));
@@ -1751,6 +1865,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let plugin = Plugin::new(&host, live.clone(), prefs, Ready::from_env(&host, ROLE));
     steps.lap("plugin");
     ACTIVE.with(|active| *active.borrow_mut() = Some(Rc::clone(&plugin)));
+    // The edge is answered from the start (hidden until the first data is in), so a reader never takes the dock for absent.
+    plugin.publish_edge();
     plugin.dock().set_windows(live.windows(), Instant::now());
     steps.lap("windows");
     watch_windows(&host, &live);
@@ -1769,6 +1885,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let (workers, sound) = start_workers(&host);
     steps.lap("workers");
     bingux_shell_host::on_shutdown(move || {
+        // The edge goes first: the readers are told the dock is gone while its plugin still stands.
+        if let Some(plugin) = active() {
+            plugin.edge.borrow_mut().take();
+        }
         ACTIVE.with(|active| *active.borrow_mut() = None);
         // The meter ends first, if this plugin owns it, and the plugin that reads from it is told.
         drop(sound);

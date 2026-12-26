@@ -153,8 +153,13 @@ ready, no PAM conversation is active, no response is wanted and the unlock is no
 
 The desktop `StatusBar` in the `locked` context: the bar surface and a 1 px divider; the search button dimmed and
 disabled; the clock pill; the keyboard-layout pill (visible when the compositor exposes input sources); the controls
-cluster; the notification bell with a count of 0. Metrics show only when statusd has them. See `top-bar.md` for the pill
-metrics. The layout is the saved `top-right` order filtered by what the locked context allows (`DesktopLayout.js`).
+cluster; the notification bell with a count of 0. The system monitor pill (`SystemMetrics.qml`) shows only while the status
+daemon's feed is fresh, before the layout selector: the monitors of `~/.config/bingux/monitors.ini` (processor and memory by
+default), two to a column, each a caption, a value in rolling digits and the last 60 s as a 42 by 12 sparkline once there are 10 s
+of history; the chart's end moves every 2 s. It takes the hover layer and the keyboard focus and does nothing on a press, as in
+the QML. The feed is read by `bingux-statusd-client` (`crates/statusd-client`), the reader the top bar's plugins use too, so the
+lock depends on no plugin host; the readouts are `bingux_ui::desktop::metric_readouts`, the component of the top bar's pill. See
+`top-bar.md` for the pill metrics. The layout is the saved `top-right` order filtered by what the locked context allows (`DesktopLayout.js`).
 Opacity follows `showingControls`: 420 ms in, 360 ms out, linear.
 
 ### OSD (SO, OsdCard)
@@ -250,7 +255,7 @@ keyboard, pointer, unlock with a `wl_display.sync`), `crates/pam` (the conversat
 - **The field's glass:** on the glass palette the field draws the wallpaper behind it blurred (Gaussian, sigma 19 px: `blur 1`,
   `blurMax 48`, `blurMultiplier 1.2` of `MultiEffect`) and 15 % more saturated (`saturation 0.15`) under the tint, and the flat
   palette (software rendering) draws the tint alone, as `SessionGlass.qml` does.
-- **The keyboard layout selector:** the layouts came in `bingux-statusd`'s metrics stream (`metrics-v1.sock`). The selector is as
+- **The system monitor pill and the keyboard layout selector:** both read `bingux-statusd`'s metrics stream (`metrics-v1.sock`) through one connection (`shell/lock/src/statusd.rs`, `crates/statusd-client`). A record that breaks the contract in its readings drops the connection, and a feed silent for 5 s takes both pills away, as `Metrics.qml` does. A malformed layout list costs the selector only: the record's readings are still read, so a bad layout field cannot take the monitor pill away. **The keyboard layout selector:** the layouts came in the same stream. The selector is as
   wide as its widest label plus 32 px, and its label rolls to the new layout as `AnimatedCount` does. A pointer that rests on it
   brings the bubble with the layout's name and "Super + Space to switch" after 500 ms (at once soon after another bubble). A press
   opens a 260 px menu under it inside the lock surface (lock surfaces cannot parent popups) with the row of the layout in use lit
@@ -274,7 +279,6 @@ are visible.
 
 | Difference                                                                                                         | Reason                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The bar has no CPU and memory pill when the status daemon runs (`StatusBar.qml:195`, `SystemMetrics.qml`)          | The readout belongs to the top bar's port (`SystemMetrics`); the lock reuses it when that component is in `bingux_ui::desktop`. Not drawn yet.                                                                            |
 | Super+Space also works with the menu closed, and letting go of Super closes the menu it opened                     | Gnoblin isolates shortcuts while the session is locked (`docs/locking.md`), so the QML's global Super+Space never ran on the lock screen and only the open menu's own key handler did. The program reads the keys itself. |
 | The lit row of the layout menu does not slide to the next row when the arrows move it (`Behavior on y`, out cubic) | The menu component lights rows in place; the row changes at once.                                                                                                                                                         |
 | The wallpaper behind the field is blurred as a whole picture and cropped to the field; the QML blurs a crop of it  | The renderer's image blur works on the picture it draws. The edge of the field differs by a few levels.                                                                                                                   |

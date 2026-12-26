@@ -22,9 +22,10 @@ use bingux_ui::typography::{Ink, TextStyle};
 
 use super::metrics::View;
 use super::{Ctx, MetricsCommand, Tip};
-use crate::model::{Gpu, Hardware, Metrics, Point, Volume};
-use crate::monitor::Monitor;
-use crate::readout::{self, Usage};
+use bingux_statusd_client::metrics::Metrics;
+use bingux_statusd_client::monitor::Monitor;
+use bingux_statusd_client::readout::{self, Usage};
+use bingux_statusd_client::sample::{Gpu, Hardware, Point, Volume};
 
 /// A monitor's history as a graph plots it.
 type Plot = Rc<Vec<(f64, Option<f64>)>>;

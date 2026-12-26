@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::Say;
+use bingux_shell_host::dock_edge::{self, Edge};
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
     Attach, Band, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, Motion, Nid,
@@ -148,6 +149,8 @@ pub struct Plugin {
     /// What the sources keep subscribed to the compositor's services.
     sources: RefCell<Option<Sources>>,
     ctx: RefCell<Option<Ctx>>,
+    /// What the dock keeps clear under the card (`dockSafeInset`, `shell.qml:565`), from the dock's edge.
+    dock: Cell<f64>,
     /// The session manager's part: whether it hosts the session, the requests asked of it and the monitor that follows them.
     hosting: RefCell<hosted::Hosting>,
 }
@@ -182,6 +185,7 @@ impl Plugin {
             services: RefCell::default(),
             handle: RefCell::default(),
             flat: Cell::new(false),
+            dock: Cell::new(Edge::absent().popup_inset()),
             open: RefCell::default(),
             measured: Rc::clone(&measured),
             me: RefCell::default(),
@@ -340,7 +344,7 @@ impl Plugin {
         };
         self.hub.view(|view| *view = Default::default());
         let estimate = 553.0;
-        let rect = placement::card(output, anchor, estimate);
+        let rect = placement::card(output, anchor, estimate, self.dock.get());
         let ctx = self.ctx();
         let measured = Rc::clone(&self.measured);
         measured.set(0.0);
@@ -468,12 +472,29 @@ impl Plugin {
         }
     }
 
+    /// The dock's edge changed: the card keeps clear of what it says, also while it is open (`popupDockSafeBottom` is a binding).
+    pub fn follow_dock(&self, edge: &Edge) {
+        let inset = edge.popup_inset();
+        if self.dock.replace(inset) == inset {
+            return;
+        }
+        let height = self.open.borrow().as_ref().map(|open| open.height);
+        if let Some(height) = height {
+            self.resize(height);
+        }
+    }
+
     /// The card's content turned out `content` tall: the popup follows.
     fn resize(&self, content: f64) {
         let mut open = self.open.borrow_mut();
         let Some(open) = open.as_mut() else { return };
         // The content is the card without the 1 px of fill-edge on each side.
-        let rect = placement::card(open.output, open.anchor, (content + 2.0).ceil());
+        let rect = placement::card(
+            open.output,
+            open.anchor,
+            (content + 2.0).ceil(),
+            self.dock.get(),
+        );
         if (rect.height - open.rect.height).abs() < 0.5 && (rect.y - open.rect.y).abs() < 0.5 {
             return;
         }
@@ -1582,6 +1603,11 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     }
     let installing = Rc::clone(&plugin);
     bingux_shell_host::start(g, move |shell| installing.install(shell))?;
+    dock_edge::follow(&host, "control-centre", move |edge| {
+        if let Some(plugin) = active() {
+            plugin.follow_dock(&edge);
+        }
+    });
     crate::import::start(&host, prefs::state_dir());
     {
         let reading = host.clone();
