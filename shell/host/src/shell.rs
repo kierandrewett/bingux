@@ -517,6 +517,45 @@ enum Request {
     },
 }
 
+impl Request {
+    /// The name a turn line gives the time of serving this request (`requests_by=`).
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::OpenPopup { .. } => "OpenPopup",
+            Self::ClosePopup(_) => "ClosePopup",
+            Self::CloseAllPopups => "CloseAllPopups",
+            Self::Mount { .. } => "Mount",
+            Self::ResizeMount { .. } => "ResizeMount",
+            Self::Unmount(_) => "Unmount",
+            Self::OpenPopupWith { .. } => "OpenPopupWith",
+            Self::ResizePopup { .. } => "ResizePopup",
+            Self::PopupViews { .. } => "PopupViews",
+            Self::Animate { .. } => "Animate",
+            Self::SetLook { .. } => "SetLook",
+            Self::SetZone { .. } => "SetZone",
+            Self::SetSurface { .. } => "SetSurface",
+            Self::SurfaceOffset { .. } => "SurfaceOffset",
+            Self::SurfaceAnchor { .. } => "SurfaceAnchor",
+            Self::SurfaceClip { .. } => "SurfaceClip",
+            Self::SurfaceVisible { .. } => "SurfaceVisible",
+            Self::SurfaceExclusive { .. } => "SurfaceExclusive",
+            Self::OutputInsets { .. } => "OutputInsets",
+            Self::GrabPointer(_) => "GrabPointer",
+            Self::GrabPopupPointer(_) => "GrabPopupPointer",
+            Self::ReleasePointer => "ReleasePointer",
+            Self::Repaint(_) => "Repaint",
+            Self::Set { .. } => "Set",
+            Self::Zoom { .. } => "Zoom",
+            Self::Raise(_) => "Raise",
+            Self::SetScale { .. } => "SetScale",
+            Self::PopupNumber { .. } => "PopupNumber",
+            Self::PopupAnimate { .. } => "PopupAnimate",
+            Self::PopupClip { .. } => "PopupClip",
+            Self::PopupZoom { .. } => "PopupZoom",
+        }
+    }
+}
+
 /// Clears the flag that says a turn was asked for, when the turn that serves the queue ends or unwinds.
 struct Served(Arc<AtomicBool>);
 
@@ -1196,13 +1235,15 @@ impl<S: Stage> Shell<S> {
         id
     }
 
-    /// Reads what the renderer can draw and puts every surface on every output.
+    /// Reads what the renderer can draw and starts the shell: the surfaces are put on the outputs, and the first picture made, in
+    /// the turns that follow, not in this call. The caller is the plugin's entry, which every plugin that loads after it waits
+    /// for, so it does nothing but read the renderer's capabilities and ask for a turn (`settle` is due at once); a caller that
+    /// has no loop of its own takes the turns.
     pub fn start(&mut self, now: Instant) {
         self.caps = Caps::read(&mut self.stage);
         self.handle.caps.set(self.caps);
         self.started = true;
-        self.reconcile();
-        self.pump(now);
+        self.settle = Some(now);
     }
 
     /// The open popups, outermost first, that are not on their way out.
@@ -1320,6 +1361,11 @@ impl<S: Stage> Shell<S> {
                 self.reconcile();
                 busy = true;
                 self.timing.part(Part::Reconcile, began);
+                // Making the surfaces took the turn's slice: their first frames are the next turn's.
+                if self.timing.elapsed() >= timing::SLICE {
+                    self.deferred = true;
+                    break;
+                }
             }
             let began = Instant::now();
             for (node, input) in self.input.due_repeats(now) {
@@ -1831,6 +1877,7 @@ impl<S: Stage> Shell<S> {
             }
             return;
         }
+        let mut laps = timing::Laps::begin();
         let name = {
             let spec = &self.surfaces[index].spec;
             let tag = if output.connector.is_empty() {
@@ -1865,6 +1912,7 @@ impl<S: Stage> Shell<S> {
         } else {
             None
         };
+        laps.lap("nodes");
         let (band, accepts, look) = {
             let spec = &self.surfaces[index].spec;
             (spec.band, spec.input, spec.look.clone())
@@ -1901,6 +1949,7 @@ impl<S: Stage> Shell<S> {
             }
             return;
         }
+        laps.lap("setup");
         let attach = Attach {
             node,
             stack: node,
@@ -1916,6 +1965,7 @@ impl<S: Stage> Shell<S> {
         };
         let mut content = (self.surfaces[index].factory)(&attach);
         content.set_waker(self.waker());
+        laps.lap("factory");
         let scale = self.scale_of(node, output.scale);
         let mut pane = Pane {
             content,
@@ -1931,6 +1981,7 @@ impl<S: Stage> Shell<S> {
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
+        laps.lap("configure");
         self.surfaces[index].slots.insert(
             output.id,
             Slot {
@@ -1946,6 +1997,10 @@ impl<S: Stage> Shell<S> {
         if !self.surfaces[index].visible {
             let target = frame.unwrap_or(node);
             let _ = self.stage.set(target, "visible", Val::Bool(false));
+        }
+        laps.lap("rest");
+        if let Some(line) = laps.line(&format!("shell-laps slot {name}"), timing::LAPS_FLOOR) {
+            self.log(Level::Info, &line);
         }
     }
 
@@ -2229,183 +2284,191 @@ impl<S: Stage> Shell<S> {
         let requests = std::mem::take(&mut self.handle.queue.borrow_mut().requests);
         let any = !requests.is_empty();
         for request in requests {
-            match request {
-                Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content),
-                Request::ClosePopup(id) => self.close_popup(id, now),
-                Request::CloseAllPopups => self.close_all_popups(now),
-                Request::Mount { id, spec, content } => self.mount(id, *spec, content),
-                Request::ResizeMount { id, size } => self.resize_mount(id, size),
-                Request::Unmount(id) => {
-                    if let Some(node) = self.mounts.remove(&id) {
-                        self.drop_pane(node);
-                    }
+            let (kind, began) = (request.kind(), Instant::now());
+            self.serve_request(request, now);
+            self.timing.request(kind, began);
+        }
+        any
+    }
+
+    fn serve_request(&mut self, request: Request, now: Instant) {
+        match request {
+            Request::OpenPopup { id, spec, content } => self.open_popup(id, spec, content),
+            Request::ClosePopup(id) => self.close_popup(id, now),
+            Request::CloseAllPopups => self.close_all_popups(now),
+            Request::Mount { id, spec, content } => self.mount(id, *spec, content),
+            Request::ResizeMount { id, size } => self.resize_mount(id, size),
+            Request::Unmount(id) => {
+                if let Some(node) = self.mounts.remove(&id) {
+                    self.drop_pane(node);
                 }
-                Request::OpenPopupWith { id, build } => {
-                    if let Some((spec, content)) = build() {
-                        self.open_popup(id, Box::new(spec), content);
-                    }
+            }
+            Request::OpenPopupWith { id, build } => {
+                let began = Instant::now();
+                let made = build();
+                self.timing.request("popup build", began);
+                if let Some((spec, content)) = made {
+                    self.open_popup(id, Box::new(spec), content);
                 }
-                Request::ResizePopup { id, size } => self.resize_popup(id, size),
-                Request::PopupViews { id, views } => self.apply_views(id, &views),
-                Request::Animate { node, motion } => self.animate(node, &motion),
-                Request::SetLook { node, look } => {
-                    if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
-                        self.log(
-                            Level::Warn,
-                            &format!("shell: a look could not be applied: {error}"),
-                        );
-                    }
+            }
+            Request::ResizePopup { id, size } => self.resize_popup(id, size),
+            Request::PopupViews { id, views } => self.apply_views(id, &views),
+            Request::Animate { node, motion } => self.animate(node, &motion),
+            Request::SetLook { node, look } => {
+                if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: a look could not be applied: {error}"),
+                    );
                 }
-                Request::SetZone { surface, zone } => {
-                    if let Some(state) = self.surfaces.iter_mut().find(|s| s.id == surface) {
-                        state.zone = zone;
-                    }
-                    let live: Vec<OutputInfo> =
-                        self.outputs.iter().filter(|o| o.enabled).cloned().collect();
-                    self.reserve(&live);
+            }
+            Request::SetZone { surface, zone } => {
+                if let Some(state) = self.surfaces.iter_mut().find(|s| s.id == surface) {
+                    state.zone = zone;
                 }
-                Request::SetSurface {
-                    surface,
-                    size,
-                    margin,
-                } => self.set_surface(surface, size, margin),
-                Request::SurfaceOffset { surface, offset } => self.set_offset(surface, offset),
-                Request::SurfaceAnchor { surface, anchor } => {
-                    self.set_placement(surface, Some(anchor), None);
-                }
-                Request::SurfaceClip { surface, clip } => {
-                    self.set_placement(surface, None, Some(clip));
-                }
-                Request::SurfaceVisible { surface, visible } => self.set_visible(surface, visible),
-                Request::OutputInsets { connector } => {
-                    let live: Vec<OutputInfo> = self
-                        .outputs
-                        .iter()
-                        .filter(|o| {
-                            o.connector == connector && o.enabled && o.width > 0.0 && o.height > 0.0
-                        })
-                        .cloned()
-                        .collect();
-                    for output in &live {
-                        for index in 0..self.surfaces.len() {
-                            if self.surfaces[index].spec.inset
-                                && self.surfaces[index].slots.contains_key(&output.id)
-                            {
-                                self.ensure_slot(index, output);
-                            }
+                let live: Vec<OutputInfo> =
+                    self.outputs.iter().filter(|o| o.enabled).cloned().collect();
+                self.reserve(&live);
+            }
+            Request::SetSurface {
+                surface,
+                size,
+                margin,
+            } => self.set_surface(surface, size, margin),
+            Request::SurfaceOffset { surface, offset } => self.set_offset(surface, offset),
+            Request::SurfaceAnchor { surface, anchor } => {
+                self.set_placement(surface, Some(anchor), None);
+            }
+            Request::SurfaceClip { surface, clip } => {
+                self.set_placement(surface, None, Some(clip));
+            }
+            Request::SurfaceVisible { surface, visible } => self.set_visible(surface, visible),
+            Request::OutputInsets { connector } => {
+                let live: Vec<OutputInfo> = self
+                    .outputs
+                    .iter()
+                    .filter(|o| {
+                        o.connector == connector && o.enabled && o.width > 0.0 && o.height > 0.0
+                    })
+                    .cloned()
+                    .collect();
+                for output in &live {
+                    for index in 0..self.surfaces.len() {
+                        if self.surfaces[index].spec.inset
+                            && self.surfaces[index].slots.contains_key(&output.id)
+                        {
+                            self.ensure_slot(index, output);
                         }
-                    }
-                }
-                Request::SurfaceExclusive { surface, edge } => {
-                    if let Some(state) = self.surfaces.iter_mut().find(|s| s.id == surface) {
-                        state.spec.exclusive = edge;
-                    }
-                    let live: Vec<OutputInfo> = self
-                        .outputs
-                        .iter()
-                        .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
-                        .cloned()
-                        .collect();
-                    self.reserve(&live);
-                }
-                Request::GrabPointer(node) => self.grab_pointer(node),
-                Request::GrabPopupPointer(id) => {
-                    if let Some(node) = self
-                        .popups
-                        .iter()
-                        .find(|popup| popup.id == id && popup.is_open())
-                        .map(|popup| popup.node)
-                    {
-                        self.grab_pointer(node);
-                    }
-                }
-                Request::ReleasePointer => self.release_pointer(),
-                Request::Repaint(node) => {
-                    if let Some(pane) = self.panes.get_mut(&node) {
-                        pane.ask();
-                    }
-                }
-                Request::PopupNumber {
-                    id,
-                    property,
-                    value,
-                } => self.popup_number(id, property, value),
-                Request::PopupClip { id, rect } => self.popup_clip(id, rect),
-                Request::PopupZoom { id, zoom } => {
-                    let node = self
-                        .popups
-                        .iter()
-                        .find(|p| p.id == id && p.is_open())
-                        .map(|p| p.node);
-                    if let Some(node) = node {
-                        self.zoom(node, &zoom);
-                    }
-                }
-                Request::PopupAnimate { id, mut motion } => {
-                    let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open())
-                    else {
-                        continue;
-                    };
-                    let (target, shift) = popup_target(popup.frame, popup.node, motion.property);
-                    let origin = popup.clip_origin.unwrap_or_else(|| {
-                        self.outputs
-                            .iter()
-                            .find(|o| o.id == popup.output)
-                            .map_or((0.0, 0.0), |o| (o.x, o.y))
-                    });
-                    match motion.property {
-                        "x" => {
-                            popup.rect.x = motion.to;
-                            motion.to -= origin.0;
-                        }
-                        "y" => {
-                            popup.rect.y = motion.to;
-                            motion.to -= origin.1 - shift;
-                        }
-                        _ => {}
-                    }
-                    self.animate(target, &motion);
-                }
-                Request::Set { node, .. }
-                | Request::SetScale { node, .. }
-                | Request::Zoom { node, .. }
-                | Request::Raise(node)
-                    if !self.is_ours(node) => {}
-                Request::Set {
-                    node,
-                    property,
-                    value,
-                } => {
-                    if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
-                        self.log(
-                            Level::Warn,
-                            &format!("shell: {property} could not be written: {error}"),
-                        );
-                    }
-                }
-                Request::Zoom { node, zoom } => self.zoom(node, &zoom),
-                Request::Raise(node) => {
-                    if let Err(error) = self.stage.insert_top(node) {
-                        self.log(
-                            Level::Warn,
-                            &format!("shell: a node could not be raised: {error}"),
-                        );
-                    }
-                }
-                Request::SetScale { node, scale } => {
-                    if let Err(error) =
-                        self.stage
-                            .set(node, "scale", Val::List(vec![scale, scale, 1.0]))
-                    {
-                        self.log(
-                            Level::Warn,
-                            &format!("shell: a scale could not be written: {error}"),
-                        );
                     }
                 }
             }
+            Request::SurfaceExclusive { surface, edge } => {
+                if let Some(state) = self.surfaces.iter_mut().find(|s| s.id == surface) {
+                    state.spec.exclusive = edge;
+                }
+                let live: Vec<OutputInfo> = self
+                    .outputs
+                    .iter()
+                    .filter(|o| o.enabled && o.width > 0.0 && o.height > 0.0)
+                    .cloned()
+                    .collect();
+                self.reserve(&live);
+            }
+            Request::GrabPointer(node) => self.grab_pointer(node),
+            Request::GrabPopupPointer(id) => {
+                if let Some(node) = self
+                    .popups
+                    .iter()
+                    .find(|popup| popup.id == id && popup.is_open())
+                    .map(|popup| popup.node)
+                {
+                    self.grab_pointer(node);
+                }
+            }
+            Request::ReleasePointer => self.release_pointer(),
+            Request::Repaint(node) => {
+                if let Some(pane) = self.panes.get_mut(&node) {
+                    pane.ask();
+                }
+            }
+            Request::PopupNumber {
+                id,
+                property,
+                value,
+            } => self.popup_number(id, property, value),
+            Request::PopupClip { id, rect } => self.popup_clip(id, rect),
+            Request::PopupZoom { id, zoom } => {
+                let node = self
+                    .popups
+                    .iter()
+                    .find(|p| p.id == id && p.is_open())
+                    .map(|p| p.node);
+                if let Some(node) = node {
+                    self.zoom(node, &zoom);
+                }
+            }
+            Request::PopupAnimate { id, mut motion } => {
+                let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
+                    return;
+                };
+                let (target, shift) = popup_target(popup.frame, popup.node, motion.property);
+                let origin = popup.clip_origin.unwrap_or_else(|| {
+                    self.outputs
+                        .iter()
+                        .find(|o| o.id == popup.output)
+                        .map_or((0.0, 0.0), |o| (o.x, o.y))
+                });
+                match motion.property {
+                    "x" => {
+                        popup.rect.x = motion.to;
+                        motion.to -= origin.0;
+                    }
+                    "y" => {
+                        popup.rect.y = motion.to;
+                        motion.to -= origin.1 - shift;
+                    }
+                    _ => {}
+                }
+                self.animate(target, &motion);
+            }
+            Request::Set { node, .. }
+            | Request::SetScale { node, .. }
+            | Request::Zoom { node, .. }
+            | Request::Raise(node)
+                if !self.is_ours(node) => {}
+            Request::Set {
+                node,
+                property,
+                value,
+            } => {
+                if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: {property} could not be written: {error}"),
+                    );
+                }
+            }
+            Request::Zoom { node, zoom } => self.zoom(node, &zoom),
+            Request::Raise(node) => {
+                if let Err(error) = self.stage.insert_top(node) {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: a node could not be raised: {error}"),
+                    );
+                }
+            }
+            Request::SetScale { node, scale } => {
+                if let Err(error) =
+                    self.stage
+                        .set(node, "scale", Val::List(vec![scale, scale, 1.0]))
+                {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: a scale could not be written: {error}"),
+                    );
+                }
+            }
         }
-        any
     }
 
     /// Changes a surface's size or margin and puts its nodes where that says.
@@ -2684,6 +2747,7 @@ impl<S: Stage> Shell<S> {
     // ---- popups -----------------------------------------------------------------------------------------------------
 
     fn open_popup(&mut self, id: PopupId, spec: Box<PopupSpec>, content: Box<dyn Content>) {
+        let mut laps = timing::Laps::begin();
         let live: Vec<&OutputInfo> = self
             .outputs
             .iter()
@@ -2725,6 +2789,7 @@ impl<S: Stage> Shell<S> {
         let Some(layer) = layer else {
             return;
         };
+        laps.lap("layer");
         let name = format!("{}#{}", spec.name, id.0);
         let frame = match self.stage.create_group(&format!("{name} frame")) {
             Ok(node) => node,
@@ -2807,6 +2872,7 @@ impl<S: Stage> Shell<S> {
             self.drop_layer_if_unused(output.id);
             return;
         }
+        laps.lap("nodes");
         let scale = self.scale_of(node, output.scale);
         let mut content = content;
         content.attached(&Attach {
@@ -2823,6 +2889,7 @@ impl<S: Stage> Shell<S> {
             handle: self.handle.clone(),
         });
         content.set_waker(self.waker());
+        laps.lap("attach");
         let mut pane = Pane {
             content,
             requested: scale,
@@ -2837,6 +2904,7 @@ impl<S: Stage> Shell<S> {
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
+        laps.lap("configure");
         let opening = motion.map(|motion| Opening {
             motion,
             frame,
@@ -2858,14 +2926,21 @@ impl<S: Stage> Shell<S> {
             views: Vec::new(),
         });
         self.sync_catcher(output.id);
+        laps.lap("catcher");
         self.apply_views(id, &spec_views);
+        laps.lap("views");
         self.refocus();
+        laps.lap("focus");
         if let Some(on_open) = self
             .popups
             .last()
             .and_then(|p| p.spec.hooks.on_open.clone())
         {
             on_open();
+        }
+        laps.lap("on_open");
+        if let Some(line) = laps.line("shell-laps popup", timing::LAPS_FLOOR) {
+            self.log(Level::Info, &line);
         }
     }
 
@@ -3436,9 +3511,16 @@ impl<S: Stage> Shell<S> {
     }
 
     fn take_keyboard(&mut self, node: Nid, before: Option<Nid>) {
-        match self.stage.set_focus(Some(node)) {
+        let mut laps = timing::Laps::begin();
+        let focused = self.stage.set_focus(Some(node));
+        laps.lap("set_focus");
+        match focused {
             Ok(()) => {
                 let answer = self.ask_answer(0);
+                laps.lap("flush");
+                if let Some(line) = laps.line("shell-laps keyboard", timing::LAPS_FLOOR) {
+                    self.log(Level::Info, &line);
+                }
                 self.focus.keyboard = Keyboard::Held {
                     before,
                     holder: node,

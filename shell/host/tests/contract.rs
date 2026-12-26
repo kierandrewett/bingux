@@ -280,6 +280,36 @@ fn a_bar_is_one_buffer_node_per_output_in_its_band_at_its_edge() {
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
+/// The plugin's entry is a turn every plugin that loads after it waits for: starting the shell reads the renderer and asks for a
+/// turn, and the surfaces and their first pictures are made in the turns that follow.
+#[test]
+fn starting_the_shell_makes_no_surface_and_the_turns_after_it_make_them() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.shell.start(rig.now);
+    rig.shell.stage().sync();
+    assert!(
+        rig.comp.ids_of_class("buffer").is_empty(),
+        "no node is made inside the entry"
+    );
+    assert!(
+        rig.shell.next_wake().is_some_and(|at| at <= rig.now),
+        "the shell asks for a turn at once"
+    );
+
+    rig.turn();
+    assert_eq!(
+        rig.comp.ids_of_class("buffer").len(),
+        2,
+        "the first turn makes the surfaces"
+    );
+    rig.turn();
+    let node = rig.node("bar DP-1");
+    assert_eq!(picture(&mut rig, node).width, 1920);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
 #[test]
 fn the_picture_is_made_at_the_outputs_scale_and_a_resize_tells_the_content() {
     let mut rig = two_outputs();
