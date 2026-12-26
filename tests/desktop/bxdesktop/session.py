@@ -39,7 +39,7 @@ from pathlib import Path
 
 from . import frames, imaging, procguard, wlinput
 from .kdl import Block, SessionConfig, shipped_switches
-from .logs import LogReport, scan_logs
+from .logs import Canary, LogReport, TurnVerdict, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
 from .stack import Stack
 
@@ -292,6 +292,7 @@ class Session:
     display: str = field(init=False, default="")  # the Wayland socket Gnoblin made, once it exists
     size: tuple[int, int, int, int] = field(init=False, default=(0, 0, 0, 0))  # the layout's x, y, width, height
     _bwrap: subprocess.Popen | None = field(init=False, default=None)
+    _canary: subprocess.Popen | None = field(init=False, default=None)  # the stall canary, beside the compositor
     _inner_pid: int = field(init=False, default=0)
     _spawned: list[Client] = field(init=False, default_factory=list)
     _pointer: wlinput.VirtualPointer | None = field(init=False, default=None)
@@ -398,9 +399,10 @@ class Session:
         # What a run asks of every session (a backtrace for a panic, the shell host's turn log: `docs/desktop-testing.md`, "The turn
         # budget"): the session inherits nothing else.
         env.update({name: os.environ[name] for name in RUN_VARIABLES if name in os.environ})
-        # The shell host's watchdog samples the plugin thread while a callback runs, so that the log scan can tell a callback that
-        # waited from one the machine took time from (`bxdesktop.logs`); `watch` leaves the turn log as it is.
-        env.setdefault("BINGUX_SHELL_TIMING", "watch")
+        # The shell host logs every turn that painted or took 0.3 ms (`shell-turn`) and starts its watchdog, which samples the plugin
+        # thread while a callback runs, so that the log scan can tell a callback that waited from one the machine took time from. The
+        # turn judge (`bxdesktop.logs.judge_turns`) needs the number of turns timed to know how many stalls the machine explains.
+        env.setdefault("BINGUX_SHELL_TIMING", "1")
         env.update(self.env)
         return env
 
@@ -587,6 +589,7 @@ class Session:
         read_only = [p for p in read_only if not str(p).startswith(("/usr/bin", "/usr/local/bin"))]
         pointer_program = wlinput.build_virtual_pointer(self.root / "tmp")
         keyboard_program = wlinput.build_virtual_keyboard(self.root / "tmp")
+        canary_program = wlinput.build_stall_canary(self.root / "tmp")
         status_read, status_write = os.pipe()
         spec = SandboxSpec(
             root=self.root,
@@ -609,6 +612,7 @@ class Session:
             env={"PATH": "/usr/bin:/bin"},
         )
         os.close(status_write)
+        self._start_canary(canary_program)
         with os.fdopen(status_read) as status:
             try:
                 self._inner_pid = int(json.loads(status.readline())["child-pid"])
@@ -673,6 +677,23 @@ class Session:
         if binary is None:
             return
         self.spawn([str(binary)], name=program).service = True
+
+    def _start_canary(self, program: Path) -> None:
+        """Start the stall canary beside the compositor, for as long as the session lives (`tests/lib/stall-canary.c`).
+
+        It measures, on this machine in these minutes, how often a thread that is running is charged CPU time it did not use and how
+        much, which the turn judge needs to tell the machine's stalls from slow turns (`bxdesktop.logs.judge_turns`). It runs at the
+        priority of the harness, which is the compositor's too, with four threads of 2 ms bursts that use 4% of one CPU on an idle machine. It leads its own process
+        group and asks the kernel to kill it when the harness dies (`procguard.popen`), and `stop` ends it.
+        """
+        with (self.root / "logs" / "canary.log").open("wb") as log:
+            self._canary = procguard.popen(
+                [str(program)],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env={"PATH": "/usr/bin:/bin"},
+            )
 
     def _start_input(self, pointer_program: Path, keyboard_program: Path) -> None:
 
@@ -817,6 +838,9 @@ class Session:
         ]
         self.leftover_report += [f"{line} (survived SIGKILL)" for line in survived.values()]
         self._killed = {}
+        if self._canary is not None:
+            procguard.terminate(self._canary, grace=2.0)
+            self._canary = None
         self._collect_logs()
         # What the session left behind, read after everything in it has ended and before its root goes.
         left = {
@@ -1238,6 +1262,17 @@ class Session:
 
     def log_report(self, since: dict[str, int] | None = None) -> LogReport:
         return scan_logs(self._live_logs(), since or {})
+
+    def canary(self) -> Canary:
+        """What the stall canary measured beside this session: how often and by how much this machine charged a running thread CPU time
+        it did not use while the session ran (`bxdesktop.logs.judge_turns`). Only this session's own canary counts: the stall rate
+        belongs to the machine and the minutes, and a noisy session before this one says nothing about these."""
+        return Canary.read(self.log_path("canary.log"))
+
+    def judge_turns(self, since: dict[str, int] | None = None) -> TurnVerdict:
+        """The verdict on the plugin thread's turns in the session's logs (from `since`, a `log_cursor`): see `bxdesktop.logs.judge_turns`.
+        `BINGUX_BUDGET_GATE=1` makes it the strict gate of an idle machine."""
+        return self.log_report(since).judge_turns(self.canary())
 
     # -- between tests -------------------------------------------------------
 

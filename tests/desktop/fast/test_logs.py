@@ -107,13 +107,36 @@ def test_a_callback_that_only_waited_for_a_cpu_or_slept_briefly_does_not():
     assert logs.classify(busy.format(asleep=9), "gnoblin.log") is None
 
 
-def test_time_the_machine_took_from_a_thread_that_never_blocked_is_not_a_sleep():
+def test_time_the_machine_took_from_a_thread_that_blocked_at_most_twice_is_not_a_sleep():
     taken = SLEEPING.replace("prepare_us=0", "prepare_us=0 voluntary_switches=0 forced_switches=1 major_faults=0")
     assert logs.classify(taken.format(asleep=250000), "gnoblin.log") is None
-    waited = taken.replace("voluntary_switches=0", "voluntary_switches=1")
+    # A thread that blocked once or twice and woke after a stall of the machine: 76 of 78 slow callbacks of a run had 2 or fewer.
+    for switches in (1, 2):
+        woke_late = taken.replace("voluntary_switches=0", f"voluntary_switches={switches}")
+        assert logs.classify(woke_late.format(asleep=250000), "gnoblin.log") is None, switches
+    waited = taken.replace("voluntary_switches=0", f"voluntary_switches={logs.MACHINE_SWITCHES + 1}")
     assert logs.classify(waited.format(asleep=250000), "gnoblin.log").kind == "error"
-    paged = taken.replace("major_faults=0", "major_faults=3")
+    paged = taken.replace("major_faults=0", "major_faults=3").replace("voluntary_switches=0", "voluntary_switches=1")
     assert logs.classify(paged.format(asleep=250000), "gnoblin.log").kind == "error"
+
+
+def test_a_thread_the_watchdog_found_asleep_waited_whatever_its_switch_count():
+    # Two switches, and the watchdog (looking at least every 25 ms) found the thread asleep in 75 of 90 looks: one long wait, not
+    # a stall. The same two switches with a watchdog that found it running are the machine's.
+    line = SLEEPING.replace(
+        "prepare_us=0", "prepare_us=0 voluntary_switches=2 forced_switches=0 major_faults=0"
+    ).replace("wall_us=2084777", "wall_us=160000")
+    asleep = line.replace(
+        "generation=28", "slept_in=[S:futex_do_wait=70 D:-=5] sample_ms=2 watch_looks=90 watch_gap_ms=4  generation=28"
+    )
+    assert logs.classify(asleep.format(asleep=155000), "gnoblin.log").kind == "error"
+    running = line.replace("generation=28", "slept_in=[D:-=1] sample_ms=2 watch_looks=70 watch_gap_ms=4  generation=28")
+    assert logs.classify(running.format(asleep=155000), "gnoblin.log") is None
+    # A watchdog that went 92 ms without a look saw nothing: the switch count decides.
+    starved = line.replace(
+        "generation=28", "slept_in=[S:futex_do_wait=12] sample_ms=2 watch_looks=12 watch_gap_ms=92  generation=28"
+    )
+    assert logs.classify(starved.format(asleep=155000), "gnoblin.log") is None
 
 
 def test_a_callback_the_watchdog_did_not_find_asleep_is_not_a_sleep_and_one_it_did_is():

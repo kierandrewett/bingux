@@ -18,7 +18,6 @@ Differences from the QML shell and from a bingux-ui window that remain, each wit
 from __future__ import annotations
 
 import json
-import os
 import time
 
 import numpy as np
@@ -752,11 +751,6 @@ def test_twenty_frames_open_and_resize_inside_the_turn_budget(start, artifact_ro
     assert {frame["chrome"] for frame in frames} == {FRAME}, "twenty roots, one height: the layout's"
     log_file = session.log_path("gnoblin.log")
     log = log_file.read_text(errors="replace")
-    budget_gate = os.environ.get("BINGUX_BUDGET_GATE") == "1"
-    if budget_gate:
-        assert "shell: slow turn" not in log and "shell: slow write" not in log, (
-            "no turn of the frames went over its budget"
-        )
 
     def field(line: str, key: str) -> int:
         return int(line.split(f"{key}=", 1)[1].split()[0])
@@ -798,9 +792,7 @@ def test_twenty_frames_open_and_resize_inside_the_turn_budget(start, artifact_ro
     assert report["resize_most_bars_in_a_turn"] == 1, (
         f"a resize of one window repaints that window's bar only: {report}"
     )
-    # CPU time inflates on a busy machine, so the budget is a verdict only on an idle one (docs/desktop-testing.md, "The turn budget").
     assert cpu[len(cpu) // 2] < 2000, f"a typical turn took {cpu[len(cpu) // 2]} us of CPU: {report}"
-    if budget_gate:
-        assert cpu[-1] < 5000, f"the slowest turn took {cpu[-1]} us of CPU: {report}"
-        assert report["resize_slowest_paint_cpu_us"] < 5000, report
-        assert "shell: slow turn" not in after
+    # The slowest turn is a verdict on a machine that does not take CPU time from running threads; on one that does, the judge reads
+    # the stalls off the canary (docs/desktop-testing.md, "The turn budget"). It covers the opening of the twenty windows and the resize.
+    session.judge_turns().assert_ok()
