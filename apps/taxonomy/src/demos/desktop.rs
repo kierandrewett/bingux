@@ -1967,13 +1967,16 @@ fn dock_tile(
     }
 }
 
-fn dock_app(icon: &str, badges: Badges) -> Body {
+/// An app tile's body. `effects` is what the dock asks for on a renderer that draws the glass palette: the icon's shadow,
+/// the ring cut round a badge and the grey of a failed launch; the flat palette of software rendering draws none.
+fn dock_app(icon: &str, badges: Badges, effects: bool) -> Body {
     Body::App(AppBody {
         icon: icon.to_owned(),
         show_icon: true,
         label: None,
         faded: false,
         badges,
+        effects,
     })
 }
 
@@ -2025,7 +2028,7 @@ fn dock_surface(tiles: Vec<Tile>, divider: Option<(f32, f32)>) -> Element {
     .into_element()
 }
 
-fn dock_row(plates: [Plate; 3]) -> Element {
+fn dock_row(plates: [Plate; 3], effects: bool) -> Element {
     let [first, second, third] = plates;
     dock_surface(
         vec![
@@ -2034,7 +2037,7 @@ fn dock_row(plates: [Plate; 3]) -> Element {
                 0,
                 false,
                 first,
-                dock_app("system-file-manager", Badges::default()),
+                dock_app("system-file-manager", Badges::default(), effects),
                 dock_dots(1, 0),
             ),
             dock_tile(
@@ -2042,7 +2045,7 @@ fn dock_row(plates: [Plate; 3]) -> Element {
                 1,
                 false,
                 second,
-                dock_app("utilities-terminal", Badges::default()),
+                dock_app("utilities-terminal", Badges::default(), effects),
                 dock_dots(3, 1),
             ),
             dock_tile(
@@ -2050,7 +2053,7 @@ fn dock_row(plates: [Plate; 3]) -> Element {
                 2,
                 true,
                 third,
-                dock_app("web-browser", Badges::default()),
+                dock_app("web-browser", Badges::default(), effects),
                 Indicators::default(),
             ),
         ],
@@ -2061,11 +2064,16 @@ fn dock_row(plates: [Plate; 3]) -> Element {
 pub const DOCK_STRIP: &[Spec] = &[
     Spec::live(
         "Pinned and running apps: dots under the running ones, a divider",
-        || on_stage(dock_row([Plate::Active, Plate::Clear, Plate::Clear])),
+        || on_stage(dock_row([Plate::Active, Plate::Clear, Plate::Clear], true)),
     ),
     Spec::forced(
         "A tile's plate: hover, held down, the focused app's",
-        || on_stage(dock_row([Plate::Hover, Plate::Pressed, Plate::Active])),
+        || {
+            on_stage(dock_row(
+                [Plate::Hover, Plate::Pressed, Plate::Active],
+                true,
+            ))
+        },
     ),
     Spec::forced(
         "Badges: notifications, sound, a failed launch, a pin",
@@ -2083,6 +2091,7 @@ pub const DOCK_STRIP: &[Spec] = &[
                                 notifications: (7, 1.0),
                                 ..Badges::default()
                             },
+                            true,
                         ),
                         Indicators::default(),
                     ),
@@ -2097,6 +2106,7 @@ pub const DOCK_STRIP: &[Spec] = &[
                                 audio: 1.0,
                                 ..Badges::default()
                             },
+                            true,
                         ),
                         dock_dots(1, 0),
                     ),
@@ -2114,6 +2124,7 @@ pub const DOCK_STRIP: &[Spec] = &[
                                 failure: 1.0,
                                 ..Badges::default()
                             },
+                            effects: true,
                         }),
                         Indicators::default(),
                     ),
@@ -2128,6 +2139,7 @@ pub const DOCK_STRIP: &[Spec] = &[
                                 pin: 1.0,
                                 ..Badges::default()
                             },
+                            true,
                         ),
                         Indicators::default(),
                     ),
@@ -2149,6 +2161,7 @@ pub const DOCK_STRIP: &[Spec] = &[
                     label: Some("Files".to_owned()),
                     faded: false,
                     badges: Badges::default(),
+                    effects: true,
                 }),
                 Indicators::default(),
             )],
@@ -2156,7 +2169,7 @@ pub const DOCK_STRIP: &[Spec] = &[
         ))
     }),
     Spec::forced("Flat palette: the software renderer's opaque dock", || {
-        on_flat_stage(dock_row([Plate::Active, Plate::Hover, Plate::Clear]))
+        on_flat_stage(dock_row([Plate::Active, Plate::Hover, Plate::Clear], false))
     }),
 ];
 
