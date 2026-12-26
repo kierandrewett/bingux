@@ -529,6 +529,21 @@ def test_a_press_outside_the_strip_changes_nothing_and_closes_it(start):
     session.screenshot("after-outside-click")
 
 
+def test_the_strip_closes_on_the_press_outside_not_on_the_release(start):
+    """`ShellPopup.qml:177-181`: the catcher's `onPressed` closes it."""
+    session = start()
+    baseline, box, _, _ = open_strip(session, "before-held-press")
+    _, _, width, height = session.size
+    session.move(60, height - 60)
+    session.press(settle=0.3)
+    try:
+        assert status(session)["active"] is False, "the strip is gone while the button is still down"
+        wait_gone(session, baseline, box)
+    finally:
+        session.release()
+    release_alt(session)
+
+
 def test_a_press_on_a_card_focuses_its_window(start):
     session = start()
     baseline, box, _, pictures = open_strip(session, "before-card-click")

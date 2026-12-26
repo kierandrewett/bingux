@@ -2023,6 +2023,54 @@ fn the_history_shows_a_stack_and_an_empty_state() {
     let _ = button;
 }
 
+fn history_long(max: f32) -> Element {
+    let cards = (0..6)
+        .map(|n| (format!("c{n}"), note(false)))
+        .collect::<Vec<_>>();
+    let groups = cards
+        .into_iter()
+        .map(|card| HistoryGroup {
+            key: card.0.clone(),
+            cards: vec![card],
+            expanded: false,
+        })
+        .collect::<Vec<_>>();
+    notification_history(groups)
+        .max_height(Some(max))
+        .into_element()
+}
+
+/// `NotificationStack.qml:346-377`: the bottom 64 px of a list that goes on below fade out; a list that fits does not.
+#[test]
+fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
+    let size = (420.0, 400.0);
+    let mut cut = render(
+        "history-cut",
+        || history_long(220.0),
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut whole = render(
+        "history-whole",
+        || history_long(4000.0),
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (x, y) = (M + 40.0, M + 214.0);
+    assert!(
+        !close(cut.at(x, y), whole.at(x, y), 8),
+        "six px above the viewport's end the card is faded, not as it is in a list that fits"
+    );
+    assert!(
+        close(cut.at(x, M + 20.0), whole.at(x, M + 20.0), 8),
+        "the top of the list is as it was"
+    );
+}
+
 const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
 
 fn card_long_action() -> Element {
@@ -6432,6 +6480,28 @@ fn lock_bar() -> Element {
         .into_element(),
     )
     .into_element()
+}
+
+/// `StatusBar.qml:141-156`: the lock bar's clock pill is two `RollingNumber`s, so its digits are not one label: each run of
+/// digits is a number of its own that rolls where it changes.
+#[test]
+fn the_lock_bars_clock_pill_is_made_of_rolling_digits_not_of_one_label() {
+    let mut shot = render_bare(
+        "lock-bar-digits",
+        lock_bar,
+        (640.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    for whole in ["13:36", "Mon 21 Dec"] {
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|node| node.text.as_deref() == Some(whole)),
+            "{whole:?} is drawn as one label, so nothing rolls"
+        );
+    }
 }
 
 /// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,

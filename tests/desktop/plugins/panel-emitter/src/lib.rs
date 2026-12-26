@@ -1,3 +1,7 @@
+//! `panel-emitter::announce PANEL opened|closed`: sends `bingux.panel.opened` or `bingux.panel.closed` as the plugin that owns
+//! the panel does, for a session test that needs a panel's state without that panel's plugin (the toasts hide while `capture`
+//! is open).
+//!
 //! `panel-emitter::request PANEL [ACTION]`: sends the event `bingux.panel.request` as the top bar's bell does (`design/shell.md`).
 //!
 //! The session tests that open a panel through the event, not through the panel's own export, load this plugin next to the one
@@ -31,6 +35,25 @@ fn main(g: &gnoblin::Gnoblin) -> gnoblin::Result<()> {
             ],
         )?;
         Ok(Val::Text(format!("sent {panel} {action}")))
+    })?;
+    let host = g.host().clone();
+    g.host().export("panel-emitter::announce", move |args| {
+        let text = |at: usize| match args.get(at) {
+            Some(Val::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let (panel, what) = (text(0), text(1));
+        let event = match what.as_str() {
+            "opened" => "bingux.panel.opened",
+            "closed" => "bingux.panel.closed",
+            _ => {
+                return Ok(Val::Text(
+                    "the second argument is opened or closed".to_owned(),
+                ));
+            }
+        };
+        host.emit_event(event, &[Val::Text(panel.clone())])?;
+        Ok(Val::Text(format!("sent {event} {panel}")))
     })?;
     Ok(())
 }

@@ -19,7 +19,7 @@ use freya::animation::*;
 use freya::prelude::*;
 
 use super::bar::{BarState, bar_control_surface, desk_icon_button, pill};
-use super::count::animated_count;
+use super::count::{animated_count, rolling_text};
 use super::menu::{DeskMenu, DeskMenuAt, desk_menu, desk_menu_content, desk_menu_item};
 use super::osd::{OsdReading, osd_card};
 use super::popup::ChromeDraw;
@@ -2008,16 +2008,12 @@ impl Component for SessionBar {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let view = &self.view;
-        let label = |text: &str| {
-            DESK_TEXT_STRONG
-                .label(&tokens, text.to_owned())
-                .max_lines(1)
-        };
         // The clock and the cluster are as wide as their content and 16 px each side (`Theme.barPrimaryPadding`), and answer the
         // pointer with the hover and press layers although a press does nothing (`StatusBar.qml:124-135,215-225`).
+        // Each run of digits rolls where it changes (`StatusBar.qml:141-156`, two `RollingNumber`s).
         let clock = pill([
-            label(&view.date).into_element(),
-            label(&view.time).into_element(),
+            rolling_text(&view.date, DESK_TEXT_STRONG),
+            rolling_text(&view.time, DESK_TEXT_STRONG),
         ])
         .horizontal_padding(BAR_PRIMARY_PAD)
         .interactive();

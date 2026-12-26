@@ -18,7 +18,6 @@ use bingux_ui::style::{
     h, items, p,
 };
 use bingux_ui::surface::tokens_now;
-use bingux_ui::typography::TextStyle;
 
 use super::widths;
 use super::{Actions, Ctx, Slot, TrayClick};
@@ -86,8 +85,8 @@ fn clock(ctx: &Ctx, clock: &Clock, selected: bool) -> bingux_ui::embed::view::El
     let actions = Rc::clone(ctx.actions());
     let press = Rc::clone(&actions);
     let style = widths::bar_style();
-    let date = rolling(&clock.date, style);
-    let time = rolling(&clock.time, style);
+    let date = bingux_ui::desktop::rolling_text(&clock.date, style);
+    let time = bingux_ui::desktop::rolling_text(&clock.time, style);
     pill([date, time])
         .horizontal_padding(primary())
         .selected(selected)
@@ -688,46 +687,6 @@ impl Component for Bar {
             .child(middle)
             .child(right)
     }
-}
-
-/// Text whose digits roll (`RollingNumber.qml`): each run of digits is a number that rolls where it changes, the rest is
-/// plain text.
-fn rolling(text: &str, style: TextStyle) -> bingux_ui::embed::view::Element {
-    let tokens = tokens_now();
-    let mut row = rect().tw(&tokens, &[flex_row(), items(Align::Center)]);
-    let mut rest = text;
-    while !rest.is_empty() {
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if digits > 0 {
-            let (run, tail) = rest.split_at(digits);
-            let value: f64 = run.parse().unwrap_or(0.0);
-            row = row.child(
-                bingux_ui::motion::animated_number(value)
-                    .min_digits(digits)
-                    .style(style)
-                    .silent(),
-            );
-            rest = tail;
-        } else {
-            let other = rest
-                .chars()
-                .take_while(|c| !c.is_ascii_digit())
-                .map(char::len_utf8)
-                .sum();
-            let (run, tail) = rest.split_at(other);
-            row = row.child(style.label(&tokens, keep_trailing_space(run)));
-            rest = tail;
-        }
-    }
-    row.into_element()
-}
-
-/// A run of text with its trailing spaces made unbreakable: a line's width stops before a trailing space, so the gap between
-/// "Mon " and the number after it would close up.
-fn keep_trailing_space(run: &str) -> String {
-    let kept = run.trim_end_matches(' ');
-    let spaces = run.len() - kept.len();
-    format!("{kept}{}", "\u{a0}".repeat(spaces))
 }
 
 /// The built-in glyph of a Tailscale item that names no icon: a 16 px square holding a stem, a bar and three dots in the accent

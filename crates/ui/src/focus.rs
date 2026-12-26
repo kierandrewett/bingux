@@ -455,7 +455,12 @@ impl FocusCore {
         }
         match step {
             Step::Bounce(dir) => send_dir(dir),
-            Step::Enter(id) => send(AccessibilityFocusStrategy::Node(id)),
+            Step::Enter(id) => {
+                // A trap that sends the focus round to its other end has wrapped: a host with something else to give the keyboard
+                // to (a toolbar's close card) hears of it as of any wrap (`EmbedRoot::take_focus_left`).
+                freya_core::bingux_input::note_focus_wrap(dir == Dir::Forward);
+                send(AccessibilityFocusStrategy::Node(id))
+            }
         }
     }
 }

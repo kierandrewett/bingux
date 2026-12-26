@@ -303,6 +303,12 @@ impl EmbedContent {
         self.follow_look_of(Rc::new(look));
     }
 
+    /// What Tab or Shift+Tab did at the end of the tree since the last call: `Some(true)` past the last focusable node,
+    /// `Some(false)` past the first (see `EmbedRoot::take_focus_left`). Look after a frame is drawn: the wrap happens in a turn.
+    pub fn take_focus_left(&mut self) -> Option<bool> {
+        self.root.take_focus_left()
+    }
+
     fn follow_look_of(&mut self, of: LookOf) {
         self.looking = Some(Looking {
             of,

@@ -93,7 +93,7 @@ pub use control::{
     ButtonTone, ControlState, DeskButton, control_surface, control_switch, desk_button,
     segment_rail, state_fill,
 };
-pub use count::{AnimatedCount, animated_count};
+pub use count::{AnimatedCount, animated_count, rolling_text};
 pub use dialog::{
     DIALOG_WIDTH, DeskDialog, DeskDialogRow, DeskDialogSwitchRow, desk_dialog, desk_dialog_row,
     desk_dialog_switch_row,

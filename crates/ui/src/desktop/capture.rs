@@ -32,7 +32,7 @@ use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 use crate::controls::press::use_press;
 use crate::i18n_id;
-use crate::motion::use_tween_curve;
+use crate::motion::{Focusable, use_tween_curve};
 use crate::style::desktop::{
     DESK_CAPTION, DESK_SMALL, DESK_TEXT, DESK_TEXT_MEDIUM, DESK_TEXT_STRONG, space,
 };
@@ -43,7 +43,7 @@ const TITLE: TextStyle = TextStyle {
     ..DESK_TEXT_MEDIUM
 };
 use crate::style::*;
-use crate::surface::{over, use_tokens};
+use crate::surface::{is_activation_key, over, use_tokens};
 use crate::typography::TextStyle;
 
 /// What the tool captures (`captureTarget`).
@@ -844,6 +844,28 @@ impl TipHook {
     }
 }
 
+/// Makes a toolbar button one Tab stop, as the QML's `activeFocusOnTab` buttons are (`ActionButton.qml:23`): the ring shows on
+/// keyboard focus, Space and Enter press it. Enter is the tool's own key first (`Core::key`), so only Space reaches a button
+/// while a capture can be taken.
+fn tab_stop(
+    button: Rect,
+    a11y_id: AccessibilityId,
+    focus: Focus,
+    enabled: bool,
+    on_activate: EventHandler<()>,
+) -> Rect {
+    button
+        .a11y_id(a11y_id)
+        .a11y_focusable(enabled)
+        .on_key_down(move |event: Event<KeyboardEventData>| {
+            if enabled && is_activation_key(&event.key) {
+                event.stop_propagation();
+                on_activate.call(());
+            }
+        })
+        .focusable_inside(focus)
+}
+
 /// An icon button of the toolbar: a control surface with a symbolic icon (`CaptureButton`), 36 px square with an 18 px icon.
 #[derive(PartialEq)]
 struct IconButton {
@@ -859,6 +881,8 @@ struct IconButton {
 impl Component for IconButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let press = use_press();
@@ -878,7 +902,8 @@ impl Component for IconButton {
             enabled: true,
             focused: false,
         };
-        control_surface(&tokens, base, state, Radius::Inner)
+        let activate = self.on_press.clone();
+        let button = control_surface(&tokens, base, state, Radius::Inner)
             .component(self.name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
@@ -922,7 +947,8 @@ impl Component for IconButton {
                 symbolic_icon(self.icon)
                     .edge(self.icon_size)
                     .colour(DeskPaint::Text.color(&tokens)),
-            )
+            );
+        tab_stop(button, a11y_id, focus(), true, activate)
     }
 }
 
@@ -938,6 +964,8 @@ struct TargetButton {
 impl Component for TargetButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let press = use_press();
@@ -979,7 +1007,11 @@ impl Component for TargetButton {
         };
         let enabled = self.enabled;
         let text = crate::i18n::text(text_id);
-        control_surface(&tokens, base, state, Radius::Control)
+        let activate = EventHandler::new({
+            let on_press = self.on_press.clone();
+            move |()| on_press.call(target)
+        });
+        let button = control_surface(&tokens, base, state, Radius::Control)
             .component(name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(text.clone())
@@ -1025,7 +1057,8 @@ impl Component for TargetButton {
                 DESK_SMALL
                     .label_filled(&tokens, text, ink.color(&tokens))
                     .max_lines(1),
-            )
+            );
+        tab_stop(button, a11y_id, focus(), enabled, activate).expanded()
     }
 }
 
@@ -1051,6 +1084,8 @@ struct ModeButton {
 impl Component for ModeButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let mut hovering = use_state(|| false);
         let press = use_press();
         let kind = self.kind;
@@ -1090,7 +1125,11 @@ impl Component for ModeButton {
         } else {
             DeskPaint::Text.color(&tokens)
         };
-        rect()
+        let activate = EventHandler::new({
+            let on_press = self.on_press.clone();
+            move |()| on_press.call(kind)
+        });
+        let button = rect()
             .component(name)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(crate::i18n::text(text_id))
@@ -1130,7 +1169,8 @@ impl Component for ModeButton {
                     on_press.call(kind);
                 }
             })
-            .child(symbolic_icon(icon).size(IconSize::Control).colour(ink))
+            .child(symbolic_icon(icon).size(IconSize::Control).colour(ink));
+        tab_stop(button, a11y_id, focus(), enabled, activate)
     }
 }
 
@@ -1179,6 +1219,8 @@ struct Shutter {
 impl Component for Shutter {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let press = use_press();
@@ -1198,7 +1240,8 @@ impl Component for Shutter {
         } else {
             1.0
         };
-        rect()
+        let activate = self.on_press.clone();
+        let button = rect()
             .component("CaptureShutter")
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.label.clone())
@@ -1250,7 +1293,8 @@ impl Component for Shutter {
                     .height(Size::px(SHUTTER_DISC))
                     .opacity(opacity)
                     .tw(&tokens, &[rounded(Radius::Pill), bg(paint(disc))]),
-            )
+            );
+        tab_stop(button, a11y_id, focus(), enabled, activate)
     }
 }
 
@@ -1272,6 +1316,8 @@ struct OptionRow {
 impl Component for OptionRow {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let press = use_press();
@@ -1313,8 +1359,6 @@ impl Component for OptionRow {
             _ => None,
         };
         let action = self.action.clone().map(|(label, on_action)| {
-            let mut over_it = use_state(|| false);
-            let _ = &mut over_it;
             crate::desktop::desk_button(label, on_action)
                 .compact()
                 .flat()
@@ -1340,7 +1384,16 @@ impl Component for OptionRow {
             .maybe_child(trailing)
             .maybe_child(chevron);
         if interactive {
-            row.a11y_role(AccessibilityRole::Button)
+            let activate = EventHandler::new({
+                let on_press = on_press.clone();
+                move |()| {
+                    if let Some(on_press) = &on_press {
+                        on_press.call(());
+                    }
+                }
+            });
+            let row = row
+                .a11y_role(AccessibilityRole::Button)
                 .a11y_alt(self.title.clone())
                 .on_pointer_enter(move |_| hovering.set(true))
                 .on_pointer_leave(move |_| {
@@ -1364,7 +1417,10 @@ impl Component for OptionRow {
                             on_press.call(());
                         }
                     }
-                })
+                });
+            tab_stop(row, a11y_id, focus(), true, activate)
+                .width(Size::fill())
+                .height(Size::px(self.height))
                 .into_element()
         } else {
             row.into_element()
@@ -1896,6 +1952,8 @@ pub struct CaptureCloseButton {
 impl Component for CaptureCloseButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let a11y_id = use_a11y();
+        let focus = use_focus(a11y_id);
         let mut hovering = use_state(|| false);
         let mut pressing = use_state(|| false);
         let press = use_press();
@@ -1912,7 +1970,11 @@ impl Component for CaptureCloseButton {
         } else {
             DeskPaint::CaptureClose
         };
-        rect()
+        let activate = self.on_press.clone();
+        // The card holds one stop and its tree keeps the focus on it from the start: the Tab that hands the keyboard over to the card
+        // lands on the button, and the next Tab goes past it and hands the keyboard back (`Core::focus_toolbar`).
+        let button = rect()
+            .a11y_auto_focus(true)
             .component("CaptureClose")
             .expanded()
             .a11y_role(AccessibilityRole::Button)
@@ -1958,6 +2020,7 @@ impl Component for CaptureCloseButton {
                 symbolic_icon("capture-close")
                     .edge(18.0)
                     .colour(DeskPaint::Text.color(&tokens)),
-            )
+            );
+        tab_stop(button, a11y_id, focus(), true, activate).expanded()
     }
 }

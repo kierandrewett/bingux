@@ -260,6 +260,46 @@ impl Component for AnimatedCount {
     }
 }
 
+/// Text whose digits roll (`RollingNumber.qml`): each run of digits is a number that rolls where it changes, the rest is
+/// plain text.
+pub fn rolling_text(text: &str, style: TextStyle) -> Element {
+    let tokens = crate::surface::tokens_now();
+    let mut row = rect().tw(&tokens, &[flex_row(), items(Align::Center)]);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        if digits > 0 {
+            let (run, tail) = rest.split_at(digits);
+            let value: f64 = run.parse().unwrap_or(0.0);
+            row = row.child(
+                crate::motion::animated_number(value)
+                    .min_digits(digits)
+                    .style(style)
+                    .silent(),
+            );
+            rest = tail;
+        } else {
+            let other = rest
+                .chars()
+                .take_while(|c| !c.is_ascii_digit())
+                .map(char::len_utf8)
+                .sum();
+            let (run, tail) = rest.split_at(other);
+            row = row.child(style.label(&tokens, keep_trailing_space(run)));
+            rest = tail;
+        }
+    }
+    row.into_element()
+}
+
+/// A run of text with its trailing spaces made unbreakable: a line's width stops before a trailing space, so the gap between
+/// "Mon " and the number after it would close up.
+fn keep_trailing_space(run: &str) -> String {
+    let kept = run.trim_end_matches(' ');
+    let spaces = run.len() - kept.len();
+    format!("{kept}{}", "\u{a0}".repeat(spaces))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

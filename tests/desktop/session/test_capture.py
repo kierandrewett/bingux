@@ -11,7 +11,7 @@ the byte. The clipboard is read back by `bingux-test-client paste`, and the noti
 Differences from the QML shell that remain, each with its reason:
 
 * The toolbar's buttons have no tooltips: the shell has no shared tooltip card yet.
-* The close button is a card of its own and is not reached with Tab.
+* The close button is a card of its own; Tab reaches it after the toolbar's last button, as in the QML.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
 """
 

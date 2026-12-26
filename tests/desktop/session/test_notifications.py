@@ -573,6 +573,26 @@ def test_a_notification_closed_by_its_sender_goes(start):
     assert history(session)["count"] == 0
 
 
+def announce(session: Session, what: str) -> None:
+    call(session, f"{EMITTER}::announce", "capture", what)
+
+
+def test_the_toasts_are_hidden_while_the_capture_selector_is_open_and_come_back(start):
+    """`NotificationSurface.qml:54-63`: the surface is `visible: !inputSuspended` while `captureTool.opened`."""
+    session = start()
+    base = baseline(session)
+    notify(session, "Before the selector", "", app="Files")
+    wait_cards(session, base, 1, name="toast")
+    announce(session, "opened")
+    session.wait_until(lambda: not cards(session.capture(), base), 20, "the toast to go while the selector is open")
+    notify(session, "During the selector", "", app="Files")
+    time.sleep(1.0)
+    assert not cards(session.capture(), base), "a toast that arrives during the selector is not drawn either"
+    announce(session, "closed")
+    wait_cards(session, base, 2, name="toasts")
+    session.log_report().assert_clean()
+
+
 # ---- the history ----------------------------------------------------------------------------------------------------------
 
 
@@ -742,6 +762,7 @@ def test_a_stack_of_one_application_shows_the_next_card_when_its_head_is_dragged
         "dragging the head shows what is under it"
     )
     back = session.settled(COLUMN)
+    save(back, session, "stack-released")
     assert back.changed_fraction(resting, COLUMN, tolerance=12) < 0.02, (
         "a drag that is not far enough puts the head back"
     )

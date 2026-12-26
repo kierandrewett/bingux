@@ -377,6 +377,8 @@ impl Switcher {
         });
         spec.keyboard = false;
         spec.close_on_escape = false;
+        // A press outside closes it, as `ShellPopup.qml:177-181` does.
+        spec.dismiss_on_press = true;
         let placed = (views.clone(), rect);
         spec.views = views;
         let this = Rc::clone(self);

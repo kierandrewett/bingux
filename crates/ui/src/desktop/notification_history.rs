@@ -21,6 +21,10 @@ use crate::theme::Tokens;
 
 /// The room under the last card of the list (`NotificationStack.bottomInset`).
 const LIST_INSET: f32 = 16.0;
+/// How far the list's bottom edge fades while more of it is below (`NotificationStack.qml:357`: 64 px).
+const BOTTOM_FADE: f32 = 64.0;
+/// The list's wheel ease, in seconds, out cubic (`NotificationStack.qml:400-401`).
+const WHEEL_SECONDS: f32 = 0.110;
 /// The width of a card in an expanded group: the card's width less the group backdrop's padding on both sides.
 const GROUP_CARD_WIDTH: f32 = CARD_WIDTH - 2.0 * GROUP_PAD;
 
@@ -272,6 +276,8 @@ impl Component for CardStack {
         let tokens = use_tokens();
         let mut height = use_state(|| 0.0_f32);
         let mut travel = use_state(|| 0.0_f32);
+        // How tall the card under the head is by itself, once it has been drawn (`naturalHeight`).
+        let mut natural = use_state(|| 0.0_f32);
         let advance = reveal_of(travel());
         let reach = stack_depth(self.behind) * STACK_DOWN;
         let mut stack = rect()
@@ -286,10 +292,18 @@ impl Component for CardStack {
                 depth_opacity(depth) + (depth_opacity(depth - 1) - depth_opacity(depth)) * advance;
             let width = CARD_WIDTH - 2.0 * inset;
             let revealed = (depth == 1).then(|| self.next.clone()).flatten();
+            // The card under a group of two grows (or shrinks) from the head's height to its own as it is uncovered
+            // (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
+            // The list's layout keeps the head's height: only the drawing changes.
+            let tall = if depth == 1 && self.count == 2 && natural() > 0.0 {
+                height() + (natural() - height()) * advance
+            } else {
+                height()
+            };
             let back = outlined_frame(
                 rect()
                     .width(Size::px(width))
-                    .height(Size::px(height()))
+                    .height(Size::px(tall))
                     .tw(&tokens, &[fill(DeskPaint::Popup.color(&tokens))]),
                 Desk::NOTIFICATION_RADIUS,
                 DeskPaint::Outline.color(&tokens),
@@ -297,7 +311,7 @@ impl Component for CardStack {
             );
             let mut layer = rect()
                 .width(Size::px(width))
-                .height(Size::px(height()))
+                .height(Size::px(tall))
                 .tw(&tokens, &[clip()])
                 .child(back);
             if let Some(next) = revealed
@@ -314,6 +328,9 @@ impl Component for CardStack {
                     rect()
                         .position(Position::new_absolute().top(0.0).left(0.0))
                         .opacity(advance)
+                        .on_sized(move |event: Event<SizedEventData>| {
+                            natural.set_if_modified(event.area.height())
+                        })
                         .child(next.width(width).group(toggle)),
                 );
             }
@@ -344,6 +361,10 @@ impl Component for CardStack {
 impl Component for NotificationHistory {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let mut content_height = use_state(|| 0.0_f32);
+        let mut controller = use_hook(|| ScrollController::new(0, 0));
+        // The QML's wheel moves the list in 110 ms along out cubic (`NotificationStack.qml:400-401`).
+        controller.ease_in(WHEEL_SECONDS);
         let make = |key: &str, data: &CardData| {
             let (activate, action) = (self.on_activate.clone(), self.on_action.clone());
             let (card_key, action_key) = (key.to_owned(), key.to_owned());
@@ -484,15 +505,45 @@ impl Component for NotificationHistory {
                 ))
                 .into_element()
         } else {
-            let sliding = rect().offset_x(leaving).child(list);
+            let sliding = rect()
+                .offset_x(leaving)
+                .on_sized(move |event: Event<SizedEventData>| {
+                    content_height.set_if_modified(event.area.height())
+                })
+                .child(list);
             match self.max_height {
-                Some(max) => ScrollView::new()
-                    .width(Size::px(CARD_WIDTH))
-                    .height(Size::auto())
-                    .max_height(Size::px(max))
-                    .show_scrollbar(true)
-                    .child(sliding)
-                    .into_element(),
+                Some(max) => {
+                    // The bottom 64 px fade out while more of the list is below (`NotificationStack.qml:346-377`: a gradient
+                    // mask, `bottomFade = min(1, (contentHeight - bottomInset - height - scrolled) / 64)`), on the glass look
+                    // only (`layer.enabled: bottomFade > 0 && !Theme.softwareRendering`).
+                    let (_, offset): (i32, i32) = controller.into();
+                    let scrolled = (-offset).max(0) as f32;
+                    let viewport = content_height().min(max);
+                    let below = (content_height() - LIST_INSET - viewport - scrolled).max(0.0);
+                    let strength = (below / BOTTOM_FADE).min(1.0);
+                    let fade = (content_height() > max + 1.0
+                        && !tokens.reduce_transparency
+                        && strength > 0.0)
+                        .then_some(EdgeFade {
+                            top: 0.0,
+                            top_strength: 0.0,
+                            bottom: BOTTOM_FADE,
+                            bottom_strength: strength,
+                            bottom_shift: 0.0,
+                        });
+                    rect()
+                        .width(Size::px(CARD_WIDTH))
+                        .edge_fade(fade)
+                        .child(
+                            ScrollView::new_controlled(controller)
+                                .width(Size::px(CARD_WIDTH))
+                                .height(Size::auto())
+                                .max_height(Size::px(max))
+                                .show_scrollbar(true)
+                                .child(sliding),
+                        )
+                        .into_element()
+                }
                 None => sliding.into_element(),
             }
         };

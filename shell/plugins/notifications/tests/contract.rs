@@ -16,6 +16,7 @@ use bingux_shell_notifications::hub::{Backend, Hub, Out};
 use bingux_shell_notifications::model::{Action, Entry, Incoming};
 use bingux_shell_notifications::view::Cmd;
 use bingux_ui::embed::Appearance;
+use gnoblin_tree_client::tree_mirror::MirrorValue;
 use support::Rig;
 
 #[derive(Default)]
@@ -168,6 +169,43 @@ fn a_toast_that_expires_slides_out_and_stays_in_the_history() {
         s.rig.shell.open_popups().is_empty(),
         "the node is gone after its slide"
     );
+}
+
+fn shown(s: &Setup, popup: bingux_shell_host::PopupId) -> bool {
+    let node = s.rig.node(&format!("bingux-toast#{}", popup.0));
+    !matches!(
+        s.rig.comp.value(node.0, "visible"),
+        Some(MirrorValue::Bool(false))
+    )
+}
+
+#[test]
+fn while_the_capture_selector_is_open_the_toasts_are_hidden_and_come_back_as_they_were() {
+    // `NotificationSurface.qml:54-63`: `visible: !inputSuspended`, `contentItem.enabled: !inputSuspended`.
+    let mut s = setup();
+    s.hub.received(message(1, "Before"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let before = s.rig.shell.open_popups()[0];
+    assert!(shown(&s, before));
+
+    s.hub.set_suspended(true);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(s.hub.suspended());
+    assert!(!shown(&s, before), "the card is neither drawn nor hit");
+
+    s.hub.received(message(2, "During"), 1, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let popups = s.rig.shell.open_popups();
+    assert_eq!(popups.len(), 2, "a toast that arrives is kept");
+    assert!(
+        popups.iter().all(|popup| !shown(&s, *popup)),
+        "and it is hidden as well"
+    );
+
+    s.hub.set_suspended(false);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(popups.iter().all(|popup| shown(&s, *popup)));
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
 
 #[test]

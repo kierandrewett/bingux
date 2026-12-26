@@ -644,6 +644,8 @@ pub(crate) struct Core {
     pointer: Option<CursorPoint>,
     /// A wheel moved the content: the hover is refreshed once the layout is.
     refresh_hover: bool,
+    /// Tab or Shift+Tab wrapped the focus round to the other end of the tree: `true` past the last node, `false` past the first.
+    pub(crate) focus_left: Option<bool>,
     pressed_keys: Vec<(Key, Code)>,
     /// What the buffer held after the last frame, for the damage.
     last: Vec<u8>,
@@ -767,6 +769,7 @@ impl Core {
             full_damage: true,
             pointer: None,
             refresh_hover: false,
+            focus_left: None,
             pressed_keys: Vec::new(),
             last: Vec::new(),
             last_render: None,
@@ -1332,11 +1335,16 @@ impl Core {
     }
 
     fn commit_accessibility(&mut self) {
+        // A wrap was noted by this root's own turn (a focus move past the last or first node, or a popup trap sending the focus
+        // round): every root takes it in the pass that made it, so it is this root's.
         let update = self.accessibility.process_updates(
             &mut self.tree.borrow_mut(),
             &self.events_sender,
             "",
         );
+        if let Some(forward) = freya_core::bingux_input::take_focus_wrap() {
+            self.focus_left = Some(forward);
+        }
         self.platform
             .focused_accessibility_id
             .set_if_modified(update.focus);

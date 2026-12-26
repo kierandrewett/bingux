@@ -348,6 +348,10 @@ issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
   `InputState` takes the delay and interval from them, stops repeating when the rate is 0, follows a change while a key is held,
   and keeps `MOST_CATCH_UP`; the session test sets `input { keyboard { delay 300; repeat-interval 50 } }`, holds a key in the
   search field for a known time and counts the characters, then sets `repeat false` and expects one.
+- **A scroll's unit.** `Input::Scroll` (`shell/host/src/content.rs`) has `x`, `y`, `dx`, `dy` and no unit: the compositor's `scroll`
+  node event (`shell/host/src/input.rs`) carries the axis value only, so a wheel notch (15 per notch) cannot be told from a
+  touchpad's pixels. The host treats every value as notches (`embed.rs`, `SCROLL_PER_NOTCH`), so the notification history scrolls
+  a touchpad by the wheel's 160 px step where the QML takes `pixelDelta` as it is (`NotificationStack.qml:400-410`).
 
 ## Testing
 

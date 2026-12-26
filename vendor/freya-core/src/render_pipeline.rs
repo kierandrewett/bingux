@@ -30,7 +30,17 @@ fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Sh
         x * x * (3.0 - 2.0 * x)
     };
     let top_end = (fade.top * scale_factor / height).clamp(0.0, 0.5);
-    let bottom_start = (1.0 - fade.bottom * scale_factor / height).clamp(0.5, 1.0);
+    let bottom_end = (1.0 - fade.bottom_shift * scale_factor / height).min(1.0);
+    let floor = if fade.bottom_shift == 0.0 {
+        0.5
+    } else {
+        top_end
+    };
+    let bottom_start = (bottom_end - fade.bottom * scale_factor / height).clamp(floor, 1.0);
+    let bottom_end = bottom_end.clamp(bottom_start, 1.0);
+    if fade.top_strength <= 0.0 && bottom_start >= 1.0 {
+        return None;
+    }
     let mut colours = Vec::with_capacity(2 * (FADE_STEPS + 1));
     let mut offsets = Vec::with_capacity(2 * (FADE_STEPS + 1));
     for step in 0..=FADE_STEPS {
@@ -43,7 +53,7 @@ fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Sh
         let t = step as f32 / FADE_STEPS as f32;
         let mask = 1.0 - fade.bottom_strength * t;
         colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
-        offsets.push(bottom_start + (1.0 - bottom_start) * t);
+        offsets.push(bottom_start + (bottom_end - bottom_start) * t);
     }
     let gradient = Gradient::new(
         Colors::new(&colours, Some(&offsets), TileMode::Clamp, None),

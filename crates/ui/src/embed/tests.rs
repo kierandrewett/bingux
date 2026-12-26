@@ -2907,6 +2907,35 @@ mod dialog_keys {
         walk_back(false);
     }
 
+    /// A host with another surface to give the keyboard to hears the wrap: Tab off the last control of a trap, Shift+Tab off its
+    /// first (`EmbedRoot::take_focus_left`), and nothing on the presses between.
+    #[test]
+    fn a_trap_that_sends_the_focus_round_reports_the_wrap_to_the_host() {
+        let mut root = card();
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let mut forward = Vec::new();
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "Tab", false);
+            forward.push(root.take_focus_left());
+        }
+        assert_eq!(
+            forward.iter().filter(|wrap| **wrap == Some(true)).count(),
+            1,
+            "one Tab of a lap goes past the last control: {forward:?}"
+        );
+        let mut back = Vec::new();
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "ISO_Left_Tab", true);
+            back.push(root.take_focus_left());
+        }
+        assert_eq!(
+            back.iter().filter(|wrap| **wrap == Some(false)).count(),
+            1,
+            "one Shift+Tab of a lap goes past the first: {back:?}"
+        );
+    }
+
     #[test]
     fn tab_and_shift_tab_are_each_others_undo_and_tab_wraps_at_the_last() {
         let mut root = card();
@@ -2933,4 +2962,51 @@ mod dialog_keys {
             "a lap back visits the controls in the order a lap forward did, reversed"
         );
     }
+}
+
+/// `NotificationStack.qml:400-401`: the history's wheel is `Easing.OutCubic` over 110 ms. The curve of the vendored scroll
+/// controller's ease mode, at a few times of a 160 px notch.
+#[test]
+fn the_scroll_ease_runs_out_cubic_over_110_ms() {
+    use freya_components::scrollviews::eased;
+    let at = |ms: f32| eased(0.0, 160.0, ms / 1000.0, 0.110);
+    assert_eq!(at(0.0), 0.0);
+    assert!((at(27.5) - 160.0 * 0.578_125).abs() < 0.01, "{}", at(27.5));
+    assert!((at(55.0) - 160.0 * 0.875).abs() < 0.01, "{}", at(55.0));
+    assert!((at(82.5) - 160.0 * 0.984_375).abs() < 0.01, "{}", at(82.5));
+    assert_eq!(at(110.0), 160.0);
+    assert_eq!(at(400.0), 160.0, "it does not run past its target");
+}
+
+/// The same for a plain row of two controls with no trap: Freya's own wrap.
+#[test]
+fn tab_past_the_last_of_two_plain_controls_reports_the_wrap() {
+    use crate::desktop::{desk_icon_button, desktop_scope};
+    let mut root = EmbedRoot::new(
+        || {
+            desktop_scope(
+                rect()
+                    .horizontal()
+                    .child(desk_icon_button("document-open-symbolic", "Open", |()| {}))
+                    .child(desk_icon_button("edit-copy-symbolic", "Copy", |()| {})),
+            )
+            .into_element()
+        },
+        (200.0, 80.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        root.key(&KeyEvent::down("Tab", ""));
+        root.key(&KeyEvent::up("Tab"));
+        settle(&mut root, &mut pixels);
+        seen.push(root.take_focus_left());
+    }
+    assert!(
+        seen.contains(&Some(true)),
+        "five Tabs over two controls go past the last at least once: {seen:?}"
+    );
 }

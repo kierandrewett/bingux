@@ -1442,6 +1442,32 @@ impl Popups {
 }
 
 #[test]
+fn the_keyboard_moves_to_another_popup_of_the_plugin_on_request_and_back_when_it_closes() {
+    // A toolbar's Tab reaches its close card: the card takes no keyboard of its own accord.
+    let mut popups = with_popup(plain_popup);
+    let (_, first) = popups.open();
+    let mut spec = plain_popup();
+    spec.keyboard = false;
+    let other = popups
+        .rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&popups.seen)));
+    popups.rig.turn();
+    let second = popups.rig.shell.popup_node(other).expect("the card's node");
+    assert_eq!(popups.rig.stage().focus(), Some(first), "the first has it");
+
+    popups.rig.shell.handle().focus_popup(other);
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().focus(), Some(second), "the card has it");
+
+    popups.rig.shell.handle().close_popup(other);
+    popups.rig.turn();
+    assert_ne!(popups.rig.stage().focus(), Some(second));
+    assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
 fn the_content_of_a_popup_can_keep_the_pointer_and_give_it_back() {
     let mut popups = with_popup(plain_popup);
     let (id, node) = popups.open();
@@ -1660,6 +1686,25 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
     rig.turn();
     assert!(!rig.comp.exists(node.0));
     assert!(rig.comp.named("bingux-popups-catcher DP-1").is_none());
+}
+
+#[test]
+fn a_popup_that_asks_for_it_closes_on_the_press_outside_and_one_that_does_not_waits_for_the_release()
+ {
+    // `ShellPopup.qml:177-181`: `onPressed: root.visible = false`.
+    let mut popups = with_popup(|| PopupSpec {
+        dismiss_on_press: true,
+        ..plain_popup()
+    });
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(rig, catcher, "press", 900.0, 500.0, 0x110);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "the press closed it");
 }
 
 #[test]
@@ -2803,6 +2848,21 @@ fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels(
     popups.rig.turn();
     assert_eq!(card_of(&popups.rig, node).1, 60.0 - 40.0);
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
+}
+
+#[test]
+fn a_hidden_popup_is_neither_drawn_nor_hit_and_comes_back_where_it_was() {
+    let mut popups = with_popup(free_card);
+    let (id, node) = popups.open();
+    let place = card_of(&popups.rig, node);
+    assert!(visible_of(&popups.rig, node));
+    popups.rig.shell.handle().set_popup_visible(id, false);
+    popups.rig.turn();
+    assert!(!visible_of(&popups.rig, node));
+    popups.rig.shell.handle().set_popup_visible(id, true);
+    popups.rig.turn();
+    assert!(visible_of(&popups.rig, node));
+    assert_eq!(card_of(&popups.rig, node), place);
 }
 
 #[test]

@@ -22,6 +22,7 @@ use bingux_ui::style::Desk;
 use bingux_ui::theme::Tokens;
 
 use crate::model::{Change, Entry, Incoming, Model};
+use crate::view::{COLUMN_FADE, column_fade};
 use crate::view::{
     Cmd, HistoryView, Measured, Sink, ToastView, Wheel, card_data, history_root, toast_root,
 };
@@ -109,6 +110,8 @@ struct Toast {
     y: Option<f64>,
     leaving: bool,
     offset: f32,
+    /// Its share of the column's bottom fade, as its view has it.
+    fade: Option<(f32, f32)>,
 }
 
 struct History {
@@ -146,6 +149,9 @@ struct Core {
     clearing_until: Option<Instant>,
     /// What [`Hub::senders`] answered when the senders last heard of a change.
     senders_told: String,
+    /// The capture selector is open: the cards are hidden and take no input (`NotificationSurface.qml:54-63`,
+    /// `inputSuspended`). They keep their state and their time.
+    suspended: bool,
     me: std::rc::Weak<Hub>,
 }
 
@@ -232,6 +238,7 @@ impl Hub {
                 clip: None,
                 clearing_until: None,
                 senders_told: crate::senders::answer(&[], &|_| false),
+                suspended: false,
                 me: me.clone(),
             }),
         })
@@ -370,6 +377,34 @@ impl Hub {
 
     pub fn do_not_disturb(&self) -> bool {
         self.core.borrow().model.do_not_disturb
+    }
+
+    /// The capture selector came or went (`shell.qml:343`: `inputSuspended: captureTool.opened`). While it is open the toasts
+    /// and the history are neither drawn nor hit (`NotificationSurface.qml:54-55`, `visible: !inputSuspended && ...`); what they
+    /// held, and the time their toasts have left, is as it was when they come back.
+    pub fn set_suspended(&self, on: bool) {
+        let mut core = self.core.borrow_mut();
+        if core.suspended == on {
+            return;
+        }
+        core.suspended = on;
+        if let Some(handle) = core.handle.clone() {
+            for popup in core
+                .toasts
+                .iter()
+                .map(|t| t.popup)
+                .chain(core.history.iter().map(|h| h.popup))
+            {
+                handle.set_popup_visible(popup, !on);
+            }
+        }
+        drop(core);
+        self.wake();
+    }
+
+    /// Whether the capture selector has the cards put away.
+    pub fn suspended(&self) -> bool {
+        self.core.borrow().suspended
     }
 
     /// The user has been idle for two minutes, or is back: what arrives while they are away stays on screen.
@@ -521,6 +556,11 @@ impl Hub {
             elapsed: entry.elapsed(now),
             offset,
             flat: core.look.flat,
+            fade: core
+                .toasts
+                .iter()
+                .find(|toast| toast.key == entry.key)
+                .and_then(|toast| toast.fade),
         }
     }
 
@@ -606,10 +646,14 @@ impl Hub {
                 y: None,
                 leaving: false,
                 offset: 0.0,
+                fade: None,
             },
         );
         // The new card is cut to the whole room until the next layout narrows every card to the column.
         core.clip = None;
+        if core.suspended {
+            handle.set_popup_visible(popup, false);
+        }
     }
 
     fn toast_view_of(core: &Core, key: &str, offset: f32, now: Instant) -> Option<ToastView> {
@@ -831,12 +875,44 @@ impl Hub {
                 }
             }
         }
+        Self::refresh_fades(&mut core, &out);
         let clip = Self::clip_rect(&core, &out);
         if core.clip != Some(clip) {
             core.clip = Some(clip);
             for toast in &core.toasts {
                 handle.set_popup_clip(toast.popup, clip);
             }
+        }
+    }
+
+    /// Gives each card its share of the column's bottom fade while the column goes on below the viewport. `flat` (the software
+    /// renderer) draws none, as the QML's `layer.enabled` does.
+    fn refresh_fades(core: &mut Core, out: &Rect) {
+        let remaining = Self::max_scroll(core, out) - BOTTOM_INSET - core.scroll;
+        let strength = if core.look.flat {
+            0.0
+        } else {
+            (remaining / COLUMN_FADE).clamp(0.0, 1.0)
+        };
+        let viewport_bottom = TOP + Self::room(out);
+        let places: Vec<(String, f64, f64)> = core
+            .toasts
+            .iter()
+            .filter(|t| !t.leaving)
+            .map(|t| (t.key.clone(), TOP + t.pos - core.scroll, t.height))
+            .collect();
+        for (key, top, height) in places {
+            let fade = column_fade(top, height, viewport_bottom, strength);
+            let Some(index) = core.toasts.iter().position(|t| t.key == key) else {
+                continue;
+            };
+            if core.toasts[index].fade == fade {
+                continue;
+            }
+            core.toasts[index].fade = fade;
+            let mut view = core.toasts[index].view.get();
+            view.fade = fade;
+            core.toasts[index].view.set(view);
         }
     }
 
@@ -1267,6 +1343,9 @@ impl Hub {
             );
         }
         asked_as.set(Some(popup));
+        if core.suspended {
+            handle.set_popup_visible(popup, false);
+        }
         core.history = Some(History {
             popup,
             view,

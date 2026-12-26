@@ -49,7 +49,9 @@ The ScreenCast portal is the route a sandboxed app has, and the worker could use
 one: Gnoblin asks the user before every share when the caller has no app ID (`docs/guides/desktop-services.md:87`), which a shell's own
 screenshot key would hit every time; the Screenshot portal has no region or window; and a PipeWire client in the worker would be one
 more dependency to get the same frames the compositor already hands over. The QML's preference "Capture backend: Desktop portal" is
-therefore not offered here: it had no route behind it, so choosing it made every capture fail. This is a gap, not a decision: when the
+therefore not offered here: it had no route behind it, so choosing it made every capture fail. The QML's route was a Python worker that
+asked the portal for a ScreenCast session and read the PipeWire node (`capture_backend.py:571-660`); this tool's worker has neither a
+portal client nor a PipeWire reader, and the consent prompt above is the Gnoblin half of the gap. This is a gap, not a decision: when the
 tool can record through the ScreenCast portal (a window or a screen picked by the compositor's own picker), the choice can come back.
 A `capture.ini` that names it is read like any file with a key this tool does not have, and the key is dropped at the next write.
 
@@ -140,8 +142,8 @@ host's, so the tool closes itself: Escape, the close button, the shortcut, anoth
 outputs from the compositor when it needs them (`bingux_shell_host::outputs`).
 
 The QML's controls window held the toolbar and the close button that overhangs its corner in one input region. A free card is its own
-region, so the close button is a card of its own, centred on the toolbar's top right corner and moved with it. It cannot be reached with Tab:
-the keyboard belongs to the toolbar's card.
+region, so the close button is a card of its own, centred on the toolbar's top right corner and moved with it. It is the
+toolbar's last Tab stop all the same (see "Keys" below): the host hands the keyboard from one card to the other.
 
 ## Selector
 
@@ -287,15 +289,20 @@ for. A selector with no frozen picture is not held.
 
 ## Not done
 
-- The recording guide is a component (`capture_guide`) that nothing shows: the selector's shade is gone while a region is recorded, and no
-  outline is drawn round it.
-- The close button cannot be reached with Tab. The QML's is in the toolbar's window, so Tab walks to it. Here it is a card of its own, and the
-  keyboard is the toolbar's: the plugin cannot tell from outside the tree that Tab left its last button, so it cannot hand the keyboard over.
+- The recording guide is shown: while a region is recorded `open_guides` puts a thin shade over every output that leaves the bar
+  clear, with an outline and the markers round the region (`RecordingRegion.qml`; `surface.rs`, `open_guides` and `close_guides`). The
+  first version of this page said nothing showed it.
+- Every button of the toolbar and the close button is a Tab stop with the focus ring and Space to press, as the QML's
+  `activeFocusOnTab` buttons are (`ActionButton.qml:23`); the toolbar's buttons were not focusable before, so Tab never moved.
+- The close button is the toolbar's last Tab stop, as in the QML: when Tab (or Shift+Tab) wraps the toolbar's focus round, the tree
+  says so (`EmbedRoot::take_focus_left`, from Freya's focus move) and the plugin moves the keyboard to the close card with
+  `Handle::focus_popup`; Tab on the card, which wraps its one button, gives it back. Escape on the card closes the tool.
 - The bar's recording indicator (the countdown, "Starting…", the time, "Saving…" and the stop) is the top bar's: it follows `bingux.capture.state` and a press on it
   calls `capture::stop` (`shell/plugins/top-bar/src/recording.rs`). While the pointer rests on the indicator of a recording the worker can cut
   (`cleanStop` in the status), the bar keeps the time it came and the recording's elapsed text, says "Stop at M:SS · Trim this hover and click"
   in the tooltip, and passes the time to `capture::stop`, which leaves it in `NAME.stop` for the worker's trim.
-- Multi-output toolbars with different scales were not drawn at fractional scales.
+- Several outputs at different, fractional scales: each output's overlay and the toolbar's card are made at that output's scale
+  (`output.scale`, `surface.rs`), but no session has drawn two outputs at different fractional scales, so it is untested, not known to work.
 - What "What Gnoblin lacks" lists.
 
 ## Tests

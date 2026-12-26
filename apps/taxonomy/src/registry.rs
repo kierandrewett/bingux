@@ -2811,9 +2811,9 @@ pub static ENTRIES: &[Entry] = &[
         name: "Animated count",
         category: Category::Controls,
         page: "Desktop controls",
-        api: "animated_count(n).style(TextStyle).format(fn(i64) -> String).labels(names).step_values(bool).colour(Color): AnimatedCount.qml, one label that rolls, through every value for a change of up to five; labels(names) makes the count an index into names",
+        api: "animated_count(n).style(TextStyle).format(fn(i64) -> String).labels(names).step_values(bool).colour(Color): AnimatedCount.qml, one label that rolls, through every value for a change of up to five; labels(names) makes the count an index into names; rolling_text(text, TextStyle) is text whose runs of digits each roll where they change (RollingNumber.qml: the bars' and the lock screen's clock and date)",
         doc: "desktop-components",
-        covers: &["AnimatedCount", "animated_count"],
+        covers: &["AnimatedCount", "animated_count", "rolling_text"],
         body: Body::States(desktop::COUNT),
     },
     Entry {

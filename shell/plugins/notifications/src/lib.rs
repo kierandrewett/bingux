@@ -280,6 +280,11 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(())
     })?;
+    panels::follow(g.host(), "notifications", panels::CAPTURE_PANEL, |opened| {
+        if let Some(hub) = active() {
+            hub.set_suspended(opened);
+        }
+    });
     panels::listen(
         g.host(),
         "notifications",

@@ -6,10 +6,7 @@
 
 use std::sync::{
     OnceLock,
-    atomic::{
-        AtomicU32,
-        Ordering,
-    },
+    atomic::{AtomicU32, Ordering},
 };
 
 use keyboard_types::Modifiers;
@@ -46,4 +43,19 @@ pub fn wheel_step() -> f64 {
 pub fn touchpad_factor() -> f64 {
     static VALUE: OnceLock<f64> = OnceLock::new();
     *VALUE.get_or_init(|| read("BINGUX_TOUCHPAD_FACTOR", 1.0, 0.1, 8.0))
+}
+
+thread_local! {
+    static FOCUS_WRAP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Records that Tab (`forward`) or Shift+Tab moved the focus past the last or the first focusable node and wrapped round to the
+/// other end. A host that gives the keyboard to something else at the ends reads it with [`take_focus_wrap`].
+pub fn note_focus_wrap(forward: bool) {
+    FOCUS_WRAP.with(|wrap| wrap.set(Some(forward)));
+}
+
+/// Takes the last wrap of the focus on this thread: `Some(true)` past the last node, `Some(false)` past the first.
+pub fn take_focus_wrap() -> Option<bool> {
+    FOCUS_WRAP.with(std::cell::Cell::take)
 }

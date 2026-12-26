@@ -31,6 +31,11 @@ The sidebar exists on the primary output only, the one the top bar is on (`shell
 | `bingux-sidebar-corner` | overlay | (corner + 1) square, two of them                                 | where the panel's edge meets the bar                                                                                      | none                                           | `:936-969`   |
 | `bingux-sidebar-line`   | overlay | 1 px by the panel's length (top: width less two corners by 1 px) | 1 px outside the panel's edge, from below the corner join; slides with the panel; clipped like it                         | none                                           | `:705-715`   |
 
+- While the capture selector is open the sidebar is suspended (`shell.qml:170`, `inputSuspended: captureTool.opened`): the panel's
+  input region is empty (`TerminalSidebar.qml:667-668`), it takes no keyboard (`:678`), and the pill and the edge sensor are
+  not there (`:1135,1193`). The plugin follows `bingux.panel.opened` and `bingux.panel.closed` for the panel `capture`
+  (`bingux_shell_host::panels::follow`) and calls `Core::set_suspended`; `bingux.capture.state` carries the capture's phase
+  (countdown, recording) and not whether the selector is up, so it is not the signal.
 - The QML panel is an output-sized transparent window with the content sliding inside it. A buffer that large would have to be
   written whole for every frame of the slide, so the plugin's panel is a buffer node of the panel's own size that the host
   moves (`Handle::set_surface_offset`), inside a frame that clips it (`SurfaceSpec::clip`, a margin: the output, or the output
