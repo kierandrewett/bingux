@@ -12,8 +12,9 @@ sleep) widens the gap beyond that.
 A second test makes the warm-up thread slow (`BINGUX_WARM_UP_DELAY_MS` holds it in the reading of the font files for seconds, as a loaded
 machine does) and checks that the plugins' first turns do not wait for it: the plugin thread is never to wait for the warm-up.
 
-The gate itself, a first turn under 5 ms of CPU time on an idle machine, is `shell-budget.py` with `BINGUX_BUDGET_GATE=1`; the numbers
-of each surface are `first-turns.py`. This test holds on a loaded machine too, because it compares wall times of one run with each other.
+The gate on a first turn, under 5 ms of CPU time, is `shell-budget.py` (`bxdesktop.logs.judge_sessions`: a first picture and an entry are
+kinds of their own, and the run fails on one that is slow more often than the canaries' stalls explain; `BINGUX_BUDGET_GATE=1` fails any
+turn over 5 ms on an idle machine); the numbers of each surface are `first-turns.py`. This test holds on a loaded machine too, because it compares wall times of one run with each other.
 """
 
 from __future__ import annotations

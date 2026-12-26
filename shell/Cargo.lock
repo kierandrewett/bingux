@@ -530,6 +530,7 @@ dependencies = [
  "gnoblin-proto",
  "gnoblin-testkit",
  "gnoblin-tree-client",
+ "nix",
  "rustix 1.1.6",
  "serde_json",
 ]
