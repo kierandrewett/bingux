@@ -37,9 +37,20 @@ _prctl = _libc.prctl
 _prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
 _prctl.restype = ctypes.c_int
 
-# `setpriv --pdeathsig KILL` as a command prefix: a shell loop writes it before the `dd` it runs, so the kernel ends that `dd` when
-# the shell dies. (`PR_SET_PDEATHSIG` is not inherited across a fork.) Empty where util-linux's `setpriv` is not installed.
-DIE_WITH_PARENT_PREFIX = "setpriv --pdeathsig KILL " if shutil.which("setpriv") else ""
+# A command prefix that makes the program it starts die with the shell that runs it: a shell loop writes it before the `dd` it
+# runs, so the kernel ends that `dd` when the shell dies. (`PR_SET_PDEATHSIG` is not inherited across a fork.) The shell is the
+# program's parent, so the prefix is used as a simple command of that shell's own script, where `$$` is the shell.
+#
+# `setpriv --pdeathsig KILL` alone is not enough: a parent that died before `setpriv` ran its `prctl` never sends the signal, and the
+# program lives on for ever as a child of init (seen under load: a `sleep 600` left behind by a killed test process). So `setpriv`
+# starts a `sh` that, once the signal is set, checks that its parent is still the shell (`$PPID` is `$$` of the shell, which is
+# passed as `$0`) and only then runs the program. A dead parent leaves `$PPID` as init or the reaper, never the shell.
+# Empty where util-linux's `setpriv` is not installed.
+DIE_WITH_PARENT_PREFIX = (
+    """setpriv --pdeathsig KILL sh -c '[ "$PPID" = "$0" ] || exit 126; exec "$@"' "$$" """
+    if shutil.which("setpriv")
+    else ""
+)
 
 # Started and not yet stopped, by PID. The `atexit` hook ends what is left.
 _live: dict[int, subprocess.Popen] = {}
@@ -112,6 +123,17 @@ def _alive(process: subprocess.Popen) -> bool:
     return process.poll() is None
 
 
+def _group_has_members(process: subprocess.Popen) -> bool:
+    """Whether anything is left in the process group the process led (a zombie counts until its parent or init reaps it)."""
+    if not getattr(process, "own_group", False):
+        return False
+    try:
+        os.killpg(process.pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
 def terminate_all(processes: Iterable[subprocess.Popen], grace: float = 5.0) -> None:
     """Stop each process and what it started: SIGTERM to all of them first, a wait of up to `grace` seconds for the groups to empty,
     then SIGKILL for what is left. Every process is reaped, and a process already gone is fine."""
@@ -137,6 +159,12 @@ def terminate_all(processes: Iterable[subprocess.Popen], grace: float = 5.0) -> 
         except subprocess.TimeoutExpired:  # unreachable after SIGKILL; never hang a teardown on it
             pass
         _live.pop(process.pid, None)
+    # Reaping the leader does not end the rest of its group: a process that has been sent SIGKILL dies when it next runs, which on a
+    # busy machine can be a moment later, so a caller that looks right after this returns would still find it. The group's last member
+    # is gone once the kernel has no process left in it.
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and any(_group_has_members(p) for p in processes):
+        time.sleep(0.005)
 
 
 def terminate(process: subprocess.Popen, grace: float = 5.0) -> None:

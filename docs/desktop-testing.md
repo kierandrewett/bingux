@@ -84,14 +84,16 @@ holds its PID, `session.leftover_report` describes it, and the session fixtures 
 fails the test with that report. `session/test_teardown.py` stops clients in each of these ways and checks both
 outcomes.
 
-Every process the harness starts dies with its test (`bxdesktop/procguard.py`). A process is started with `procguard.popen`, which
-puts it in its own process group, asks the kernel to kill it when the test process dies (`prctl(PR_SET_PDEATHSIG)` in the child, so
-a pytest killed by `SIGKILL` or a timeout takes its loaders and helpers with it) and lists it for an exit hook; the code that started
-it ends it in a `finally` with `procguard.terminate` or `terminate_all`, which signal the whole group (a stopped program is woken
-first, one that ignores `SIGTERM` is killed after a grace). The kernel's signal follows the thread that started the child and is not
-inherited by a child's own children, so a shell loop that runs `dd` writes `procguard.DIE_WITH_PARENT_PREFIX` before it. The load
-generators (`load.ColdBusyMachine`, `load.CpuLoad`) end with their `with` block, with a block that raised, and with a start that
-failed half way. `fast/test_procguard.py` kills a stand-in for the test process and checks that nothing it started is left.
+Every process the harness starts dies with its test (`bxdesktop/procguard.py`). A process is started with `procguard.popen`, which puts
+it in its own process group, asks the kernel to kill it when the test process dies (`prctl(PR_SET_PDEATHSIG)` in the child, so a pytest
+killed by `SIGKILL` or a timeout takes its loaders and helpers with it) and lists it for an exit hook; the code that started it ends it
+in a `finally` with `procguard.terminate` or `terminate_all`, which signal the whole group (a stopped program is woken first, one that
+ignores `SIGTERM` is killed after a grace, and the call returns once the group is empty). The kernel's signal follows the thread that
+started the child and is not inherited by a child's own children, so a shell loop that runs `dd` writes
+`procguard.DIE_WITH_PARENT_PREFIX` before it (the prefix also checks that the shell is still the parent once the signal is set, because
+a shell that died first never sends it). The load generators (`load.ColdBusyMachine`, `load.CpuLoad`) end with their `with` block, with
+a block that raised, and with a start that failed half way. `fast/test_procguard.py` kills a stand-in for the test process and checks
+that nothing it started is left.
 
 ## How Gnoblin runs
 
