@@ -408,8 +408,8 @@ fn holds_the_walk(roots: &[PathBuf]) -> bool {
 
 #[cfg(test)]
 fn hold_until_stopped(cancel: &Cancel) {
-    let until = std::time::Instant::now() + HOLD_CAP;
-    while !cancel.is_cancelled() && std::time::Instant::now() < until {
+    let until = crate::clock::real_now() + HOLD_CAP;
+    while !cancel.is_cancelled() && crate::clock::real_now() < until {
         std::thread::sleep(Duration::from_millis(5));
     }
 }

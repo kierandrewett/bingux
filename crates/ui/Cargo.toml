@@ -60,7 +60,7 @@ layer-shell = ["embed", "dep:sctk", "dep:wayland-backend", "sctk/xkbcommon"]
 # `default-features = false, features = ["embed"]` to link no winit.
 embed = ["dep:freya-components"]
 # Headless rendering for snapshots and tests.
-testing = ["embed", "dep:freya-testing"]
+testing = ["embed", "dep:freya-testing", "freya-core/test-harness"]
 # Every icon of the chat icon fork as `Icon::Chat(..)` (3 MB of outlines): for choosing glyphs.
 chat-icons = []
 # `bingux_ui::location`: where the computer is, from the desktop's location
@@ -183,6 +183,7 @@ freya-winit = { path = "../../vendor/freya-winit" }
 freya-core = { path = "../../vendor/freya-core" }
 freya-animation = { path = "../../vendor/freya-animation" }
 freya-components = { path = "../../vendor/freya-components" }
+freya-edit = { path = "../../vendor/freya-edit" }
 torin = { path = "../../vendor/torin" }
 winit = { path = "../../vendor/winit" }
 # The Vivarium engine, from its repository next to this one (published as

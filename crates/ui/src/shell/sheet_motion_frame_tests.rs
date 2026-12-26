@@ -85,7 +85,7 @@ fn start() -> Snapshot {
 
 /// One step of the animation clock.
 fn step(shot: &mut Snapshot) {
-    shot.runner().poll_n(Duration::from_millis(40), 1);
+    shot.poll_n(Duration::from_millis(40), 1);
 }
 
 /// The top of the sheet's title, `NAN` when there is none.

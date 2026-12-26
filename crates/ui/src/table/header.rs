@@ -461,7 +461,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Component for HeaderCell<T, K> 
                     // The release that ends the drag is not a press on a heading.
                     let mut ignore = ignore_press;
                     ignore.set(true);
-                    let now = Instant::now();
+                    let now = crate::clock::now();
                     let mut last = last_edge;
                     let mut drag = drag;
                     let double = matches!(

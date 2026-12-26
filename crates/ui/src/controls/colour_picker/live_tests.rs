@@ -234,7 +234,7 @@ impl Rig {
     }
 
     fn frames(&mut self, count: u32) {
-        self.shot.runner().poll_n(FRAME, count);
+        self.shot.poll_n(FRAME, count);
     }
 
     fn physical(&self, at: Point) -> Point {
@@ -1498,7 +1498,7 @@ fn a_dense_button_is_a_tools_row_high_and_a_finger_gets_the_full_size() {
         (PHONE, 44.0),
     ] {
         let mut shot = Snapshot::with_scale(move || Dense.into_element(), window, 1.0);
-        shot.runner().poll_n(FRAME, 6);
+        shot.poll_n(FRAME, 6);
         let area = Tree::capture_headless(shot.runner(), 1.0)
             .nodes
             .iter()

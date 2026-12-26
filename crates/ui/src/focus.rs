@@ -544,7 +544,7 @@ const OPENER_PRESS_MS: u128 = 1000;
 /// without this the opener would be whatever had focus before. Every
 /// focusable control's wrapper does it; callers never need to.
 pub(crate) fn note_press(core: &FocusCore, id: AccessibilityId) {
-    core.0.borrow_mut().pressed = Some((id, std::time::Instant::now()));
+    core.0.borrow_mut().pressed = Some((id, crate::clock::now()));
 }
 
 /// A zero-size, always-focusable accessibility node at an edge of a region or a
@@ -686,7 +686,7 @@ impl Component for Trap {
             move || {
                 let pressed = core.0.borrow_mut().pressed.take();
                 pressed
-                    .filter(|(_, at)| at.elapsed().as_millis() <= OPENER_PRESS_MS)
+                    .filter(|(_, at)| crate::clock::elapsed(*at).as_millis() <= OPENER_PRESS_MS)
                     .map(|(id, _)| id)
                     .unwrap_or_else(|| *window.focused_accessibility_id.peek())
             }

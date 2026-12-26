@@ -30,7 +30,7 @@ impl IdleTimer {
 
     /// Start the idle period again.
     pub fn reset(&mut self) {
-        self.since.set_if_modified(std::time::Instant::now());
+        self.since.set_if_modified(freya_core::clock::now());
         self.elapsed.set_if_modified(false);
         if !*self.waiting.peek() {
             self.waiting.set(true);
@@ -43,7 +43,7 @@ impl IdleTimer {
         spawn_in_scope(
             async move {
                 loop {
-                    let left = SCROLLBAR_IDLE.saturating_sub(since.peek().elapsed());
+                    let left = SCROLLBAR_IDLE.saturating_sub(freya_core::clock::elapsed(*since.peek()));
                     if left.is_zero() {
                         elapsed.set_if_modified(true);
                         waiting.set(false);
@@ -61,7 +61,7 @@ pub fn use_idle_timer() -> IdleTimer {
     use_hook(|| {
         let idle = IdleTimer {
             elapsed: State::create(false),
-            since: State::create(std::time::Instant::now()),
+            since: State::create(freya_core::clock::now()),
             waiting: State::create(true),
             scope: current_scope_id(),
         };

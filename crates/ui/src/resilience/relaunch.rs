@@ -86,7 +86,7 @@ fn monotonic_secs() -> i64 {
 
 fn start() -> &'static Start {
     START.get_or_init(|| Start {
-        at: Instant::now(),
+        at: crate::clock::now(),
         at_secs: monotonic_secs(),
         relaunched: false,
         reason: None,
@@ -96,7 +96,7 @@ fn start() -> &'static Start {
 /// Whether this process may relaunch now.
 fn allowed() -> bool {
     let start = start();
-    !start.relaunched || start.at.elapsed() >= HOLD_OFF
+    !start.relaunched || crate::clock::elapsed(start.at) >= HOLD_OFF
 }
 
 /// Prepare to relaunch. Call once, early, before other threads start: it reads
@@ -115,7 +115,7 @@ pub(crate) fn install() {
     }
     if START
         .set(Start {
-            at: Instant::now(),
+            at: crate::clock::now(),
             at_secs: monotonic_secs(),
             relaunched,
             reason,

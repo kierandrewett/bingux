@@ -618,7 +618,7 @@ async fn follow(
                 } else {
                     PUBLISH_EVERY
                 })
-                .saturating_sub(at.elapsed())
+                .saturating_sub(crate::clock::elapsed(at))
             });
             match wait {
                 Some(wait) if !wait.is_zero() && !done => timer(wait).await,
@@ -626,7 +626,7 @@ async fn follow(
             }
         }
         if shown {
-            last_publish = Some(Instant::now());
+            last_publish = Some(crate::clock::now());
             if attach.foreground.get() {
                 publish(state, &place, Load::Ready(Arc::new(listing.clone())));
             } else if done {

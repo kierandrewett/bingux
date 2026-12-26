@@ -1,9 +1,6 @@
 use std::{
     ops::Deref,
-    time::{
-        Duration,
-        Instant,
-    },
+    time::Duration,
 };
 
 use freya_core::prelude::*;
@@ -274,7 +271,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
             platform.send(UserEvent::RequestRedraw);
 
             let mut index = 0u128;
-            let mut prev_frame = Instant::now();
+            let mut prev_frame = freya_core::clock::now();
             let mut first_tick = true;
 
             loop {
@@ -287,7 +284,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 // page mounting), and an uncapped delta let one slow frame eat
                 // most of a 320 ms slide: the page jumped to its end. A hitch
                 // now delays the animation by a frame or two instead.
-                let measured = prev_frame.elapsed();
+                let measured = freya_core::clock::elapsed(prev_frame);
                 let measured = if first_tick {
                     first_tick = false;
                     Duration::ZERO
@@ -334,7 +331,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 // Request another redraw to move the animation forward
                 platform.send(UserEvent::RequestRedraw);
 
-                prev_frame = Instant::now();
+                prev_frame = freya_core::clock::now();
             }
 
             is_running.set(false);

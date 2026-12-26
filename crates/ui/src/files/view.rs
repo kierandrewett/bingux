@@ -341,7 +341,7 @@ impl Ctx {
             .gestures
             .ended
             .peek()
-            .is_some_and(|ended| ended.elapsed() < DRAG_SETTLE)
+            .is_some_and(|ended| crate::clock::elapsed(ended) < DRAG_SETTLE)
         {
             return;
         }
@@ -374,7 +374,7 @@ impl Ctx {
             selection.write().extend_to(&path, &paths);
             self.on_pick.call(entry_index);
         } else {
-            let now = Instant::now();
+            let now = crate::clock::now();
             let mut last_click = self.last_click;
             let double = last_click.peek().is_some_and(|(then, previous)| {
                 previous == row && now.duration_since(then) < DOUBLE_CLICK
@@ -655,7 +655,7 @@ impl Ctx {
             // name with it. Ctrl+F is the search.
             let prefix = typed
                 .borrow_mut()
-                .push(text.chars().next().unwrap_or(' '), Instant::now())
+                .push(text.chars().next().unwrap_or(' '), crate::clock::now())
                 .to_string();
             if let Some(target) = self.type_ahead(&prefix) {
                 self.go_to(target, false);
@@ -905,7 +905,7 @@ impl Ctx {
         let mut gestures = self.gestures;
         gestures.drag.set(None);
         gestures.over.set_if_modified(None);
-        gestures.ended.set(Some(Instant::now()));
+        gestures.ended.set(Some(crate::clock::now()));
         if let Some(session) = gestures.session {
             session.end();
         }
@@ -1023,7 +1023,7 @@ impl Ctx {
         let mut gestures = self.gestures;
         gestures.pending.set_if_modified(None);
         if gestures.band.peek().as_ref().is_some_and(|band| band.moved) {
-            gestures.ended.set(Some(Instant::now()));
+            gestures.ended.set(Some(crate::clock::now()));
         }
         gestures.band.set_if_modified(None);
         let drag = gestures.drag.peek().clone();
@@ -1034,7 +1034,7 @@ impl Ctx {
         if let Some(drag) = drag {
             gestures.drag.set(None);
             gestures.over.set_if_modified(None);
-            gestures.ended.set(Some(Instant::now()));
+            gestures.ended.set(Some(crate::clock::now()));
             let dest = match over.filter(|row| *row < self.rows.len()) {
                 Some(row) if self.rows.entry(row).is_dir() => {
                     Some(self.rows.entry(row).path.clone())
@@ -1825,7 +1825,7 @@ impl Component for FileView {
             move |event: Event<KeyboardEventData>| {
                 let ctx = shared.get();
                 // Space opens Quick Look, unless a word is being typed.
-                let typing = typed.borrow().is_active(Instant::now());
+                let typing = typed.borrow().is_active(crate::clock::now());
                 if super::preview::wants_open(&ctx, &event, typing) {
                     super::preview::toggle(&shared);
                     event.stop_propagation();

@@ -90,7 +90,7 @@ fn click_header(shot: &mut Snapshot) {
 fn run(shot: &mut Snapshot, frames: usize) -> Vec<f32> {
     (0..frames)
         .map(|_| {
-            shot.runner().poll_n(WALL, 1);
+            shot.poll_n(WALL, 1);
             // The tick that `poll_n` ended with is taken by the animations on the next poll: run
             // it, so the frame shows every tick so far.
             shot.runner().handle_events_immediately();

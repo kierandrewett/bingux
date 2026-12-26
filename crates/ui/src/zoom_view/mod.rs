@@ -380,8 +380,10 @@ impl PartialEq for ZoomView {
 
 /// The time since the process's first call, in seconds.
 fn now_secs() -> f32 {
-    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
-    START.elapsed().as_secs_f32()
+    thread_local! {
+        static START: Instant = crate::clock::now();
+    }
+    START.with(|start| crate::clock::elapsed(*start).as_secs_f32())
 }
 
 /// Two presses this close in time and place are a double click.
@@ -620,14 +622,14 @@ impl Component for ZoomView {
                 let ticker = RenderingTicker::get();
                 let window = Platform::get().current_window();
                 let mut velocity = velocity;
-                let mut last = Instant::now();
+                let mut last = crate::clock::now();
                 loop {
                     window.request_redraw();
                     ticker.tick().await;
                     if *handle.epoch.peek() != generation {
                         return;
                     }
-                    let now = Instant::now();
+                    let now = crate::clock::now();
                     let dt = (now - last).as_secs_f32().min(0.05);
                     last = now;
                     let (by, next) = glide::step(velocity, dt);

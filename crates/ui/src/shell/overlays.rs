@@ -269,17 +269,16 @@ impl Overlays {
     pub fn hide_desk_tip(mut self) {
         if self.desk_tip.peek().is_some() {
             self.desk_tip.set(None);
-            self.desk_tip_hid.set(Some(Instant::now()));
+            self.desk_tip_hid.set(Some(crate::clock::now()));
         }
     }
 
     /// Whether a tooltip opens at once: one is up, or went within the last second.
     pub fn desk_tip_warm(self) -> bool {
         self.desk_tip.peek().is_some()
-            || self
-                .desk_tip_hid
-                .peek()
-                .is_some_and(|at| at.elapsed() < Duration::from_millis(Desk::TOOLTIP_COOLDOWN_MS))
+            || self.desk_tip_hid.peek().is_some_and(|at| {
+                crate::clock::elapsed(at) < Duration::from_millis(Desk::TOOLTIP_COOLDOWN_MS)
+            })
     }
 
     /// Closes the shell's menu: it fades out, then is gone.
@@ -711,10 +710,10 @@ impl Component for ToastLayer {
             let clock = timer_clock.clone();
             let animation_clock = animation_clock.clone();
             spawn(async move {
-                let mut last = Instant::now();
+                let mut last = crate::clock::now();
                 loop {
                     timer(TOAST_TICK).await;
-                    let now = Instant::now();
+                    let now = crate::clock::now();
                     let elapsed = animation_clock
                         .correct_elapsed_duration(now.saturating_duration_since(last));
                     last = now;

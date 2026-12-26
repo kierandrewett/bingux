@@ -44,6 +44,7 @@ serde = [
     "cursor-icon/serde",
 ]
 test = []
+test-harness = []
 
 [lib]
 name = "freya_core"

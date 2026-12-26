@@ -285,7 +285,7 @@ impl UndoStack {
     /// Remember a change. It empties the redo stack, unless it is pushed
     /// inside a [`group`](Self::group) or while a step runs.
     pub fn push(self, step: UndoStep) {
-        self.push_at(step, Instant::now());
+        self.push_at(step, crate::clock::now());
     }
 
     fn push_at(self, step: UndoStep, now: Instant) {
@@ -304,7 +304,7 @@ impl UndoStack {
             steps: Vec::new(),
         });
         let result = changes();
-        history.write().close_group(Instant::now());
+        history.write().close_group(crate::clock::now());
         result
     }
 
@@ -326,7 +326,7 @@ impl UndoStack {
         let mut entry = history.write().begin(true)?;
         run_redo(&mut entry);
         let name = entry.name.clone();
-        history.write().end_redo(entry, Instant::now());
+        history.write().end_redo(entry, crate::clock::now());
         Some(name)
     }
 

@@ -380,7 +380,7 @@ pub fn apply(state: &RefCell<State>, source: WheelSource, x: f32, y: f32) -> App
             };
             let mut state = state.borrow_mut();
             state.px_per_detent = per_detent;
-            let (delta, next) = step(state.clone(), WheelEvent { kind, dx, dy }, Instant::now());
+            let (delta, next) = step(state.clone(), WheelEvent { kind, dx, dy }, freya_core::clock::now());
             *state = next;
             (
                 Applied {

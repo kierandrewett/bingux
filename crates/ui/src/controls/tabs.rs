@@ -140,7 +140,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::animation::*;
 use freya::prelude::*;
@@ -1304,7 +1304,7 @@ impl Component for TabStrip {
         // strip reads (the machine reads none), and the animation that
         // redraws the strip while they grow back.
         let rapid = use_hook(|| Rc::new(RefCell::new(RapidClose::default())));
-        let started = use_hook(Instant::now);
+        let started = use_hook(crate::clock::now);
         // The tab the host was last told the pointer is on, and what the
         // scroll-into-view last did, so each change is reported once.
         let told = use_hook(|| Rc::new(Cell::new(None::<u64>)));
@@ -1473,7 +1473,7 @@ impl Component for TabStrip {
         let reaction = Duration::from_millis(tokens.motion(MOVE_MS));
         let held = rapid
             .borrow()
-            .tab_width(natural.tab, started.elapsed(), reaction);
+            .tab_width(natural.tab, crate::clock::elapsed(started), reaction);
         let fit = natural.held_at(geometry, held, effective, add);
         let content = geometry.content(effective, fit.tab).max(0.0);
         let range = (content - fit.region).max(0.0);
@@ -2169,7 +2169,9 @@ impl Component for TabStrip {
         let enter = {
             let rapid = rapid.clone();
             move |_: Event<PointerEventData>| {
-                rapid.borrow_mut().pointer_in_strip(true, started.elapsed())
+                rapid
+                    .borrow_mut()
+                    .pointer_in_strip(true, crate::clock::elapsed(started))
             }
         };
         let leave = {
@@ -2179,7 +2181,7 @@ impl Component for TabStrip {
             let mut tick = tick;
             move |_: Event<PointerEventData>| {
                 env.pointer_gone();
-                let now = started.elapsed();
+                let now = crate::clock::elapsed(started);
                 if !rapid.borrow().is_held() {
                     return;
                 }
@@ -2189,7 +2191,10 @@ impl Component for TabStrip {
                     let rapid = rapid.clone();
                     spawn(async move {
                         timer(reaction + Duration::from_millis(40)).await;
-                        if rapid.borrow_mut().settle(started.elapsed(), reaction) {
+                        if rapid
+                            .borrow_mut()
+                            .settle(crate::clock::elapsed(started), reaction)
+                        {
                             let next = tick.peek().wrapping_add(1);
                             tick.set(next);
                         }

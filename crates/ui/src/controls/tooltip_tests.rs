@@ -240,7 +240,7 @@ fn move_to(shot: &mut Snapshot, x: f32, y: f32) {
 }
 
 fn frame(shot: &mut Snapshot) {
-    shot.runner().poll_n(FRAME, 1);
+    shot.poll_n(FRAME, 1);
 }
 
 /// Steps until a bubble is fully opaque, and returns it.

@@ -52,7 +52,6 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
-use std::time::Instant;
 
 use freya::prelude::*;
 
@@ -164,7 +163,7 @@ impl FreyaPlugin for InspectorPlugin {
                 if *is_pressed {
                     for instance in watching(id) {
                         with(instance, |instance| {
-                            instance.history.record_input(Instant::now())
+                            instance.history.record_input(crate::clock::now())
                         });
                     }
                 }
@@ -177,7 +176,7 @@ impl FreyaPlugin for InspectorPlugin {
             } => {
                 for instance in watching(window.id()) {
                     with(instance, |instance| {
-                        instance.history.record_input(Instant::now())
+                        instance.history.record_input(crate::clock::now())
                     });
                     **consumed |=
                         pick_at(instance, effective_scale(window.id()), *position, *pressed);
@@ -611,7 +610,7 @@ fn window_closed(window: WindowId) {
 /// inspector asks for one more layout when its window next polls.
 fn capture(id: InstanceId, window: WindowId, tree: &Tree) {
     let due = with(id, |instance| {
-        !instance.paused && instance.throttle.due(Instant::now())
+        !instance.paused && instance.throttle.due(crate::clock::now())
     });
     if due != Some(true) {
         return;
@@ -621,7 +620,7 @@ fn capture(id: InstanceId, window: WindowId, tree: &Tree) {
         snapshot.mark_focused(*focus.focused_accessibility_id.peek());
     }
     with(id, |instance| {
-        instance.history.observe(&snapshot, Instant::now());
+        instance.history.observe(&snapshot, crate::clock::now());
         instance.snapshot = Some(Rc::new(snapshot));
         instance.version += 1;
     });

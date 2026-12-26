@@ -302,7 +302,7 @@ impl SmoothDamp {
     fn adaptive_omega(&self) -> f32 {
         let idle = self
             .last_event
-            .map_or(f32::MAX, |event| event.elapsed().as_secs_f32());
+            .map_or(f32::MAX, |event| freya_core::clock::elapsed(event).as_secs_f32());
         let omega = if idle > SETTLE_AFTER {
             SETTLE_OMEGA
         } else if self.motion_begin {
@@ -350,15 +350,15 @@ impl Default for Drag {
     fn default() -> Self {
         Self {
             velocity: Vector2D::zero(),
-            last_move: Instant::now(),
+            last_move: freya_core::clock::now(),
         }
     }
 }
 
 impl Drag {
     fn track(&mut self, delta: Vector2D) {
-        let now = Instant::now();
-        let elapsed_seconds = now.duration_since(self.last_move).as_secs_f32();
+        let now = freya_core::clock::now();
+        let elapsed_seconds = now.saturating_duration_since(self.last_move).as_secs_f32();
         if elapsed_seconds > 0.0 {
             self.velocity = self.velocity.lerp(-delta / elapsed_seconds, 0.5);
         }
@@ -406,9 +406,9 @@ impl ScrollController {
             if damp.adaptive {
                 let gap = damp
                     .last_event
-                    .map_or(f32::MAX, |event| event.elapsed().as_secs_f32());
+                    .map_or(f32::MAX, |event| freya_core::clock::elapsed(event).as_secs_f32());
                 damp.motion_begin = !is_animating || gap > CONTINUOUS_WITHIN;
-                damp.last_event = Some(std::time::Instant::now());
+                damp.last_event = Some(freya_core::clock::now());
             }
             if let Some(velocity) = velocity {
                 damp.velocity = velocity;
@@ -430,15 +430,15 @@ impl ScrollController {
 
         let animation_task = spawn(async move {
             platform.send(UserEvent::RequestRedraw);
-            let mut previous_frame = Instant::now();
+            let mut previous_frame = freya_core::clock::now();
 
             loop {
                 ticker.tick().await;
 
                 let elapsed_seconds = animation_clock
-                    .correct_elapsed_duration(previous_frame.elapsed())
+                    .correct_elapsed_duration(freya_core::clock::elapsed(previous_frame))
                     .as_secs_f32();
-                previous_frame = Instant::now();
+                previous_frame = freya_core::clock::now();
 
                 let target = scroll_controller.position();
                 let settled = damp.write().advance(target, elapsed_seconds);
@@ -470,7 +470,7 @@ impl ScrollController {
         let caught_velocity = self.stop();
         self.drag.set(Drag {
             velocity: caught_velocity,
-            last_move: Instant::now(),
+            last_move: freya_core::clock::now(),
         });
     }
 

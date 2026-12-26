@@ -1563,8 +1563,6 @@ dependencies = [
 [[package]]
 name = "freya-edit"
 version = "0.5.0-rc.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a938de40777e33b60ffff896a1e650abacded1bc8dd11a0a28f56d69b6dc091"
 dependencies = [
  "bitflags 2.13.2",
  "freya-clipboard",

@@ -20,7 +20,6 @@
 //! The menu keeps its query inside its own state ([`super::menu_nav`]) and
 //! uses the same row and pill helpers.
 
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use freya::prelude::*;
@@ -35,12 +34,14 @@ use crate::typography::{BODY, Ink};
 /// A row that does not match the query is drawn at this opacity.
 pub(crate) const DIMMED_OPACITY: f32 = 0.4;
 
-static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+thread_local! {
+    static START: Instant = crate::clock::now();
+}
 
 /// The time for [`menu_query`](super::menu_query): milliseconds since the
 /// process first asked.
 pub(crate) fn now_ms() -> Ms {
-    START.elapsed().as_millis() as Ms
+    START.with(|start| crate::clock::elapsed(*start).as_millis() as Ms)
 }
 
 /// The menu key of a key press, or `None` when the menu does not read it: a

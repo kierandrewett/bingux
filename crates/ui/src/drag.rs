@@ -19,7 +19,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::prelude::*;
 
@@ -211,10 +211,10 @@ impl Frames {
         let running = self.running.clone();
         let clock = self.clock.clone();
         spawn(async move {
-            let mut last = Instant::now();
+            let mut last = crate::clock::now();
             loop {
                 timer(FRAME).await;
-                let now = Instant::now();
+                let now = crate::clock::now();
                 let took = now.duration_since(last).min(LONGEST_FRAME);
                 let seconds = clock.correct_elapsed_duration(took).as_secs_f32();
                 last = now;

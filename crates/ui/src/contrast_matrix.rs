@@ -653,6 +653,18 @@ mod tests {
         }
     }
 
+    /// The CPU time this thread has used.
+    fn thread_cpu_time() -> std::time::Duration {
+        let mut now = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `now` is a valid `timespec` for the call to fill in.
+        let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+        assert_eq!(read, 0, "the thread's CPU clock can be read");
+        std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
     #[test]
     fn deriving_tokens_is_fast_for_every_scheme_and_accent() {
         // Each derive is a handful of bounded searches; a regression that
@@ -660,12 +672,14 @@ mod tests {
         for high_contrast in [false, true] {
             for scheme in [Scheme::PreferLight, Scheme::PreferDark] {
                 for accent in accent_names() {
-                    let started = std::time::Instant::now();
+                    // CPU time of this thread, not the wall: on a loaded machine the wall clock counts the time other
+                    // processes had the CPU, and a derive that takes 5 ms of work read as 600.
+                    let started = thread_cpu_time();
                     let _ = Tokens::derive(accent, scheme, false, high_contrast);
+                    let took = thread_cpu_time() - started;
                     assert!(
-                        started.elapsed().as_millis() < 500,
-                        "{accent} {scheme:?} contrast {high_contrast} took {:?}",
-                        started.elapsed()
+                        took.as_millis() < 500,
+                        "{accent} {scheme:?} contrast {high_contrast} took {took:?} of CPU"
                     );
                 }
             }

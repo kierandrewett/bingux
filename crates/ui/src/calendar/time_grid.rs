@@ -554,7 +554,7 @@ impl Component for TimeGrid {
                             target: Target::Slot { column, minutes },
                             ..
                         } => {
-                            let now = Instant::now();
+                            let now = crate::clock::now();
                             let again = last.get().is_some_and(|(at, x, y)| {
                                 now.duration_since(at) < DOUBLE_PRESS
                                     && (x - point.0).abs() < DRAG_SLOP * 2.0

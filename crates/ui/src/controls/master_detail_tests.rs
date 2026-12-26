@@ -158,7 +158,7 @@ fn footer(shot: &mut Snapshot) -> (f32, f32) {
 /// `count` steps of the animation clock, each one 16 ms of motion whatever the load of the machine.
 fn frames(shot: &mut Snapshot, count: u32) {
     for _ in 0..count {
-        shot.runner().poll_n(WALL, 1);
+        shot.poll_n(WALL, 1);
         // The tick that `poll_n` ended with is taken by the animations on the next poll: run it, so
         // the frame shows every tick so far.
         shot.runner().handle_events_immediately();

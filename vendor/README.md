@@ -1,8 +1,8 @@
 # Vendored Freya crates
 
-Copies of `freya-core`, `freya-winit`, `freya-components` and `freya-animation` 0.5.0-rc.10, plus
+Copies of `freya-core`, `freya-winit`, `freya-components`, `freya-animation` and `freya-edit` 0.5.0-rc.10, plus
 `torin` and `winit`, used through `[patch.crates-io]` in `crates/ui` and every app in `apps/`.
-Every manifest lists all six, so the whole Freya stack resolves one `freya-core`; a manifest that
+Every manifest lists all seven, so the whole Freya stack resolves one `freya-core`; a manifest that
 patches only some of them fails to build.
 The changes are panic resilience (`freya-core`, `freya-winit`) and scroll feel for a desktop:
 
@@ -402,3 +402,25 @@ the window it grew from, focus swallowed between a window and its popups), `exte
   Rec. 709), from `src/effects/data/shaders/multieffect.frag` of qtdeclarative 6.9.3. Upstream has
   `blur` and no way to change an image's colour; the lock screen's field draws the wallpaper blurred and a little more saturated
   behind its glass.
+
+## `freya-core` test clock
+
+- `freya-core/src/clock.rs` (new), `io/timer.rs`, `Cargo.toml` (`test-harness` feature): **one clock for everything that measures time.**
+  `clock::now()` and `clock::elapsed(since)` are the real clock, and `timer(duration)` is `async_io::Timer`, until a test calls
+  `clock::test::install()` on its thread (the feature is on with `bingux-ui`'s `testing` feature): then `now()` reads a clock that only
+  `clock::test::advance(by)` moves, and a timer fires when the clock has moved past its deadline. `Snapshot` steps the app 16 ms at a
+  time with no sleep, so a 500 ms hover delay is 32 steps. Without the feature none of it is compiled. `clock::real_now()` is for
+  time that must stay real.
+- Callers moved from `Instant::now()` and `.elapsed()` to the clock: `freya-core/src/events_combos.rs` (the multi-click window),
+  `freya-animation/src/hook.rs` (the delta of every animation step), and in `freya-components`
+  `scrollviews/{activity,shared,use_scroll_controller,wheel_accel}.rs` (scroll activity, the scrollbar's idle timer, the fling's
+  drag velocity and damping, the wheel's acceleration). Diagnostics (`guard.rs`, the `BINGUX_SCROLL_DEBUG` log) stay on the real clock.
+- `freya-components/src/cursor_blink.rs`: a `Timeout` of its own in place of `freya_sdk::timeout::Timeout`, which stamps the
+  real `Instant` and so never reported its time as elapsed under a test clock. `freya-components` still lists `freya-sdk` in its
+  manifest (the lock files of every app would change if it left); nothing in it uses the crate any more.
+- `freya-edit` (a copy of the crate without its `tests/` directory; its unit tests are in the source files):
+  `src/editor_history.rs` stamps a transaction with `freya_core::clock::now()` and measures the grouping window with
+  `clock::elapsed`, where upstream reads the real `Instant`. Under a test clock two edits group while the clock stands still
+  and part once a step has passed the window (`bingux-ui`'s `controls::text_field` tests type into a field across a step).
+- `freya-core/src/bingux_input.rs`: with the `test-harness` feature the held modifiers (`set_live_modifiers`, `live_modifiers`) are per thread
+  instead of one process-wide atomic: tests run side by side in one process, and one test's Alt held was seen by another.

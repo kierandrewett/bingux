@@ -242,14 +242,14 @@ fn grip(shot: &mut Snapshot, name: &str) -> Grip {
 fn frames(shot: &mut Snapshot, count: u32) {
     if shot.runner().animation_clock().speed() < 1.0 {
         for _ in 0..count {
-            shot.runner().poll_n(WALL, 1);
+            shot.poll_n(WALL, 1);
             // The tick that `poll_n` ended with is taken by the animations on the next poll: run
             // it, so the frame shows every tick so far.
             shot.runner().handle_events_immediately();
             shot.runner().sync_and_update();
         }
     } else {
-        shot.runner().poll_n(FRAME, count);
+        shot.poll_n(FRAME, count);
     }
 }
 

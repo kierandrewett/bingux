@@ -113,7 +113,7 @@ fn shot_sized(scene: Scene, size: (f32, f32)) -> Snapshot {
 /// One frame: a wait past the tick cap, so the animation clock moves by the
 /// same 16 ms every time, whatever else the machine is doing.
 fn frame(shot: &mut Snapshot) {
-    shot.runner().poll_n(STEP, 1);
+    shot.poll_n(STEP, 1);
 }
 
 /// Enough frames for every roll to have finished.

@@ -142,7 +142,7 @@ fn centre(area: Area) -> f32 {
 /// One step of the animation clock: wait past the tick cap, so the animation
 /// moves by exactly the cap at the clock's speed.
 fn step(shot: &mut Snapshot) {
-    shot.runner().poll_n(Duration::from_millis(40), 1);
+    shot.poll_n(Duration::from_millis(40), 1);
 }
 
 /// Click the centre of the text `text` (a label, or a paragraph on a phone).
