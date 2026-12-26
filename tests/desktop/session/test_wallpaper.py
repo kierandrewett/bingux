@@ -489,6 +489,54 @@ def test_right_clicks_straight_after_each_other_close_and_open_the_menu_in_turn(
     )
 
 
+def test_right_clicks_at_one_place_close_and_open_the_menu_in_turn(start):
+    """The card opens with its corner at the pointer, so the next click at the same place lands on the card's own rectangle, at the
+    corner its rounding cuts away. It is an outside click like any other: it closes the menu, and the one after it opens it again."""
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    width, height = physical(session)
+    wait_for_picture(session, covered(session.root / "home" / "Pictures" / "a.png", width, height))
+    before = session.settled()
+    left, top, _, _ = session.size
+    x, y = left + 300, top + 200
+    for round_ in range(6):
+        # A click and the whole fade of the card it closes or opens, so each click meets the state the one before left.
+        session.click(x, y, button="right", settle=1.0)
+        if round_ % 2 == 0:
+            session.wait_until(
+                lambda: card_at(session, before, x, y), 10, f"click {round_}: the menu open at the pointer", interval=0.1
+            )
+        else:
+            session.wait_until(
+                lambda: popup_box(session, before, session.capture()) is None,
+                10,
+                f"click {round_}: the menu closed by a click at the place it opened at",
+                interval=0.1,
+            )
+
+
+def test_right_clicks_spammed_at_one_place_end_in_a_state_the_next_click_flips(start):
+    """A person who right-clicks fast at one place can lose a click to the compositor's turn (docs: `design/surfaces/wallpaper.md`),
+    but never leaves the menu in a state that ignores clicks: one click after the spam always turns it round."""
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    width, height = physical(session)
+    wait_for_picture(session, covered(session.root / "home" / "Pictures" / "a.png", width, height))
+    before = session.settled()
+    left, top, _, _ = session.size
+    x, y = left + 300, top + 200
+    session.move(x, y)
+    for _ in range(14):
+        session.click(button="right", settle=0.05)
+    time.sleep(1.5)
+    was_open = popup_box(session, before, session.settled()) is not None
+    session.click(x, y, button="right", settle=1.0)
+    if was_open:
+        session.wait_until(
+            lambda: popup_box(session, before, session.capture()) is None, 10, "one more click to close the open menu", interval=0.1
+        )
+    else:
+        session.wait_until(lambda: card_at(session, before, x, y), 10, "one more click to open the closed menu", interval=0.1)
+
+
 def test_a_left_click_on_the_bare_desktop_opens_nothing(start):
     session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
     before = session.settled()
