@@ -24,6 +24,7 @@ import pytest
 from bxdesktop import Session, backdrop
 from bxdesktop.kdl import SessionConfig, native_plugin
 from bxdesktop.session import processes_in_namespace
+from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -414,29 +415,68 @@ def test_arrows_move_the_selection_and_return_activates_it(start):
     wait_for_card(session, blank, present=False)
 
 
-def test_the_launch_effect_leaves_the_desktop_showing_around_its_icon(start):
+# How many times the effect is played, at most, to have a frame of it: the frames come from threads that each spend 100 ms or more
+# over a capture, so one playing of 260 ms is seen by some of them or, on a busy machine, by none.
+LAUNCH_ATTEMPTS = 6
+# What differs from the desktop counts as the icon when it is at least this many px across, as a single stray pixel is not.
+ICON_MIN = 20
+
+
+def queries_for(daemon: Daemon, text: str) -> list[dict]:
+    return [message for message in daemon.of("query") if message["query"] == text]
+
+
+def launch_change(shot, blank: np.ndarray):
+    """The box of what differs from `blank` below the bar in `shot`, or None when the desktop is as it was."""
+    return changed_box(blank[BAR + 2 :], shot.pixels[BAR + 2 :])
+
+
+def test_the_launch_effect_leaves_the_desktop_showing_around_its_icon(start, request):
     """`SearchLaunchEffect.qml` is the activated row's icon growing away over the desktop: a card as big as the icon's burst,
-    with nothing behind the icon. Over a bright wallpaper no pixel of any frame of it is black."""
+    with nothing behind the icon. Over a bright wallpaper no pixel of any frame of it is black.
+
+    The icon lives 260 ms and a capture takes about as long, so the frames are taken by several threads from before the key to a
+    second after the daemon heard the activation, and on the glass look an activation is repeated until a frame shows the icon: how
+    many frames fall inside the effect depends on how busy the machine is, so the test asks for a frame of it, not for a number of
+    frames. The card (65 ms of fade) is not what this checks. The flat look (the software renderer) is reduced motion, which draws
+    the icon nowhere: there the burst's surface only has to leave the screen as black-free as it was."""
     session, daemon = start(wallpaper=True)
+    glass = request.config.getoption("--renderer") != "software"
     blank = session.settled().pixels.copy()
-    session.key("Super_L")
-    wait_for_card(session, blank)
-    session.type("fi")
-    session.wait_until(lambda: daemon.of("query"), 10, "the query to reach the daemon")
-    time.sleep(0.8)
-    session.key("Return")
-    session.wait_until(lambda: daemon.of("activate"), 10, "the activation to reach the daemon")
     width, height = session.size[2], session.size[3]
-    frames = 0
-    deadline = time.monotonic() + 2.5
-    while time.monotonic() < deadline:
-        shot = session.capture()
-        frames += 1
-        black = backdrop.black_pixels(shot, (0, BAR + 2, width, height))
-        if black:
-            session.screenshot("launch-effect-black")
-        assert not black, f"{len(black)} black pixels in frame {frames} after the activation: {black[:6]}"
-    assert frames > 3, "frames were looked at while the effect plays"
+    caught = looked = 0
+    for attempt in range(1, LAUNCH_ATTEMPTS + 1):
+        session.key("Super_L")
+        wait_for_card(session, blank)
+        asked = len(queries_for(daemon, "fi"))
+        session.type("fi")
+        session.wait_until(lambda: len(queries_for(daemon, "fi")) > asked, 10, "the query to reach the daemon")
+        time.sleep(0.8)
+        heard = len(daemon.of("activate"))
+
+        def activate() -> None:
+            session.key("Return")
+            session.wait_until(lambda: len(daemon.of("activate")) > heard, 10, "the activation to reach the daemon")
+
+        for shot in session.frames_around(activate, 1.0):
+            box = launch_change(shot, blank)
+            if box is not None and box[2] - box[0] >= CARD_WIDTH // 2:
+                continue  # the card, before it closed
+            looked += 1
+            caught += box is not None and min(box[2] - box[0], box[3] - box[1]) >= ICON_MIN
+            black = backdrop.black_pixels(shot, (0, BAR + 2, width, height))
+            if black:
+                Image.fromarray(shot.pixels).save(session.artefacts / "launch-effect-black.png")
+            assert not black, (
+                f"{len(black)} black pixels in a frame of the activation (attempt {attempt}): {black[:6]}, "
+                f"what differs from the desktop: {box}"
+            )
+        wait_for_card(session, blank, present=False)
+        if attempt >= 2 and (caught or not glass):
+            break
+    if glass:
+        assert caught, f"none of {looked} frames over {LAUNCH_ATTEMPTS} activations showed the icon growing away"
+    assert looked > 3, "frames were looked at while the effect plays"
 
 
 def test_right_at_the_end_of_a_file_opens_its_preview_and_left_closes_it(start):
