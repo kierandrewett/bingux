@@ -1,9 +1,8 @@
-//! `bingux-shell-client`: the Wayland client the shell's plugins start (`design/surfaces/capture.md`, "The worker";
-//! `design/surfaces/emoji.md`, "Insertion").
+//! `bingux-shell-client`: the Wayland client the shell's plugins start (`design/surfaces/capture.md`, "The worker").
 //!
 //! A plugin is a library in the compositor's process: it cannot be a Wayland client of its own compositor, and the encoding of a
-//! picture or a video must not run on the thread that draws the desktop. So a plugin that needs the screen's pixels or has to type
-//! into another app starts this program for the job:
+//! picture or a video must not run on the thread that draws the desktop. So a plugin that needs the screen's pixels or has to show
+//! a notification starts this program for the job:
 //!
 //! | Command                                | Reads                    | Does                                                                |
 //! | -------------------------------------- | ------------------------ | ------------------------------------------------------------------- |
@@ -13,13 +12,12 @@
 //! | `choose-folder`                        |                          | asks the file chooser of the desktop portal for a folder            |
 //! | `notify KIND PATH [CLIPBOARD]`         |                          | the notification of a saved capture and its buttons, until closed   |
 //! | `notify-failure TEXT`                  |                          | the notification that a capture failed ("Capture failed")           |
-//! | `insert-text TEXT`                     |                          | types the text into the focused app's text field as an input method |
+//! | `notify-message TITLE TEXT`            |                          | an error notification with that title and text                      |
 //!
 //! Every job prints its events as one JSON object a line. A recording ends when the program is sent `SIGTERM` or `SIGINT`.
 
 mod clipboard;
 mod events;
-mod input;
 mod notify;
 mod paths;
 mod pixels;
@@ -66,7 +64,7 @@ fn stop_flag() -> Arc<AtomicBool> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: bingux-shell-client capabilities | preview --dir DIR --token TOKEN | capture [--state FILE] | choose-folder | notify KIND PATH [CLIPBOARD] | notify-failure TEXT | insert-text TEXT"
+        "usage: bingux-shell-client capabilities | preview --dir DIR --token TOKEN | capture [--state FILE] | choose-folder | notify KIND PATH [CLIPBOARD] | notify-failure TEXT | notify-message TITLE TEXT"
     );
     ExitCode::from(2)
 }
@@ -177,20 +175,14 @@ fn main() -> ExitCode {
                 }
             }
         }
-        "insert-text" => {
-            let Some(text) = arguments.get(1) else {
+        "notify-message" => {
+            let (Some(title), Some(text)) = (arguments.get(1), arguments.get(2)) else {
                 return usage();
             };
-            match input::insert(text, std::time::Duration::from_secs(3)) {
+            match notify::message(title, text) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(message) => {
                     eprintln!("bingux-shell-client: {message}");
-                    if let Err(error) = notify::message(
-                        "Could not insert emoji",
-                        message.trim_start_matches("Could not insert emoji: "),
-                    ) {
-                        eprintln!("bingux-shell-client: {error}");
-                    }
                     ExitCode::FAILURE
                 }
             }
