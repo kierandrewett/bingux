@@ -88,7 +88,8 @@ pub fn on_shutdown(hook: impl FnOnce() + 'static) {
     SHUTDOWN.with(|hooks| hooks.borrow_mut().push(Box::new(hook)));
 }
 
-/// The generation retires: the plugin's hooks run, then the shell and the follower are dropped, which stops what they own.
+/// The generation retires: the plugin's hooks run, then the shell takes everything it made out of the tree and gives the seat back
+/// ([`Shell::teardown`]), then the shell and the follower are dropped, which stops what they own.
 fn shutdown() {
     let hooks = SHUTDOWN.with(|hooks| std::mem::take(&mut *hooks.borrow_mut()));
     for hook in hooks.into_iter().rev() {
@@ -102,6 +103,8 @@ fn shutdown() {
         if let Some(timer) = running.timer.take() {
             let _ = timer.subscription.unsubscribe();
         }
+        // What the shell drew leaves the tree and what it held of the seat is given back, before the shell is dropped.
+        running.shell.teardown();
         drop(running);
     }
     // Last: what the shell said while it went is in the queue.

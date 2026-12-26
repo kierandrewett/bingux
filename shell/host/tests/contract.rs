@@ -1634,6 +1634,49 @@ fn a_popup_takes_the_keyboard_and_escape_gives_it_back() {
 }
 
 #[test]
+fn a_shell_that_is_torn_down_leaves_none_of_its_nodes_in_the_tree_and_gives_the_seat_back() {
+    let mut popups = with_popup(|| PopupSpec {
+        grab: true,
+        ..plain_popup()
+    });
+    let (_, node) = popups.open();
+    let (window, bar) = (popups.window, popups.bar);
+    popups.rig.shell.handle().mount(
+        MountSpec::new("titlebar", Nid(window), (200.0, 32.0)),
+        Box::new(Probe::new(&popups.seen)),
+    );
+    let rig = &mut popups.rig;
+    rig.turn();
+    assert_eq!(rig.comp.named("bar DP-1"), Some(bar.0), "the bar");
+    let titlebar = rig.comp.named("titlebar#1").expect("the mount");
+    assert_eq!(rig.comp.parent_of(titlebar), Some(window), "under the window");
+    assert_eq!(rig.stage().focus(), Some(node), "the popup holds the keyboard");
+    assert_eq!(rig.comp.claimed(), ["keyboard"], "and the grab");
+    assert_eq!(rig.stage().reserved(DP1), [32, 0, 0, 0], "the bar reserves its room");
+
+    rig.shell.teardown();
+    rig.turn();
+
+    assert!(
+        rig.comp.ids_of_class("buffer").is_empty(),
+        "no buffer node is left: bar, card, catcher and titlebar are gone"
+    );
+    for name in ["bar DP-1", "bingux-popups DP-1", "bingux-popups-catcher DP-1", "titlebar#1"] {
+        assert!(rig.comp.named(name).is_none(), "{name} is gone");
+    }
+    assert!(rig.comp.exists(window), "the window is the compositor's, and stays");
+    assert_eq!(
+        rig.stage().focus(),
+        Some(Nid(window)),
+        "the keyboard is where it was before the popup took it"
+    );
+    assert!(rig.comp.claimed().is_empty(), "the grab is given back");
+    assert_eq!(rig.stage().reserved(DP1), [0, 0, 0, 0], "so is the room");
+    assert!(rig.shell.open_popups().is_empty());
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
 fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
     let mut popups = with_popup(plain_popup);
     let (_, node) = popups.open();
