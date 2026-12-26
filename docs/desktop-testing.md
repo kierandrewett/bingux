@@ -190,18 +190,24 @@ in 0.03%); a defect is slow again and again on the same kind of turn. The turn j
 (`judge_turns` is one session of it), applies this:
 
 - Every session starts a stall canary beside the compositor (`tests/lib/stall-canary.c`, built by `wlinput.build_stall_canary`, started
-  through `procguard.popen` so it leads its own process group and dies with the harness). It does 2 ms of arithmetic and sleeps
-  450 ms, forever, at the harness's priority and with no heap, and writes `canary.log`: one `canary stall` line for each burst charged
-  over 5 ms of CPU time and a `canary bursts` heartbeat every 8 bursts. That is 0.44% of one CPU. A stall hits a burst whatever the sleep
-  before it (6.3% of 2 ms bursts after a 5 ms sleep, 6.1% after 100 ms, on the build machine), so a long sleep leaves the rate
-  unchanged. The canary gives the rate of stalls for each millisecond of CPU time, and the largest stall, in the same minutes as the
+  through `procguard.popen` so it leads its own process group and dies with the harness). Six threads run bursts and sleep 100 ms
+  between them, forever, at the harness's priority. A burst is rounds of what the shell's turns do: map a megabyte of fresh memory,
+  write a byte to each of its pages, unmap it ("What the canary does in a burst" below says why). Four threads run bursts of about 2 ms
+  of CPU time and two run bursts of about 0.5 ms. The canary writes `canary.log`: one `canary stall` line for each burst charged over
+  5 ms of CPU time and a `canary bursts` heartbeat every 8 bursts. That is 8.8% of one CPU on an idle machine (1.1% of 8) and about the
+  same work on the loaded build machine, where a sleeping thread wakes 60 ms late and the six threads make 30 bursts a second between
+  them; the old canary (one thread, 2 ms of arithmetic, 450 ms) was 0.44%. A stall hits a burst whatever the sleep before it
+  (6.3% of 2 ms bursts after a 5 ms sleep, 6.1% after 100 ms, on the build machine), so a long sleep leaves the rate unchanged; what a
+  session needs is bursts: see "How many bursts" below. The canary gives the rate of stalls for each millisecond of CPU time, the
+  largest stall, and with its two lengths of burst the power of the length at which stalls hit (below), in the same minutes as the
   turns it judges. A session is read with its own canary and no other (the stalls expected for a kind of a run are the sum of each
   session's own), and a rate read off few bursts is taken at its upper 95% bound.
 - The timed turns of a log are grouped by kind: the plugin and the part of the turn that the time went to (`render`, `events`,
   `requests`, `reconcile`, `deadlines`, `tick`, `other`, the plugin's entry, a plugin's own named turn such as `sync`, and the picture
   `write`), and a turn that gave a node its first picture (`first_paints` on its line) is the kind `first` whatever else it did. A stall
   lands on a part in proportion to the CPU time the part takes, and a turn is hit more often the longer it runs, so each kind has a number
-  of stalls expected: the canary's rate (a burst of 2 ms) scaled to the lengths of the kind's timed turns by `HAZARD_EXPONENT`. A kind
+  of stalls expected: the canary's rate (a burst of 2 ms) scaled to the lengths of the kind's timed turns by the power of the length that
+  the canary of the run measured (`measured_exponent`, between 1 and `HAZARD_EXPONENT`, 1.5). A kind
   fails when its turns over the 5 ms budget pass `expected + 3*sqrt(expected) + 2`. A turn of 30 ms that repeats fails, and so does one
   that costs a stall's time every time; a stall alone, or a few spread over many kinds, does not.
 - A first picture and an entry happen once for each node and plugin of a session, with no fast siblings to excuse them, so each is a kind
@@ -212,10 +218,19 @@ in 0.03%); a defect is slow again and again on the same kind of turn. The turn j
   every session adds up: a first picture slow in every session of a run, or in one of four, fails it, and one in thirty-three does not.
 - A kind that is slow in more than half of its turns, at least twice, fails whatever its allowance, and so does a plugin that is slow in
   more than half of all its timed turns, at least three, however they divide among its kinds. What the stalls may excuse of a hot kind
-  (1,000 timed turns or more) is capped at 2% of its turns and the slack, whatever the stall rate says: with a canary charged in 9% of its
-  bursts the allowance of 5,000 turns of 1 ms is over 3% of them, and a regression of 3% passed before the cap.
-- One turn over the largest stall the canary of its session saw plus 20 ms (never under 100 ms) fails on its own: no stall seen on the
-  machine explains it. So does a slow turn whose line shows it asleep for 50 ms or more, which no stall causes.
+  (1,000 timed turns or more) is capped: with the power of the length measured, at the stalls that 1.5 times the measured rate expects
+  (never more than the 95% upper bound gives; the 650-burst canary of a 25 s session reads at 1.35 times its rate and is not capped, the
+  old canary of about 100 bursts read at 2.4 times at 3%); with it not measured (a canary of one length, or fewer than 30 stalls of a length in the
+  run) or the canary of a session having seen fewer than 10 stalls, at 2% of its turns and the slack, whatever the stall rate says: with
+  a canary charged in 9% of its bursts the allowance of 5,000 turns of 1 ms is over 3% of them, and a regression of 3% passed before the cap.
+- One turn over the largest stall the canary of its session saw plus 20 ms (never under 160 ms) fails on its own: no stall seen on the
+  machine explains it. On the build machine at a load of 90 the canary's bursts were charged 60 to 80 ms in most stalls, over 100 ms in
+  48 of 46,792 bursts (3.5% of the stalls: two stalls in a row), over 150 ms in 4 and 256 ms at most, so a floor of 100 ms failed
+  sessions for turns of 137, 147 and 150 ms that two stalls made, and 160 ms is over 99.7% of the stalls. So does a slow turn whose line
+  shows it asleep (on neither a CPU nor the run queue) for more than 100 ms, or for more than 50 ms with more than two voluntary
+  switches: a stall leaves no sleep (a canary that never blocks, 7,416 bursts, 369 of them stalls, was asleep for 0.7 ms at most), but the
+  machine wakes a thread that blocked briefly late: a turn that blocks for 1 ms (one voluntary switch) was asleep for over 50 ms in 1.18%
+  of 7,384 turns, over 100 ms in one, never over 200 ms. A turn asleep for 50 to 100 ms with one or two switches is a slow turn of its kind.
 - A session whose canary was charged in more than a quarter of its bursts (20 or more of them) was run on a machine too busy for a verdict
   on 5 ms turns: it is left out, and a run with no session left is inconclusive. `assert_ok` then skips the test and `shell-budget.py`
   exits 77, which `shell-session.sh` reports as "not judged" and does not count as a pass or a failure.
@@ -253,6 +268,74 @@ ticks and renders, 38 to 42 of 49 to 54 allowed, are the nearest: at a rate that
 deviations, and it cannot tell a defect in them from the stalls). The same judge passes a run of `session/test_window_frames.py` (31
 sessions, 1,420 timed turns, a canary of 368 bursts with 6 stalls): 3 slow turns, 3 expected; and again in a quiet minute (379 bursts, 8
 stalls): none.
+
+### What the canary does in a burst
+
+The first canary did arithmetic, and the dock's turns were slow about twice as often as its rate said (a dock run at a load of 90: 100 slow
+renders against 54 expected, 97 slow ticks against 49, 22 slow writes against 9). The rate of a kind of turn is the same for each
+millisecond of CPU in kinds of unrelated code: 4.5% of each millisecond in the renders, 5.0% in the ticks, 6.9% in the writes, 3.8% in
+`other`, while arithmetic bursts of 0.5 ms were hit in 1.9 to 2.4% of each millisecond whether one every 8 ms or one every 100 ms. What the
+shell's turns do that arithmetic does not is touch memory. Bursts of four kinds of work ran side by side for 15 minutes in three threads
+each, one every 100 ms, on the build machine at a load of 90 to 100:
+
+| work in a burst                                                  | bursts | charged over 5 ms | for each ms of CPU |
+| ---------------------------------------------------------------- | ------ | ----------------- | ------------------ |
+| arithmetic, 0.43 ms                                              | 14,595 | 0.71%             | 1.54%              |
+| map 1 MiB of fresh memory, write its 256 pages, unmap (0.43 ms)  | 13,956 | 2.24%             | 4.98%              |
+| copy 1 MiB between two buffers that were mapped before (0.08 ms) | 14,736 | 0.15%             | 1.51%              |
+| 200 `write(2)` calls to `/dev/null` (0.03 ms)                    | 14,728 | 0.03%             | 0.96%              |
+
+Writing to fresh pages is hit 3.2 times as often as arithmetic of the same CPU time, and at the rate of the shell's turns. Copying,
+and system calls that map nothing, are hit like arithmetic. So the burst is rounds of the fresh-memory work: of the six threads' bursts
+in a run of two minutes at that load, 226 of 2,204 long bursts (1.9 ms) were charged over 5 ms (10.3%) and 35 of 1,325 short ones
+(0.48 ms) (2.6%): 5.4 and 5.5% of each millisecond, where the arithmetic canary was hit in 1.4 to 3.4%.
+
+### The power of the length depends on the load
+
+`HAZARD_EXPONENT` was fitted to three runs at a load of 2 to 4 with a few stalls each. At a load of 50 to 90 (the load the shared build
+machines have) bursts of 0.5 ms and of 2 ms ran side by side for 20 minutes in four threads each: the 2 ms bursts were charged over 5 ms in
+1,507 of 31,851 (4.73%; 904 of them 55 ms or more) and the 0.5 ms bursts in 363 of 33,186 (1.09%; 262 of them 55 ms or more), 4.3 and 3.6
+times less for a quarter of the work: a power of 1.05 (0.92 counting the large stalls). The same turns of a session agree. The dock's slow
+turns of one run at that load were 0.2% of its 7,200 writes (0.04 ms of CPU each), 1.6% of its 4,667 renders (0.39 ms), 2.4% of its 3,969
+ticks (0.51 ms) and 5.4% of its 299 `other` turns (0.92 ms): in proportion to the time of a turn, and 4.1 to 5.8% of each millisecond of CPU
+in kinds of unrelated code. The same run judged at a power of 1.0 expects 75 slow renders (75 seen) and 86 slow ticks (95), at 1.5 it
+expects 47 and 55. A power that depends on the load cannot be a constant of the judge, so the canary measures it: two of its six threads do
+bursts of 0.5 ms (`logs.measured_exponent`: the log of the ratio of the two rates over the log of the ratio of the lengths, at its upper
+95% bound, between 1 and 1.5, and 1.5 when the run's canaries saw fewer than 30 stalls of either length). It is measured over the run,
+not for each session: a session has two or three stalls of the short bursts.
+
+### How many bursts
+
+A stall is not a regular event of the machine. Four canary threads of 2 ms sampled 31,851 bursts in 20 minutes at 26 bursts a second
+(4.73% charged over the budget), and in windows of 60 s the rate went from 2.6% to 6.9% (in windows of 25 s from 2.1% to 9.4%): the
+variance of the stalls of a window is 1.3 times a binomial's at windows of 1 s, 2.4 at 10 s, 4.2 at 30 s. So a rate measured earlier,
+or in another session, says little of this session, which is why each session has its own canary, and why the explanation "a canary of
+about 100 bursts sees too few stalls" is half the story. The rest is that the canary was not the problem it looked like: a single thread of
+one burst each 452 ms (the old canary, 2,112 bursts in 20 minutes) measured 4.5% beside a single thread of one burst each 40 ms (7,525
+bursts, 4.77%), and a stall hits the same turn at a rate that is the same whatever the density. A session's turns were hit uniformly
+in time as well: over the 33 sessions of the dock run the number of large stalls in a session's turns was a Poisson count at one rate
+per millisecond of CPU (chi-square 31.9 on 32), with no correlation with the previous session's (-0.14) and 0.15 with the sparse canary
+of its own session: the canary of 54 to 120 bursts was too coarse to see the 2.6 to 6.9% of its minute.
+
+What a canary needs is a bound on the rate that is close to the rate. For a stall rate of 4.7% of 2 ms bursts, thinning the 20-minute
+record of the four threads to the density of a canary and reading it at its upper 95% bound:
+
+| session | bursts a second      | bursts | median upper bound / rate | bound within 1.5 times the rate |
+| ------- | -------------------- | ------ | ------------------------- | ------------------------------- |
+| 25 s    | 1.8 (the old canary) | 45     | 2.73                      | 4%                              |
+| 25 s    | 6                    | 150    | 1.80                      | 25%                             |
+| 25 s    | 13                   | 326    | 1.50                      | 49%                             |
+| 25 s    | 26                   | 651    | 1.35                      | 96%                             |
+| 60 s    | 1.8                  | 108    | 1.96                      | 20%                             |
+| 60 s    | 6                    | 359    | 1.47                      | 54%                             |
+| 60 s    | 13                   | 782    | 1.31                      | 90%                             |
+| 60 s    | 26                   | 1,561  | 1.21                      | 100%                            |
+
+(For a 60 s session at a stall rate of 3% the same sums, binomial and at the Wilson bound, give 170 bursts for a bound 2 times the rate, 517 for 1.5 times and 1,253 for 1.3 times: the 100 bursts of the old canary read it at 2.4 times.) The canary
+now makes 18 long bursts a second (4 threads that sleep 100 ms and wake 60 ms late; the table's rows of 13 and 26 a second bracket it),
+about 450 in a 25 s session and 1,100 in a 60 s one: a bound about 1.45 and 1.25 times the rate. A thread that sleeps less would make
+more bursts on a machine that is not loaded, where the sleep is all there is, and would cost more of its CPU: the sleep is 100 ms so that
+an idle machine has 40 bursts a second (8.8% of one CPU).
 
 Removing the stalls needs a change at the node, which this repository does not hold: the hypervisor reporting steal time to the guest
 (KVM steal time, with `CONFIG_PARAVIRT_TIME_ACCOUNTING` in the guest kernel) so that the thread's CPU clock excludes stolen time, or

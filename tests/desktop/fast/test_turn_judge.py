@@ -152,8 +152,8 @@ def test_the_canary_is_read_from_its_lines():
     assert QUIET.expected_stalls(2.0**logs.HAZARD_EXPONENT) == pytest.approx(QUIET.rate_upper)
     assert QUIET.expected_stalls(4 * 2.0**logs.HAZARD_EXPONENT) == pytest.approx(4 * QUIET.rate_upper)
     assert QUIET.largest_us == 48_000
-    # No stall over 80 ms was seen, so the floor of 100 ms is the limit; a canary that saw a larger one moves it.
-    assert QUIET.single_turn_limit_us == 100_000
+    # No stall over 80 ms was seen, so the floor of 160 ms is the limit; a canary that saw a larger one moves it.
+    assert QUIET.single_turn_limit_us == 160_000
     assert Canary.parse(canary_text(500, 4, charged_us=(150_000,))).single_turn_limit_us == 170_000
 
 
@@ -163,7 +163,7 @@ def test_a_canary_that_saw_no_stall_still_has_an_upper_bound_and_one_that_did_no
     assert (quiet.bursts, quiet.stalls, quiet.rate) == (64, 0, 0.0)
     # Few bursts say little: the upper bound is wide, and it is what the allowance is made of.
     assert quiet.rate_upper > 0.04
-    assert quiet.single_turn_limit_us == 100_000
+    assert quiet.single_turn_limit_us == 160_000
     none = Canary()
     assert none.expected_stalls(100.0) == 0.0
     assert "no canary ran" in none.describe()
@@ -211,15 +211,17 @@ def test_a_kind_that_costs_a_stalls_size_every_time_fails_the_same_way():
 
 
 def test_one_turn_over_the_largest_canary_stall_plus_a_margin_fails_alone():
+    # The floor is above two stalls of the machine's quantum (60 to 80 ms each): a turn two stalls made 150 ms long is the machine's.
     assert judge_turns(log_of([slow_turn(90_000)], 4000), QUIET).ok
-    for cpu in (101_000, 160_000, 300_000):
+    assert judge_turns(log_of([slow_turn(150_000)], 4000), QUIET).ok
+    for cpu in (161_000, 200_000, 300_000):
         verdict = judge_turns(log_of([slow_turn(cpu)], 4000), QUIET)
         assert not verdict.ok, f"{cpu} us is more than any stall of this machine: {verdict.report}"
         assert len(verdict.alone) == 1 and "ALONE dock/render slow turn" in verdict.report
-    # The limit follows the machine: a canary that saw a stall of 140 ms excuses a turn of 150.
-    big = Canary.parse(canary_text(1000, 20, charged_us=(30_000, 140_000)))
-    assert big.single_turn_limit_us == 160_000
-    assert judge_turns(log_of([slow_turn(150_000)], 4000), big).ok
+    # The limit follows the machine: a canary that saw a stall of 190 ms excuses a turn of 200.
+    big = Canary.parse(canary_text(1000, 20, charged_us=(30_000, 190_000)))
+    assert big.single_turn_limit_us == 210_000
+    assert judge_turns(log_of([slow_turn(200_000)], 4000), big).ok
     assert not judge_turns(log_of([slow_turn(300_000)], 4000), big).ok
 
 
@@ -391,7 +393,7 @@ def test_a_report_counts_timed_turns_of_every_kind(tmp_path: Path):
     assert report.judge_turns(LOADED).ok
 
 
-def test_the_canary_program_logs_its_start_and_a_heartbeat_and_nothing_else_on_a_quiet_machine(tmp_path: Path):
+def build_canary(tmp_path: Path) -> Path:
     compiler = shutil.which("cc")
     if compiler is None:
         pytest.skip("no C compiler")
@@ -404,28 +406,70 @@ def test_the_canary_program_logs_its_start_and_a_heartbeat_and_nothing_else_on_a
             "-Wall",
             "-Wextra",
             "-Werror",
+            "-pthread",
             str(REPO / "tests/lib/stall-canary.c"),
             "-o",
             str(program),
         ],
         check=True,
     )
+    return program
+
+
+def _bursts_so_far(text: str) -> int:
+    canary = Canary.parse(text)
+    return canary.bursts + canary.short_bursts
+
+
+def run_canary(program: Path, tmp_path: Path, *args: str, bursts: int = 8) -> str:
     log = tmp_path / "canary.log"
     with log.open("wb") as out:
-        process = subprocess.Popen([str(program), "500", "3000"], stdout=out, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([str(program), *args], stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 20
-            while time.monotonic() < deadline and "canary bursts" not in log.read_text():
+            while time.monotonic() < deadline and _bursts_so_far(log.read_text()) < bursts:
                 time.sleep(0.1)
         finally:
             process.kill()
             process.wait()
-    text = log.read_text()
-    assert text.startswith("canary start work_us=500 sleep_us=3000\n"), text
-    assert "canary bursts n=8 " in text
+    return log.read_text()
+
+
+def test_the_canary_program_logs_its_start_and_a_heartbeat_and_nothing_else_on_a_quiet_machine(tmp_path: Path):
+    text = run_canary(build_canary(tmp_path), tmp_path, "500", "3000", "4", "0")
+    assert text.startswith("canary start work_us="), text
+    start = text.splitlines()[0]
+    assert start.endswith(" sleep_us=3000 threads=4"), text
+    assert "canary bursts n=" in text and " short=0\n" in text
     canary = Canary.parse(text)
-    assert canary.bursts >= 8
-    assert canary.work_us == 500
+    assert canary.bursts >= 8 and canary.short_bursts == 0
+    assert canary.work_us > 0 and canary.short_work_us == 0
+
+
+def test_a_third_of_the_canarys_threads_run_the_short_bursts_and_say_so():
+    # `canary_text` of the shipped format: 6 threads, 2 of them of 0.5 ms; their stalls name their own work.
+    text = (
+        "canary start work_us=2000 sleep_us=100000 threads=6 short_us=500\n"
+        "canary stall n=3 at_ms=300 cpu_us=70000 wall_us=90000 work_us=2000 short=1\n"
+        "canary stall n=7 at_ms=700 cpu_us=66000 wall_us=80000 work_us=500 short=3\n"
+        "canary bursts n=16 at_ms=1600 short=5\n"
+    )
+    canary = Canary.parse(text)
+    assert (canary.bursts, canary.work_us, canary.charged_us) == (11, 2000, (70_000,))
+    assert (canary.short_bursts, canary.short_work_us, canary.short_charged_us) == (5, 500, (66_000,))
+    assert Canary.parse(canary.text()) == canary, "the summary of a run keeps both lengths"
+    pooled = Canary.pooled([canary, canary])
+    assert (pooled.bursts, pooled.short_bursts, pooled.stalls, pooled.short_stalls) == (22, 10, 2, 2)
+
+
+def test_the_canary_program_runs_bursts_of_two_lengths_when_it_is_asked_to(tmp_path: Path):
+    text = run_canary(build_canary(tmp_path), tmp_path, "2000", "3000", "6", "400", bursts=32)
+    assert " sleep_us=3000 threads=6 short_us=" in text.splitlines()[0], text
+    canary = Canary.parse(text)
+    assert canary.bursts >= 8 and canary.short_bursts >= 4, "two of six threads run the short bursts"
+    assert canary.work_us > canary.short_work_us > 0, (
+        "the work is a whole number of rounds of fresh memory, the short ones fewer"
+    )
 
 
 # ---- the turns that happen once for each node, plugin or session, and the kinds that are slow every time ---------------------------
@@ -690,3 +734,88 @@ def test_shell_budget_fails_a_first_picture_that_repeats_skips_a_noisy_run_and_h
         write_session(busy, f"s{at}", [slow_first_picture(8_000), *steady, *firsts], canary_text(300, 120))
     skipped = run_budget(busy)
     assert skipped.returncode == 77 and "INCONCLUSIVE" in skipped.stdout, skipped.stdout
+
+
+# ---- the sleep of a turn, and the power of the length that the canary measures --------------------------------------------------------
+
+
+def asleep_turn(cpu_us: int, asleep_us: int, voluntary: int | None = 1) -> str:
+    """A slow turn line that was `asleep_us` on neither a CPU nor the run queue and gave up its CPU `voluntary` times."""
+    line = slow_turn(cpu_us).replace(f"total_us={cpu_us + 900}", f"total_us={cpu_us + 150 + 800 + asleep_us}")
+    return line.replace("voluntary_switches=1", f"voluntary_switches={voluntary}" if voluntary is not None else "")
+
+
+def test_a_turn_that_blocked_once_and_woke_late_is_a_slow_turn_of_its_kind_and_one_that_slept_longer_is_the_codes():
+    # 70 ms asleep with one voluntary switch is what a thread that blocked for a moment and was woken late looks like on the loaded
+    # build machine (87 of 7,384 such turns): it is counted in its kind like a stall.
+    once = judge_turns(log_of([asleep_turn(6_000, 70_000)], 4000), LOADED)
+    assert once.ok and once.alone == () and [kind.kind for kind in once.kinds] == ["dock/render"]
+    # A hundred of them (2.5% of the turns) are not chance: the kind fails, by its count, not as a single turn the code spent.
+    repeated = judge_turns(log_of([asleep_turn(6_000, 70_000) for _ in range(100)], 4000), QUIET)
+    assert not repeated.ok and repeated.alone == () and [kind.kind for kind in repeated.failed] == ["dock/render"]
+    # Over the limit of a slow callback it is the code's whatever the switches: the machine's late wake went to 100 ms once in 7,384.
+    for voluntary in (0, 1, 2):
+        long = judge_turns(log_of([asleep_turn(6_000, 120_000, voluntary)], 4000), LOADED)
+        assert not long.ok and len(long.alone) == 1
+    # With more switches than a slow callback excuses, or none said, half the limit is enough.
+    for voluntary in (3, 9, None):
+        many = judge_turns(log_of([asleep_turn(6_000, 70_000, voluntary)], 4000), LOADED)
+        assert not many.ok and len(many.alone) == 1, voluntary
+    # Under half the limit it never fails alone.
+    assert judge_turns(log_of([asleep_turn(6_000, 40_000, 9)], 4000), LOADED).alone == ()
+
+
+def test_the_power_of_the_length_is_measured_from_bursts_of_two_lengths_and_read_at_its_upper_bound():
+    # The run on the loaded build machine: 2 ms bursts hit in 1,507 of 31,851 and 0.5 ms bursts in 363 of 33,186: a power of 1.05.
+    measured = Canary(31_851, 2000, (70_000,) * 1507, 33_186, 500, (66_000,) * 363)
+    assert logs.measured_exponent([measured]) == pytest.approx(1.12, abs=0.02)
+    # With fewer than EXPONENT_MIN_STALLS of either length, or none of the short bursts, nothing is measured: the largest power.
+    assert logs.measured_exponent([Canary(31_851, 2000, (70_000,) * 1507, 33_186, 500, (66_000,) * 29)]) == 1.5
+    assert logs.measured_exponent([Canary(31_851, 2000, (70_000,) * 1507)]) == 1.5
+    assert logs.measured_exponent([QUIET]) == 1.5
+    # Bursts a quarter as long hit 8 times less: a power of 1.5, the largest. Fewer than that is never read under 1.
+    steep = Canary(10_000, 2000, (70_000,) * 400, 10_000, 500, (66_000,) * 50)
+    assert logs.measured_exponent([steep]) == 1.5
+    flat = Canary(10_000, 2000, (70_000,) * 400, 10_000, 500, (66_000,) * 400)
+    assert logs.measured_exponent([flat]) == 1.0
+    # The exposure is read between the kind's CPU time (power 1) and its power 1.5 sum, by the power.
+    log = TurnLog.from_lines([timed_turn("dock", "render", 900) for _ in range(400)])
+    rate = measured.rate_upper
+    assert measured.expected_stalls(log.risk["dock/render"], log.linear["dock/render"], 1.0) == pytest.approx(
+        rate * log.linear["dock/render"] / 2
+    )
+    assert measured.expected_stalls(log.risk["dock/render"], log.linear["dock/render"], 1.5) == pytest.approx(
+        rate * log.risk["dock/render"] / 2**1.5
+    )
+    assert measured.expected_stalls(log.risk["dock/render"]) == measured.expected_stalls(
+        log.risk["dock/render"], log.linear["dock/render"], 1.5
+    )
+
+
+def test_a_hot_kind_slow_as_often_as_the_measured_stalls_say_passes_and_one_over_them_fails():
+    # Ten sessions of one run, each with a canary of 650 long bursts (31 stalls, 4.8%) and 330 short ones (4 stalls, 1.2%): over the run
+    # the short bursts have 40 stalls, so the power is measured (1.19) and a kind of 4,000 renders of 1 ms is expected to be slow in
+    # about 2.9% of them, which is more than the 2% a hot kind may have without it (`EXCUSE_SHARE`).
+    canary = Canary(650, 2000, (70_000,) * 31, 330, 500, (66_000,) * 4)
+    assert logs.measured_exponent([canary] * 10) == pytest.approx(1.19, abs=0.02)
+
+    def run(slow_in_a_session: int, canary: Canary) -> logs.TurnVerdict:
+        session = session_of(
+            [slow_turn(8_000 + at, "dock", "render") for at in range(slow_in_a_session)],
+            400 - slow_in_a_session,
+            firsts=0,
+            cpu_us=900,
+        )
+        return judge_sessions([(session, canary)] * 10)
+
+    passes = run(10, canary)
+    assert passes.ok, passes.report
+    assert "a stall hit a turn at the power 1.19 of its length" in passes.report
+    (kind,) = passes.kinds
+    assert kind.turns == 4000 and len(kind.slow) == 100 and kind.allowed > 0.02 * 4000 + logs.ALLOWANCE_SLACK
+    # 4% of the renders is over what these stalls explain.
+    assert not run(16, canary).ok
+    # The same canary without the short bursts measures nothing: the power is 1.5 and the 2% share caps what the stalls may excuse.
+    long_only = Canary(650, 2000, (70_000,) * 31)
+    capped = run(10, long_only)
+    assert not capped.ok and capped.kinds[0].allowed == logs.EXCUSE_SHARE * 4000 + logs.ALLOWANCE_SLACK

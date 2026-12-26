@@ -682,7 +682,7 @@ class Session:
 
         It measures, on this machine in these minutes, how often a thread that is running is charged CPU time it did not use and how
         much, which the turn judge needs to tell the machine's stalls from slow turns (`bxdesktop.logs.judge_turns`). It runs at the
-        priority of the harness, which is the compositor's too, and uses under half a percent of one CPU. It leads its own process
+        priority of the harness, which is the compositor's too, with four threads of 2 ms bursts that use 4% of one CPU on an idle machine. It leads its own process
         group and asks the kernel to kill it when the harness dies (`procguard.popen`), and `stop` ends it.
         """
         with (self.root / "logs" / "canary.log").open("wb") as log:

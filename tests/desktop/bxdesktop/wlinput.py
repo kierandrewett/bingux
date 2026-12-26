@@ -123,7 +123,7 @@ def build_stall_canary(directory: Path) -> Path:
     program = directory / "stall-canary"
     subprocess.run(
         [
-            "cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
+            "cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread",
             str(REPO / "tests" / "lib" / "stall-canary.c"), "-o", str(program),
         ],
         check=True,
