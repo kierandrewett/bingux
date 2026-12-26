@@ -510,8 +510,13 @@ impl Component for EmojiPicker {
             .tw(&tokens, &[flex_row(), gap(S2), w_full()])
             .height(Size::px(FIELD_HEIGHT))
             .child(field)
-            // `ShellTooltip { text: "Skin tone" }` on the button, 500 ms of rest (`EmojiPicker.qml:566-570`).
-            .child(hover_tip(tone_button, crate::tr!("ui-emoji-tone-tip")));
+            // `ShellTooltip { text: "Skin tone" }` on the button, 500 ms of rest, `visible: toneButton.hovered && !tonePopup.opened`
+            // (`EmojiPicker.qml:566-570`): none while the tone row is open.
+            .child(if view.tone_open {
+                tone_button.into_element()
+            } else {
+                hover_tip(tone_button, crate::tr!("ui-emoji-tone-tip"))
+            });
 
         // The category strip: eleven buttons that share the width, 2 px apart.
         let strip = rect()

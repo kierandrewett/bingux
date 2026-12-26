@@ -858,3 +858,83 @@ fn a_tip_whose_control_goes_while_it_waits_to_rest_fails_nothing() {
     shot.settle(Duration::from_millis(1200));
     assert_eq!(tip_failures_since(before), Vec::<String>::new());
 }
+
+/// The emoji picker with the pointer to be rested on its tone button, the tone row open or not.
+#[derive(PartialEq, Clone)]
+struct EmojiRoot {
+    tone_open: bool,
+}
+
+impl Component for EmojiRoot {
+    fn render(&self) -> impl IntoElement {
+        use crate::desktop::{EmojiActions, EmojiFocus, EmojiView, desktop_scope, emoji_picker};
+        let _tokens = provide_tokens();
+        let table = std::sync::Arc::new(RouteTable::new("tips").index("Tips", |_| rect().into()));
+        crate::nav::provide_router(table, &Location::new("tips"));
+        let none = EventHandler::new(|_: ()| {});
+        let view = EmojiView {
+            query: String::new(),
+            cells: std::rc::Rc::new(Vec::new()),
+            selected: 0,
+            category: String::new(),
+            tone: 0,
+            tone_open: self.tone_open,
+            focus: EmojiFocus::Search,
+            error: String::new(),
+            empty: String::new(),
+            hint: String::new(),
+            reveal: 0,
+            reset: 0,
+        };
+        let actions = EmojiActions {
+            on_query: EventHandler::new(|_: String| {}),
+            on_hover: EventHandler::new(|_: usize| {}),
+            on_choose: EventHandler::new(|_: usize| {}),
+            on_category: EventHandler::new(|_: String| {}),
+            on_tone_button: none.clone(),
+            on_tone: EventHandler::new(|_: usize| {}),
+            on_outside: none,
+        };
+        WindowHost::new(OverlayHost::new(desktop_scope(emoji_picker(view, actions))))
+    }
+}
+
+/// The centre of the tone button of a picker at the window's origin: the card is 440 px wide, the button the field's height square
+/// at the right of the search row.
+const TONE_BUTTON: (f32, f32) = (404.0, 36.0);
+
+/// `EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone"; visible: toneButton.hovered && !tonePopup.opened }`, shown on 500 ms
+/// of rest. Counted in the frames of the headless app, not in wall time: nothing before 25 frames (400 ms), the bubble by 80, and none
+/// while the tone row is open.
+#[test]
+fn the_emoji_tone_buttons_tip_shows_after_500_ms_of_rest_and_not_while_the_row_is_open() {
+    let mut shot = Snapshot::new(
+        || EmojiRoot { tone_open: false }.into_element(),
+        (440.0, 408.0),
+    );
+    shot.settle(Duration::from_millis(300));
+    shot.hover(TONE_BUTTON.0, TONE_BUTTON.1);
+    let early = watch(&mut shot, &["Skin tone"], 25);
+    assert!(
+        early.iter().all(Vec::is_empty),
+        "a tip opened before the 500 ms rest: {:?}",
+        early.iter().find(|seen| !seen.is_empty())
+    );
+    let seen = until_shown(&mut shot, &["Skin tone"]);
+    assert!(
+        seen.area.width() > 60.0 || seen.area.height() > 20.0,
+        "the bubble is larger than its text: {seen:?}"
+    );
+
+    let mut open = Snapshot::new(
+        || EmojiRoot { tone_open: true }.into_element(),
+        (440.0, 408.0),
+    );
+    open.settle(Duration::from_millis(300));
+    open.hover(TONE_BUTTON.0, TONE_BUTTON.1);
+    let rested = watch(&mut open, &["Skin tone"], 80);
+    assert!(
+        rested.iter().all(Vec::is_empty),
+        "no tip over the button while the tone row is open"
+    );
+}

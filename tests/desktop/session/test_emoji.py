@@ -249,24 +249,22 @@ def test_a_choice_with_no_text_field_says_so_when_it_is_inserted_and_stays_to_tr
     session.wait_until(lambda: typed.read_text() == "😀", 15, "the choice that stayed, typed at the next press")
 
 
-def test_the_tone_button_shows_its_tooltip_after_500_ms_of_rest(start):
-    """`EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone" }`, shown on a rest of 500 ms (`Theme.tooltipDelay`)."""
+def test_the_tone_button_shows_its_tooltip_while_the_pointer_rests_on_it(start):
+    """`EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone" }`. The 500 ms of rest is counted in frames by the ui crate's
+    `the_emoji_tone_buttons_tip_shows_after_500_ms_of_rest_and_not_while_the_row_is_open`; here the pointer reaches the plugin's card and
+    the bubble is drawn, however long the machine takes."""
     session, _ = start()
     open_card(session)
     session.move(1200, 100)
     time.sleep(0.8)
     away = session.capture().pixels.copy()
     session.move(1144, 251)
-    time.sleep(0.2)
-    early = session.capture().pixels.copy()
-    time.sleep(0.9)
-    rested = session.capture().pixels.copy()
-    box = changed_box(early, rested)
-    assert box is not None and (box[2] - box[0] > 60 or box[3] - box[1] > 60), (
-        "after the rest a bubble larger than the 40 px button is drawn",
-        box,
-    )
-    assert changed_box(away, early) is None or changed_box(away, early) != changed_box(early, rested)
+
+    def bubble():
+        box = changed_box(away, session.capture().pixels)
+        return box is not None and (box[2] - box[0] > 60 or box[3] - box[1] > 60)
+
+    session.wait_until(bubble, 10, "a bubble larger than the 40 px button to be drawn over the tone button")
 
 
 def test_the_tone_row_and_its_choice_are_kept(start):
