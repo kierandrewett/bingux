@@ -430,7 +430,8 @@ Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); n
 2. `desks.reserve` is a method of the std object model, not a tree operation, so the fake compositor cannot see it. The
    fake writes the screen's `reserve` list instead; tier 3 has to show `safe-areas` honouring the real call.
 3. `NodeEvent` carries no modifier state and no key repeat (`seat.toml`, key events); the host tracks modifier keys and
-   repeats at 500 ms / 30 ms, which may differ from the user's setting.
+   repeats at 500 ms / 30 ms, which may differ from the user's setting, and a plugin cannot read the setting
+   (`design/shell.md`, "Gnoblin gaps"; Gnoblin issue 922).
 4. The cursor is the seat's (`cursor_shape`), not a node's; the host writes it on enter and move and clears it on leave.
 5. Every `pixels` write carries all the rows (`Pixels::encode`); damage only limits the GPU upload. A 2560x64 bar is
    655 KB per write. Partial payloads are already listed in design/shell.md.

@@ -7,11 +7,10 @@ plugin too and press its Control Centre control. Everything after that is real i
 a drag on a slider, keys. What is checked is read from screenshots of the whole output, and each test saves the ones a person
 should look at (`session.screenshot`).
 
-A stand-in for the session request and a fake `tailscale` are in the session's `PATH` (`/tmp/bin`, first). The plugin runs the
-program `BINGUX_GNOBLINCTL` names (the Gnoblin prefix leads the plugin's own search path, so a fake `gnoblinctl` in `/tmp/bin`
-would never be found first): it writes the request to a file and exits with the code a test chose, so no session action ever
-runs. The fake `tailscale` prints a fixed `tailscale status --json` document, which is what makes the VPN row, the VPN tile and
-the Tailscale page appear.
+A fake `tailscale` is in the session's `PATH` (`/tmp/bin`, first). It prints a fixed `tailscale status --json` document, which is what
+makes the VPN row, the VPN tile and the Tailscale page appear. A session action is a real call of the compositor's session (`reboot`,
+`suspend`...): the sandbox has no login manager behind it, so the compositor refuses it and the card says so. What the plugin asks for
+is held by the contract tests (`tests/contract.rs`, `each_session_action_calls_its_method_...`).
 
 Where the QML's card is reached by something other than a control (the Display page has no control that opens it: the QML opens
 it through `binguxctl control-centre page display` only), the test uses the export that is the same request (`controls::page`).
@@ -145,7 +144,6 @@ def start(request, plugin_stack, artifact_root, control_centre_library, peer_lib
         audio: bool = False,
         motion: bool = False,
         mode: str | None = None,
-        session_exit: int = 0,
         bar: bool = False,
         timing: bool = False,
     ) -> Session:
@@ -181,14 +179,11 @@ def start(request, plugin_stack, artifact_root, control_centre_library, peer_lib
             services=(),
             env=({} if motion else {"BINGUX_REDUCED_MOTION": "1"})
             | ({"BINGUX_SHELL_TIMING": "1"} if timing else {})
-            | {"PATH": path, "BINGUX_GNOBLINCTL": "/tmp/bin/gnoblinctl-session"},
+            | {"PATH": path},
             home_files=files,
         )
         sessions.append(session)
         session.start()
-        # The plugin's search path starts with the Gnoblin prefix, so the stand-in for the session request is named by
-        # `BINGUX_GNOBLINCTL`: it records the request and answers with `session_exit`.
-        fake_program(session, "gnoblinctl-session", f'echo "$@" > /tmp/session-request; exit {session_exit}')
         if tailscale:
             fake_program(session, "tailscale", FAKE_TAILSCALE.split("\n", 1)[1])
         if audio:
@@ -523,41 +518,39 @@ def confirm_restart(session: Session):
     confirm = later(session, box, options)
     session.screenshot("confirm")
     assert confirm.changed_fraction(options, box) > 0.05, "the confirmation replaces the list"
-    assert not (session.root / "tmp" / "session-request").exists(), "choosing a row asks for nothing yet"
     press(session, CONFIRM_ROW)
     return box, confirm
 
 
-def test_a_session_action_asks_to_confirm_fades_the_screen_to_black_and_asks_for_it(start):
-    """The overlay comes over the card too, so the whole screen goes black; the request follows; the screen comes back after the recovery wait."""
+def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_is_refused(start):
+    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`; the sandbox has no login manager (no system
+    bus), so the compositor refuses the verb and the confirmation says the request could not be completed.
+
+    The screen is black only from the end of the fade until the refusal arrives, which in the sandbox is at once: the black frame is
+    over before a screenshot can see it. That the screen goes black, and only then asks, is the contract tests' (`tests/contract.rs`,
+    `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`); this test proves the call reaches the
+    compositor and its refusal comes back to the card."""
     session = start()
-    record = session.root / "tmp" / "session-request"
-    confirm_restart(session)
-    session.wait_until(lambda: black(session.capture()), 5, "the screen to go black")
-    session.screenshot("black")
-    session.wait_until(record.exists, 5, "the request to be made")
-    assert record.read_text().split() == ["session", "reboot"]
-    # The session does not end under the stand-in: the screen comes back after the recovery wait.
-    session.wait_until(lambda: not black(session.capture()), 20, "the screen to come back")
-    time.sleep(0.2)
-    session.log_report().assert_clean()
-
-
-def test_a_refused_session_request_brings_the_screen_back_and_says_so(start):
-    session = start(session_exit=1)
-    record = session.root / "tmp" / "session-request"
     box, confirm = confirm_restart(session)
-    session.wait_until(record.exists, 5, "the request to be made")
-    session.wait_until(lambda: not black(session.capture()), 5, "the screen to come back")
+    log = session.log_path("gnoblin.log")
+    session.wait_until(
+        lambda: (
+            'verb="reboot"' in log.read_text(errors="replace")
+            and "power verb refused" in log.read_text(errors="replace")
+        ),
+        20,
+        "the compositor to refuse the reboot verb",
+    )
+    session.wait_until(lambda: not black(session.capture()), 20, "the screen to be back")
     refused = session.settled(box)
     session.screenshot("refused")
     assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
+    time.sleep(0.2)
     session.log_report().assert_clean()
 
 
 def test_cancelling_a_session_action_keeps_the_screen_and_asks_for_nothing(start):
     session = start()
-    record = session.root / "tmp" / "session-request"
     box = card_box(session)
     empty = session.settled()
     request(session, "open")
@@ -567,7 +560,6 @@ def test_cancelling_a_session_action_keeps_the_screen_and_asks_for_nothing(start
     assert options.changed_fraction(overview, box) > 0.1
     session.key("Escape")
     assert later(session, box, options).changed_fraction(overview, box, tolerance=12) < 0.02
-    assert not record.exists()
     assert not black(session.capture())
 
 
