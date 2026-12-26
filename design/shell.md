@@ -331,8 +331,8 @@ Ported since: the layout snapshot and one-time import (`control-centre` `import.
 
 ### Gnoblin gaps
 
-What a plugin needs from Gnoblin and cannot get at the pinned revision (`shell/Cargo.toml`, `05f620cdd`). Each entry has a Gnoblin
-issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
+What a plugin needs from Gnoblin and cannot get at the pinned revision (`shell/Cargo.toml`). The entries were checked at `05f620cdd`
+and not again at the later pin. Each entry has a Gnoblin issue. Per-surface gaps are in `design/surfaces/<surface>.md`, "Gnoblin gaps".
 
 - **The seat's effective key repeat** ([kierandrewett/gnoblin#922](https://github.com/kierandrewett/gnoblin/issues/922)). The host
   repeats a held key itself (`shell/host/src/input.rs`: `REPEAT_DELAY` 500 ms, `REPEAT_INTERVAL` 30 ms), because the keyboard
