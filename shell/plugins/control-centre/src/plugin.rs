@@ -231,37 +231,50 @@ impl Plugin {
     }
 
     /// Reads the preferences again when `bingux.toml` or the state file changed (`BinguxPreferences.qml:259-266`): a thread of the
-    /// `bingux-config` watch looks at the files and wakes the shell; the file is read here, on the plugin thread, in the turn the
-    /// wake asks for.
+    /// `bingux-config` watch looks at the files, reads them when they changed and queues what it made; the plugin thread only
+    /// applies the newest in the turn the wake asks for.
     fn follow_prefs<S: bingux_shell_host::Stage>(
         self: &Rc<Self>,
         shell: &mut bingux_shell_host::Shell<S>,
     ) {
-        let (sender, receiver) = std::sync::mpsc::channel::<()>();
+        let (sender, receiver) = std::sync::mpsc::channel::<prefs::Loaded>();
         let late = bingux_shell_host::LateWaker::new();
         shell.bind(&late);
         let paths = vec![
             bingux_config::config_path(),
             self.state_dir.join("controls.json"),
         ];
-        let watch = bingux_config::watch(paths, Duration::from_millis(500), move || {
-            let _ = sender.send(());
+        let state_dir = self.state_dir.clone();
+        match bingux_config::watch(paths, Duration::from_millis(500), move || {
+            let _ = sender.send(prefs::load(&state_dir));
             late.wake();
-        });
-        *self.prefs_watch.borrow_mut() = Some(watch);
+        }) {
+            Ok(watch) => *self.prefs_watch.borrow_mut() = Some(watch),
+            Err(error) => {
+                if let Some(host) = &self.host {
+                    host.say(
+                        LogLevel::Warn,
+                        &format!(
+                            "control-centre: changes of bingux.toml are not followed: {error}"
+                        ),
+                    );
+                }
+            }
+        }
         let me = Rc::downgrade(self);
         shell.on_wake(move || {
-            if receiver.try_iter().count() > 0
+            if let Some(loaded) = receiver.try_iter().last()
                 && let Some(plugin) = me.upgrade()
             {
-                plugin.reload_prefs();
+                plugin.apply_prefs(loaded);
             }
         });
     }
 
-    /// [`read_prefs`](Self::read_prefs) for a change made while the card runs: what is read from the system stays.
-    pub fn reload_prefs(&self) {
-        let loaded = prefs::load(&self.state_dir);
+    /// Puts preferences the watch read into the model: what is read from the system stays, and a reading equal to what the model
+    /// holds changes nothing (the model repaints only on a difference), so the importer rewriting the file does not touch a card
+    /// that is mid-motion.
+    pub fn apply_prefs(&self, loaded: prefs::Loaded) {
         self.prefs_configured.set(loaded.configured);
         self.hub.data(|data| {
             data.shown = loaded.shown;

@@ -786,7 +786,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     // A change of `bingux.toml` or `top-bar.ini` while the bar runs (`BinguxPreferences.qml:259-266`): a thread looks at the files,
     // reads them when they changed and queues what it made; the plugin thread applies it in the turn the wake asks for.
     let (arrangements, changed) =
-        bingux_shell_panes::wire::channel::<crate::layout::Arrangement>(&wake);
+        bingux_shell_panes::wire::channel::<Result<crate::layout::Arrangement, String>>(&wake);
     let layout_watch = bingux_config::watch(
         vec![
             bingux_config::config_path(),
@@ -794,14 +794,19 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ],
         std::time::Duration::from_millis(500),
         move || {
-            if let Ok(arrangement) = read_arrangement() {
-                let _ = arrangements.send(arrangement);
-            }
+            let _ = arrangements.send(read_arrangement());
         },
     );
+    if let Err(error) = &layout_watch {
+        host.say(
+            LogLevel::Warn,
+            &format!("top-bar: changes of bingux.toml are not followed: {error}"),
+        );
+    }
+    let layout_watch = layout_watch.ok();
     let hub = Hub::new(model, wake.clone());
     let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file, &wake);
-    *plugin.layout_watch.borrow_mut() = Some(layout_watch);
+    *plugin.layout_watch.borrow_mut() = layout_watch;
     *plugin.gnoblin.borrow_mut() = Some(g.clone());
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
@@ -826,16 +831,32 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             crate::system::start(crate::system::Controls::from_names(&config.controls), &wake);
         let hub = hub.clone();
         let plugin = plugin.clone();
+        let host = host.clone();
+        let said = RefCell::new(None::<String>);
         // What the workers made is read when they wake the loop, never on a timer.
         move || {
             plugin.drain_tray();
             plugin.drain_desk();
-            // The newest layout the watch read; the bar redraws from the state.
-            if let Some(arrangement) = changed.try_iter().last() {
-                let mut state = model.arrangement;
-                if *state.peek() != arrangement {
-                    state.set(arrangement);
+            // The newest layout the watch read; the bar redraws from the state. A file that cannot be read (half written, or not
+            // valid) leaves the bar as it is and is said once.
+            match changed.try_iter().last() {
+                Some(Ok(arrangement)) => {
+                    said.borrow_mut().take();
+                    let mut state = model.arrangement;
+                    if *state.peek() != arrangement {
+                        state.set(arrangement);
+                    }
                 }
+                Some(Err(error)) => {
+                    if said.borrow().as_deref() != Some(error.as_str()) {
+                        host.say(
+                            LogLevel::Warn,
+                            &format!("top-bar: the layout in bingux.toml is not used: {error}"),
+                        );
+                        *said.borrow_mut() = Some(error);
+                    }
+                }
+                None => {}
             }
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);

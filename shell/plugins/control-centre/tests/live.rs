@@ -49,7 +49,7 @@ fn case() {
     plugin.install(&mut rig.shell);
     rig.start();
     rig.turn();
-    plugin.reload_prefs();
+    plugin.read_prefs();
     assert_eq!(
         hub.model.data.peek().groups.sections.len(),
         6,

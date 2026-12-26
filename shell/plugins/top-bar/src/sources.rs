@@ -160,10 +160,16 @@ fn follow_workspaces(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<()> {
     for workspace in workspaces.list()? {
         watch(&workspace)?;
     }
+    let host = g.host();
     let (added, listed) = (refresh.clone(), refresh);
     workspaces
         .on_added(move |_, workspace| {
-            let _ = watch(&workspace);
+            if let Err(error) = watch(&workspace) {
+                host.say(
+                    gnoblin::LogLevel::Warn,
+                    &format!("top-bar: a new workspace cannot be followed: {error}"),
+                );
+            }
             added();
         })?
         .keep();
