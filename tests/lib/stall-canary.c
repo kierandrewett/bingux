@@ -69,12 +69,21 @@ static inline uint64_t ns(clockid_t clock) {
 
 static volatile char sink;
 
-// One round of a burst: fresh memory is mapped, one byte of each page is written, and the memory is
-// unmapped. The pages are new each time, so each write is a page fault.
+static void say(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
+static volatile int g_mmap_failed;
+
+// One round of a burst: fresh memory is mapped, one byte of each page is written, and the memory
+// is unmapped. The pages are new each time, so each write is a page fault. Where the memory cannot
+// be mapped the burst is shorter than it should be and would be counted as no stall, so the canary
+// says so, once, and the judge reads the session as unmeasured (`canary mmap failed`).
 static void round_of_work(void) {
     char* memory =
         mmap(NULL, ROUND_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) {
+        if (!__sync_lock_test_and_set(&g_mmap_failed, 1)) {
+            say("canary mmap failed\n");
+        }
         return;
     }
     for (uint64_t at = 0; at < ROUND_BYTES; at += PAGE_BYTES) {
@@ -84,7 +93,6 @@ static void round_of_work(void) {
     munmap(memory, ROUND_BYTES);
 }
 
-static void say(const char* format, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char* format, ...) {
     char line[200];
     __builtin_va_list args;

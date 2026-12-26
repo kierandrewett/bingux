@@ -470,14 +470,17 @@ def run_canary(program: Path, tmp_path: Path, *args: str, bursts: int = 8) -> st
     return log.read_text()
 
 
-def test_the_canary_program_logs_its_start_and_a_heartbeat_and_nothing_else_on_a_quiet_machine(tmp_path: Path):
-    text = run_canary(build_canary(tmp_path), tmp_path, "500", "3000", "4", "0")
-    assert text.startswith("canary start work_us="), text
-    start = text.splitlines()[0]
-    assert start.endswith(" sleep_us=3000 threads=4"), text
-    assert "canary bursts n=" in text and " short=0\n" in text
+def test_the_canary_program_logs_its_start_then_heartbeats_and_stalls_and_nothing_else(tmp_path: Path):
+    # A heartbeat is written for every eighth burst that is not itself a stall, so on a loaded machine the sixteen bursts the test waits
+    # for may be heartbeats, stalls or both: what is never there is a line of another kind.
+    text = run_canary(build_canary(tmp_path), tmp_path, "500", "3000", "4", "0", bursts=16)
+    lines = text.splitlines()
+    assert lines[0].startswith("canary start work_us="), text
+    assert lines[0].endswith(" sleep_us=3000 threads=4"), text
+    assert all(line.startswith(("canary bursts n=", "canary stall n=")) for line in lines[1:]), text
+    assert any(line.startswith(("canary bursts n=", "canary stall n=")) for line in lines[1:]), text
     canary = Canary.parse(text)
-    assert canary.bursts >= 8 and canary.short_bursts == 0
+    assert canary.bursts >= 16 and canary.short_bursts == 0 and not canary.failed
     assert canary.work_us > 0 and canary.short_work_us == 0
 
 
@@ -940,3 +943,12 @@ def test_the_tail_of_a_count_is_poisson_and_grows_with_the_dispersion_and_shrink
     assert logs.dispersion_of(1.0, 33 * (1.0 / 33) ** 2) == pytest.approx(1.0 + logs.STALL_RATE_VARIANCE / 33)
     assert logs.dispersion_of(5.0, 25.0) == pytest.approx(1.0 + 5 * logs.STALL_RATE_VARIANCE)
     assert logs.dispersion_of(0.0, 0.0) == 1.0
+
+
+def test_a_canary_that_could_not_map_its_memory_is_noisy_and_the_session_is_not_judged():
+    text = canary_text(500, 10) + "canary mmap failed\n"
+    canary = Canary.parse(text)
+    assert canary.failed and canary.noisy and Canary.parse(canary.text()).failed
+    assert Canary.pooled([QUIET, canary]).failed and not Canary.pooled([QUIET]).failed
+    verdict = judge_turns(log_of([slow_turn(70_000)], 4000), canary)
+    assert verdict.inconclusive and "INCONCLUSIVE" in verdict.report

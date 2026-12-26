@@ -466,6 +466,7 @@ class Canary:
     short_bursts: int = 0
     short_work_us: int = 0
     short_charged_us: tuple[int, ...] = ()
+    failed: bool = False  # the canary could not map its memory (`canary mmap failed`): its bursts were short and its rate is too low
 
     @property
     def short_stalls(self) -> int:
@@ -516,7 +517,7 @@ class Canary:
     def noisy(self) -> bool:
         """The canary saw stalls in more than NOISY_RATE of its bursts: the machine took the CPU from the thread too often for a turn
         over 5 ms to say anything about the code. (A canary of fewer than NOISY_MIN_BURSTS bursts is too short to say.)"""
-        return self.bursts >= NOISY_MIN_BURSTS and self.rate > NOISY_RATE
+        return self.failed or (self.bursts >= NOISY_MIN_BURSTS and self.rate > NOISY_RATE)
 
     def share_over_upper(self, over_us: int) -> float:
         """The share of this canary's stalls charged over `over_us`, at its 95% upper bound (Wilson). 1 with no stall to go by: no data
@@ -560,6 +561,8 @@ class Canary:
             for at, us in enumerate(self.short_charged_us)
         ]
         lines.append(f"canary bursts n={self.bursts + self.short_bursts} at_ms=0 short={self.short_bursts}")
+        if self.failed:
+            lines.append("canary mmap failed")
         return "\n".join(lines) + "\n"
 
     @classmethod
@@ -567,8 +570,12 @@ class Canary:
         """The canary in its log. `n` of a line counts the bursts of every thread, `short` those of the short ones so far, and a stall
         line of a short burst says `work_us` of its own, under the long burst's."""
         total, short_total, work, short_work, charged, short_charged = 0, 0, 0, 0, [], []
+        failed = False
         for line in text.splitlines():
             if not line.startswith("canary "):
+                continue
+            if line.startswith("canary mmap failed"):
+                failed = True
                 continue
             fields = {name: int(value) for name, value in FIELD.findall(line)}
             if line.startswith("canary start"):
@@ -584,7 +591,7 @@ class Canary:
                 else:
                     charged.append(fields["cpu_us"])
         short_work = short_work if short_total else 0
-        return cls(total - short_total, work, tuple(charged), short_total, short_work, tuple(short_charged))
+        return cls(total - short_total, work, tuple(charged), short_total, short_work, tuple(short_charged), failed)
 
     @classmethod
     def read(cls, path: Path) -> Canary:
@@ -604,6 +611,7 @@ class Canary:
             sum(c.short_bursts for c in canaries),
             next((c.short_work_us for c in canaries if c.short_work_us), 0),
             tuple(value for c in canaries for value in c.short_charged_us),
+            any(c.failed for c in canaries),
         )
 
 
