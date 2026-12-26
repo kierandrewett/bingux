@@ -5,37 +5,42 @@ The emoji picker: a searchable grid card opened with `Super+period`. It is the G
 
 ## Insertion
 
-The picker's job is to put the chosen emoji into the focused text field. A plugin has no call for it: the seat's `send_key` sends Linux
-key codes, which cannot type an arbitrary sequence, and the shell does not synthesise keys of a hex code or upload a keymap. The QML
-did not either: it asked the compositor for the text input of the focused window (`ShortcutSession.requestTextTarget`, `insertText`,
-`input.text_target` and `input.insert_text` of the old socket API), in two steps (choose, then press the shortcut again in the field).
-Gnoblin serves the standard route for it, to a program that is a client of the compositor:
+The picker's job is to put the chosen emoji into the focused text field, at its caret, and to open its card beside that caret. The QML did
+both through the old socket API (`ShortcutSession.requestTextTarget`, `insertText`, `input.text_target` and `input.insert_text`), in two
+steps (choose, then press the shortcut again in the field). A plugin of the native shell asks the compositor's seat instead; the seat
+reads both from the application's own `zwp_text_input_v3`:
 
-| What                                  | Standard route Gnoblin serves                                                                                                                                                                                                                                                                                                                                                                                                   | Used here                                                       |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Commit text to the focused text field | `zwp_input_method_v2` with `zwp_text_input_v3`: `crates/protocols/zwp-input-method-v2/src/lib.rs:41` and `zwp-text-input-v3/src/lib.rs:71`; `crates/gnoblin-wayland/src/lib.rs` ("`zwp_text_input_v3` and `zwp_input_method_v2`": a text input is told it has focus, the input method is told when one is enabled, a `commit_string` reaches the focused text input). Not privileged (`crates/protocols/api/src/access.rs:137`) | **yes**: `bingux-shell-client insert-text`                      |
-| An input method that binds late       | the compositor keeps what a field enabled and replays it to an input method that binds after (`zwp-text-input-v3/src/lib.rs:15`, failure mode 3 at `:28`)                                                                                                                                                                                                                                                                       | what lets the picker close first and the program bind after it  |
-| Key events with a keymap              | `zwp_virtual_keyboard_v1`: `crates/protocols/zwp-virtual-keyboard-v1/src/lib.rs:79`                                                                                                                                                                                                                                                                                                                                             | no: it types keys, and an emoji has none                        |
-| The clipboard                         | `ext-data-control-v1` (`crates/protocols/ext-data-control-v1/src/lib.rs:38`), `wlr-data-control-unstable-v1` (`zwlr-data-control-v1/src/lib.rs:33`), `wl_data_device_manager` (`wl-data-device-manager/src/lib.rs:67`)                                                                                                                                                                                                          | no: the QML copied only with `copyOnSelect`, which nothing sets |
-| The caret's place                     | none: `text_input_v3` tells the compositor the caret rectangle (`set_cursor_rectangle`) but Gnoblin gives a plugin no call that reads it                                                                                                                                                                                                                                                                                        | no: the QML skips it too under the native protocol (`:129-130`) |
+| What                              | Seat member                                                                                                    | Used for                                                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Whether a field can be typed into | `Seat.text_input` (bool): the window with the keyboard has an enabled text field                               | the wait before typing, and `bingux_shell_host::text_input::text_field` |
+| The caret                         | `Seat.caret` (`list<double>`): x, y, width, height in layout pixels, empty when the field did not say          | where the card opens (`bingux_shell_host::text_input::caret`)       |
+| Typing                            | `Seat.commit_text(text)`: the compositor sends the enabled field `commit_string` and `done`, and answers `ok`, `no-text-input`, `locked` or `refused` | the choice (`bingux_shell_host::text_input::commit_text`)           |
 
-**How a choice is typed.** Choosing closes the card (as the QML hides it) and starts `bingux-shell-client insert-text EMOJI`
-(`shell/tools/client/src/input.rs`; `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`, else `PATH`). The picker had
-the keyboard, so the app that had it before lost its text input; closing gives the keyboard back, the app enables its text field again,
-the compositor activates the input method the program holds, and the program commits the string and the serial and ends. The program
-is a program for the reason the capture tool's is (`capture.md`, "Why a separate program"): a plugin cannot be a Wayland client of its
-own compositor.
+**Where the card goes.** The caret and whether the window has a field are read when the card opens, before the card takes the keyboard
+(the field is disabled then and the seat's `caret` is empty). With a caret, the card is placed as `PopupPlacement.place(..., Theme.gap,
+12)` placed it: above the caret's line with a gap of 12 px, else below it, else beside it, its left edge 24 px left of the caret and
+kept 8 px inside the output that holds the caret. The compositor maps the caret of a field in a popup of a window (a popover, an
+address-bar popup) like that of a field in the window, so the picker has no case for it. With no caret (a field that did not say, a
+window with no field, a field of a layer surface) it opens at the resting place of "Position". `emoji::status` has the caret that placed
+the card (`caret`, null when it went to the resting place).
 
-**When it cannot.** The program waits three seconds for a text field. With none, or with another input method already bound (IBus,
-fcitx: the compositor gives a seat one, and says `unavailable` to the next), it sends the notification the QML sent
-("Could not insert emoji", with the reason) and exits non-zero. A program that cannot be started is the QML's `insertionFailed` path:
-the card stays up and the footer shows the reason in the danger colour. The choice is in the recents either way and is announced as the
-plugin event `bingux.emoji.chosen`.
+**How a choice is typed.** Choosing closes the card, which gives the keyboard back to the window that had it, and keeps the choice
+(`shell/plugins/emoji/src/insert.rs`). That window enables its text field again, the compositor says so with `Seat.text_input`, and the
+picker then calls `commit_text`. It never guesses the order of those two events: with a field already there it types at once, else it
+waits for the seat's `text_input` to turn true. The picker keeps no copy of the field's state; the seat is read each time.
+
+**When it cannot.** No clock decides anything. A card that opened over a window with no text field has nothing to type into, which the
+picker knows when it opens: the choice is announced and the person is told at once, in the notification the QML sent ("Could not
+insert emoji", with the reason; `bingux-shell-client notify-message`). A card that opened over a field waits for that field, and the
+wait ends on an event: another window has the keyboard (the seat's `focus` names a window other than the one the card opened over), and
+the choice is dropped with the same notification instead of being typed into a window the person did not choose. The compositor
+refusing the call (`no-text-input`, `locked`, `refused`) is told the same way. The choice is in the recents either way and is announced
+as the plugin event `bingux.emoji.chosen`. A newer choice, or a new card, replaces one that is still waiting.
 
 ## Corrections to the QML's docs
 
-- `docs/emoji-picker.md` says the card is placed at the caret. Under the native protocol it never was (`EmojiPicker.qml:129-130`); the
-  default position below is the only one.
+- `docs/emoji-picker.md` says the card is placed at the caret, and the QML did so only for text targets it could read
+  (`EmojiPicker.qml:129-130`). The native picker reads the caret from the seat, so it does for every application that reports one.
 - The card's fill is `popupSurface` (80 %), not the 55 % `docs/background-effects.md` gives: the picker sets no `surfaceColor`.
 - `BINGUX_EMOJI_SHORTCUT` is read by nothing: the chord is fixed (`:361-368`).
 
@@ -131,7 +136,6 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 
 ## Not done
 
-- Caret placement, above.
 - The tooltips of the tone button and the categories (`ShellTooltip`): the shell has one tooltip card, in the top bar plugin, and no shared one yet.
 - Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
 - A recents file written by the QML is not read: its folder name depends on where Quickshell ran.

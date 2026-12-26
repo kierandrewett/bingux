@@ -649,6 +649,13 @@ they and the file disagree), its settings with their defaults, and a `false` lin
 one did not start. The Control Centre, the sidebar, capture and the emoji picker are plugins with blocks like the others, and the session
 file starts no Quickshell program for any of them.
 
+The emoji picker opens beside the caret of the focused text field and types its choice there. Both come from the compositor's seat,
+which reads the application's `zwp_text_input_v3`: `Seat.caret` is the caret's rectangle, `Seat.text_input` says a field can be typed
+into, and `Seat.commit_text` types into it. The picker reads the caret and whether there is a field when it opens, closes first when a
+choice is made (which gives the keyboard back), and types when the seat says the application's field is enabled again. A card opened
+over no field says so at once, and a wait ends when another window takes the keyboard, in both cases with a notification and no
+typing. `design/surfaces/emoji.md` has the details.
+
 ### Programs the plugins start
 
 A login started by a display manager or by bsm gives the compositor no `BINGUX_*` variable and no command-link folder on `PATH`.
@@ -675,7 +682,7 @@ system prefix, `/opt/bingux` and a user prefix alike:
 | The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`                                                                 |
 | The dock's application launcher helper            | `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell` |
 | The lock screen of the Control Centre             | `BINGUX_LOCK_BIN`, else `<prefix>/bin/bingux-lock`                                                                        |
-| The capture worker and the typing program         | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`                                                 |
+| The capture worker and the notification program   | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`                                                 |
 | The clipboard program of a capture                | `BINGUX_IMAGE_CLIPBOARD`, else `<prefix>/libexec/bingux/bingux-image-clipboard`                                           |
 
 A variable that is set and not empty wins; the variables are for tests and development. A block with no `prefix` (a plugin's own test
