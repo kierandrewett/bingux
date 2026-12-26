@@ -43,13 +43,22 @@ pub trait Desktop {
 /// `can_maximize` and `allows_resize` decided). The rest stay allowed, as the QML's `!== false` left them for a window that
 /// stated nothing.
 fn can_of(client: &Client) -> Can {
-    let fixed = client.size_hints().ok().flatten().is_some_and(|hints| {
-        fixed_size(
+    can_from_hints(client.size_hints().ok().flatten().map(|hints| {
+        (
             hints.min_width,
             hints.min_height,
             hints.max_width,
             hints.max_height,
         )
+    }))
+}
+
+/// What a window allows given its size hints `(min width, min height, max width, max height)`, `None` when it states none. Only
+/// maximising and resizing can be refused: Gnoblin's tree has no flag for minimising, moving or closing (see
+/// `design/surfaces/window-tools.md`, "Gnoblin gaps"), so those three stay allowed, and `rows` is ready for the day it has.
+pub fn can_from_hints(hints: Option<(f64, f64, f64, f64)>) -> Can {
+    let fixed = hints.is_some_and(|(min_width, min_height, max_width, max_height)| {
+        fixed_size(min_width, min_height, max_width, max_height)
     });
     Can {
         maximise: !fixed,
@@ -245,6 +254,30 @@ impl Desktop for Live {
 #[cfg(test)]
 mod tests {
     use super::fixed_size;
+
+    #[test]
+    fn a_pinned_window_cannot_maximise_or_resize_and_the_other_three_stay_allowed() {
+        let pinned = can_from_hints(Some((400.0, 300.0, 400.0, 300.0)));
+        assert!(
+            !pinned.maximise && !pinned.resize,
+            "a pinned size is not changed"
+        );
+        assert!(
+            pinned.minimise && pinned.move_ && pinned.close,
+            "the tree has no flag that refuses them"
+        );
+        for free in [
+            None,
+            Some((0.0, 0.0, 0.0, 0.0)),
+            Some((200.0, 100.0, 800.0, 600.0)),
+        ] {
+            let can = can_from_hints(free);
+            assert!(
+                can.maximise && can.resize && can.minimise && can.move_ && can.close,
+                "{free:?}: a window that states no fixed size allows everything"
+            );
+        }
+    }
 
     #[test]
     fn only_equal_stated_least_and_most_sizes_pin_a_window() {
