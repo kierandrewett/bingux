@@ -1,6 +1,6 @@
 //! The plugin: the core, the events it hears, the exports that open it and the input filter that reads the bare Super tap.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -74,13 +74,16 @@ pub fn open(core: &Rc<RefCell<Core>>, handle: &Handle, hint: Option<&str>) {
 pub struct Search {
     core: Rc<RefCell<Core>>,
     handle: Handle,
+    /// The core's room for the dock, which the plugin can write while the core is borrowed.
+    dock: Rc<Cell<f64>>,
 }
 
 impl Search {
     pub fn new(core: Core, handle: Handle) -> Self {
+        let dock = core.dock_cell();
         let core = Rc::new(RefCell::new(core));
         core.borrow_mut().set_me(Rc::downgrade(&core));
-        Self { core, handle }
+        Self { core, handle, dock }
     }
 
     pub fn core(&self) -> &Rc<RefCell<Core>> {
@@ -120,10 +123,13 @@ impl Search {
         self.close();
     }
 
-    /// The dock's edge changed: the card keeps clear of it from its next opening.
+    /// The dock's edge changed: the card keeps clear of it, an open one too (`searchUsableBottom` is a live binding). The value is
+    /// kept whether or not the core is free; a core that is borrowed now (this came in the middle of its turn) lays the card out
+    /// for it at the end of that turn.
     pub fn dock_changed(&self, edge: &Edge) {
+        self.dock.set(edge.search_inset());
         if let Ok(mut core) = self.core.try_borrow_mut() {
-            core.follow_dock(edge);
+            core.keep_clear_of_dock();
         }
     }
 }
