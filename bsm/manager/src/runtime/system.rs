@@ -96,21 +96,32 @@ fn err(code: ErrorCode, message: impl Into<String>) -> BsmError {
 
 /// Map a failed call to the error the core understands.
 pub(crate) fn map_error(what: &str, e: &zbus::Error) -> BsmError {
-    match e {
+    use zbus::DBusError;
+    // An error reply named by `zbus::fdo::Error` arrives as `FDO`, any other as `MethodError`.
+    let reply = match e {
         zbus::Error::MethodError(name, text, _) => {
-            let detail = text.as_deref().unwrap_or("");
-            let code = match name.as_str() {
-                "org.freedesktop.DBus.Error.AccessDenied"
-                | "org.freedesktop.DBus.Error.AuthFailed"
-                | "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
-                | "org.freedesktop.PolicyKit1.Error.NotAuthorized" => ErrorCode::Unauthorised,
-                "org.freedesktop.DBus.Error.NoReply"
-                | "org.freedesktop.DBus.Error.Timeout"
-                | "org.freedesktop.DBus.Error.TimedOut" => ErrorCode::Timeout,
-                _ => ErrorCode::LogindFailure,
-            };
-            err(code, format!("{what}: {name}: {detail}"))
+            Some((name.to_string(), text.clone().unwrap_or_default()))
         }
+        zbus::Error::FDO(reply) => Some((
+            reply.name().to_string(),
+            reply.description().unwrap_or_default().to_owned(),
+        )),
+        _ => None,
+    };
+    if let Some((name, detail)) = reply {
+        let code = match name.as_str() {
+            "org.freedesktop.DBus.Error.AccessDenied"
+            | "org.freedesktop.DBus.Error.AuthFailed"
+            | "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
+            | "org.freedesktop.PolicyKit1.Error.NotAuthorized" => ErrorCode::Unauthorised,
+            "org.freedesktop.DBus.Error.NoReply"
+            | "org.freedesktop.DBus.Error.Timeout"
+            | "org.freedesktop.DBus.Error.TimedOut" => ErrorCode::Timeout,
+            _ => ErrorCode::LogindFailure,
+        };
+        return err(code, format!("{what}: {name}: {detail}"));
+    }
+    match e {
         zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => {
             err(ErrorCode::Timeout, format!("{what}: timed out"))
         }
@@ -798,7 +809,6 @@ mod tests {
         let method = |name: &'static str| {
             // A method error needs a message; build one from a call to ourselves.
             let msg = zbus::message::Message::method_call("/a", "B")
-                .unwrap()
                 .build(&())
                 .unwrap();
             zbus::Error::MethodError(

@@ -324,10 +324,10 @@ async fn run(
         // owner, so it is matched on interface and path with any sender.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .interface("org.gnoblin.Hosted1")?
-            .path("/org/gnoblin/Hosted1")?
-            .member("ActionRequested")?
-            .build();
+            .interface("org.gnoblin.Hosted1")
+            .path("/org/gnoblin/Hosted1")
+            .member("ActionRequested")
+            .build()?;
         let actions = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
         events.push(Box::pin(actions.filter_map(|m| async move {
             let msg = m.ok()?;
@@ -340,10 +340,10 @@ async fn run(
     {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender(MUTTER_SCREENCAST)?
-            .interface("org.gnome.Mutter.ScreenCast.Stream")?
-            .member("PipeWireStreamAdded")?
-            .build();
+            .sender(MUTTER_SCREENCAST)
+            .interface("org.gnome.Mutter.ScreenCast.Stream")
+            .member("PipeWireStreamAdded")
+            .build()?;
         let added = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
         events.push(Box::pin(added.filter_map(|m| async move {
             let msg = m.ok()?;
@@ -494,7 +494,7 @@ impl App {
             .await
             .context("RemoteDesktop.CreateSession")?;
         let rd = RemoteDesktopSessionProxy::builder(&self.conn)
-            .path(rd_path.clone())?
+            .path(rd_path.clone())
             .build()
             .await?;
         let session_id = rd.session_id().await.context("RemoteDesktop SessionId")?;
@@ -506,7 +506,7 @@ impl App {
             .await
             .context("ScreenCast.CreateSession")?;
         let sc = ScreenCastSessionProxy::builder(&self.conn)
-            .path(sc_path)?
+            .path(sc_path)
             .build()
             .await?;
         // EIS must be requested before the session starts.
@@ -586,7 +586,7 @@ impl App {
             .await
             .context("RecordVirtual")?;
         let stream = ScreenCastStreamProxy::builder(&self.conn)
-            .path(path.clone())?
+            .path(path.clone())
             .build()
             .await?;
         if let Ok(params) = stream.parameters().await {

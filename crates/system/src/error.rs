@@ -69,32 +69,15 @@ impl From<zbus::Error> for Error {
     fn from(error: zbus::Error) -> Self {
         match error {
             zbus::Error::MethodError(name, description, _) => {
-                let kind = match name.as_str() {
-                    "org.freedesktop.DBus.Error.ServiceUnknown"
-                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
-                    | "org.freedesktop.DBus.Error.Disconnected"
-                    | "org.freedesktop.DBus.Error.NoServer" => ErrorKind::Unavailable,
-                    "org.freedesktop.DBus.Error.AccessDenied"
-                    | "org.freedesktop.DBus.Error.AuthFailed"
-                    | "org.freedesktop.PolicyKit1.Error.NotAuthorized"
-                    | "org.freedesktop.NetworkManager.PermissionDenied" => ErrorKind::Denied,
-                    "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Timeout" => {
-                        ErrorKind::Timeout
-                    }
-                    "org.freedesktop.DBus.Error.UnknownObject"
-                    | "org.freedesktop.DBus.Error.UnknownMethod"
-                    | "org.freedesktop.DBus.Error.UnknownProperty"
-                    | "org.freedesktop.DBus.Error.UnknownInterface"
-                    | "org.bluez.Error.DoesNotExist"
-                    | "org.bluez.Error.NotAvailable"
-                    | "org.freedesktop.NetworkManager.Settings.InvalidConnection" => {
-                        ErrorKind::NotFound
-                    }
-                    "org.freedesktop.DBus.Error.InvalidArgs" => ErrorKind::Invalid,
-                    _ => ErrorKind::Failed,
-                };
                 let text = description.unwrap_or_default();
-                Self::new(kind, format!("{name}: {text}"))
+                Self::new(kind_of(name.as_str()), format!("{name}: {text}"))
+            }
+            // A reply named by `zbus::fdo::Error` (AccessDenied, ServiceUnknown, ...).
+            zbus::Error::FDO(reply) => {
+                use zbus::DBusError;
+                let name = reply.name();
+                let text = reply.description().unwrap_or_default();
+                Self::new(kind_of(name.as_str()), format!("{name}: {text}"))
             }
             zbus::Error::InputOutput(io) => Self::unavailable(format!("D-Bus: {io}")),
             zbus::Error::Address(text) => Self::unavailable(format!("D-Bus: {text}")),
@@ -107,6 +90,32 @@ impl From<zbus::Error> for Error {
             }
             other => Self::failed(format!("D-Bus: {other}")),
         }
+    }
+}
+
+/// What a D-Bus error name means for a caller.
+fn kind_of(name: &str) -> ErrorKind {
+    match name {
+        "org.freedesktop.DBus.Error.ServiceUnknown"
+        | "org.freedesktop.DBus.Error.NameHasNoOwner"
+        | "org.freedesktop.DBus.Error.Disconnected"
+        | "org.freedesktop.DBus.Error.NoServer" => ErrorKind::Unavailable,
+        "org.freedesktop.DBus.Error.AccessDenied"
+        | "org.freedesktop.DBus.Error.AuthFailed"
+        | "org.freedesktop.PolicyKit1.Error.NotAuthorized"
+        | "org.freedesktop.NetworkManager.PermissionDenied" => ErrorKind::Denied,
+        "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Timeout" => {
+            ErrorKind::Timeout
+        }
+        "org.freedesktop.DBus.Error.UnknownObject"
+        | "org.freedesktop.DBus.Error.UnknownMethod"
+        | "org.freedesktop.DBus.Error.UnknownProperty"
+        | "org.freedesktop.DBus.Error.UnknownInterface"
+        | "org.bluez.Error.DoesNotExist"
+        | "org.bluez.Error.NotAvailable"
+        | "org.freedesktop.NetworkManager.Settings.InvalidConnection" => ErrorKind::NotFound,
+        "org.freedesktop.DBus.Error.InvalidArgs" => ErrorKind::Invalid,
+        _ => ErrorKind::Failed,
     }
 }
 

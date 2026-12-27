@@ -28,7 +28,6 @@ const SCREENSHOT_IFACE: &str = "org.freedesktop.impl.portal.Screenshot";
 const REQUEST_IFACE: &str = "org.freedesktop.impl.portal.Request";
 const FRONTEND_NAME: &str = "org.freedesktop.portal.Desktop";
 const REQUEST_PREFIX: &str = "/org/freedesktop/portal/desktop/request";
-const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 const RESPONSE_SUCCESS: u32 = 0;
 const RESPONSE_CANCELLED: u32 = 1;
@@ -523,8 +522,11 @@ fn frontend_close_cancels_the_capture() {
                 .unwrap();
             let refused: zbus::Result<()> = request.call("Close", &()).await;
             match refused {
-                Err(zbus::Error::MethodError(name, _, _)) => {
-                    assert_eq!(name.as_str(), ACCESS_DENIED);
+                Err(zbus::Error::FDO(reply)) => {
+                    assert!(
+                        matches!(*reply, zbus::fdo::Error::AccessDenied(_)),
+                        "{reply:?}"
+                    );
                 }
                 other => panic!("non-frontend Close was not refused: {other:?}"),
             }

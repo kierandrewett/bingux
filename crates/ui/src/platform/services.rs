@@ -71,7 +71,7 @@ pub fn services() -> Services {
         }
     }
     let system = bus::within(bus::ANSWER_WITHIN, || {
-        let connection = Connection::system().ok()?;
+        let connection = block_on(Connection::system()).ok()?;
         offered(&connection, &["org.freedesktop.login1"]).ok()
     });
     found.logind = system.flatten().is_some_and(|answers| answers[0]);

@@ -169,7 +169,7 @@ pub(crate) fn on_session<T: Send + 'static>(
     within(limit, move || {
         let connection = session()?;
         work(&connection).map_err(|error| {
-            if !matches!(error, zbus::Error::MethodError(..)) {
+            if !matches!(error, zbus::Error::MethodError(..) | zbus::Error::FDO(_)) {
                 forget();
             }
             BusError::Failed(error.to_string())

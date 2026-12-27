@@ -115,7 +115,7 @@ impl Screenshot {
             cancel: cancel.clone(),
         };
         match server.at(path.clone(), object).await {
-            Ok(true) => {}
+            Ok(None) => {}
             _ => return refused(),
         }
 
