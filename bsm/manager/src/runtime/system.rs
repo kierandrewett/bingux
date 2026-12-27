@@ -38,20 +38,22 @@
 //! intended by `bsm.rules`.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use async_io::{Timer, block_on};
+use async_io::Timer;
 use bsm_proto::error::{BsmError, ErrorCode};
 use bsm_proto::state::PowerAction;
 use futures_lite::StreamExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use zbus::zvariant::{self, DynamicType, Value};
+use zbus::block_on;
 use zbus::{Connection, Message, MessageStream};
+use zbus::{DynamicType, Variant};
 
 use super::api::{RtInput, SystemServices};
 use super::dbus::{BusKind, builder, with_timeout};
@@ -81,7 +83,10 @@ pub struct SystemConfig {
 
 impl Default for SystemConfig {
     fn default() -> Self {
-        Self { call_timeout: Duration::from_secs(10), sleep_cap: Duration::from_secs(5) }
+        Self {
+            call_timeout: Duration::from_secs(10),
+            sleep_cap: Duration::from_secs(5),
+        }
     }
 }
 
@@ -91,21 +96,32 @@ fn err(code: ErrorCode, message: impl Into<String>) -> BsmError {
 
 /// Map a failed call to the error the core understands.
 pub(crate) fn map_error(what: &str, e: &zbus::Error) -> BsmError {
-    match e {
+    use zbus::DBusError;
+    // An error reply named by `zbus::fdo::Error` arrives as `FDO`, any other as `MethodError`.
+    let reply = match e {
         zbus::Error::MethodError(name, text, _) => {
-            let detail = text.as_deref().unwrap_or("");
-            let code = match name.as_str() {
-                "org.freedesktop.DBus.Error.AccessDenied"
-                | "org.freedesktop.DBus.Error.AuthFailed"
-                | "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
-                | "org.freedesktop.PolicyKit1.Error.NotAuthorized" => ErrorCode::Unauthorised,
-                "org.freedesktop.DBus.Error.NoReply"
-                | "org.freedesktop.DBus.Error.Timeout"
-                | "org.freedesktop.DBus.Error.TimedOut" => ErrorCode::Timeout,
-                _ => ErrorCode::LogindFailure,
-            };
-            err(code, format!("{what}: {name}: {detail}"))
+            Some((name.to_string(), text.clone().unwrap_or_default()))
         }
+        zbus::Error::FDO(reply) => Some((
+            reply.name().to_string(),
+            reply.description().unwrap_or_default().to_owned(),
+        )),
+        _ => None,
+    };
+    if let Some((name, detail)) = reply {
+        let code = match name.as_str() {
+            "org.freedesktop.DBus.Error.AccessDenied"
+            | "org.freedesktop.DBus.Error.AuthFailed"
+            | "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
+            | "org.freedesktop.PolicyKit1.Error.NotAuthorized" => ErrorCode::Unauthorised,
+            "org.freedesktop.DBus.Error.NoReply"
+            | "org.freedesktop.DBus.Error.Timeout"
+            | "org.freedesktop.DBus.Error.TimedOut" => ErrorCode::Timeout,
+            _ => ErrorCode::LogindFailure,
+        };
+        return err(code, format!("{what}: {name}: {detail}"));
+    }
+    match e {
         zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => {
             err(ErrorCode::Timeout, format!("{what}: timed out"))
         }
@@ -126,22 +142,29 @@ async fn call_on<B, R>(
 ) -> Result<R, BsmError>
 where
     B: Serialize + DynamicType,
-    R: DeserializeOwned + zvariant::Type,
+    R: DeserializeOwned + zbus::Type,
 {
     let call = conn.call_method(Some(dest), path, Some(iface), member, body);
     let reply = with_timeout(limit, call)
         .await
-        .ok_or_else(|| err(ErrorCode::Timeout, format!("{what}: no answer within {} ms", limit.as_millis())))?
+        .ok_or_else(|| {
+            err(
+                ErrorCode::Timeout,
+                format!("{what}: no answer within {} ms", limit.as_millis()),
+            )
+        })?
         .map_err(|e| map_error(what, &e))?;
-    reply
-        .body()
-        .deserialize::<R>()
-        .map_err(|e| err(ErrorCode::LogindFailure, format!("{what}: unexpected reply: {e}")))
+    reply.body().deserialize::<R>().map_err(|e| {
+        err(
+            ErrorCode::LogindFailure,
+            format!("{what}: unexpected reply: {e}"),
+        )
+    })
 }
 
 /// Take the sleep delay inhibitor and return its descriptor.
 async fn take_inhibitor(conn: &Connection, limit: Duration) -> Result<OwnedFd, BsmError> {
-    let fd: zvariant::OwnedFd = call_on(
+    let fd: zbus::OwnedFd = call_on(
         conn,
         limit,
         "Inhibit",
@@ -234,37 +257,53 @@ impl LogindSystem {
         Self::start_with(bus, tx, SystemConfig::default())
     }
 
-    pub fn start_with(bus: BusKind, tx: SyncSender<RtInput>, config: SystemConfig) -> Result<Arc<LogindSystem>, BsmError> {
+    pub fn start_with(
+        bus: BusKind,
+        tx: SyncSender<RtInput>,
+        config: SystemConfig,
+    ) -> Result<Arc<LogindSystem>, BsmError> {
         let (conn, stream, fd) = block_on(async {
             let conn = builder(&bus)
-                .map_err(|e| map_error("connect", &e))?
                 .build()
                 .await
                 .map_err(|e| map_error("connect", &e))?;
             let rule = zbus::MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
                 .sender(LOGIND)
-                .and_then(|b| b.interface(LOGIND_MANAGER))
-                .and_then(|b| b.member("PrepareForSleep"))
-                .and_then(|b| b.path(LOGIND_PATH))
-                .map_err(|e| map_error("match rule", &e))?
-                .build();
+                .interface(LOGIND_MANAGER)
+                .member("PrepareForSleep")
+                .path(LOGIND_PATH)
+                .build()
+                .map_err(|e| map_error("match rule", &e))?;
             // Subscribe before taking the inhibitor so that no signal is missed.
-            let stream = MessageStream::for_match_rule(rule, &conn, Some(16))
+            let stream = MessageStream::for_match_rule(rule, &conn, NonZeroUsize::new(16))
                 .await
                 .map_err(|e| map_error("subscribe PrepareForSleep", &e))?;
             let fd = take_inhibitor(&conn, config.call_timeout).await?;
             Ok::<_, BsmError>((conn, stream, fd))
         })?;
-        let inner = Arc::new(Inner { conn, sleep: Mutex::new(SleepState::default()), config });
+        let inner = Arc::new(Inner {
+            conn,
+            sleep: Mutex::new(SleepState::default()),
+            config,
+        });
         inner.sleep().hold(fd);
         let (stop, stop_rx) = async_channel::bounded(1);
         let worker = inner.clone();
         let thread = std::thread::Builder::new()
             .name("bsm-sleep".into())
             .spawn(move || block_on(sleep_loop(worker, stream, tx, stop_rx)))
-            .map_err(|e| err(ErrorCode::Internal, format!("cannot start the sleep watcher: {e}")))?;
-        Ok(Arc::new(LogindSystem { inner, stop, thread: Mutex::new(Some(thread)) }))
+            .map_err(|e| {
+                err(
+                    ErrorCode::Internal,
+                    format!("cannot start the sleep watcher: {e}"),
+                )
+            })?;
+        Ok(Arc::new(LogindSystem {
+            inner,
+            stop,
+            thread: Mutex::new(Some(thread)),
+        }))
     }
 
     /// True while the sleep delay inhibitor is held.
@@ -272,19 +311,40 @@ impl LogindSystem {
         self.inner.sleep().holds()
     }
 
-    fn call<B, R>(&self, what: &str, dest: &str, path: &str, iface: &str, member: &str, body: &B) -> Result<R, BsmError>
+    fn call<B, R>(
+        &self,
+        what: &str,
+        dest: &str,
+        path: &str,
+        iface: &str,
+        member: &str,
+        body: &B,
+    ) -> Result<R, BsmError>
     where
         B: Serialize + DynamicType,
-        R: DeserializeOwned + zvariant::Type,
+        R: DeserializeOwned + zbus::Type,
     {
-        block_on(call_on(&self.inner.conn, self.inner.config.call_timeout, what, dest, path, iface, member, body))
+        block_on(call_on(
+            &self.inner.conn,
+            self.inner.config.call_timeout,
+            what,
+            dest,
+            path,
+            iface,
+            member,
+            body,
+        ))
     }
 }
 
 impl Drop for LogindSystem {
     fn drop(&mut self) {
         self.stop.close();
-        let handle = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let handle = self
+            .thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(t) = handle {
             let _ = t.join();
         }
@@ -292,13 +352,24 @@ impl Drop for LogindSystem {
 }
 
 impl SystemServices for LogindSystem {
-    fn polkit_check(&self, caller: &Caller, logind_session: Option<&str>, action_id: &str) -> Result<bool, BsmError> {
+    fn polkit_check(
+        &self,
+        caller: &Caller,
+        logind_session: Option<&str>,
+        action_id: &str,
+    ) -> Result<bool, BsmError> {
         // A one-shot caller (`bsmctl reboot`) is gone by the time the check runs, and a
         // `system-bus-name` subject of a vanished name fails with NameHasNoOwner. The caller's
         // logind session, taken from the manager's own registry, outlives it.
-        let subject: (&str, HashMap<&str, Value<'_>>) = match logind_session {
-            Some(id) => ("unix-session", HashMap::from([("session-id", Value::from(id))])),
-            None => ("system-bus-name", HashMap::from([("name", Value::from(caller.bus_name.as_str()))])),
+        let subject: (&str, HashMap<&str, Variant<'_>>) = match logind_session {
+            Some(id) => (
+                "unix-session",
+                HashMap::from([("session-id", Variant::from(id))]),
+            ),
+            None => (
+                "system-bus-name",
+                HashMap::from([("name", Variant::from(caller.bus_name.as_str()))]),
+            ),
         };
         let details: HashMap<&str, &str> = HashMap::new();
         let (result,): ((bool, bool, HashMap<String, String>),) = self.call(
@@ -316,11 +387,23 @@ impl SystemServices for LogindSystem {
     }
 
     fn list_inhibitors(&self) -> Result<Vec<Inhibitor>, BsmError> {
-        let rows: Vec<(String, String, String, String, u32, u32)> =
-            self.call("ListInhibitors", LOGIND, LOGIND_PATH, LOGIND_MANAGER, "ListInhibitors", &())?;
+        let rows: Vec<(String, String, String, String, u32, u32)> = self.call(
+            "ListInhibitors",
+            LOGIND,
+            LOGIND_PATH,
+            LOGIND_MANAGER,
+            "ListInhibitors",
+            &(),
+        )?;
         Ok(rows
             .into_iter()
-            .map(|(what, who, why, mode, uid, _pid)| Inhibitor { what, who, why, mode, uid })
+            .map(|(what, who, why, mode, uid, _pid)| Inhibitor {
+                what,
+                who,
+                why,
+                mode,
+                uid,
+            })
             .collect())
     }
 
@@ -330,7 +413,14 @@ impl SystemServices for LogindSystem {
             PowerAction::Reboot => "Reboot",
             PowerAction::PowerOff => "PowerOff",
         };
-        self.call(member, LOGIND, LOGIND_PATH, LOGIND_MANAGER, member, &(false,))
+        self.call(
+            member,
+            LOGIND,
+            LOGIND_PATH,
+            LOGIND_MANAGER,
+            member,
+            &(false,),
+        )
     }
 
     fn sleep_ready(&self) {
@@ -409,7 +499,9 @@ async fn sleep_loop(
                             retake_inhibitor(&inner, &mut retake).await;
                         }
                         if !notify(&tx, true).await {
-                            tracing::error!("manager did not take PrepareForSleep; releasing the inhibitor");
+                            tracing::error!(
+                                "manager did not take PrepareForSleep; releasing the inhibitor"
+                            );
                             inner.sleep().release();
                             cap = None;
                         }
@@ -430,7 +522,9 @@ async fn sleep_loop(
                 if cap.is_some_and(|t| t <= now) {
                     cap = None;
                     if inner.sleep().release() {
-                        tracing::warn!("sleep inhibitor released at the hard cap, sessions may not be protected");
+                        tracing::warn!(
+                            "sleep inhibitor released at the hard cap, sessions may not be protected"
+                        );
                     }
                 }
                 if retake.is_some_and(|t| t <= now) {
@@ -488,18 +582,40 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.login1.Manager")]
     impl FakeLogin {
-        async fn inhibit(&self, what: &str, who: &str, why: &str, mode: &str) -> zbus::fdo::Result<zvariant::OwnedFd> {
-            let (ours, theirs) = UnixStream::pair().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        async fn inhibit(
+            &self,
+            what: &str,
+            who: &str,
+            why: &str,
+            mode: &str,
+        ) -> zbus::fdo::Result<zbus::OwnedFd> {
+            let (ours, theirs) =
+                UnixStream::pair().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
             ours.set_nonblocking(true).unwrap();
             let mut s = self.0.lock().unwrap();
-            s.inhibitors.push((ours, [what.into(), who.into(), why.into(), mode.into()]));
-            Ok(zvariant::OwnedFd::from(OwnedFd::from(theirs)))
+            s.inhibitors
+                .push((ours, [what.into(), who.into(), why.into(), mode.into()]));
+            Ok(zbus::OwnedFd::from(OwnedFd::from(theirs)))
         }
 
         async fn list_inhibitors(&self) -> Vec<(String, String, String, String, u32, u32)> {
             vec![
-                ("sleep".into(), "Ada's editor".into(), "saving".into(), "delay".into(), 1000, 4242),
-                ("shutdown:sleep".into(), "backup".into(), "running".into(), "block".into(), 0, 1),
+                (
+                    "sleep".into(),
+                    "Ada's editor".into(),
+                    "saving".into(),
+                    "delay".into(),
+                    1000,
+                    4242,
+                ),
+                (
+                    "shutdown:sleep".into(),
+                    "backup".into(),
+                    "running".into(),
+                    "block".into(),
+                    0,
+                    1,
+                ),
             ]
         }
 
@@ -525,7 +641,9 @@ mod tests {
             s.calls.push(format!("{name}({interactive})"));
             match s.power_error {
                 Some("denied") => Err(zbus::fdo::Error::AccessDenied("polkit says no".into())),
-                Some("interactive") => Err(zbus::fdo::Error::InteractiveAuthorizationRequired("ask".into())),
+                Some("interactive") => Err(zbus::fdo::Error::InteractiveAuthorizationRequired(
+                    "ask".into(),
+                )),
                 Some(_) => Err(zbus::fdo::Error::Failed("boom".into())),
                 None => Ok(()),
             }
@@ -538,7 +656,7 @@ mod tests {
     impl FakePolkit {
         async fn check_authorization(
             &self,
-            subject: (String, HashMap<String, zvariant::OwnedValue>),
+            subject: (String, HashMap<String, zbus::OwnedVariant>),
             action_id: &str,
             details: HashMap<String, String>,
             flags: u32,
@@ -585,22 +703,24 @@ mod tests {
         let fake: Shared = Arc::default();
         let fake_conn = block_on(async {
             builder(&bus.kind())
-                .unwrap()
                 .serve_at(LOGIND_PATH, FakeLogin(fake.clone()))
-                .unwrap()
                 .serve_at(POLKIT_PATH, FakePolkit(fake.clone()))
-                .unwrap()
                 .name(LOGIND)
-                .unwrap()
                 .name(POLKIT)
-                .unwrap()
                 .build()
                 .await
                 .unwrap()
         });
         let (tx, rx) = sync_channel(8);
         let bus_kind = bus.kind();
-        Rig { _bus: bus, fake, fake_conn, rx, tx, bus_kind }
+        Rig {
+            _bus: bus,
+            fake,
+            fake_conn,
+            rx,
+            tx,
+            bus_kind,
+        }
     }
 
     impl Rig {
@@ -636,7 +756,11 @@ mod tests {
         }
 
         fn recv_sleep(&self) -> bool {
-            match self.rx.recv_timeout(Duration::from_secs(5)).expect("a PrepareForSleep input") {
+            match self
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a PrepareForSleep input")
+            {
                 RtInput::Core(Input::PrepareForSleep { start }) => start,
                 _ => panic!("unexpected input"),
             }
@@ -644,11 +768,19 @@ mod tests {
     }
 
     fn caller() -> Caller {
-        Caller { uid: 1000, pid: 4242, bus_name: ":1.99".into(), cgroup: None }
+        Caller {
+            uid: 1000,
+            pid: 4242,
+            bus_name: ":1.99".into(),
+            cgroup: None,
+        }
     }
 
     fn quick() -> SystemConfig {
-        SystemConfig { call_timeout: Duration::from_millis(500), sleep_cap: Duration::from_millis(400) }
+        SystemConfig {
+            call_timeout: Duration::from_millis(500),
+            sleep_cap: Duration::from_millis(400),
+        }
     }
 
     #[test]
@@ -659,7 +791,11 @@ mod tests {
         assert_eq!(s.signal(true), SleepAction::Ignore);
         assert_eq!(s.signal(false), SleepAction::Resume);
         assert!(!s.preparing());
-        assert_eq!(s.signal(false), SleepAction::Resume, "a resume always lets the inhibitor be retaken");
+        assert_eq!(
+            s.signal(false),
+            SleepAction::Resume,
+            "a resume always lets the inhibitor be retaken"
+        );
         assert!(!s.release());
         let (a, _b) = UnixStream::pair().unwrap();
         s.hold(a.into());
@@ -672,39 +808,78 @@ mod tests {
     fn error_mapping() {
         let method = |name: &'static str| {
             // A method error needs a message; build one from a call to ourselves.
-            let msg = zbus::message::Message::method_call("/a", "B").unwrap().build(&()).unwrap();
-            zbus::Error::MethodError(zbus::names::OwnedErrorName::try_from(name).unwrap(), Some("t".into()), msg)
+            let msg = zbus::message::Message::method_call("/a", "B")
+                .build(&())
+                .unwrap();
+            zbus::Error::MethodError(
+                zbus::names::OwnedErrorName::try_from(name).unwrap(),
+                Some("t".into()),
+                msg,
+            )
         };
         for (name, code) in [
-            ("org.freedesktop.DBus.Error.AccessDenied", ErrorCode::Unauthorised),
-            ("org.freedesktop.DBus.Error.InteractiveAuthorizationRequired", ErrorCode::Unauthorised),
-            ("org.freedesktop.PolicyKit1.Error.NotAuthorized", ErrorCode::Unauthorised),
+            (
+                "org.freedesktop.DBus.Error.AccessDenied",
+                ErrorCode::Unauthorised,
+            ),
+            (
+                "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired",
+                ErrorCode::Unauthorised,
+            ),
+            (
+                "org.freedesktop.PolicyKit1.Error.NotAuthorized",
+                ErrorCode::Unauthorised,
+            ),
             ("org.freedesktop.DBus.Error.NoReply", ErrorCode::Timeout),
-            ("org.freedesktop.DBus.Error.ServiceUnknown", ErrorCode::LogindFailure),
-            ("org.freedesktop.DBus.Error.Failed", ErrorCode::LogindFailure),
+            (
+                "org.freedesktop.DBus.Error.ServiceUnknown",
+                ErrorCode::LogindFailure,
+            ),
+            (
+                "org.freedesktop.DBus.Error.Failed",
+                ErrorCode::LogindFailure,
+            ),
         ] {
             assert_eq!(map_error("x", &method(name)).code, code, "{name}");
         }
-        let io = zbus::Error::InputOutput(Arc::new(std::io::Error::from(std::io::ErrorKind::TimedOut)));
+        let io =
+            zbus::Error::InputOutput(Arc::new(std::io::Error::from(std::io::ErrorKind::TimedOut)));
         assert_eq!(map_error("x", &io).code, ErrorCode::Timeout);
-        assert_eq!(map_error("x", &zbus::Error::NameTaken).code, ErrorCode::LogindFailure);
+        assert_eq!(
+            map_error("x", &zbus::Error::NameTaken).code,
+            ErrorCode::LogindFailure
+        );
     }
 
     #[test]
     fn polkit_subject_and_results() {
         let r = rig();
         let sys = r.start(quick());
-        assert!(sys.polkit_check(&caller(), None, "org.freedesktop.login1.reboot").unwrap());
+        assert!(
+            sys.polkit_check(&caller(), None, "org.freedesktop.login1.reboot")
+                .unwrap()
+        );
         // A challenge is not an authorisation.
-        assert!(!sys.polkit_check(&caller(), None, "org.freedesktop.login1.suspend").unwrap());
-        assert!(!sys.polkit_check(&caller(), None, "org.freedesktop.login1.power-off").unwrap());
-        let e = sys.polkit_check(&caller(), None, "something.else").unwrap_err();
+        assert!(
+            !sys.polkit_check(&caller(), None, "org.freedesktop.login1.suspend")
+                .unwrap()
+        );
+        assert!(
+            !sys.polkit_check(&caller(), None, "org.freedesktop.login1.power-off")
+                .unwrap()
+        );
+        let e = sys
+            .polkit_check(&caller(), None, "something.else")
+            .unwrap_err();
         assert_eq!(e.code, ErrorCode::LogindFailure);
         assert!(e.message.contains("polkit is unhappy"), "{e}");
         let seen = r.fake.lock().unwrap().polkit_seen.clone();
         assert_eq!(seen.len(), 4);
         for s in seen {
-            assert_eq!(s, ("system-bus-name".into(), ":1.99".into(), 0, "".into(), 0));
+            assert_eq!(
+                s,
+                ("system-bus-name".into(), ":1.99".into(), 0, "".into(), 0)
+            );
         }
     }
 
@@ -712,9 +887,15 @@ mod tests {
     fn a_known_hosted_session_is_checked_as_a_unix_session_that_outlives_the_caller() {
         let r = rig();
         let sys = r.start(quick());
-        assert!(sys.polkit_check(&caller(), Some("c7"), "org.freedesktop.login1.reboot").unwrap());
+        assert!(
+            sys.polkit_check(&caller(), Some("c7"), "org.freedesktop.login1.reboot")
+                .unwrap()
+        );
         let seen = r.fake.lock().unwrap().polkit_seen.clone();
-        assert_eq!(seen, vec![("unix-session".into(), "c7".into(), 0, "".into(), 0)]);
+        assert_eq!(
+            seen,
+            vec![("unix-session".into(), "c7".into(), 0, "".into(), 0)]
+        );
     }
 
     #[test]
@@ -736,7 +917,10 @@ mod tests {
                 .unwrap()
         });
         // The fake must be faithful or its tests prove nothing: one struct in, one struct out.
-        assert!(xml.contains(r#"name="subject" type="(sa{sv})" direction="in""#), "{xml}");
+        assert!(
+            xml.contains(r#"name="subject" type="(sa{sv})" direction="in""#),
+            "{xml}"
+        );
         assert!(xml.contains(r#"type="a{ss}" direction="in""#), "{xml}");
         assert!(xml.contains(r#"type="(bba{ss})" direction="out""#), "{xml}");
     }
@@ -784,32 +968,52 @@ mod tests {
         sys.power(PowerAction::Suspend).unwrap();
         sys.power(PowerAction::Reboot).unwrap();
         sys.power(PowerAction::PowerOff).unwrap();
-        assert_eq!(r.fake.lock().unwrap().calls, ["Suspend(false)", "Reboot(false)", "PowerOff(false)"]);
+        assert_eq!(
+            r.fake.lock().unwrap().calls,
+            ["Suspend(false)", "Reboot(false)", "PowerOff(false)"]
+        );
         r.fake.lock().unwrap().power_error = Some("denied");
-        assert_eq!(sys.power(PowerAction::Reboot).unwrap_err().code, ErrorCode::Unauthorised);
+        assert_eq!(
+            sys.power(PowerAction::Reboot).unwrap_err().code,
+            ErrorCode::Unauthorised
+        );
         r.fake.lock().unwrap().power_error = Some("interactive");
-        assert_eq!(sys.power(PowerAction::Reboot).unwrap_err().code, ErrorCode::Unauthorised);
+        assert_eq!(
+            sys.power(PowerAction::Reboot).unwrap_err().code,
+            ErrorCode::Unauthorised
+        );
         r.fake.lock().unwrap().power_error = Some("other");
-        assert_eq!(sys.power(PowerAction::Reboot).unwrap_err().code, ErrorCode::LogindFailure);
+        assert_eq!(
+            sys.power(PowerAction::Reboot).unwrap_err().code,
+            ErrorCode::LogindFailure
+        );
     }
 
     #[test]
     fn missing_logind_fails_start() {
         let bus = PrivateBus::start();
         let (tx, _rx) = sync_channel(1);
-        let e = LogindSystem::start_with(bus.kind(), tx, quick()).err().expect("no logind on this bus");
+        let e = LogindSystem::start_with(bus.kind(), tx, quick())
+            .err()
+            .expect("no logind on this bus");
         assert_eq!(e.code, ErrorCode::LogindFailure);
     }
 
     #[test]
     fn sleep_inhibitor_is_taken_held_and_released_by_sleep_ready() {
         let r = rig();
-        let sys = r.start(SystemConfig { call_timeout: Duration::from_secs(2), sleep_cap: Duration::from_secs(30) });
+        let sys = r.start(SystemConfig {
+            call_timeout: Duration::from_secs(2),
+            sleep_cap: Duration::from_secs(30),
+        });
         assert!(sys.holds_sleep_inhibitor());
         {
             let s = r.fake.lock().unwrap();
             assert_eq!(s.inhibitors.len(), 1);
-            assert_eq!(s.inhibitors[0].1, ["sleep", "bsm", "Protect sessions before sleep", "delay"]);
+            assert_eq!(
+                s.inhibitors[0].1,
+                ["sleep", "bsm", "Protect sessions before sleep", "delay"]
+            );
         }
         assert!(r.inhibitor_open(0));
 
@@ -826,20 +1030,31 @@ mod tests {
         // Resume: the core is told and a fresh inhibitor is taken.
         r.prepare_for_sleep(false);
         assert!(!r.recv_sleep());
-        r.wait_for("a new inhibitor", Duration::from_secs(5), |r| r.fake.lock().unwrap().inhibitors.len() == 2);
-        r.wait_for("the new inhibitor held", Duration::from_secs(5), |_| sys.holds_sleep_inhibitor());
+        r.wait_for("a new inhibitor", Duration::from_secs(5), |r| {
+            r.fake.lock().unwrap().inhibitors.len() == 2
+        });
+        r.wait_for("the new inhibitor held", Duration::from_secs(5), |_| {
+            sys.holds_sleep_inhibitor()
+        });
         assert!(r.inhibitor_open(1));
     }
 
     #[test]
     fn sleep_inhibitor_is_released_at_the_hard_cap() {
         let r = rig();
-        let sys = r.start(SystemConfig { call_timeout: Duration::from_secs(2), sleep_cap: Duration::from_millis(400) });
+        let sys = r.start(SystemConfig {
+            call_timeout: Duration::from_secs(2),
+            sleep_cap: Duration::from_millis(400),
+        });
         r.prepare_for_sleep(true);
         let t0 = Instant::now();
         assert!(r.recv_sleep());
         let took = r.wait_for("the cap", Duration::from_secs(5), |r| !r.inhibitor_open(0));
-        assert!(t0.elapsed() >= Duration::from_millis(350), "released too early: {:?}", t0.elapsed());
+        assert!(
+            t0.elapsed() >= Duration::from_millis(350),
+            "released too early: {:?}",
+            t0.elapsed()
+        );
         assert!(took < Duration::from_secs(3));
         assert!(!sys.holds_sleep_inhibitor());
     }
@@ -849,11 +1064,19 @@ mod tests {
         let r = rig();
         let (tx, rx) = sync_channel(1);
         tx.send(RtInput::Shutdown).unwrap(); // the queue is full and nobody reads
-        let sys =
-            LogindSystem::start_with(r.bus_kind.clone(), tx, SystemConfig { call_timeout: Duration::from_secs(2), sleep_cap: Duration::from_secs(30) })
-                .unwrap();
+        let sys = LogindSystem::start_with(
+            r.bus_kind.clone(),
+            tx,
+            SystemConfig {
+                call_timeout: Duration::from_secs(2),
+                sleep_cap: Duration::from_secs(30),
+            },
+        )
+        .unwrap();
         r.prepare_for_sleep(true);
-        let waited = r.wait_for("release without a driver", Duration::from_secs(6), |r| !r.inhibitor_open(0));
+        let waited = r.wait_for("release without a driver", Duration::from_secs(6), |r| {
+            !r.inhibitor_open(0)
+        });
         assert!(waited >= Duration::from_millis(1500), "{waited:?}");
         assert!(!sys.holds_sleep_inhibitor());
         drop(rx);
@@ -865,6 +1088,8 @@ mod tests {
         let sys = r.start(quick());
         assert!(r.inhibitor_open(0));
         drop(sys);
-        r.wait_for("close on drop", Duration::from_secs(3), |r| !r.inhibitor_open(0));
+        r.wait_for("close on drop", Duration::from_secs(3), |r| {
+            !r.inhibitor_open(0)
+        });
     }
 }
