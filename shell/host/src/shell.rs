@@ -3555,6 +3555,19 @@ impl<S: Stage> Shell<S> {
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
         self.deferred = false;
+        // Each pane that is to be painted ticks first, and what the ticks ask of the host (a card that wants another size or place) is
+        // served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and not in the
+        // next, where the card would already be asking for a size a little further on.
+        for node in &nodes {
+            if let Some(pane) = self.panes.get_mut(node) {
+                let tick_started = Instant::now();
+                pane.content.tick(now);
+                self.timing.part(Part::Tick, tick_started);
+            }
+        }
+        let served_started = Instant::now();
+        let served = self.serve_requests(now);
+        self.timing.part(Part::Requests, served_started);
         for node in nodes {
             // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
             // is always painted, so a picture bigger than the slice still gets made.
@@ -3569,9 +3582,6 @@ impl<S: Stage> Shell<S> {
                 continue;
             };
             let owed = std::mem::replace(&mut pane.owed, Owed::Nothing);
-            let tick_started = Instant::now();
-            pane.content.tick(now);
-            self.timing.part(Part::Tick, tick_started);
             // A root made in this turn, or a tick that took long, has used the slice: its first frame (layout and paint) is the
             // next turn's, so a first root costs two turns of a few milliseconds each and not one of the sum. Once per pane.
             if !pane.rested && self.timing.elapsed() >= timing::SLICE {
@@ -3721,7 +3731,7 @@ impl<S: Stage> Shell<S> {
         for node in lost {
             self.node_gone(node, now);
         }
-        wrote || settled
+        wrote || settled || served
     }
 
     /// Starts the opening of a popup whose first picture has just been written: the fade, the zoom and the slide on its node.

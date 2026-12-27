@@ -2780,6 +2780,67 @@ fn a_popup_given_the_size_it_has_is_not_drawn_again() {
     );
 }
 
+/// A content that asks for another size of its card from its tick, as a card that grows to follow its rows does.
+struct Asker {
+    handle: Handle,
+    id: Rc<std::cell::Cell<Option<bingux_shell_host::PopupId>>>,
+    asked: bool,
+}
+
+impl Content for Asker {
+    fn resize(&mut self, _: f64, _: f64, _: f64, _: &Caps) {}
+    fn input(&mut self, _: &Input) {}
+    fn tick(&mut self, _: Instant) {
+        if let (false, Some(id)) = (self.asked, self.id.get()) {
+            self.asked = true;
+            self.handle.resize_popup(id, (260.0, 180.0));
+        }
+    }
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        for pixel in frame.rows_mut().as_chunks_mut::<4>().0 {
+            *pixel = [40, 40, 40, 255];
+        }
+        Damage::full(frame)
+    }
+}
+
+#[test]
+fn a_size_a_content_asks_for_in_its_tick_is_drawn_and_written_in_the_same_turn() {
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    let handle = rig.shell.handle();
+    let id = Rc::new(std::cell::Cell::new(None));
+    let asker = Asker {
+        handle: handle.clone(),
+        id: Rc::clone(&id),
+        asked: false,
+    };
+    let mut spec = plain_popup();
+    spec.rect = Some(Rect::new(500.0, 100.0, 300.0, 200.0));
+    spec.keyboard = false;
+    let opened = handle.open_popup(spec, Box::new(asker));
+    id.set(Some(opened));
+    // Opened, drawn at its first size, and asked for another in that first tick: all in one turn.
+    rig.shell.stage().sync();
+    rig.shell.pump(rig.now);
+    rig.shell.stage().sync();
+    let node = rig.shell.popup_node(opened).expect("the popup's node");
+    let written = picture(rig, node);
+    assert_eq!(
+        (
+            written.width,
+            written.height,
+            rect_of(rig, node).2,
+            rect_of(rig, node).3
+        ),
+        (260, 180, 260.0, 180.0),
+        "the picture and the size are the ones the tick asked for, after one turn"
+    );
+}
+
 fn free_card() -> PopupSpec {
     let mut spec = PopupSpec::new(
         "card",
