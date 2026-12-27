@@ -16,13 +16,14 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 # The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md). This one is the head of
-# Gnoblin's js-TextInputCaret (the seat's `text_input`, `caret` and `commit_text`); it moves to the merge commit once that lands.
-gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "64511e1f8f4861899295e0ac3db93c236dd6b9a7", default-features = false, features = ["stdlib"] }
+# Gnoblin's devkit-12-27 integration branch, which has js-TextInputCaret (the seat's `text_input`, `caret` and `commit_text`)
+# merged; it moves to a commit of main once that has it.
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc", default-features = false, features = ["stdlib"] }
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
-gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "64511e1f8f4861899295e0ac3db93c236dd6b9a7" }
-gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "64511e1f8f4861899295e0ac3db93c236dd6b9a7" }
-gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "64511e1f8f4861899295e0ac3db93c236dd6b9a7" }
-gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "64511e1f8f4861899295e0ac3db93c236dd6b9a7" }
+gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
+gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
+gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
+gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

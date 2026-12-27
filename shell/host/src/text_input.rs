@@ -55,18 +55,17 @@ pub fn commit_text(
     text: &str,
     done: impl FnOnce(std::result::Result<(), String>) + 'static,
 ) -> Result<()> {
-    host.seat()?
-        .call_with(
-            "commit_text",
-            &[Value::Text(text.to_owned())],
-            move |answer| {
-                done(match answer.error {
-                    None => Ok(()),
-                    Some(error) => Err(error),
-                });
-            },
-        )
-        .map(|_| ())
+    host.seat()?.call_with(
+        "commit_text",
+        &[Value::Text(text.to_owned())],
+        move |answer| {
+            done(match answer.error {
+                None => Ok(()),
+                Some(error) => Err(error),
+            });
+        },
+    )?;
+    Ok(())
 }
 
 /// Calls `changed` when the focused window gains or loses an enabled text field. It only says so: what the field is now is for the
@@ -77,8 +76,8 @@ pub fn commit_text(
 /// A subscription was refused.
 pub fn on_text_field_change(host: &Host, changed: &Rc<dyn Fn()>) -> Result<()> {
     let changed = Rc::clone(changed);
-    host.on_class_property_changed("seat", "text_input", move |_, _, _| changed())
-        .map(|_| ())
+    host.on_class_property_changed("seat", "text_input", move |_, _, _| changed())?;
+    Ok(())
 }
 
 /// The window that has the keyboard, by its node's id. None while no window has it: a card of the shell holds it, or nothing.
@@ -95,6 +94,6 @@ pub fn focused_window(host: &Host) -> Option<u64> {
 /// A subscription was refused.
 pub fn on_focus_change(host: &Host, changed: &Rc<dyn Fn()>) -> Result<()> {
     let changed = Rc::clone(changed);
-    host.on_class_property_changed("seat", "focus", move |_, _, _| changed())
-        .map(|_| ())
+    host.on_class_property_changed("seat", "focus", move |_, _, _| changed())?;
+    Ok(())
 }
