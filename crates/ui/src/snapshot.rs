@@ -435,6 +435,12 @@ impl Snapshot {
 
     /// Scroll the wheel by `dy` logical pixels over a point; negative moves
     /// the content up.
+    ///
+    /// The pointer stays on the point, and whatever the content has moved under
+    /// it is hovered from then on: a control that ends up there is entered, and
+    /// its tooltip opens by itself once the content is still. A test that
+    /// hovers a control of its own turns the wheel over a point no control
+    /// reaches.
     pub fn scroll(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
         self.input(format!("scroll {x},{y},{dy}"));
         self.runner.scroll((x as f64, y as f64), (0.0, dy as f64));
