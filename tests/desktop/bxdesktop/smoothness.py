@@ -153,7 +153,15 @@ def writes(lines: list[str]) -> list[Write]:
         if match:
             turn, micros, node, kind, width, height, scale = match.groups()
             found.append(
-                Write(int(turn), int(micros) / 1e6, int(node), kind, int(width), int(height), float(scale) if scale else None)
+                Write(
+                    int(turn),
+                    int(micros) / 1e6,
+                    int(node),
+                    kind,
+                    int(width),
+                    int(height),
+                    float(scale) if scale else None,
+                )
             )
     return found
 
@@ -257,8 +265,16 @@ def summary(readings: list[Reading], written: list[Write], node: int, opened: tu
         "turns_written": len(turns),
         "turns_judged": len(judged_turns),
         "turns_out_of_step": len(out_of_step),
-        "frame_gap_ms": {"p50": round(frame_gaps.p50, 1), "p90": round(frame_gaps.p90, 1), "worst": round(frame_gaps.worst, 1)},
-        "turn_gap_ms": {"p50": round(turn_gaps.p50, 1), "p90": round(turn_gaps.p90, 1), "worst": round(turn_gaps.worst, 1)},
+        "frame_gap_ms": {
+            "p50": round(frame_gaps.p50, 1),
+            "p90": round(frame_gaps.p90, 1),
+            "worst": round(frame_gaps.worst, 1),
+        },
+        "turn_gap_ms": {
+            "p50": round(turn_gaps.p50, 1),
+            "p90": round(turn_gaps.p90, 1),
+            "worst": round(turn_gaps.worst, 1),
+        },
         "height_step_px": {
             "p50": statistics.median(steps) if steps else 0,
             "worst": max(steps) if steps else 0,

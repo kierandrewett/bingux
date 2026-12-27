@@ -2692,18 +2692,13 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
 }
 
 #[test]
-fn a_card_that_resizes_with_its_picture_gets_its_size_and_place_in_the_transaction_of_the_picture()
-{
-    let mut popups = with_popup(|| PopupSpec {
-        resize_with_picture: true,
-        ..plain_popup()
-    });
+fn a_popup_gets_its_size_and_place_in_the_transaction_of_the_picture_drawn_for_them() {
+    let mut popups = with_popup(plain_popup);
     let (id, node) = popups.open();
     let rig = &mut popups.rig;
     let handle = rig.shell.handle();
     handle.resize_popup(id, (260.0, 180.0));
     handle.set_popup_number(id, "y", 50.0);
-    // Until the picture of the new size is written the card keeps the size and place its picture was drawn for.
     rig.comp.clear_sent();
     rig.turn();
     let written = picture(rig, node);
@@ -2722,6 +2717,66 @@ fn a_card_that_resizes_with_its_picture_gets_its_size_and_place_in_the_transacti
     assert!(
         at("width").is_some() && at("pixels").is_some(),
         "the size and the picture are both written: {ops:?}"
+    );
+}
+
+#[test]
+fn a_popup_keeps_the_size_its_picture_was_drawn_for_while_its_new_picture_waits_for_a_turn() {
+    let mut popups = with_popup(plain_popup);
+    // A card whose picture is as big as a turn writes: the card behind it is left owed its picture for a turn.
+    let mut big = PopupSpec::new("big", Rect::new(0.0, 100.0, 10.0, 10.0), (1800.0, 1300.0));
+    big.rect = Some(Rect::new(0.0, 100.0, 1800.0, 1300.0));
+    big.free = true;
+    big.keyboard = false;
+    big.close_on_escape = false;
+    let seen = Rc::clone(&popups.seen);
+    let big_id = popups
+        .rig
+        .shell
+        .handle()
+        .open_popup(big, Box::new(Probe::new(&seen)));
+    popups.rig.turn();
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    let before = rect_of(rig, node);
+    let handle = rig.shell.handle();
+    handle.resize_popup(big_id, (1801.0, 1300.0));
+    handle.resize_popup(id, (260.0, 180.0));
+    handle.set_popup_number(id, "y", before.1 + 40.0);
+    rig.shell.stage().sync();
+    rig.shell.pump(rig.now);
+    rig.shell.stage().sync();
+    let owed = picture(rig, node);
+    assert_eq!(
+        (owed.width, owed.height, rect_of(rig, node)),
+        (300, 200, before),
+        "the turn went to the big picture: the card has its old picture and its old size and place"
+    );
+    rig.shell.stage().sync();
+    rig.shell.pump(rig.now);
+    rig.shell.stage().sync();
+    let written = picture(rig, node);
+    assert_eq!(
+        (written.width, written.height, rect_of(rig, node)),
+        (260, 180, (before.0, before.1 + 40.0, 260.0, 180.0)),
+        "the next turn writes the new picture, size and place together"
+    );
+}
+
+#[test]
+fn a_popup_given_the_size_it_has_is_not_drawn_again() {
+    let mut popups = with_popup(plain_popup);
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    let handle = rig.shell.handle();
+    handle.resize_popup(id, (300.0, 200.0));
+    rig.comp.clear_sent();
+    rig.turn();
+    let ops = rig.comp.ops();
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, TxOp::Set { node: n, .. } if n == &node.0)),
+        "nothing is written for a card whose size did not change: {ops:?}"
     );
 }
 

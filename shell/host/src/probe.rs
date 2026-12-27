@@ -24,7 +24,10 @@ const MIN: (u32, u32) = (AT.0 + 8, AT.1 + 2);
 /// Whether `BINGUX_SHELL_PROBE` asks for the mark. Read once.
 pub fn enabled() -> bool {
     static ON: LazyLock<bool> = LazyLock::new(|| {
-        matches!(std::env::var("BINGUX_SHELL_PROBE").as_deref(), Ok("1" | "true"))
+        matches!(
+            std::env::var("BINGUX_SHELL_PROBE").as_deref(),
+            Ok("1" | "true")
+        )
     });
     *ON
 }

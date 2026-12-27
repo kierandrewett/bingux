@@ -388,8 +388,6 @@ impl Plugin {
                 spec.motion = Some(card_motion());
                 spec.zoom_from = Some(OPEN_SCALE);
             }
-            // The card grows and shrinks between pages every frame: each size goes out with the picture drawn for it.
-            spec.resize_with_picture = true;
             spec.keyboard = true;
             spec.close_on_escape = false;
             let dismissed = me.clone();

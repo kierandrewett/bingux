@@ -26,11 +26,11 @@ from test_control_centre import (  # noqa: F401
     peer_library,
     request,
 )
-from test_control_centre import start as control_centre_start
+from test_control_centre import start as control_centre_start  # noqa: F401
 from test_dock import APPS, Geometry, dock_binary, wait_dock  # noqa: F401
-from test_dock import start as dock_start
+from test_dock import start as dock_start  # noqa: F401
 from test_search import library  # noqa: F401
-from test_search import start as search_start
+from test_search import start as search_start  # noqa: F401
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -41,7 +41,9 @@ LIMIT = 200
 @pytest.fixture(autouse=True)
 def probed():
     if os.environ.get("BINGUX_SHELL_PROBE") != "1" or os.environ.get("BINGUX_SHELL_TIMING") != "1":
-        pytest.skip("BINGUX_SHELL_PROBE=1 and BINGUX_SHELL_TIMING=1 make the host stamp its pictures and log its writes")
+        pytest.skip(
+            "BINGUX_SHELL_PROBE=1 and BINGUX_SHELL_TIMING=1 make the host stamp its pictures and log its writes"
+        )
 
 
 def at_scale(session: Session) -> None:
@@ -89,7 +91,12 @@ def scenario(session: Session, name: str, recording: Recording, blank, popup: st
     result["scale"] = SCALE
     result["slow_turns"] = len([line for line in lines if "shell: slow turn" in line or "shell: slow callback" in line])
     result["readings"] = [
-        {"at": round((r.begin + r.end) / 2 - recording.began, 3), "box": r.box, "mark": r.mark and [r.mark.width, r.mark.height], "error": r.error()}
+        {
+            "at": round((r.begin + r.end) / 2 - recording.began, 3),
+            "box": r.box,
+            "mark": r.mark and [r.mark.width, r.mark.height],
+            "error": r.error(),
+        }
         for r in readings
     ]
     (session.artefacts / f"smoothness-{name}.json").write_text(json.dumps(result, indent=1))
@@ -101,11 +108,15 @@ def settled_card(result: dict) -> None:
     """What every card must show in every frame: the picture drawn for its size, and nothing stretched."""
     assert result["frames_with_card"], "the recording shows the card"
     assert result["frames_unreadable"] == 0, f"stamps stretched past reading in {result['frames_unreadable']} frames"
-    assert result["frames_disagreeing"] == 0, f"{result['frames_disagreeing']} frames show a picture drawn for another size"
-    assert result["turns_out_of_step"] == 0, f"{result['turns_out_of_step']} turns left the node's size and picture apart"
+    assert result["frames_disagreeing"] == 0, (
+        f"{result['frames_disagreeing']} frames show a picture drawn for another size"
+    )
+    assert result["turns_out_of_step"] == 0, (
+        f"{result['turns_out_of_step']} turns left the node's size and picture apart"
+    )
 
 
-def test_typing_into_search_resizes_the_card_with_its_picture(search_start):
+def test_typing_into_search_resizes_the_card_with_its_picture(search_start):  # noqa: F811
     """The card grows to four rows when the second letter is typed and shrinks back as the letters are deleted, three times."""
     session, daemon = search_start()
     at_scale(session)
@@ -124,7 +135,7 @@ def test_typing_into_search_resizes_the_card_with_its_picture(search_start):
     settled_card(result)
 
 
-def test_opening_and_closing_the_control_centre_keeps_its_picture_with_its_size(control_centre_start):
+def test_opening_and_closing_the_control_centre_keeps_its_picture_with_its_size(control_centre_start):  # noqa: F811
     session = control_centre_start(motion=True, timing=True)
     at_scale(session)
     blank = session.settled()
@@ -136,12 +147,14 @@ def test_opening_and_closing_the_control_centre_keeps_its_picture_with_its_size(
             time.sleep(1.0)
     result = scenario(session, "control-centre-open-close", recording, blank, "bingux-controls")
     assert result["frames_with_card"], "the recording shows the card"
-    assert result["turns_out_of_step"] == 0, f"{result['turns_out_of_step']} turns left the node's size and picture apart"
+    assert result["turns_out_of_step"] == 0, (
+        f"{result['turns_out_of_step']} turns left the node's size and picture apart"
+    )
     assert result["frames_unreadable"] == 0
     assert result["frames_disagreeing"] == 0
 
 
-def test_resting_on_a_dock_tile_keeps_the_tooltip_with_its_picture(dock_start):
+def test_resting_on_a_dock_tile_keeps_the_tooltip_with_its_picture(dock_start):  # noqa: F811
     session = dock_start()
     at_scale(session)
     geometry = Geometry(session, 2)
@@ -154,4 +167,6 @@ def test_resting_on_a_dock_tile_keeps_the_tooltip_with_its_picture(dock_start):
             session.move(x, int(geometry.centre_y), settle=1.2)
             session.move(x, int(geometry.top) - 200, settle=0.8)
     result = scenario(session, "dock-hover", recording, blank, "bingux-dock-tooltip", region=above)
-    assert result["turns_out_of_step"] == 0, f"{result['turns_out_of_step']} turns left the node's size and picture apart"
+    assert result["turns_out_of_step"] == 0, (
+        f"{result['turns_out_of_step']} turns left the node's size and picture apart"
+    )

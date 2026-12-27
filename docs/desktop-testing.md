@@ -585,6 +585,18 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   every frame to the curve over its bracket and repeats the motion until enough frames fell inside it
   (`session/test_window_motion.py`, `seen_in_time`).
 
+A card is right in a frame only when the picture on its node was drawn for the node's size, because the compositor stretches a
+picture over its node. Two switches let a test see that. With `BINGUX_SHELL_PROBE=1` the host stamps four pixels near the top left
+of every picture it writes with the picture's own width and height (`shell/host/src/probe.rs`); `bxdesktop/smoothness.py` reads
+the stamp out of a recorded frame and compares it with the card's rectangle in the same frame, so a frame that shows a picture
+drawn for another size is found by what is on screen. With `BINGUX_SHELL_TIMING=1` the host logs each size and picture it writes as
+`shell-write turn=N mono_us=T node=ID size=WxH` or `picture=WxH scale=S` (the clock is `CLOCK_MONOTONIC`, the same as the frames'
+brackets), and each popup it makes as `shell-popup`. Everything one turn writes leaves in one transaction, so the writes of a turn
+are the node as the compositor has it after that turn. `session/test_smoothness.py` runs both over the typing, Control Centre and
+dock hover scenarios, writes the numbers to `smoothness-<scenario>.json` in the session's artefacts, and fails on a frame or a turn
+where a card's size and picture disagree. Run it with both variables set, `--renderer software|gles`, and
+`BINGUX_SMOOTHNESS_SCALE` for the output's scale.
+
 ## Log policy
 
 `bxdesktop/logs.py` sorts every log line that looks wrong into one of three classes. `error` fails the test
