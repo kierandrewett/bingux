@@ -346,17 +346,22 @@ def test_the_card_sits_at_the_caret_of_a_field_in_a_gtk_popover(start):
     # The popover opens half a second after the window and takes the keyboard.
     time.sleep(2.5)
     window = window_of(session, client)
+    # A first key makes the popover take the keyboard, and the file of its field says it did (the window's own field has another).
+    session.type("x", settle=0.5)
+    popover_text = session.root / "tmp" / "popover.txt.popover"
+    got = popover_text.read_text() if popover_text.exists() else None
+    assert got == "x|1", f"the popover's field holds {got!r} after a key; windows: {session.windows()}"
     open_card(session)
     state = status(session)
     caret = state["caret"]
     assert caret is not None, (
-        "the field of the popover told the compositor where its caret is, and the compositor placed it; "
-        f"windows: {session.windows()}"
+        "the field of the popover told the compositor where its caret is, and the compositor placed it"
     )
-    # The field is the popover's, which hangs from the button under the window's first field.
+    # The caret is in the layout, inside the window's width, below the window's first field.
     assert window["x"] <= caret["x"] <= window["x"] + window["width"], (caret, window)
     assert window["y"] + 40 < caret["y"] < window["y"] + window["height"] + 200, (caret, window)
-    assert abs(state["x"] - (caret["x"] - CARET_LEAD)) <= 1, (state, caret)
+    # The card's edge is a lead left of the caret, kept 8 px inside the output.
+    assert abs(state["x"] - max(8, caret["x"] - CARET_LEAD)) <= 1, (state, caret)
 
 
 def test_a_card_for_a_field_with_no_caret_opens_at_the_resting_place(start, tools):
