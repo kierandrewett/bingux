@@ -91,7 +91,9 @@ def close_menu(session: Session, closed, what: str) -> None:
         session.key("Escape", settle=0.6)
         if closed():
             return
-    raise AssertionError(f"Escape did not close the menu of {what}")
+    session.screenshot("menu-not-closed")
+    focused = [(w["app_id"], w["focused"]) for w in session.windows()]
+    raise AssertionError(f"Escape did not close the menu of {what}; the windows and their focus: {focused}")
 
 
 def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> None:
