@@ -717,8 +717,8 @@ def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
 
     The motion starts when the card's first picture reaches the compositor, so a card that takes a while to draw still plays all
     of it. The frames of one opening are read at spread-out moments: some show the card before it is there, some whole, and, if
-    the motion is played where it can be seen, some part-grown. The card grows by one scale track on a frame whose middle is its
-    top edge (`PopupSpec::zoom_from`), so in every frame the top edge is where the card ends: no part-grown frame has it
+    the motion is played where it can be seen, some part-grown. The card grows by one scale track on the card, whose pivot is the middle
+    of its top edge (`PopupSpec::zoom_from`), so in every frame the top edge is where the card ends: no part-grown frame has it
     anywhere else, however busy the compositor is.
     """
     session = start(motion=True)

@@ -65,8 +65,8 @@ const RECOVER_AFTER_SUSPEND: Duration = Duration::from_millis(1500);
 pub const OPEN_SCALE: f64 = 0.9;
 
 /// How the card appears and goes: it fades in over 160 ms and out over 120 ms along out cubic (`Theme.popupOpenMotion`,
-/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host scales the
-/// card's frame, whose own middle is that edge, with one track: `PopupSpec::zoom_from`).
+/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host sets the card's
+/// pivot to that point and scales the card with one track: `PopupSpec::zoom_from`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
         seconds: 0.16,
