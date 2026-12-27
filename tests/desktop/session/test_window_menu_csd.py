@@ -24,7 +24,9 @@ CLIENT = Path(__file__).resolve().parents[1] / "clients" / "gtk_window.py"
 EXISTING_USER = {".config/bingux/bingux.toml": "[desktop]\n"}
 # The card is 220 px wide and under 300 px high; it opens at the pointer.
 CARD = (240, 300)
-CLICKS = 6
+CLICKS = 20
+# A person's press lasts 30 to 200 ms; the clicks take each in turn.
+HOLDS = (0.03, 0.08, 0.2)
 
 
 def plugin_state(session: Session, name: str) -> str | None:
@@ -99,10 +101,12 @@ def close_menu(session: Session, closed, what: str) -> None:
 def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> None:
     """Right clicks at (x, y), one after another: each opens the window menu's card, and Escape closes it before the next."""
     region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
-    session.move(x, y)
     for attempt in range(CLICKS):
+        # The pointer arrives from elsewhere each time, as a hand brings it, and the press lasts as long as a person's does.
+        session.move(x + 160, y + 120)
+        session.move(x, y)
         before = session.settled()
-        session.click(button="right", settle=0.2)
+        session.click(button="right", settle=0.2, hold=HOLDS[attempt % len(HOLDS)])
         session.wait_until(
             lambda: card_drawn(session, before, region),
             8,
