@@ -2351,7 +2351,7 @@ impl<S: Stage> Shell<S> {
                         }
                         "y" => {
                             popup.rect.y = motion.to;
-                            motion.to -= origin.1 - shift;
+                            motion.to -= origin.1;
                         }
                         _ => {}
                     }
