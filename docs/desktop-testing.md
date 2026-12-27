@@ -169,21 +169,203 @@ changes, and that an idle shell sends no transaction at all.
 
 Every native plugin's callbacks run on one thread. The host times each turn and logs, always, `shell: slow turn` for a turn whose
 CPU time, picture writes apart, passes 5 ms, and `shell: slow write` for a write over 6 ms of CPU time for each million pixels
-plus 1 ms (`design/shell.md`, "Native plugins"). `shell-session.sh` runs every session suite, then `shell-budget.py` over the sessions' logs: it counts those lines and, with
-`BINGUX_BUDGET_GATE=1` (an idle machine), fails the run on any; on a busy machine the counts are a report. `BINGUX_SHELL_TIMING=1` logs every turn that painted (`shell-turn`) and each
-node's first picture (`shell-first-paint`), and `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an experiment. A plugin's
-entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time it with
-`bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with `BINGUX_SHELL_TIMING=1`
-every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
+plus 1 ms (`design/shell.md`, "Native plugins"). Each such line also carries `runnable_wait_us`, `voluntary_switches` and
+`forced_switches` of the thread over the turn, so that it can be classified from the log alone, and `first_paints`, the number of nodes
+the turn gave their first picture (every `shell-turn` line has `first_paints` too). `BINGUX_SHELL_TIMING=1` logs every
+turn that painted (`shell-turn`) and each node's first picture (`shell-first-paint`); a session test sets it unless the run does,
+because the judge below needs to know how many turns were timed. `BINGUX_SHELL_TURN_BUDGET_MS` changes the budget for an
+experiment. A plugin's entry (the callback Gnoblin makes when it loads the plugin) is a turn of the same thread, so a plugin may time
+it with `bingux_shell_host::timed_entry`: over the budget it logs `shell: slow turn ...: entry of <plugin>`, and with
+`BINGUX_SHELL_TIMING=1` every entry logs `shell-entry plugin=<plugin> cpu_us=<n>`. The dock does.
+
+A waiting thread is not charged CPU time, so load alone does not inflate a turn. A virtual machine whose host is oversubscribed does:
+it takes the virtual CPU from a thread that is running, and the guest charges that time to the thread's `CLOCK_THREAD_CPUTIME_ID`,
+wherever in its work the thread happens to be. On the shared build machine (a guest on a node with 68 virtual CPUs given out on 12) a
+thread that does 2 ms of work in a burst was charged 61 to 73 ms in about 6% of its bursts at a load of 60 to 90, and 6 to 48 ms in
+about 3% of them at a load of 2 to 4, with no run-queue wait, no sleep and no plugin code involved, at nice 0 and nice 10 and from a
+second container alike. So a stall's size is not a number to judge on, and a slow turn of 25 or 58 ms may be the machine's.
+What tells the machine from the code is repetition: a stall hits turns at random, at a rate the canary below measures on the same
+machine in the same minutes, and the longer a turn runs the more often one lands in it (bursts of 2 ms were hit in 6.3%, bursts of 0.1 ms
+in 0.03%); a defect is slow again and again on the same kind of turn. The turn judge, `judge_sessions` in `bxdesktop/logs.py`
+(`judge_turns` is one session of it), applies this:
+
+- Every session starts a stall canary beside the compositor (`tests/lib/stall-canary.c`, built by `wlinput.build_stall_canary`, started
+  through `procguard.popen` so it leads its own process group and dies with the harness). Six threads run bursts and sleep 100 ms
+  between them, forever, at the harness's priority. A burst is rounds of what the shell's turns do: map a megabyte of fresh memory,
+  write a byte to each of its pages, unmap it ("What the canary does in a burst" below says why). Four threads run bursts of about 2 ms
+  of CPU time and two run bursts of about 0.5 ms. The canary writes `canary.log`: one `canary stall` line for each burst charged over
+  5 ms of CPU time and a `canary bursts` heartbeat every 8 bursts. That is 8.8% of one CPU on an idle machine (1.1% of 8) and about the
+  same work on the loaded build machine, where a sleeping thread wakes 60 ms late and the six threads make 30 bursts a second between
+  them; the old canary (one thread, 2 ms of arithmetic, 450 ms) was 0.44%. A stall hits a burst whatever the sleep before it
+  (6.3% of 2 ms bursts after a 5 ms sleep, 6.1% after 100 ms, on the build machine), so a long sleep leaves the rate unchanged; what a
+  session needs is bursts: see "How many bursts" below. The canary gives the rate of stalls for each millisecond of CPU time, the
+  largest stall, and with its two lengths of burst the power of the length at which stalls hit (below), in the same minutes as the
+  turns it judges. A session is read with its own canary and no other (the stalls expected for a kind of a run are the sum of each
+  session's own), and a rate read off few bursts is taken at its upper 95% bound.
+- The timed turns of a log are grouped by kind: the plugin and the part of the turn that the time went to (`render`, `events`,
+  `requests`, `reconcile`, `deadlines`, `tick`, `other`, the plugin's entry, a plugin's own named turn such as `sync`, and the picture
+  `write`), and a turn that gave a node its first picture (`first_paints` on its line) is the kind `first` whatever else it did. A stall
+  lands on a part in proportion to the CPU time the part takes, and a turn is hit more often the longer it runs, so each kind has a number
+  of stalls expected: the canary's rate (a burst of 2 ms) scaled to the lengths of the kind's timed turns by the power of the length that
+  the canary of the run measured (`measured_exponent`, between 1 and `HAZARD_EXPONENT`, 1.5). A kind
+  fails when its turns over the 5 ms budget pass `expected + 3*sqrt(expected) + 2`. A turn of 30 ms that repeats fails, and so does one
+  that costs a stall's time every time; a stall alone, or a few spread over many kinds, does not.
+- A first picture and an entry happen once for each node and plugin of a session, with no fast siblings to excuse them, so each is a kind
+  of its own (`first`, `entry`) and no steady-state turn is credited to it. A kind of few turns cannot use the deviations of the rule
+  above. The kinds of first pictures and entries may have as many slow turns as the stalls alone would give in more than 1% of runs:
+  the largest count whose Poisson tail, at the stalls expected for the kind, is over 1% (`once_allowance` in `logs.py`). More slow
+  turns than that fail the run. The allowance before it was `expected + 3*sqrt(expected) - 1`, never under 0. It allowed no slow turn
+  at an expectation under 0.31 stalls, so a kind that expected a few tenths of a stall was failed by a single stall in about
+  `expected` of all runs. One run of the 18 OSD sessions at a load of 70 failed on a first picture of the wallpaper that was charged
+  70.8 ms of CPU. The wallpaper had 3 first pictures that expected 0.12 stalls, and the OSD's 17 first pictures expected another 0.09,
+  so the earlier allowance failed 19 runs in 100 that had no defect. The line of that slow picture shows the machine and not the
+  code: the same picture, with the same pixels and the same 99 ms wait for the write, cost 5.9 ms of CPU in another session of the
+  run, and the slow one had 7 forced switches and 195 ms in the run queue. At an expectation of 0.05, 0.12, 0.3, 1 and 5 stalls the
+  earlier allowance failed 4.9%, 11%, 26%, 1.9% and 1.4% of defect-free runs. The Poisson-tail allowance is 1, 1, 2, 4 and 11 slow
+  turns there and fails 0.12%, 0.7%, 0.4%, 0.4% and 0.6%. Two slow first pictures of 8 ms among two fast ones, in a session of 4,000
+  renders, fail; counted with the renders they were two slow turns in 4,004 and passed on the slack. One session has too few first
+  pictures and entries for a stall in one of them to say anything, so `shell-budget.py` reports them in each session and fails them
+  over the run, where the expectation of every session adds up: a first picture slow in every session of a run, or in one of four,
+  fails the run, and one in thirty-three does not. A single slow first picture of a kind that expects under 0.01 stalls fails,
+  because stalls alone show one in under 1% of runs.
+- A kind that is slow in more than half of its turns, at least twice, fails whatever its allowance, and so does a plugin that is slow in
+  more than half of all its timed turns, at least three, however they divide among its kinds. What the stalls may excuse of a hot kind
+  (1,000 timed turns or more) is capped: with the power of the length measured, at the stalls that 1.5 times the measured rate expects
+  (never more than the 95% upper bound gives; the 650-burst canary of a 25 s session reads at 1.35 times its rate and is not capped, the
+  old canary of about 100 bursts read at 2.4 times at 3%); with it not measured (a canary of one length, or fewer than 30 stalls of a length in the
+  run) or the canary of a session having seen fewer than 10 stalls, at 2% of its turns and the slack, whatever the stall rate says: with
+  a canary charged in 9% of its bursts the allowance of 5,000 turns of 1 ms is over 3% of them, and a regression of 3% passed before the cap.
+- One turn over the largest stall the canary of its session saw plus 20 ms (never under 160 ms) fails on its own: no stall seen on the
+  machine explains it. On the build machine at a load of 90 the canary's bursts were charged 60 to 80 ms in most stalls, over 100 ms in
+  48 of 46,792 bursts (3.5% of the stalls: two stalls in a row), over 150 ms in 4 and 256 ms at most, so a floor of 100 ms failed
+  sessions for turns of 137, 147 and 150 ms that two stalls made, and 160 ms is over 99.7% of the stalls. So does a slow turn whose line
+  shows it asleep (on neither a CPU nor the run queue) for more than 100 ms, or for more than 50 ms with more than two voluntary
+  switches: a stall leaves no sleep (a canary that never blocks, 7,416 bursts, 369 of them stalls, was asleep for 0.7 ms at most), but the
+  machine wakes a thread that blocked briefly late: a turn that blocks for 1 ms (one voluntary switch) was asleep for over 50 ms in 1.18%
+  of 7,384 turns, over 100 ms in one, never over 200 ms. A turn asleep for 50 to 100 ms with one or two switches is a slow turn of its kind.
+- A session whose canary was charged in more than a quarter of its bursts (20 or more of them) was run on a machine too busy for a verdict
+  on 5 ms turns: it is left out, and a run with no session left is inconclusive. `assert_ok` then skips the test and `shell-budget.py`
+  exits 77, which `shell-session.sh` reports as "not judged" and does not count as a pass or a failure.
+- `BINGUX_BUDGET_GATE=1` (or `shell-budget.py --strict`, or `strict=True`) is the gate of an idle machine and the old meaning of the
+  variable: any turn over the budget fails, no canary excuses it, and a busy canary does not make it inconclusive. The report says how
+  many times the canary was charged, so a run that fails it on a machine that was not idle says so. `session.judge_turns()` honours it,
+  and so does the tool run by `shell-session.sh`.
+- The canary is a separate process: it sees the machine's stalls and not the load the shell itself makes. A stall that the host charges
+  to a virtual CPU because the shell burned CPU (a quota, steal that follows the shell's own work) is credited to the machine and widens
+  the allowance of the shell's slow turns. The report prints the canary's rate and the shell's own CPU time of each kind, so a run
+  whose shell is busy for most of the session is visible in it.
+- The verdict prints the canary's rate and the limit, and for each kind with a slow turn its timed turns, its slow turns and the
+  stalls expected; a failing kind is named with its slowest turns, so a failure says whether the machine or the code did it.
+  `session.judge_turns()` judges a session's log (`test_window_frames.py`, `test_control_centre.py`); `shell-session.sh` runs
+  `shell-budget.py` over the artifact directory after the suites, which judges each session and the run as a whole, and fails the run on
+  one it fails. The unit tests are `tests/desktop/fast/test_turn_judge.py`.
+
+The turn lines of a session are logged with `BINGUX_SHELL_TIMING=1` (the harness's default for a session; production runs without it and
+logs only the slow turns): the judge cannot work without the timed turns, since it counts them for their exposure. What it counts is the
+turns that painted or took 0.3 ms of CPU time, so the shorter unpainted turns that are not logged are exposure it does not see, which
+makes the expectation lower and the verdict stricter, never more lenient.
+
+A stall hits a turn the more often the longer it runs, and faster than the length: `HAZARD_EXPONENT` is 1.5 (`logs.py`). Beside three
+runs on the build machine the same canary with bursts of 0.5 ms was hit in 0.11%, 0.34% and 0.24% of them where its bursts of 2 ms were
+hit in 1.0%, 2.7% and 1.2%, and bursts of 0.1 ms were hit in 0.03% where those of 2 ms were hit in 6.3% (a loaded minute). Applied to the 39,322 timed
+turns of one `session/test_dock.py` run (gles, 33 tests, a load of 2 to 4; 16 s of CPU time), the model expects 168 stalls at the
+canary's measured rate (3.8% of 2 ms bursts: 20 stalls of 5 to 49 ms in 521 bursts); a rate for each millisecond of CPU time expects 311.
+The run had 201 turns over the budget. 164 of them were spread over the dock's ticks, renders and writes as the model puts them, 54 to
+82 in a kind where it allows 136 to 139. The other 37 were two kinds that repeat, which the judge names: the entry of the dock (13 of
+its 33 entries, 5.1 to 10.5 ms, each with 3 to 16 voluntary switches: it waits) and the dock's `requests` turns (24 of 102, 5.2 to 12.1 ms).
+`tests/desktop/fast/fixtures/dock-gles-run.json` is that run as the judge read it (`shell-budget.py --summary`), and a unit test judges it.
+A second run an hour later, in a quieter minute (a canary of 504 bursts with 5 stalls, 1.0%), had 117 turns over the budget: the same
+`requests` turns, 24 of 125 in the same 17 sessions, and 4 slow entries; the other kinds were inside what the rate allows (the dock's
+ticks and renders, 38 to 42 of 49 to 54 allowed, are the nearest: at a rate that low the judge is lenient by its upper bound and its three
+deviations, and it cannot tell a defect in them from the stalls). The same judge passes a run of `session/test_window_frames.py` (31
+sessions, 1,420 timed turns, a canary of 368 bursts with 6 stalls): 3 slow turns, 3 expected; and again in a quiet minute (379 bursts, 8
+stalls): none.
+
+### What the canary does in a burst
+
+The first canary did arithmetic, and the dock's turns were slow about twice as often as its rate said (a dock run at a load of 90: 100 slow
+renders against 54 expected, 97 slow ticks against 49, 22 slow writes against 9). The rate of a kind of turn is the same for each
+millisecond of CPU in kinds of unrelated code: 4.5% of each millisecond in the renders, 5.0% in the ticks, 6.9% in the writes, 3.8% in
+`other`, while arithmetic bursts of 0.5 ms were hit in 1.9 to 2.4% of each millisecond whether one every 8 ms or one every 100 ms. What the
+shell's turns do that arithmetic does not is touch memory. Bursts of four kinds of work ran side by side for 15 minutes in three threads
+each, one every 100 ms, on the build machine at a load of 90 to 100:
+
+| work in a burst                                                  | bursts | charged over 5 ms | for each ms of CPU |
+| ---------------------------------------------------------------- | ------ | ----------------- | ------------------ |
+| arithmetic, 0.43 ms                                              | 14,595 | 0.71%             | 1.54%              |
+| map 1 MiB of fresh memory, write its 256 pages, unmap (0.43 ms)  | 13,956 | 2.24%             | 4.98%              |
+| copy 1 MiB between two buffers that were mapped before (0.08 ms) | 14,736 | 0.15%             | 1.51%              |
+| 200 `write(2)` calls to `/dev/null` (0.03 ms)                    | 14,728 | 0.03%             | 0.96%              |
+
+Writing to fresh pages is hit 3.2 times as often as arithmetic of the same CPU time, and at the rate of the shell's turns. Copying,
+and system calls that map nothing, are hit like arithmetic. So the burst is rounds of the fresh-memory work: of the six threads' bursts
+in a run of two minutes at that load, 226 of 2,204 long bursts (1.9 ms) were charged over 5 ms (10.3%) and 35 of 1,325 short ones
+(0.48 ms) (2.6%): 5.4 and 5.5% of each millisecond, where the arithmetic canary was hit in 1.4 to 3.4%.
+
+### The power of the length depends on the load
+
+`HAZARD_EXPONENT` was fitted to three runs at a load of 2 to 4 with a few stalls each. At a load of 50 to 90 (the load the shared build
+machines have) bursts of 0.5 ms and of 2 ms ran side by side for 20 minutes in four threads each: the 2 ms bursts were charged over 5 ms in
+1,507 of 31,851 (4.73%; 904 of them 55 ms or more) and the 0.5 ms bursts in 363 of 33,186 (1.09%; 262 of them 55 ms or more), 4.3 and 3.6
+times less for a quarter of the work: a power of 1.05 (0.92 counting the large stalls). The same turns of a session agree. The dock's slow
+turns of one run at that load were 0.2% of its 7,200 writes (0.04 ms of CPU each), 1.6% of its 4,667 renders (0.39 ms), 2.4% of its 3,969
+ticks (0.51 ms) and 5.4% of its 299 `other` turns (0.92 ms): in proportion to the time of a turn, and 4.1 to 5.8% of each millisecond of CPU
+in kinds of unrelated code. The same run judged at a power of 1.0 expects 75 slow renders (75 seen) and 86 slow ticks (95), at 1.5 it
+expects 47 and 55. A power that depends on the load cannot be a constant of the judge, so the canary measures it: two of its six threads do
+bursts of 0.5 ms (`logs.measured_exponent`: the log of the ratio of the two rates over the log of the ratio of the lengths, at its upper
+95% bound, between 1 and 1.5, and 1.5 when the run's canaries saw fewer than 30 stalls of either length). It is measured over the run,
+not for each session: a session has two or three stalls of the short bursts. So `shell-budget.py` reads each session at the power its
+whole run measured, and a test that judges one session alone reads it at 1.5. In a run of the dock tests (33 sessions, power 1.08) the
+session of `test_dragging_the_first_of_three_tiles_past_the_others` had 2,230 renders of 0.42 ms, 47 of them slow (2.1%), with a canary
+charged in 10.3% of its bursts. A power of 1.0 expects 47.7 slow renders. At 1.5 a kind of 1,000 timed turns or more may have 2% of its
+turns and 2 more slow, which is 46.6, so the session failed on one render.
+
+### How many bursts
+
+A stall is not a regular event of the machine. Four canary threads of 2 ms sampled 31,851 bursts in 20 minutes at 26 bursts a second
+(4.73% charged over the budget), and in windows of 60 s the rate went from 2.6% to 6.9% (in windows of 25 s from 2.1% to 9.4%): the
+variance of the stalls of a window is 1.3 times a binomial's at windows of 1 s, 2.4 at 10 s, 4.2 at 30 s. So a rate measured earlier,
+or in another session, says little of this session, which is why each session has its own canary, and why the explanation "a canary of
+about 100 bursts sees too few stalls" is half the story. The rest is that the canary was not the problem it looked like: a single thread of
+one burst each 452 ms (the old canary, 2,112 bursts in 20 minutes) measured 4.5% beside a single thread of one burst each 40 ms (7,525
+bursts, 4.77%), and a stall hits the same turn at a rate that is the same whatever the density. A session's turns were hit uniformly
+in time as well: over the 33 sessions of the dock run the number of large stalls in a session's turns was a Poisson count at one rate
+per millisecond of CPU (chi-square 31.9 on 32), with no correlation with the previous session's (-0.14) and 0.15 with the sparse canary
+of its own session: the canary of 54 to 120 bursts was too coarse to see the 2.6 to 6.9% of its minute.
+
+What a canary needs is a bound on the rate that is close to the rate. For a stall rate of 4.7% of 2 ms bursts, thinning the 20-minute
+record of the four threads to the density of a canary and reading it at its upper 95% bound:
+
+| session | bursts a second      | bursts | median upper bound / rate | bound within 1.5 times the rate |
+| ------- | -------------------- | ------ | ------------------------- | ------------------------------- |
+| 25 s    | 1.8 (the old canary) | 45     | 2.73                      | 4%                              |
+| 25 s    | 6                    | 150    | 1.80                      | 25%                             |
+| 25 s    | 13                   | 326    | 1.50                      | 49%                             |
+| 25 s    | 26                   | 651    | 1.35                      | 96%                             |
+| 60 s    | 1.8                  | 108    | 1.96                      | 20%                             |
+| 60 s    | 6                    | 359    | 1.47                      | 54%                             |
+| 60 s    | 13                   | 782    | 1.31                      | 90%                             |
+| 60 s    | 26                   | 1,561  | 1.21                      | 100%                            |
+
+(For a 60 s session at a stall rate of 3% the same sums, binomial and at the Wilson bound, give 170 bursts for a bound 2 times the rate, 517 for 1.5 times and 1,253 for 1.3 times: the 100 bursts of the old canary read it at 2.4 times.) The canary
+now makes 18 long bursts a second (4 threads that sleep 100 ms and wake 60 ms late; the table's rows of 13 and 26 a second bracket it),
+about 450 in a 25 s session and 1,100 in a 60 s one: a bound about 1.45 and 1.25 times the rate. A thread that sleeps less would make
+more bursts on a machine that is not loaded, where the sleep is all there is, and would cost more of its CPU: the sleep is 100 ms so that
+an idle machine has 40 bursts a second (8.8% of one CPU).
+
+Removing the stalls needs a change at the node, which this repository does not hold: the hypervisor reporting steal time to the guest
+(KVM steal time, with `CONFIG_PARAVIRT_TIME_ACCOUNTING` in the guest kernel) so that the thread's CPU clock excludes stolen time, or
+fewer virtual CPUs given out.
 
 A turn's CPU time cannot show a callback that sleeps, and a sleeping callback holds every plugin: Gnoblin strikes a callback at 2 s of
 wall time. The host logs `shell: slow callback` for any callback that held the thread for 100 ms of wall time and splits it into
 `cpu_us`, `runnable_wait_us` (waiting for a CPU: the machine's load) and `asleep_us` (waiting for anything else: a lock, a join, a
 child process, the bus, the disk). The line also carries the kernel's counts for the thread over the callback: `voluntary_switches`
 (how often it gave up its CPU of its own accord, which every lock, read and sleep does), `forced_switches` and `major_faults` (page
-faults that went to disk). An `asleep_us` of tens of milliseconds with `voluntary_switches=0` and `major_faults=0` is time the machine
-took from a thread that never blocked (a virtual machine whose host is busy takes it from a running thread, and it shows in neither
-`cpu_us` nor `runnable_wait_us`): it is not a wait in the code. With `BINGUX_SHELL_TIMING=1` (or `watch`, which starts the watchdog without the turn log; session tests set it unless the run does) a watchdog thread of the host looks at the
+faults that went to disk). An `asleep_us` of tens of milliseconds with at most two `voluntary_switches` and no `major_faults` is time
+the machine took from a thread that hardly blocked (a virtual machine whose host is busy takes it from a thread that is running or
+waking, for tens of milliseconds at a time): it is not a wait in the code. When the thread was running, the guest charges the time to
+the thread's own clock and it shows in `cpu_us` instead (see the stall canary above). With `BINGUX_SHELL_TIMING=1` (the default of a session test; `watch` starts the watchdog without the turn log) a watchdog thread of the host looks at the
 plugin thread every 2 ms while a callback runs and counts the samples that find it asleep by the kernel function it sleeps in: the
 `slow callback` line then ends in `slept_in=[S:futex_do_wait=12 D:lock_mm_and_find_vma=3] sample_ms=2 watch_looks=140 watch_gap_ms=4`
 (`slept_in` is left out when no sample found it asleep; `watch_looks` and `watch_gap_ms` are the number of looks and the longest time
@@ -196,9 +378,11 @@ reaches every session of a test run) gets `shell: stalled callback` with the sam
 `addr2line`.
 
 The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through `log_report().assert_clean()`, when a callback's
-`asleep_us` passes 100 ms, however loaded the machine is, with two exceptions: the thread made no voluntary switch and read no page
-from the disk (the machine took the time), or the watchdog looked at least every 25 ms and found it asleep for less than 50 ms. A
-watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+`asleep_us` passes 100 ms, however loaded the machine is, with two exceptions. The first: the thread made at most two voluntary
+switches (`MACHINE_SWITCHES`) and read no page from the disk, so the machine took the time (76 of 78 slow callbacks in three runs of
+one suite on the shared build machine had two or fewer); a watchdog that looked at least every 25 ms and found such a thread asleep
+for 50 ms or more overrides it, because that thread waited. The second: the watchdog looked at least every 25 ms and found the
+thread asleep for less than 50 ms. A watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
 `PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so
@@ -214,8 +398,8 @@ has no `WAYLAND_DISPLAY` until the test calls `UpdateActivationEnvironment` as a
 
 ### The turn budget on an idle machine
 
-The shared build machine runs at a load of 20 to 33 on 8 cores, which inflates every CPU time, so it records the turns of each suite
-but the budget is judged on an idle one: `shell-turns.py` and `shell-budget.py` run on a 16-core desktop with a load average of 2.0
+The shared build machine runs at a load of 20 to 33 on 8 cores and takes CPU time from running threads, so the table below uses
+turns from an idle machine: `shell-turns.py` and `shell-budget.py` ran on a 16-core desktop with a load average of 2.0
 to 3.4, against release libraries built on the build machine, software renderer, headless session, 1920x1080 at scale 1 and 2 and
 3840x2160 at scale 1, all five plugins loaded together. CPU time of the plugin thread (picture writes counted apart):
 
@@ -243,8 +427,10 @@ the host logged after the trigger: the thread's CPU time without picture writes 
 its first frame to the next is in the list.
 
 Measured on the shared build box (8 cores) at a load average of 21 to 37, release build, software renderer, 1920x1080 at scale 1.
-Nothing about that box is idle, so each number is inflated by an unknown factor; the gate is judged on an idle machine
-(`BINGUX_BUDGET_GATE=1`). First turn, in ms of CPU time without writes:
+The box takes CPU time from running threads for tens of milliseconds at a time (see "The turn budget"), which a median over 5 runs
+mostly avoids and a worst of 5 does not; the gate is `shell-budget.py`, which judges how often a kind of turn is slow against the stalls
+the canary measured. First turn,
+in ms of CPU time without writes:
 
 | Surface                 | Before: one run, round 1 build | After: median / worst of 5 runs |
 | ----------------------- | ------------------------------ | ------------------------------- |

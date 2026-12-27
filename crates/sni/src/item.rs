@@ -1,7 +1,7 @@
 //! A StatusNotifierItem as plain data.
 
 use bingux_system::{Bus, Props, Result};
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::ITEM_INTERFACE;
 
@@ -136,24 +136,28 @@ pub(crate) fn split_key(key: &str) -> (&str, &str) {
     }
 }
 
-fn pixmaps(value: Option<&Value<'_>>) -> Vec<Pixmap> {
-    let Some(Value::Array(array)) = value else {
+fn pixmaps(value: Option<&Variant<'_>>) -> Vec<Pixmap> {
+    let Some(Variant::Array(array)) = value else {
         return Vec::new();
     };
     array
         .iter()
         .filter_map(|entry| {
-            let Value::Structure(structure) = entry else {
+            let Variant::Structure(structure) = entry else {
                 return None;
             };
-            let [Value::I32(width), Value::I32(height), Value::Array(bytes)] = structure.fields()
+            let [
+                Variant::I32(width),
+                Variant::I32(height),
+                Variant::Array(bytes),
+            ] = structure.fields()
             else {
                 return None;
             };
             let argb: Vec<u8> = bytes
                 .iter()
                 .filter_map(|byte| match byte {
-                    Value::U8(byte) => Some(*byte),
+                    Variant::U8(byte) => Some(*byte),
                     _ => None,
                 })
                 .collect();
@@ -168,13 +172,13 @@ fn pixmaps(value: Option<&Value<'_>>) -> Vec<Pixmap> {
         .collect()
 }
 
-fn tooltip(value: Option<&Value<'_>>) -> Tooltip {
-    let Some(Value::Structure(structure)) = value else {
+fn tooltip(value: Option<&Variant<'_>>) -> Tooltip {
+    let Some(Variant::Structure(structure)) = value else {
         return Tooltip::default();
     };
     let fields = structure.fields();
     let text = |index: usize| match fields.get(index) {
-        Some(Value::Str(text)) => text.to_string(),
+        Some(Variant::Str(text)) => text.to_string(),
         _ => String::new(),
     };
     Tooltip {
