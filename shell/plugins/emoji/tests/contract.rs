@@ -395,6 +395,59 @@ fn a_wait_for_the_field_ends_when_another_window_takes_the_keyboard() {
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
+/// A choice waits for a field with the card gone. Used by the tests of how that wait ends.
+fn waiting(name: &str) -> Setup {
+    let mut s = setup(&GPU_KINDS, name);
+    {
+        let mut told = s.told.borrow_mut();
+        told.field = true;
+        told.window = Some(EDITOR);
+    }
+    s.core.open();
+    s.rig.turn();
+    {
+        let mut told = s.told.borrow_mut();
+        told.field = false;
+        told.window = None;
+    }
+    choose_second(&mut s);
+    assert!(s.core.is_typing());
+    s
+}
+
+#[test]
+fn opening_the_card_again_ends_the_wait_of_the_choice_before() {
+    let mut s = waiting("reopen");
+    s.core.open();
+    s.rig.turn();
+    assert!(
+        !s.core.is_typing(),
+        "the new card is the person's last word"
+    );
+    field_is_back(&s, EDITOR);
+    assert!(s.told.borrow().typed.is_empty());
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+/// The gap `design/surfaces/emoji.md` names (Gnoblin issue 934): the keyboard is back in the window the card opened over, which
+/// has no field enabled, and the seat cannot say whether the window will enable one a round trip later or never. The choice keeps
+/// waiting, and is typed if a field of that window is enabled afterwards. This pins what happens until the seat can say.
+#[test]
+fn a_window_that_has_the_keyboard_back_without_a_field_keeps_the_wait_until_the_seat_can_say_it_settled()
+ {
+    let mut s = waiting("gap");
+    s.told.borrow_mut().window = Some(EDITOR);
+    s.core.focus_changed();
+    assert!(
+        s.core.is_typing(),
+        "the window is the one the card opened over: no event ends the wait"
+    );
+    assert!(s.told.borrow().failed.is_empty());
+    field_is_back(&s, EDITOR);
+    assert_eq!(s.told.borrow().typed, ["😃"]);
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
 #[test]
 fn the_card_opens_above_the_caret_of_the_text_field_and_the_status_says_so() {
     let mut s = setup(&GPU_KINDS, "caret");

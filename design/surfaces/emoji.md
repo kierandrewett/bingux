@@ -37,6 +37,14 @@ the choice is dropped with the same notification instead of being typed into a w
 refusing the call (`no-text-input`, `locked`, `refused`) is told the same way. The choice is in the recents either way and is announced
 as the plugin event `bingux.emoji.chosen`. A newer choice, or a new card, replaces one that is still waiting.
 
+**A gap.** The wait has no end when the keyboard comes back to the window the card opened over and that window never enables a text
+field (the person clicked a button, not the field): the seat's `focus` names the window at once, and `text_input` is false until the
+application's `enable` arrives a round trip later, so the plugin cannot tell "not yet" from "never". The choice is then typed whenever
+a field of that window is next enabled. Gnoblin has no event that says a window has settled its text input after a focus change;
+it is filed as [gnoblin#934](https://github.com/kierandrewett/gnoblin/issues/934), and the contract test
+`a_window_that_has_the_keyboard_back_without_a_field_keeps_the_wait_until_the_seat_can_say_it_settled` pins the behaviour until it
+exists. Opening the card again ends the wait.
+
 ## Corrections to the QML's docs
 
 - `docs/emoji-picker.md` says the card is placed at the caret, and the QML did so only for text targets it could read
