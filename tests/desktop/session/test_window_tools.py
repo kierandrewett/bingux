@@ -804,6 +804,11 @@ def watched(session: Session, tall: bool = False) -> Watch:
     return watch
 
 
+def empty(watch: Watch) -> np.ndarray:
+    """What a capture of the watch has when nothing is on the output: it is flat black."""
+    return np.zeros((watch.region[3], watch.region[2], 3), dtype=np.uint8)
+
+
 def whole(session: Session, frame: WatchFrame, region: Box) -> Screenshot:
     """The capture of the watch's `region` put back where it was on an output of black, to be read as a screenshot is."""
     left, top, width, height = region
@@ -812,16 +817,33 @@ def whole(session: Session, frame: WatchFrame, region: Box) -> Screenshot:
     return Screenshot(path=session.artefacts, pixels=pixels)
 
 
-def with_label(session: Session, frame: WatchFrame, base: Screenshot, region: Box, area: Box | None = None) -> bool:
-    """Whether a capture of the watch (of `region`) has the label in it: something differs from `base` in the label's area."""
-    return whole(session, frame, region).changed_box(base, area or change_region(session)) is not None
+def has_label(frame: WatchFrame, base: np.ndarray, area: Box | None = None) -> bool:
+    """Whether a capture of the watch has the label in it: something differs from `base` (a capture of the same region with no
+    label) in `area` (coordinates of the capture; all of it by default). As `Screenshot.changed_box`, a row and a column count
+    when 40 of their pixels differ by more than 6 levels, so a blinking cursor is not a label."""
+    left, top, right, bottom = area or (0, 0, frame.pixels.shape[1], frame.pixels.shape[0])
+    differs = (
+        np.abs(
+            frame.pixels[top:bottom, left:right].astype(np.int16) - base[top:bottom, left:right].astype(np.int16)
+        ).max(axis=2)
+        > 6
+    )
+    return bool((differs.sum(axis=1) >= 40).any() and (differs.sum(axis=0) >= 40).any())
 
 
-def came_and_went(session: Session, watch: Watch, base: Screenshot, area: Box | None = None):
+def came_and_went(watch: Watch, base: np.ndarray, area: Box | None = None):
     """The captures so far when the label has been in one and is not in the last (`wait_until` takes it), else None."""
     frames = watch.read()
-    flags = [with_label(session, frame, base, watch.region, area) for frame in frames]
+    flags = [has_label(frame, base, area) for frame in frames]
     return list(frames) if any(flags) and not flags[-1] else None
+
+
+def observe(session: Session, watch: Watch, base: np.ndarray, area: Box | None = None) -> list[WatchFrame]:
+    """Ends the watch once the label has come and gone, or after 20 s, and returns its captures: an attempt whose captures cannot
+    say what a test needs (the plugin had not yet listened for the change, so no label came) says nothing, and is made again."""
+    with contextlib.suppress(TimeoutError):
+        session.wait_until(lambda: came_and_went(watch, base, area), 20, "the label to come and go", interval=0.1)
+    return watch.stop()
 
 
 def switched(session: Session, number: int) -> tuple[float, float]:
@@ -837,19 +859,6 @@ def switched(session: Session, number: int) -> tuple[float, float]:
     return sent, time.time()
 
 
-def edge_and_label(session: Session, watch: Watch, rest: Screenshot, label: Box) -> tuple[bool, float]:
-    """Whether the latest capture of a `tall` watch has the label, and how much of its top 60 px (the first window's top edge, above
-    the label) differs from `rest`: the window is in place when that is under 0.3 %."""
-    frames = watch.read()
-    if not frames:
-        return False, 1.0
-    shot = whole(session, frames[-1], watch.region)
-    left, top, width, _ = watch.region
-    strip = (slice(top, top + 60), slice(left, left + width))
-    differing = float((np.abs(shot.pixels[strip].astype(int) - rest.pixels[strip].astype(int)).max(axis=2) > 25).mean())
-    return shot.changed_box(rest, label) is not None, differing
-
-
 def timeline(frames: list[WatchFrame], flags: list[bool], zero: float) -> str:
     """The captures as `start-end` seconds from `zero`, `+` for one that has the label and `-` for one that has not."""
     return " ".join(
@@ -858,14 +867,14 @@ def timeline(frames: list[WatchFrame], flags: list[bool], zero: float) -> str:
     )
 
 
-def on_show(session: Session, frames: list[WatchFrame], base: Screenshot, region: Box) -> tuple[float, float] | None:
+def on_show(frames: list[WatchFrame], base: np.ndarray) -> tuple[float, float] | None:
     """(at least, at most) how long the label was on show, from the stamps of the captures, or None when the captures cannot say
     (no capture has it, or none before the first or after the last that has it).
 
     It was on show at least from the end of the first capture that has it to the start of the last, and at most from the start of
     the capture before the first to the end of the first without it: what a capture has was on screen at some moment between its
     stamps, and one that is slow to come back only widens the pair."""
-    flags = [with_label(session, frame, base, region) for frame in frames]
+    flags = [has_label(frame, base) for frame in frames]
     if True not in flags:
         return None
     first = flags.index(True)
@@ -916,8 +925,8 @@ def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
 
 
 # How many times a test of the label is tried when its captures cannot say what it needs (a stall of the machine that took the
-# label's whole hold between two captures, or a second key that came after the first label had gone): an attempt like that says
-# nothing about the label, and one whose captures can say it is the verdict.
+# label's whole hold between two captures, a change the plugin had not yet listened for, or a key that came after the label had
+# gone): an attempt like that says nothing about the label, and one whose captures can say it is the verdict.
 ATTEMPTS = 4
 
 
@@ -927,29 +936,24 @@ def test_the_label_goes_by_itself_after_the_hold(start):
     one of those comes back 0.1 to 0.5 s after the frame it holds, and the time between the return of the first that has the label
     and the return of the one that has not read 0.4 s or more short of what was on screen (`test_osd.py`, the cold first card)."""
     session = start(workspaces=True)
-    base = blank(session)
     bounds = None
     sent = 0.0
     frames: list[WatchFrame] = []
+    base = np.zeros((0, 0, 3), dtype=np.uint8)
     for attempt in range(1, ATTEMPTS + 1):
         watch = watched(session)
+        base = empty(watch)
         sent, _ = switched(session, 2 if attempt % 2 else 1)
-        try:
-            session.wait_until(
-                lambda: came_and_went(session, watch, base), 20, "the label to come and go", interval=0.1
-            )
-        finally:
-            frames = watch.stop()
-        bounds = on_show(session, frames, base, watch.region)
+        frames = observe(session, watch, base)
+        bounds = on_show(frames, base)
         if bounds is not None:
             break
     assert bounds is not None, f"no captures of the label coming and going, in {ATTEMPTS} attempts"
     at_least, at_most = bounds
-    flags = [with_label(session, frame, base, watch.region) for frame in frames]
-    first = flags.index(True)
+    flags = [has_label(frame, base) for frame in frames]
     print(
-        f"label up {frames[first].started - sent:.2f} s after the key, on show between {at_least:.2f} and {at_most:.2f} s "
-        f"({len(frames)} captures)"
+        f"label up {frames[flags.index(True)].started - sent:.2f} s after the key, on show between {at_least:.2f} and "
+        f"{at_most:.2f} s ({len(frames)} captures)"
     )
     # On show for at most the time from the capture before the first that has it to the first without it: under the hold, it was
     # certainly on show for less (a stall of the captures only widens the pair).
@@ -963,12 +967,13 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
     and restarts the hold. A hold that was not restarted ends 1.38 s after the first label drew, and the label is still on show
     after that: it was restarted by the later changes."""
     session = start(workspaces=True)
-    base = blank(session)
+    black = blank(session)
     region = change_region(session)
     frames: list[WatchFrame] = []
     flags: list[bool] = []
-    first_sent = last_back = first_ended = 0.0
-    replaced = restarted = False
+    base = np.zeros((0, 0, 3), dtype=np.uint8)
+    first_sent = last_back = 0.0
+    replaced = restarted = proved = False
     numbers = (2, 3, 2, 3)
     for attempt in range(1, ATTEMPTS + 1):
         if attempt > 1:
@@ -977,6 +982,7 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
             switched(session, 1)
             time.sleep(2.0)
         watch = watched(session)
+        base = empty(watch)
         sent: list[float] = []
         back: list[float] = []
         for number in numbers:
@@ -988,13 +994,8 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
             sent.append(key_sent)
             back.append(key_back)
         first_sent, last_back = sent[0], back[-1]
-        try:
-            session.wait_until(
-                lambda: came_and_went(session, watch, base), 25, "the label to come and go", interval=0.1
-            )
-        finally:
-            frames = watch.stop()
-        flags = [with_label(session, frame, base, watch.region) for frame in frames]
+        frames = observe(session, watch, base)
+        flags = [has_label(frame, base) for frame in frames]
         if True not in flags:
             continue
         first_ended = frames[flags.index(True)].ended
@@ -1003,7 +1004,9 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
         # hold that was not restarted has ended, fade included (1200 + 180 ms), 1.4 s after it. A capture of a label that
         # started after that is of a label that a later change took over.
         restarted = any(flag and frame.started > first_ended + 1.4 for flag, frame in zip(flags, frames, strict=True))
-        if replaced and restarted:
+        # And a capture of the last label, taken once its words are on (0.6 s after its key), is there to be read.
+        proved = any(flag and frame.started >= last_back + 0.6 for flag, frame in zip(flags, frames, strict=True))
+        if replaced and restarted and proved:
             break
     timing = f"first key {first_sent:.2f}, captures from it: {timeline(frames, flags, first_sent)}"
     assert replaced, (
@@ -1013,10 +1016,10 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
         f"the changes restarted the hold: no capture started more than 1.4 s after the first label's first capture ended has "
         f"the label, in {ATTEMPTS} attempts ({timing})"
     )
-    seen = [frame for flag, frame in zip(flags, frames, strict=True) if flag and frame.started >= last_back + 0.6]
-    assert seen, (
+    assert proved, (
         f"no capture of the last label was started more than 0.6 s after the last change, in {ATTEMPTS} attempts ({timing})"
     )
+    seen = [frame for flag, frame in zip(flags, frames, strict=True) if flag and frame.started >= last_back + 0.6]
 
     def differing(frame: WatchFrame) -> int:
         return int((frame.pixels.max(axis=2) > 25).sum())
@@ -1027,7 +1030,7 @@ def test_a_change_while_the_label_is_up_replaces_it_and_restarts_the_hold(start)
     said = False
     for frame in sorted(seen, key=differing, reverse=True):
         shot = whole(session, frame, watch.region)
-        card = Card(shot, shot.changed_box(base, region), base, region, psm=6, pad=0)
+        card = Card(shot, shot.changed_box(black, region), black, region, psm=6, pad=0)
         reads.append(card.reads())
         assert not card.has("Mail"), f"nothing of the change before it is left beside it: {reads!r}"
         if card.has("Workspace 3") and card.has("Chat"):
@@ -1058,9 +1061,15 @@ def test_the_label_takes_no_click_and_not_the_keyboard(start):
         window["x"] < point[0] < window["x"] + window["width"]
         and window["y"] < point[1] < window["y"] + window["height"]
     ), f"the first window is under the label: {window} {point}"
-    rest = session.settled()
-    # The label's own area: the windows' frames, which change with the keyboard, lie outside it.
-    label = (width // 2 - 190, height - CHANGE_BOTTOM - 90, width // 2 + 190, height - CHANGE_BOTTOM + 6)
+    session.settled()
+    region = label_region(session, tall=True)
+    # The label's own area in a capture of the watch: the windows' frames, which change with the keyboard, lie outside it.
+    label = (
+        width // 2 - 190 - region[0],
+        height - CHANGE_BOTTOM - 90 - region[1],
+        width // 2 + 190 - region[0],
+        height - CHANGE_BOTTOM + 6 - region[1],
+    )
     taken = False
     met = False
     tries: list[str] = []
@@ -1077,35 +1086,29 @@ def test_the_label_takes_no_click_and_not_the_keyboard(start):
         switched(session, 2)
         time.sleep(1.8)
         watch = watched(session, tall=True)
+        # What the desktop looks like in the capture before the key, with the label not there: the label is what differs.
+        base = watch.read()[-1].pixels.copy()
         switched(session, 1)
-        # The click comes once the latest capture has the label, so the label was up when it came, and the first window's top edge
-        # is where it was placed (a click while the workspace still slides in meets nothing of it); what follows says the label
-        # was up after.
+
+        def settled() -> bool:
+            """The latest capture has the label, and the first window's top edge (the top 60 px of the capture, above the label)
+            is as it was before the key: the window is in place, and a click now meets it."""
+            frame = watch.read()[-1]
+            edge = float((np.abs(frame.pixels[:60].astype(int) - base[:60].astype(int)).max(axis=2) > 25).mean())
+            return has_label(frame, base, label) and edge < 0.003
+
         try:
-            session.wait_until(
-                lambda: (lambda state: state[0] and state[1] < 0.003)(edge_and_label(session, watch, rest, label)),
-                6,
-                "a capture of the label with the first window in its place",
-                interval=0.02,
-            )
+            session.wait_until(settled, 6, "a capture of the label with the first window in its place", interval=0.02)
         except TimeoutError:
             # No capture had both (the label went before the window was in place): nothing was clicked, and this says nothing.
-            tries.append(
-                "no capture had the label and the window's edge in place: %s %.4f"
-                % edge_and_label(session, watch, rest, label)
-            )
+            tries.append("no capture had the label and the window in place")
             watch.stop()
             continue
         click_sent = time.time()
         session.click(*point, settle=0.0)
         click_back = time.time()
-        try:
-            session.wait_until(
-                lambda: came_and_went(session, watch, rest, label), 20, "the label to come and go", interval=0.1
-            )
-        finally:
-            frames = watch.stop()
-        flags = [with_label(session, frame, rest, watch.region, label) for frame in frames]
+        frames = observe(session, watch, base, label)
+        flags = [has_label(frame, base, label) for frame in frames]
         # A capture that has the label and was taken before the click, and one that has it and was started after the click came
         # back, say the label was up when the click came.
         before = any(flag and frame.ended <= click_sent for flag, frame in zip(flags, frames, strict=True))
