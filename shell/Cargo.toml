@@ -16,12 +16,12 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 # The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md).
-gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "2cd174bd4d86164c3cc88dc034e81f268d36ccad", default-features = false, features = ["stdlib"] }
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "52ee3042870d9aaaeaa461646cb82f16190eba5a", default-features = false, features = ["stdlib"] }
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
-gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "2cd174bd4d86164c3cc88dc034e81f268d36ccad" }
-gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "2cd174bd4d86164c3cc88dc034e81f268d36ccad" }
-gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "2cd174bd4d86164c3cc88dc034e81f268d36ccad" }
-gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "2cd174bd4d86164c3cc88dc034e81f268d36ccad" }
+gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "52ee3042870d9aaaeaa461646cb82f16190eba5a" }
+gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "52ee3042870d9aaaeaa461646cb82f16190eba5a" }
+gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "52ee3042870d9aaaeaa461646cb82f16190eba5a" }
+gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "52ee3042870d9aaaeaa461646cb82f16190eba5a" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
