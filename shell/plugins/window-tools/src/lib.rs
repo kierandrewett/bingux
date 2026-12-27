@@ -61,7 +61,6 @@ const MENU_KEY: &str = "Alt+space";
 /// The chords that move and resize the focused window with the arrow keys.
 const MOVE_KEY: &str = "Alt+F7";
 const RESIZE_KEY: &str = "Alt+F8";
-/// The window menu's name in `bingux.panel.*` events.
 thread_local! {
     static TRACE: std::cell::RefCell<Option<Rc<dyn Fn(&str)>>> = const { std::cell::RefCell::new(None) };
 }
@@ -75,6 +74,7 @@ pub(crate) fn trace(text: &str) {
     });
 }
 
+/// The window menu's name in `bingux.panel.*` events.
 pub const PANEL: &str = "window-menu";
 
 /// The size of an output's carrier surface: it draws nothing, so it is as small as a root can be.
