@@ -1034,7 +1034,7 @@ def switch_frames(session: Session, act) -> list[tuple[int, int, int, int]]:
     ],
     ids=["network", "display"],
 )
-def test_the_card_changes_size_between_pages_with_its_picture_in_every_presented_frame(start, glass, act_in, act_out):
+def test_the_card_changes_size_between_pages_with_its_picture_in_every_presented_frame(start, act_in, act_out):
     """Each frame of a page switch shows one card: its place, size and picture change together, never the old picture stretched.
 
     The host writes the size and the place of every popup in the transaction of the picture drawn for them, so in every
