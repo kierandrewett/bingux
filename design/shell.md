@@ -620,8 +620,9 @@ of every plugin; a locked session stays locked). Each of those ends or hangs the
 **Skia, fonts and the libraries one process holds.** Each plugin library links its own bingux-ui, Freya and Skia (about 39 MB each).
 `readelf --dyn-syms` shows each exports only `gnoplugin_entry_v1`; everything else is local, and plugins are opened `RTLD_LOCAL`,
 so no symbol of one plugin binds to another. Statics, thread-locals, the font manager, glyph caches and Rust's panic hook are
-per library. The only shared pieces are the system's fontconfig and FreeType shared libraries, which every plugin uses through its
-own handles. A plugin therefore builds its own text engine (`prepare_thread`, on its second turn). Sharing one Skia would need
+per library. The only shared piece is the system's fontconfig shared library; FreeType is built into each plugin's Skia
+(`embed-freetype`: the prebuilt Skia's FreeType has no `COLRv1` support, so Noto Color Emoji from Fedora and Arch drew nothing),
+which every plugin uses through its own handles. A plugin therefore builds its own text engine (`prepare_thread`, on its second turn). Sharing one Skia would need
 a common library the plugins link dynamically; that is not done, and the memory table in `docs/desktop-testing.md` says what it costs.
 
 **What stays a program, and why.**
