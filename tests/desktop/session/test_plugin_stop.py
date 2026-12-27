@@ -169,10 +169,12 @@ def bar_at(session: Session, window: dict) -> tuple[int, int, int]:
 def test_switching_the_window_frames_off_takes_every_frame_away_and_on_again_draws_each_once(start, library):
     run = start(FRAMES, library)
     session = run.session
-    before, programs = run.nodes(), run.programs()
+    before = run.nodes()
     run.switch(True)
     first = open_terminal(session, "first")
     second = open_terminal(session, "second")
+    # What the test started (the terminals and their `sleep`) is not what the plugin left behind.
+    programs = run.programs()
     session.wait_until(
         lambda: [row for row in run.nodes() if is_bar(row)] and True,
         30,
