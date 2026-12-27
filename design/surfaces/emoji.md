@@ -10,11 +10,11 @@ both through the old socket API (`ShortcutSession.requestTextTarget`, `insertTex
 steps (choose, then press the shortcut again in the field). A plugin of the native shell asks the compositor's seat instead; the seat
 reads both from the application's own `zwp_text_input_v3`:
 
-| What                              | Seat member                                                                                                    | Used for                                                            |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Whether a field can be typed into | `Seat.text_input` (bool): the window with the keyboard has an enabled text field                               | the wait before typing, and `bingux_shell_host::text_input::text_field` |
-| The caret                         | `Seat.caret` (`list<double>`): x, y, width, height in layout pixels, empty when the field did not say          | where the card opens (`bingux_shell_host::text_input::caret`)       |
-| Typing                            | `Seat.commit_text(text)`: the compositor sends the enabled field `commit_string` and `done`, and answers `ok`, `no-text-input`, `locked` or `refused` | the choice (`bingux_shell_host::text_input::commit_text`)           |
+| What                              | Seat member                                                                                                                                           | Used for                                                                |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Whether a field can be typed into | `Seat.text_input` (bool): the window with the keyboard has an enabled text field                                                                      | the wait before typing, and `bingux_shell_host::text_input::text_field` |
+| The caret                         | `Seat.caret` (`list<double>`): x, y, width, height in layout pixels, empty when the field did not say                                                 | where the card opens (`bingux_shell_host::text_input::caret`)           |
+| Typing                            | `Seat.commit_text(text)`: the compositor sends the enabled field `commit_string` and `done`, and answers `ok`, `no-text-input`, `locked` or `refused` | the choice (`bingux_shell_host::text_input::commit_text`)               |
 
 **Where the card goes.** The caret and whether the window has a field are read when the card opens, before the card takes the keyboard
 (the field is disabled then and the seat's `caret` is empty). With a caret, the card is placed as `PopupPlacement.place(..., Theme.gap,
