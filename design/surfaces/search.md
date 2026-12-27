@@ -91,7 +91,8 @@ What the QML did that has no plugin form and is not ported:
   hand over the keys typed before it had the keyboard. The plugin has no second process, but it has the same gap: the input
   filter does what the handoff did (see "Keys typed before the card has the keyboard" above).
 - Revealing the bar and dock above a fullscreen window and the dismissal surface (`SearchHost.qml:84-109`, `:131-174`): search
-  does not close the plugins' chrome, and Gnoblin keeps panels above fullscreen windows by its own rule. See "Not ported".
+  does not close the plugins' chrome, and a fullscreen window covers the bar and the dock (Gnoblin leaves the `top` band out of
+  its output). Nothing raises them. See "Not ported".
 - The `ui-session` closing of the switcher, capture and emoji sessions (`SearchHost.qml:113-123`): other plugins close their popups
   on `bingux.panel.opened`.
 
@@ -330,7 +331,7 @@ overview false         // the bundled overview opens on the same bare Super tap
 | QML                                             | Reason                                                                                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | Chat transcript, quick chat                     | dead code in the QML (`quickChatEnabled: false`)                                                                                 |
-| Chrome reveal over a fullscreen window          | it depends on layer-shell ordering of other plugins' surfaces; Gnoblin orders them by band                                       |
+| Chrome reveal over a fullscreen window          | the QML raised the bar and the dock over the window on a Super tap; the plugins leave them under it, and search opens over it    |
 | Preview of audio and video (`PreviewMedia.qml`) | the pane draws the file's facts and a message in place of the player: bingux-ui has no playback component (see "The media pane") |
 | `metadata::custom-icon` of a file               | a GIO attribute that nothing in Bingux sets                                                                                      |
 | Selection colour of the text field              | the field's own selection colour                                                                                                 |

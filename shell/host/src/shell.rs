@@ -73,9 +73,10 @@ pub enum Band {
     Bottom,
     /// With the windows.
     Normal,
-    /// Over the windows: bars and docks.
+    /// Over the windows: bars and docks. A fullscreen window covers this band on its output, so a surface here is not shown over
+    /// a video or a game; the surfaces of a bar or a dock choose this band and nothing else.
     Top,
-    /// Over every bar: popups, the OSD, modal cards.
+    /// Over every bar and over a fullscreen window: popups, the OSD, modal cards.
     Overlay,
 }
 
