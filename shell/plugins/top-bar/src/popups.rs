@@ -12,7 +12,7 @@ use bingux_shell_host::{
     PopupSpec, Rect, Waker,
 };
 use bingux_shell_panes::tooltip::Place;
-use bingux_ui::desktop::desktop_scope;
+use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
@@ -29,6 +29,16 @@ pub fn card_motion() -> PopupMotion {
         curve: Curve::OutCubic,
         slide: 0.0,
         close: Some((0.12, Curve::OutCubic)),
+    }
+}
+
+/// The tokens a card's tree reads: the shell's palette, or the flat palette (every fill opaque) when the renderer cannot blur, as
+/// the bar does (`Theme.softwareRendering`). A card that kept the glass palette there would show the picture behind it, sharp.
+pub fn scoped(root: impl Into<Element>, flat: bool) -> Element {
+    if flat {
+        flat_desktop_scope(root).into_element()
+    } else {
+        desktop_scope(root).into_element()
     }
 }
 
@@ -149,8 +159,9 @@ impl Popups {
         let root = card.root;
         let escape = Rc::clone(self);
         let handled = card.on_escape;
+        let flat = !place.handle.caps().program;
         let mut inner = EmbedContent::new(
-            move || desktop_scope(root()),
+            move || scoped(root(), flat),
             (rect.width as f32, rect.height as f32),
             1.0,
             Appearance::default(),

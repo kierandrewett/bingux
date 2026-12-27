@@ -11,7 +11,7 @@ use bingux_shell_panes::ui::{
 use bingux_shell_top_bar::config::Config;
 use bingux_shell_top_bar::model::Model;
 use bingux_shell_top_bar::ui::{Actions, Ctx, Slot, TrayClick};
-use bingux_ui::desktop::{AnchorRect, desktop_scope};
+use bingux_ui::desktop::AnchorRect;
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme};
 
@@ -52,6 +52,16 @@ impl Calendar {
     }
 
     pub fn with(source: Source, scheme: Scheme) -> Self {
+        Self::build(source, scheme, false, [0, 0, 0, 255])
+    }
+
+    /// The popup as the plugin scopes it ([`bingux_shell_top_bar::popups::scoped`]) for a renderer that cannot blur (`flat`) or
+    /// can, drawn on a clear ground, so a pixel's alpha is the card's own.
+    pub fn scoped(flat: bool) -> Self {
+        Self::build(Source::default(), Scheme::PreferDark, flat, [0, 0, 0, 0])
+    }
+
+    fn build(source: Source, scheme: Scheme, flat: bool, ground: [u8; 4]) -> Self {
         let config = Config::default();
         let model = Model::new(&config);
         let mut calendar = model.calendar;
@@ -61,13 +71,14 @@ impl Calendar {
         let mut root = EmbedRoot::new(
             move || {
                 let ctx = ctx.clone();
-                desktop_scope(bingux_shell_top_bar::popups::card(
-                    bingux_shell_panes::ui::calendar::padded(
+                bingux_shell_top_bar::popups::scoped(
+                    bingux_shell_top_bar::popups::card(bingux_shell_panes::ui::calendar::padded(
                         bingux_shell_panes::ui::calendar::Calendar {
                             ctx: ctx.panes().clone(),
                         },
-                    ),
-                ))
+                    )),
+                    flat,
+                )
             },
             (width as f32, height as f32),
             1.0,
@@ -76,7 +87,7 @@ impl Calendar {
                 ..Appearance::default()
             },
         );
-        root.set_clear_color([0, 0, 0, 255]);
+        root.set_clear_color(ground);
         let mut shown = Self {
             root,
             model,
