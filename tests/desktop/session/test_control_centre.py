@@ -998,3 +998,67 @@ def test_the_card_and_every_page_stay_within_the_turn_budget(start):
     # (`BINGUX_BUDGET_GATE=1`, `docs/desktop-testing.md`, "The turn budget") fails the run on a turn over the budget.
     if os.environ.get("BINGUX_BUDGET_GATE") == "1":
         assert not over, f"turns over the {TURN_BUDGET_US} us budget: {over}"
+
+
+def switch_frames(session: Session, act) -> list[tuple[int, int, int, int]]:
+    """The card's (left, top, right, bottom) in every frame the compositor presents from before `act` until the card has settled."""
+    recorder = session.frame_recorder()
+    recorder.start()
+    try:
+        time.sleep(0.25)
+        act()
+        time.sleep(1.2)
+    finally:
+        frames = recorder.stop()
+    x, _ = card_origin(session)
+    found = []
+    for frame in frames:
+        column = frame.shot.pixels[:, x + 40 : x + CARD_WIDTH - 40, :3].astype(int)
+        background = frame.shot.pixels[5, 5, :3].astype(int)
+        rows = [
+            i for i, row in enumerate((abs(column - background).sum(axis=2) > 12).mean(axis=1) > 0.5) if row and i > 20
+        ]
+        row = frame.shot.pixels[(rows[0] + rows[-1]) // 2, :, :3].astype(int) if rows else None
+        if row is None:
+            continue
+        columns = [i for i, px in enumerate(abs(row - background).sum(axis=1) > 12) if px]
+        found.append((columns[0], rows[0], columns[-1] + 1, rows[-1] + 1))
+    return found
+
+
+@pytest.mark.parametrize(
+    "act_in, act_out",
+    [
+        (lambda session: press(session, NETWORK_CHEVRON, settle=0.0), lambda session: press(session, BACK, settle=0.0)),
+        (lambda session: call(session, "controls::page", "display"), lambda session: session.key("Escape")),
+    ],
+    ids=["network", "display"],
+)
+def test_the_card_changes_size_between_pages_with_its_picture_in_every_presented_frame(start, glass, act_in, act_out):
+    """Each frame of a page switch shows one card: its place, size and picture change together, never the old picture stretched.
+
+    The host writes a size and a place in the transaction of the picture drawn for them (`PopupSpec::resize_with_picture`), so in every
+    frame the card is as wide as at rest, its top is where it rests, and its height is between the two pages' heights: a frame with the
+    old picture over the new size, or the new place under the old picture, would show an extent outside them.
+    """
+    session = start(motion=True)
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    overview = later(session, box, empty)
+    top, bottom = card_extent(overview, session)
+    frames = switch_frames(session, lambda: act_in(session))
+    page = later(session, box, overview)
+    session.screenshot("switch-in")
+    _, page_bottom = card_extent(page, session)
+    low, high = sorted((bottom, page_bottom))
+    back = switch_frames(session, lambda: act_out(session))
+    session.screenshot("switch-out")
+    assert frames and back, "the compositor presented frames of both switches"
+    for frame_left, frame_top, frame_right, frame_bottom in frames + back:
+        assert frame_right - frame_left == CARD_WIDTH, f"the card is {CARD_WIDTH} wide in every frame: {frames} {back}"
+        assert abs(frame_top - top) <= TOP_EDGE_SLACK, f"the card's top stays at {top}: {frames} {back}"
+        assert low - 4 <= frame_bottom <= high + 4, (
+            f"the card is between the pages' heights {(low, high)}: {frames} {back}"
+        )
+    session.log_report().assert_clean()

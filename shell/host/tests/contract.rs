@@ -2691,6 +2691,40 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     assert_eq!((written.width, written.height), (260, 180));
 }
 
+#[test]
+fn a_card_that_resizes_with_its_picture_gets_its_size_and_place_in_the_transaction_of_the_picture()
+{
+    let mut popups = with_popup(|| PopupSpec {
+        resize_with_picture: true,
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    let handle = rig.shell.handle();
+    handle.resize_popup(id, (260.0, 180.0));
+    handle.set_popup_number(id, "y", 50.0);
+    // Until the picture of the new size is written the card keeps the size and place its picture was drawn for.
+    rig.comp.clear_sent();
+    rig.turn();
+    let written = picture(rig, node);
+    assert_eq!((written.width, written.height), (260, 180));
+    assert_eq!(
+        rect_of(rig, node),
+        (rig.comp.number(node.0, "x"), 50.0, 260.0, 180.0),
+        "the size and the place are the picture's"
+    );
+    let ops = rig.comp.ops();
+    let at = |key: &str| {
+        ops.iter().position(
+            |op| matches!(op, TxOp::Set { node: n, key: k, .. } if n == &node.0 && k == key),
+        )
+    };
+    assert!(
+        at("width").is_some() && at("pixels").is_some(),
+        "the size and the picture are both written: {ops:?}"
+    );
+}
+
 fn free_card() -> PopupSpec {
     let mut spec = PopupSpec::new(
         "card",
