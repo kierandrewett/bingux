@@ -301,6 +301,62 @@ def test_a_modal_dialog_is_centred_on_its_parent_unframed_and_the_parent_is_dimm
     assert session.log_report().errors == []
 
 
+@pytest.mark.parametrize("backend", ["wayland", "x11"])
+def test_dragging_a_modal_dialog_takes_its_parent_with_it_and_the_dim_follows(start, backend):
+    session = start()
+    launch(session, "parent", backend)
+    app = app_of(session, "parent")
+    settle(session, app, lambda r: r["width"] > 0, "the parent to have a size")
+    time.sleep(1.0)
+    before = brightness(session, parent_box(row(session, app)))
+    trigger(session, "open")
+    seen = session.wait_until(
+        lambda: next((w for w in status(session)["windows"] if w["title"] == "dialog"), None), 20, "the dialog's row"
+    )
+    time.sleep(1.0)
+    if backend == "x11" and (seen["kind"] != "modal" or not seen["parent"]):
+        skip_without_x11_hints(
+            f"a modal X11 dialog is published as kind `{seen['kind']}` with parent `{seen['parent']}`"
+        )
+    dialog = session.wait_until(
+        lambda: next((w for w in status(session)["windows"] if w["title"] == "dialog" and w["attached"]), None),
+        20,
+        "the dialog to be attached",
+    )
+    parent = row(session, app)
+    session.wait_until(lambda: row(session, app)["dimmed"] or None, 10, "the parent to be dimmed")
+
+    # The user takes hold of the dialog: a Super-drag from its middle moves the dialog 70 px right and 40 px down, and Gnoblin moves
+    # the parent by the same distance, so the pair stays as it was and the dim stays over the parent.
+    grip = (int(dialog["x"] + dialog["width"] / 2), int(dialog["y"] + dialog["height"] / 2))
+    session.key_down("Super_L")
+    session.drag(grip, (grip[0] + 70, grip[1] + 40))
+    session.key_up("Super_L")
+
+    def moved():
+        parent_now = row(session, app)
+        dialog_now = next(w for w in status(session)["windows"] if w["title"] == "dialog")
+        return (
+            abs(parent_now["x"] - (parent["x"] + 70)) <= 1
+            and abs(parent_now["y"] - (parent["y"] + 40)) <= 1
+            and abs(dialog_now["x"] - (dialog["x"] + 70)) <= 1
+            and abs(dialog_now["y"] - (dialog["y"] + 40)) <= 1
+            and (parent_now, dialog_now)
+        )
+
+    parent_now, dialog_now = session.wait_until(moved, 20, "the parent to follow the dialog")
+    assert dialog_now["attached"] and not dialog_now["framed"], dialog_now
+    assert parent_now["dimmed"], parent_now
+    # The dim is a child of the parent: it is over the parent where the parent is now.
+    box_now = parent_box(parent_now)
+    session.wait_until(
+        lambda: abs(brightness(session, box_now) / before - DIMMED_TO) < 0.05 or None,
+        10,
+        "the parent to be dimmed where it is now",
+    )
+    assert session.log_report().errors == []
+
+
 def test_a_transient_window_that_is_not_modal_keeps_its_own_frame(start):
     session = start()
     launch(session, "parent", "wayland", BX_CLIENT_DIALOG="modeless")
