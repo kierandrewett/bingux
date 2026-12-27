@@ -95,14 +95,21 @@ def scenario(session: Session, name: str, recording: Recording, blank, popup: st
     readings = smoothness.read(recording.frames, blank.pixels, region)
     window = (recording.began - 1.0, recording.ended + 0.2)
     result = smoothness.summary(readings, written, node, opened[node][1], window)
-    # A card fades and scales in its own motion, which blurs the stamp: those frames cannot be read and are not judged.
-    result["frames_unreadable_at_rest"] = len(
-        [
-            r
-            for r in readings
-            if r.unreadable and not any(at <= (r.begin + r.end) / 2 <= at + MOTION_S for at in recording.moments)
-        ]
+
+    # A card fades and scales in its own motion, which blurs the stamp, or leaves only the stamp showing at the start of a fade: those
+    # frames are not judged. A moment is noted just before the request that starts the motion, so a frame that began a little earlier
+    # is the motion's.
+    def moving(reading) -> bool:
+        mid = (reading.begin + reading.end) / 2
+        return any(at - 0.25 <= mid <= at + MOTION_S for at in recording.moments)
+
+    at_rest = [r for r in readings if not moving(r)]
+    result["frames_in_motion"] = len(readings) - len(at_rest)
+    result["frames_disagreeing_in_motion"] = result["frames_disagreeing"] - len(
+        [r for r in at_rest if r.agrees() is False]
     )
+    result["frames_disagreeing"] = len([r for r in at_rest if r.agrees() is False])
+    result["frames_unreadable_at_rest"] = len([r for r in at_rest if r.unreadable])
     result["scenario"] = name
     result["scale"] = SCALE
     result["slow_turns"] = len([line for line in lines if "shell: slow turn" in line or "shell: slow callback" in line])
@@ -113,9 +120,11 @@ def scenario(session: Session, name: str, recording: Recording, blank, popup: st
             "mark": r.mark and [r.mark.width, r.mark.height],
             "margins": r.margins(),
             "error": r.error(),
+            "moving": moving(r),
         }
         for r in readings
     ]
+    result["moments"] = [round(at - recording.began, 3) for at in recording.moments]
     (session.artefacts / f"smoothness-{name}.json").write_text(json.dumps(result, indent=1))
     print(json.dumps({key: value for key, value in result.items() if key != "readings"}, indent=1))
     return result

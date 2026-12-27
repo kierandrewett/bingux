@@ -603,8 +603,9 @@ How the numbers are read:
   opposite sides. The card's rectangle is everything that differs from the empty screen, so it includes what the compositor draws
   around a node (nothing on GLES, a few pixels on each side in software): the check is on how the margins compare, not on the card's
   rectangle being the picture's.
-- A card that fades or scales in its own motion blurs the stamp, so the frames just after a recorded `note()` (one second) are not
-  judged; a card with no readable stamp at any other time (`frames_unreadable_at_rest`) is a picture stretched over its node.
+- A card that fades or scales in its own motion blurs the stamp (at the start of a fade only the stamp shows), so the frames in the
+  second after a recorded `note()` are not judged (`frames_in_motion`); a card with no readable stamp at any other time
+  (`frames_unreadable_at_rest`) is a picture stretched over its node.
 - `turns_out_of_step` counts the turns after which the node's size and picture disagree, over the whole log: a turn that writes a
   picture alone keeps the size an earlier turn gave, so the log is read from the start and the recording's turns are picked after.
 - `turn_gap_ms` is the gap between the turns that wrote to the card, pauses included; `burst_gap_ms` is the gaps of 100 ms or less,

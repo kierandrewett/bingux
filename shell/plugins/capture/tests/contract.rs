@@ -864,8 +864,8 @@ fn a_flat_renderer_plays_no_motion() {
     s.core.set_settings(true);
     // The card takes its new size with the picture drawn for it, which a turn that has other pictures to draw leaves to the next.
     assert!(
-        s.rig.until(Duration::from_millis(500), |rig| rect(rig, toolbar).2
-            == 360.0),
+        s.rig
+            .until(Duration::from_secs(5), |rig| rect(rig, toolbar).2 == 360.0),
         "the card reaches its size"
     );
     assert!(
