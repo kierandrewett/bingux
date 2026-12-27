@@ -35,9 +35,6 @@ use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
 use crate::stage::{Nid, OutputInfo, Rgba};
 use crate::worker::Worker;
 
-/// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
-const SCROLL_PER_NOTCH: f64 = 15.0;
-
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
 
@@ -444,8 +441,8 @@ impl Content for EmbedContent {
                 self.root.scroll(
                     *x as f32,
                     *y as f32,
-                    -dx / SCROLL_PER_NOTCH,
-                    -dy / SCROLL_PER_NOTCH,
+                    -crate::content::notches(*dx),
+                    -crate::content::notches(*dy),
                     ScrollUnit::Notches,
                     ScrollPhase::None,
                 );
