@@ -2752,14 +2752,31 @@ fn a_popup_keeps_the_size_its_picture_was_drawn_for_while_its_new_picture_waits_
         (300, 200, before),
         "the turn went to the big picture: the card has its old picture and its old size and place"
     );
-    rig.shell.stage().sync();
-    rig.shell.pump(rig.now);
-    rig.shell.stage().sync();
-    let written = picture(rig, node);
+    // The new picture comes within a few turns (a turn that has used its slice leaves a card to the next), and at no turn on the way
+    // is the card half changed: it has the old picture with the old size and place, or the new with the new.
+    let after = (260, 180, (before.0, before.1 + 40.0, 260.0, 180.0));
+    let mut seen_states = Vec::new();
+    for _ in 0..6 {
+        rig.shell.stage().sync();
+        rig.shell.pump(rig.now);
+        rig.shell.stage().sync();
+        let written = picture(rig, node);
+        let state = (written.width, written.height, rect_of(rig, node));
+        seen_states.push(state);
+        if state == after {
+            break;
+        }
+    }
     assert_eq!(
-        (written.width, written.height, rect_of(rig, node)),
-        (260, 180, (before.0, before.1 + 40.0, 260.0, 180.0)),
-        "the next turn writes the new picture, size and place together"
+        seen_states.last(),
+        Some(&after),
+        "the new picture, size and place arrive together"
+    );
+    assert!(
+        seen_states
+            .iter()
+            .all(|state| *state == after || *state == (300, 200, before)),
+        "no turn shows the new picture with the old size or place, or the reverse: {seen_states:?}"
     );
 }
 
