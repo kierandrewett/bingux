@@ -635,9 +635,13 @@ output, and this build serves no method on it`, although `--help` lists them. Th
     its process SIGTERM (`Session.close_window`).
 11. The session's Wayland socket is `gnoblin-wayland.sock` and its IPC socket `gnoblin/ipc.sock`, both in the runtime
     directory; the docs name `WAYLAND_DISPLAY` but not the socket's name. Xwayland needs `/tmp/.X11-unix` to exist.
-12. On llvmpipe the 8-pass blur program costs 88 ms a frame for a 400x600 node, and the compositor switches it off for that
-    node after three frames over its 50 ms budget. The effect is correct and the renderer cannot afford it, so the blur is
-    untestable without a GPU.
+12. Gnoblin's shader watchdog switches a program off for ten seconds after three frames over 50 ms, and nothing sets that
+    budget: there is no `config.kdl` key and no environment variable (`user-shaders false` switches every shader off). A
+    CPU rasteriser takes 83 to 188 ms a frame for the blur of a card (llvmpipe under `--renderer gles`, lavapipe under
+    `--renderer vulkan`), so the bar and the card are drawn sharp for most of a session there, although the host wrote the
+    blur to their nodes. The effect is right: a Gnoblin build that differs only in a 5 s budget passes the bar and card
+    checks of `session/test_blur.py` on both renderers. The checks fail after a strike naming the watchdog, and the blur
+    is tested on a GPU (`--gpu`).
 
 ## What it needs
 
