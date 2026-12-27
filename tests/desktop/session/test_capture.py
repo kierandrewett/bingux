@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session, wlinput
-from bxdesktop.kdl import SessionConfig, native_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -64,10 +64,11 @@ def tools(plugin_stack):
 def start(request, plugin_stack, artifact_root, capture_binary, tools, tmp_path):
     sessions: list[Session] = []
 
-    def start(name: str = "", client: str | None = None) -> tuple[Session, Path]:
+    def start(name: str = "", client: str | None = None, reduced: bool = False) -> tuple[Session, Path]:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(native_plugin("bingux-capture", capture_binary),),
+            blocks=(Block("appearance", (("reduced-motion", True),)),) if reduced else (),
         )
         label = f"capture-{request.node.name}{name}"
         session = Session(
