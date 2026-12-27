@@ -435,7 +435,7 @@ fn opening_the_card_again_ends_the_wait_of_the_choice_before() {
 #[test]
 fn a_window_that_has_the_keyboard_back_without_a_field_keeps_the_wait_until_the_seat_can_say_it_settled()
  {
-    let mut s = waiting("gap");
+    let s = waiting("gap");
     s.told.borrow_mut().window = Some(EDITOR);
     s.core.focus_changed();
     assert!(

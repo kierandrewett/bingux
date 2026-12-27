@@ -97,13 +97,9 @@ def start(request, plugin_stack, artifact_root, emoji_binary, tools, tmp_path):
 
 def only_this_emoji_font(session: Session, font: Path) -> None:
     """Makes `font` the only `Noto Color Emoji` the session's fontconfig finds: it is in the session's own fonts, and the system's
-    file of that name is rejected."""
-    fonts = session.root / "home" / ".local" / "share" / "fonts"
-    fonts.mkdir(parents=True)
-    (fonts / "Noto-Color-Emoji-test.ttf").write_bytes(font.read_bytes())
-    config = session.root / "home" / ".config" / "fontconfig"
-    config.mkdir(parents=True)
-    (config / "fonts.conf").write_text(
+    file of that name is rejected. The files go in the session's home before it starts."""
+    session.home_files[".local/share/fonts/Noto-Color-Emoji-test.ttf"] = font.read_bytes()
+    session.home_files[".config/fontconfig/fonts.conf"] = (
         '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
         "  <selectfont><rejectfont><glob>*/NotoColorEmoji.ttf</glob><glob>*/Noto-COLRv1.ttf</glob></rejectfont></selectfont>\n"
         "</fontconfig>\n"
@@ -316,7 +312,8 @@ def test_a_choice_is_typed_at_the_caret_of_a_gtk_field(start):
 
 def test_the_card_sits_above_the_caret_and_follows_it(start):
     session, _ = start()
-    client = entry_client(session, "entry.txt", "text", 4, left=60, top=300)
+    # The field is low enough that the card fits above its line (a card of 408 and a gap of 12 above a caret at 521 is at 101).
+    client = entry_client(session, "entry.txt", "text", 4, left=60, top=520)
     window = window_of(session, client)
     open_card(session)
     state = status(session)
@@ -324,7 +321,7 @@ def test_the_card_sits_above_the_caret_and_follows_it(start):
     assert caret is not None, "the focused field told the compositor where its caret is"
     # The caret is inside the field of the window.
     assert window["x"] + 60 <= caret["x"] <= window["x"] + window["width"] - 60, (caret, window)
-    assert window["y"] + 300 <= caret["y"] <= window["y"] + window["height"], (caret, window)
+    assert window["y"] + 520 <= caret["y"] <= window["y"] + window["height"], (caret, window)
     # The card is above the caret's line with the gap, its edge a lead to the left of the caret (`PopupPlacement.place`).
     assert abs(state["y"] + CARD[1] + CARET_GAP - caret["y"]) <= 1, (state, caret)
     assert abs(state["x"] - (caret["x"] - CARET_LEAD)) <= 1, (state, caret)
@@ -353,7 +350,8 @@ def test_the_card_sits_at_the_caret_of_a_field_in_a_gtk_popover(start):
     state = status(session)
     caret = state["caret"]
     assert caret is not None, (
-        "the field of the popover told the compositor where its caret is, and the compositor placed it"
+        "the field of the popover told the compositor where its caret is, and the compositor placed it; "
+        f"windows: {session.windows()}"
     )
     # The field is the popover's, which hangs from the button under the window's first field.
     assert window["x"] <= caret["x"] <= window["x"] + window["width"], (caret, window)
