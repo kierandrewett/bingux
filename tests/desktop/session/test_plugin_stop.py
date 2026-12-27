@@ -106,8 +106,11 @@ def is_bar(row: dict) -> bool:
 
 
 def shape(rows: list[dict]) -> Counter:
-    """The tree as classes and names, with the numbers of a name (an output, an incarnation) taken out."""
-    return Counter((row["class"], re.sub(r"\d+", "N", row["name"])) for row in rows)
+    """The tree as classes and names, with the numbers of a name (an output, an incarnation) taken out. The windows and their
+    surfaces are the clients', so they are not counted: the test opens windows after it reads the tree the first time."""
+    return Counter(
+        (row["class"], re.sub(r"\d+", "N", row["name"])) for row in rows if row["class"] not in ("window", "surface")
+    )
 
 
 def extra(after: Counter, before: Counter) -> dict:
