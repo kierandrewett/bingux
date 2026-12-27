@@ -86,6 +86,13 @@ def card_drawn(session: Session, before, region: tuple[int, int, int, int]) -> b
     return float((diff.max(axis=-1) > 8).mean()) > 0.3
 
 
+def window_drawn(session: Session, region: tuple[int, int, int, int]) -> bool:
+    """Whether most of `region` is something other than the black behind the windows."""
+    left, top, right, bottom = region
+    pixels = session.capture().pixels[top:bottom, left:right, :3]
+    return float((pixels.max(axis=-1) > 16).mean()) > 0.5
+
+
 def close_menu(session: Session, closed, what: str) -> None:
     """Escape until the menu is gone: the card takes the keyboard a few frames after it is drawn, and a key sent before is lost."""
     deadline = time.monotonic() + 20
@@ -116,6 +123,9 @@ def settled_window(session: Session, window_id: int, quiet: float = 2.0) -> dict
 def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> None:
     """Right clicks at (x, y), one after another: each opens the window menu's card, and Escape closes it before the next."""
     region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
+    # The window is listed as soon as it has a size, before its first picture is on the screen: the picture the menu is compared
+    # with must be the window's, not the black behind it.
+    session.wait_until(lambda: window_drawn(session, region) or None, 30, f"{what} to be drawn under the pointer")
     for attempt in range(CLICKS):
         # The pointer arrives from elsewhere each time, as a hand brings it, and the press lasts as long as a person's does.
         session.move(x + 160, y + 120)
