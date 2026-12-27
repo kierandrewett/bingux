@@ -98,6 +98,21 @@ def close_menu(session: Session, closed, what: str) -> None:
     raise AssertionError(f"Escape did not close the menu of {what}; the windows and their focus: {focused}")
 
 
+def settled_window(session: Session, window_id: int, quiet: float = 2.0) -> dict:
+    """The window once its place and size have not changed for `quiet` seconds: a new window is placed and sized after it maps."""
+    last, since = None, time.monotonic()
+    deadline = since + 60
+    while time.monotonic() < deadline:
+        window = next((w for w in session.windows() if w["id"] == window_id), None)
+        now = None if window is None else (window["x"], window["y"], window["width"], window["height"])
+        if now != last:
+            last, since = now, time.monotonic()
+        elif now is not None and time.monotonic() - since >= quiet:
+            return window
+        time.sleep(0.25)
+    raise AssertionError(f"the window {window_id} did not stop moving or resizing")
+
+
 def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> None:
     """Right clicks at (x, y), one after another: each opens the window menu's card, and Escape closes it before the next."""
     region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
@@ -126,8 +141,7 @@ def test_every_right_click_on_a_gtk_header_bar_opens_the_window_menu_the_first_t
         30,
         "the GTK window to be sized",
     )
-    time.sleep(2)
-    window = next(w for w in session.windows() if w["id"] == client.window["id"])
+    window = settled_window(session, client.window["id"])
     # The middle of the header bar, away from its buttons.
     right_clicks_open_the_card(session, int(window["x"] + window["width"] / 2), int(window["y"]) + 24, "a GTK window")
 
@@ -152,8 +166,7 @@ def test_every_right_click_on_the_nautilus_header_bar_opens_the_window_menu_the_
         60,
         "Nautilus to load its folder",
     )
-    time.sleep(3)
-    window = next(w for w in session.windows() if w["id"] == client.window["id"])
+    window = settled_window(session, client.window["id"], quiet=3.0)
     session.screenshot("nautilus-header")
     # The middle of Nautilus's header is its path bar, which takes a right click for itself. The title above the sidebar is empty
     # header: about 89 px right of the window's left edge and 23 px below its top.
