@@ -76,6 +76,8 @@ pub enum RowIcon {
         folder: bool,
         picture: Option<std::path::PathBuf>,
     },
+    /// A full-colour mark bundled in bingux-ui by name ([`crate::marks::mark`]), drawn untinted (the web search engine's).
+    Mark(&'static str),
 }
 
 /// The "Preview" label of a selected row whose file can be previewed, and whether the preview is open.
@@ -346,6 +348,16 @@ pub(crate) fn picture_of(icon: &RowIcon, tokens: &crate::theme::Tokens, edge: f3
                 None => slot.child(icon).into_element(),
             }
         }
+        RowIcon::Mark(name) => match crate::marks::mark(name) {
+            Some(bytes) => slot
+                .child(
+                    SvgViewer::new(ImageSource::from((bytes.as_ptr() as usize, bytes)))
+                        .width(Size::px(edge))
+                        .height(Size::px(edge)),
+                )
+                .into_element(),
+            None => slot.into_element(),
+        },
     }
 }
 
