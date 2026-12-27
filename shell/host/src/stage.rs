@@ -291,14 +291,6 @@ pub enum Event {
     },
     /// The compositor has answered every write sent before [`Stage::when_answered`] was called with `token`: applied or refused.
     Answered(u64),
-    /// An output presented a frame: when it reached the screen, in milliseconds of the monotonic clock, and the time since the frame
-    /// before, in milliseconds. A stage keeps the latest one only: frames come faster than the host takes turns while it is idle.
-    Frame {
-        /// When the frame reached the screen.
-        presented_ms: f64,
-        /// The time since the frame before.
-        interval_ms: f64,
-    },
 }
 
 /// An input event for a node, as the compositor sends it: pointer kinds carry node-local `x`, `y`.
@@ -391,9 +383,6 @@ pub trait Stage {
     fn reserve(&mut self, output: Nid, insets: [u32; 4]) -> Result<()>;
     /// What arrived since the last call, oldest first.
     fn take_events(&mut self) -> Vec<Event>;
-    /// Asks the compositor to tell the host each frame an output presents, as [`Event::Frame`], on every output it has now. A stage with
-    /// no compositor behind it keeps this, which asks for nothing.
-    fn watch_frames(&mut self) {}
     /// Writes a line to the session's log.
     fn log(&mut self, level: Level, message: &str);
 }

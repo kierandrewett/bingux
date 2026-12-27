@@ -54,67 +54,6 @@ const MOST_DAMAGE: usize = 64;
 /// How many times one pump lets requests and paints feed each other before it gives up and leaves the rest for the next.
 const MOST_ROUNDS: usize = 4;
 
-/// How long before a frame is presented a content that animates is woken: the time a turn takes to tick, draw and write a picture.
-const FRAME_LEAD: Duration = Duration::from_millis(3);
-
-/// The compositor is taken to have stopped presenting when its last frame is older than this many of its intervals: the first
-/// frame after a pause is not held back to a rhythm that has gone.
-const FRAMES_IDLE: u32 = 4;
-
-/// When the compositor presents its frames, as far as it has said, so that a content that animates is woken just before a frame
-/// is composed. A content paces itself by its own clock (a frame at most every 16 ms after its last), which runs at a slightly
-/// different rate from the output's, so the two drift in and out of step: every few frames of the output one shows the content's
-/// picture twice and one not at all, and the motion judders. The
-/// compositor tells each frame it presents (`frame_events`); the shell keeps the last one and the interval, and a wake that falls
-/// between two frames is moved to the next, less [`FRAME_LEAD`], so each frame of the output gets one picture, drawn for it.
-#[derive(Debug, Default)]
-struct FrameClock {
-    /// When the latest frame reached the screen.
-    last: Option<Instant>,
-    /// How far apart the frames come, averaged.
-    interval: Option<Duration>,
-}
-
-impl FrameClock {
-    /// A frame was presented at `presented_ms` of the monotonic clock, `interval_ms` after the one before. An interval that is
-    /// not a rhythm (the first frame after a pause, a mode change) is not averaged in.
-    fn heard(&mut self, presented_ms: f64, interval_ms: f64) {
-        let now_ms = timing::mono_us() as f64 / 1000.0;
-        let ago = Duration::from_secs_f64((now_ms - presented_ms).max(0.0) / 1000.0);
-        self.last = Instant::now().checked_sub(ago);
-        if (4.0..=50.0).contains(&interval_ms) {
-            let seen = Duration::from_secs_f64(interval_ms / 1000.0);
-            self.interval = Some(
-                self.interval
-                    .map_or(seen, |average| (average * 3 + seen) / 4),
-            );
-        }
-    }
-
-    /// When a turn that is due at `due` should run: the next frame at or after it, less [`FRAME_LEAD`]; `due` itself when the
-    /// compositor has not said how it presents, has stopped, or `due` is too far on to be told from the rhythm.
-    fn align(&self, due: Option<Instant>) -> Option<Instant> {
-        let due = due?;
-        let (Some(last), Some(interval)) = (self.last, self.interval) else {
-            return Some(due);
-        };
-        if Instant::now().saturating_duration_since(last) > interval * FRAMES_IDLE {
-            return Some(due);
-        }
-        let wanted = due + FRAME_LEAD;
-        if wanted <= last {
-            return Some(due);
-        }
-        let since = wanted.duration_since(last);
-        if since > interval * 3 {
-            return Some(due);
-        }
-        let frames = since.as_nanos().div_ceil(interval.as_nanos().max(1));
-        let frame = last + interval * u32::try_from(frames).unwrap_or(1);
-        Some(frame - FRAME_LEAD)
-    }
-}
-
 /// A layer of the compositor's stack, from the wallpaper to the overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Band {
@@ -1118,8 +1057,6 @@ pub struct Shell<S: Stage> {
     turn_pixels: u64,
     /// The turns taken so far, in the trace lines that say what was written in which turn.
     turn: u64,
-    /// When the compositor presents its frames, as far as it has said.
-    frames: FrameClock,
     on_wake: Option<Box<dyn FnMut()>>,
 }
 
@@ -1160,7 +1097,6 @@ impl<S: Stage> Shell<S> {
             deferred: false,
             turn_pixels: 0,
             turn: 0,
-            frames: FrameClock::default(),
             on_wake: None,
         }
     }
@@ -1239,7 +1175,6 @@ impl<S: Stage> Shell<S> {
         self.caps = Caps::read(&mut self.stage);
         self.handle.caps.set(self.caps);
         self.started = true;
-        self.stage.watch_frames();
         self.reconcile();
         self.pump(now);
     }
@@ -1407,7 +1342,7 @@ impl<S: Stage> Shell<S> {
             sooner(Some(*at));
         }
         for pane in self.panes.values() {
-            sooner(self.frames.align(pane.content.next_frame_due()));
+            sooner(pane.content.next_frame_due());
         }
         wake
     }
@@ -1437,10 +1372,6 @@ impl<S: Stage> Shell<S> {
             }
             Event::NodeGone(node) => self.node_gone(node, now),
             Event::Answered(token) => self.keyboard_answered(token),
-            Event::Frame {
-                presented_ms,
-                interval_ms,
-            } => self.frames.heard(presented_ms, interval_ms),
             Event::TrackEnded {
                 node,
                 property,
@@ -1795,7 +1726,6 @@ impl<S: Stage> Shell<S> {
             }
         };
         self.handle.queue.borrow_mut().outputs.clone_from(&outputs);
-        self.stage.watch_frames();
         self.outputs = outputs;
         let live: Vec<OutputInfo> = self
             .outputs
@@ -3932,49 +3862,6 @@ fn clean_damage(damage: &Damage, frame: &Frame) -> Vec<[u32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_wake_between_two_frames_moves_to_the_next_less_the_lead() {
-        let now = Instant::now();
-        let clock = FrameClock {
-            last: Some(now - Duration::from_millis(5)),
-            interval: Some(Duration::from_micros(16_667)),
-        };
-        let due = now + Duration::from_millis(2);
-        let at = clock.align(Some(due)).expect("a wake");
-        // The next frame after `due` and the lead is 16.667 ms after the last, 11.667 ms from now.
-        let expected = now + Duration::from_micros(11_667) - FRAME_LEAD;
-        assert!(at >= due, "never earlier than the content asked");
-        let off = if at > expected {
-            at - expected
-        } else {
-            expected - at
-        };
-        assert!(off < Duration::from_micros(50), "{off:?}");
-    }
-
-    #[test]
-    fn with_no_frames_heard_or_a_compositor_gone_quiet_a_wake_is_the_contents() {
-        let now = Instant::now();
-        let due = Some(now + Duration::from_millis(7));
-        assert_eq!(FrameClock::default().align(due), due);
-        let quiet = FrameClock {
-            last: Some(now - Duration::from_secs(2)),
-            interval: Some(Duration::from_micros(16_667)),
-        };
-        assert_eq!(quiet.align(due), due);
-        let far = FrameClock {
-            last: Some(now - Duration::from_millis(1)),
-            interval: Some(Duration::from_micros(16_667)),
-        };
-        let later = Some(now + Duration::from_millis(400));
-        assert_eq!(
-            far.align(later),
-            later,
-            "a wake far on is not told from the rhythm"
-        );
-        assert_eq!(FrameClock::default().align(None), None);
-    }
 
     #[test]
     fn a_popup_closes_as_it_opened_unless_it_says_otherwise() {

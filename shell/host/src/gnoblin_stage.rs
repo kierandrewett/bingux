@@ -95,22 +95,6 @@ impl GnoblinStage {
                 push(Event::BufferScale(nid(node.id())), &events, &wake);
             })?;
         }
-        {
-            // The frames the outputs present, for the host to wake a content that animates just before one. No turn is asked for: a
-            // frame is only noted, and the latest replaces the one before.
-            let events = Rc::clone(&events);
-            host.on_class_property_changed("screen", "frame_sequence", move |_, screen, _| {
-                let frame = Event::Frame {
-                    presented_ms: screen.get_f64("frame_last_presented_ms").unwrap_or(0.0),
-                    interval_ms: screen.get_f64("frame_last_interval_ms").unwrap_or(0.0),
-                };
-                let mut events = events.borrow_mut();
-                match events.last_mut() {
-                    Some(last @ Event::Frame { .. }) => *last = frame,
-                    _ => events.push(frame),
-                }
-            })?;
-        }
         // A node of ours that leaves the tree without our asking (its parent went, the compositor removed it) is reported once.
         let ours: Rc<RefCell<HashSet<u64>>> = Rc::new(RefCell::new(HashSet::new()));
         let silenced: Rc<RefCell<HashMap<u64, u32>>> = Rc::new(RefCell::new(HashMap::new()));
@@ -560,14 +544,6 @@ impl Stage for GnoblinStage {
                 .and_then(|seat| seat.get_bool("reduced_motion").ok())
                 .unwrap_or(false)
         })
-    }
-
-    fn watch_frames(&mut self) {
-        timed(|| {
-            for screen in self.host.outputs().unwrap_or_default() {
-                let _ = screen.set("frame_events", true);
-            }
-        });
     }
 
     fn focus(&mut self) -> Option<Nid> {

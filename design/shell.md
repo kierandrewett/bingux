@@ -515,13 +515,6 @@ the numbers do not show. The rules instead:
   of the host in its tick (another size, another place) is served before any picture of the turn is drawn, so the picture of
   that turn is the one for the rectangle it writes. `BINGUX_SHELL_PROBE=1` and `BINGUX_SHELL_TIMING=1` let a test check this
   frame by frame (`docs/desktop-testing.md`).
-- A content that animates is woken just before the compositor presents a frame, not when its own 16 ms are up. The host asks the
-  compositor for each frame it presents (`frame_events` on the outputs, `Event::Frame`), keeps when the last one reached the
-  screen and how far apart they come, and moves a wake that falls between two frames to the next one, less 3 ms
-  (`FrameClock`, `Shell::next_wake`). A content that paces itself by its own clock runs at a slightly different rate from the
-  output's, so the two drift in and out of step: every few frames one shows its picture twice and one not at all. With the wake
-  on the output's rhythm each frame gets one picture, drawn for it.
-  With no frames heard (a compositor that has not presented yet, or has stopped) the wake is the content's own.
 - Work that waits (decoding a picture, reading a preference file, looking up an application, a child process) runs on threads of the
   plugin's own, whose answers come back through `g.host().poster()`.
 - Known items over the budget, with where the time goes (the host splits a turn into `events`, `reconcile`, `deadlines`, `requests`,
