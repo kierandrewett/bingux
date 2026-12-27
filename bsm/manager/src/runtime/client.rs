@@ -44,8 +44,8 @@ use zbus::zvariant::{self, DynamicType, OwnedValue, Value};
 use zbus::{Connection, Message, MessageStream};
 
 use super::dbus::{
-    ALL_CODES, BusKind, OutputRow, SessionRow, TransitionRow, UserRow, builder, code_from_error_name, name_of,
-    parse_name, status_key,
+    ALL_CODES, BusKind, OutputRow, SessionRow, TransitionRow, UserRow, builder,
+    code_from_error_name, name_of, parse_name, status_key,
 };
 use crate::core::{DbusSignal, OperationInfo, SessionInfo, StatusInfo, UserInfo};
 
@@ -62,7 +62,10 @@ pub struct ClientError {
 
 impl ClientError {
     fn local(code: Option<ErrorCode>, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self {
+            code,
+            message: message.into(),
+        }
     }
 }
 
@@ -83,9 +86,19 @@ impl From<zbus::Error> for ClientError {
             zbus::Error::MethodError(name, text, _) => {
                 let code = code_from_error_name(name.as_str());
                 let message = text.clone().unwrap_or_else(|| name.to_string());
-                Self { code, message: if code.is_some() { message } else { format!("{name}: {message}") } }
+                Self {
+                    code,
+                    message: if code.is_some() {
+                        message
+                    } else {
+                        format!("{name}: {message}")
+                    },
+                }
             }
-            _ => Self { code: None, message: e.to_string() },
+            _ => Self {
+                code: None,
+                message: e.to_string(),
+            },
         }
     }
 }
@@ -106,7 +119,11 @@ fn parse_code(s: &str) -> Result<Option<ErrorCode>> {
     if s.is_empty() {
         return Ok(None);
     }
-    ALL_CODES.into_iter().find(|c| c.as_str() == s).map(Some).ok_or_else(|| malformed("unknown error code"))
+    ALL_CODES
+        .into_iter()
+        .find(|c| c.as_str() == s)
+        .map(Some)
+        .ok_or_else(|| malformed("unknown error code"))
 }
 
 fn parse_enum<T: DeserializeOwned>(s: &str, what: &str) -> Result<T> {
@@ -146,7 +163,16 @@ fn session_info(r: SessionRow) -> Result<SessionInfo> {
 
 fn output_info(r: OutputRow) -> OutputInfo {
     let (name, x, y, width, height, scale_120, refresh_mhz, transform) = r;
-    OutputInfo { name, x, y, width, height, scale_120, refresh_mhz, transform }
+    OutputInfo {
+        name,
+        x,
+        y,
+        width,
+        height,
+        scale_120,
+        refresh_mhz,
+        transform,
+    }
 }
 
 fn operation_info(r: TransitionRow) -> Result<OperationInfo> {
@@ -175,7 +201,11 @@ where
     for<'a> T: TryFrom<&'a Value<'a>>,
     for<'a> <T as TryFrom<&'a Value<'a>>>::Error: Into<zvariant::Error>,
 {
-    if m.contains_key(key) { dict_get(m, key).map(Some) } else { Ok(None) }
+    if m.contains_key(key) {
+        dict_get(m, key).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 fn status_info(m: HashMap<String, OwnedValue>) -> Result<StatusInfo> {
@@ -183,14 +213,28 @@ fn status_info(m: HashMap<String, OwnedValue>) -> Result<StatusInfo> {
     let operation = match m.get(k::OPERATION) {
         None => None,
         Some(v) => {
-            let Value::Structure(s) = &**v else { return Err(malformed(k::OPERATION)) };
+            let Value::Structure(s) = &**v else {
+                return Err(malformed(k::OPERATION));
+            };
             let f = s.fields();
             if f.len() != 6 {
                 return Err(malformed(k::OPERATION));
             }
-            let text = |i: usize| f[i].downcast_ref::<String>().map_err(|_| malformed(k::OPERATION));
-            let id = f[0].downcast_ref::<u64>().map_err(|_| malformed(k::OPERATION))?;
-            Some(operation_info((id, text(1)?, text(2)?, text(3)?, text(4)?, text(5)?))?)
+            let text = |i: usize| {
+                f[i].downcast_ref::<String>()
+                    .map_err(|_| malformed(k::OPERATION))
+            };
+            let id = f[0]
+                .downcast_ref::<u64>()
+                .map_err(|_| malformed(k::OPERATION))?;
+            Some(operation_info((
+                id,
+                text(1)?,
+                text(2)?,
+                text(3)?,
+                text(4)?,
+                text(5)?,
+            ))?)
         }
     };
     Ok(StatusInfo {
@@ -210,7 +254,9 @@ fn status_info(m: HashMap<String, OwnedValue>) -> Result<StatusInfo> {
 /// else, and for a signal whose body does not parse.
 pub fn decode_signal(msg: &Message) -> Option<DbusSignal> {
     let hdr = msg.header();
-    if hdr.message_type() != zbus::message::Type::Signal || hdr.interface()?.as_str() != BUS_INTERFACE {
+    if hdr.message_type() != zbus::message::Type::Signal
+        || hdr.interface()?.as_str() != BUS_INTERFACE
+    {
         return None;
     }
     let member = hdr.member()?.as_str().to_owned();
@@ -222,16 +268,44 @@ pub fn decode_signal(msg: &Message) -> Option<DbusSignal> {
         }
         "SelectedUserChanged" => {
             let (revision, has, uid): (u64, bool, u32) = body.deserialize().ok()?;
-            DbusSignal::SelectedUserChanged { revision, uid: has.then_some(uid) }
+            DbusSignal::SelectedUserChanged {
+                revision,
+                uid: has.then_some(uid),
+            }
         }
         "AppearanceChanged" => {
             let (uid, revision): (u32, u64) = body.deserialize().ok()?;
             DbusSignal::AppearanceChanged { uid, revision }
         }
         "SessionLaunchProgress" => {
-            type P = (String, u64, u64, Vec<String>, String, u32, u32, u32, String, String, String, String);
-            let (session, generation, revision, reached, counted, done, total, _fraction, _label, fs, fc, fm): P =
-                body.deserialize().ok()?;
+            type P = (
+                String,
+                u64,
+                u64,
+                Vec<String>,
+                String,
+                u32,
+                u32,
+                u32,
+                String,
+                String,
+                String,
+                String,
+            );
+            let (
+                session,
+                generation,
+                revision,
+                reached,
+                counted,
+                done,
+                total,
+                _fraction,
+                _label,
+                fs,
+                fc,
+                fm,
+            ): P = body.deserialize().ok()?;
             let failure = if fs.is_empty() {
                 None
             } else {
@@ -246,8 +320,15 @@ pub fn decode_signal(msg: &Message) -> Option<DbusSignal> {
                     session,
                     generation,
                     revision,
-                    reached: reached.iter().map(|s| parse_name(s)).collect::<Option<Vec<_>>>()?,
-                    counted_stage: if counted.is_empty() { None } else { Some(parse_name(&counted)?) },
+                    reached: reached
+                        .iter()
+                        .map(|s| parse_name(s))
+                        .collect::<Option<Vec<_>>>()?,
+                    counted_stage: if counted.is_empty() {
+                        None
+                    } else {
+                        Some(parse_name(&counted)?)
+                    },
                     done,
                     total,
                     failure,
@@ -256,7 +337,11 @@ pub fn decode_signal(msg: &Message) -> Option<DbusSignal> {
         }
         "SessionReadinessChanged" => {
             let (session, generation, ready): (String, u64, bool) = body.deserialize().ok()?;
-            DbusSignal::SessionReadinessChanged { session, generation, ready }
+            DbusSignal::SessionReadinessChanged {
+                session,
+                generation,
+                ready,
+            }
         }
         "ForegroundChanged" => {
             let (has, session, generation): (bool, String, u64) = body.deserialize().ok()?;
@@ -282,7 +367,11 @@ pub fn decode_signal(msg: &Message) -> Option<DbusSignal> {
         }
         "OperationFinished" => {
             let (operation_id, success, reason): (u64, bool, String) = body.deserialize().ok()?;
-            DbusSignal::OperationFinished { operation_id, success, reason: parse_code(&reason).ok()? }
+            DbusSignal::OperationFinished {
+                operation_id,
+                success,
+                reason: parse_code(&reason).ok()?,
+            }
         }
         _ => return None,
     })
@@ -292,24 +381,46 @@ pub fn decode_signal(msg: &Message) -> Option<DbusSignal> {
 /// (`SelectedUserChanged`, `AppearanceChanged`, `SessionReadinessChanged`) map to `None`.
 pub fn monitor_event(signal: &DbusSignal) -> Option<MonitorEvent> {
     Some(match signal {
-        DbusSignal::SessionsChanged { revision } => MonitorEvent::SessionsChanged { revision: *revision },
+        DbusSignal::SessionsChanged { revision } => MonitorEvent::SessionsChanged {
+            revision: *revision,
+        },
         DbusSignal::SessionLaunchProgress { model } => MonitorEvent::Progress {
             session: model.session.clone(),
             generation: model.generation,
             model: model.clone(),
         },
-        DbusSignal::ForegroundChanged { session, generation } => {
-            MonitorEvent::ForegroundChanged { session: session.clone(), generation: *generation }
-        }
-        DbusSignal::LockStateChanged { session, locked } => {
-            MonitorEvent::LockStateChanged { session: session.clone(), locked: *locked }
-        }
-        DbusSignal::TransitionChanged { operation_id, kind, phase, reason, .. } => {
-            MonitorEvent::Transition { operation_id: *operation_id, kind: *kind, phase: *phase, reason: *reason }
-        }
-        DbusSignal::OperationFinished { operation_id, success, reason } => {
-            MonitorEvent::OperationFinished { operation_id: *operation_id, success: *success, reason: *reason }
-        }
+        DbusSignal::ForegroundChanged {
+            session,
+            generation,
+        } => MonitorEvent::ForegroundChanged {
+            session: session.clone(),
+            generation: *generation,
+        },
+        DbusSignal::LockStateChanged { session, locked } => MonitorEvent::LockStateChanged {
+            session: session.clone(),
+            locked: *locked,
+        },
+        DbusSignal::TransitionChanged {
+            operation_id,
+            kind,
+            phase,
+            reason,
+            ..
+        } => MonitorEvent::Transition {
+            operation_id: *operation_id,
+            kind: *kind,
+            phase: *phase,
+            reason: *reason,
+        },
+        DbusSignal::OperationFinished {
+            operation_id,
+            success,
+            reason,
+        } => MonitorEvent::OperationFinished {
+            operation_id: *operation_id,
+            success: *success,
+            reason: *reason,
+        },
         DbusSignal::SelectedUserChanged { .. }
         | DbusSignal::AppearanceChanged { .. }
         | DbusSignal::SessionReadinessChanged { .. } => return None,
@@ -363,14 +474,25 @@ impl SignalStream {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.next_timeout(left) {
-                Some(DbusSignal::OperationFinished { operation_id, success, reason }) if operation_id == op => {
-                    return Ok(Finished { operation_id, success, reason });
+                Some(DbusSignal::OperationFinished {
+                    operation_id,
+                    success,
+                    reason,
+                }) if operation_id == op => {
+                    return Ok(Finished {
+                        operation_id,
+                        success,
+                        reason,
+                    });
                 }
                 Some(_) => {}
                 None => {
                     return Err(ClientError::local(
                         Some(ErrorCode::Timeout),
-                        format!("operation {op} did not finish within {} ms", timeout.as_millis()),
+                        format!(
+                            "operation {op} did not finish within {} ms",
+                            timeout.as_millis()
+                        ),
                     ));
                 }
             }
@@ -405,7 +527,10 @@ impl Client {
 
     pub fn connect(kind: BusKind) -> Result<Self> {
         let conn = block_on(async { builder(&kind)?.build().await })?;
-        Ok(Self { conn, timeout: DEFAULT_TIMEOUT })
+        Ok(Self {
+            conn,
+            timeout: DEFAULT_TIMEOUT,
+        })
     }
 
     /// Bound of every call (default 40 s).
@@ -420,23 +545,36 @@ impl Client {
     {
         let timeout = self.timeout;
         block_on(async {
-            let call = self.conn.call_method(Some(BUS_NAME), BUS_PATH, Some(BUS_INTERFACE), member, body);
+            let call =
+                self.conn
+                    .call_method(Some(BUS_NAME), BUS_PATH, Some(BUS_INTERFACE), member, body);
             let reply = futures_lite::future::or(async { Some(call.await) }, async {
                 Timer::after(timeout).await;
                 None
             })
             .await
-            .ok_or_else(|| ClientError::local(Some(ErrorCode::Timeout), format!("{member}: no answer in time")))??;
+            .ok_or_else(|| {
+                ClientError::local(
+                    Some(ErrorCode::Timeout),
+                    format!("{member}: no answer in time"),
+                )
+            })??;
             Ok(reply.body().deserialize::<R>()?)
         })
     }
 
     pub fn users(&self) -> Result<Vec<UserInfo>> {
-        self.call::<_, Vec<UserRow>>("GetUsers", &())?.into_iter().map(user_info).collect()
+        self.call::<_, Vec<UserRow>>("GetUsers", &())?
+            .into_iter()
+            .map(user_info)
+            .collect()
     }
 
     pub fn sessions(&self) -> Result<Vec<SessionInfo>> {
-        self.call::<_, Vec<SessionRow>>("GetSessions", &())?.into_iter().map(session_info).collect()
+        self.call::<_, Vec<SessionRow>>("GetSessions", &())?
+            .into_iter()
+            .map(session_info)
+            .collect()
     }
 
     pub fn selected_user(&self) -> Result<Option<u32>> {
@@ -454,11 +592,18 @@ impl Client {
     }
 
     pub fn outputs(&self) -> Result<Vec<OutputInfo>> {
-        Ok(self.call::<_, Vec<OutputRow>>("GetOutputs", &())?.into_iter().map(output_info).collect())
+        Ok(self
+            .call::<_, Vec<OutputRow>>("GetOutputs", &())?
+            .into_iter()
+            .map(output_info)
+            .collect())
     }
 
     pub fn transitions(&self) -> Result<Vec<OperationInfo>> {
-        self.call::<_, Vec<TransitionRow>>("GetTransitions", &())?.into_iter().map(operation_info).collect()
+        self.call::<_, Vec<TransitionRow>>("GetTransitions", &())?
+            .into_iter()
+            .map(operation_info)
+            .collect()
     }
 
     pub fn select_greeter_user(&self, uid: u32) -> Result<()> {
@@ -522,16 +667,24 @@ impl Client {
             .interface(BUS_INTERFACE)?
             .path(BUS_PATH)?
             .build();
-        let stream = block_on(MessageStream::for_match_rule(rule, &self.conn, Some(SIGNAL_QUEUE)))?;
+        let stream = block_on(MessageStream::for_match_rule(
+            rule,
+            &self.conn,
+            Some(SIGNAL_QUEUE),
+        ))?;
         Ok(SignalStream { stream })
     }
 
     fn finished_from_history(&self, op: OperationId) -> Result<Option<Finished>> {
-        Ok(self.transitions()?.into_iter().find(|o| o.id == op && o.phase.is_final()).map(|o| Finished {
-            operation_id: op,
-            success: o.phase == bsm_proto::state::OperationPhase::Completed,
-            reason: o.reason,
-        }))
+        Ok(self
+            .transitions()?
+            .into_iter()
+            .find(|o| o.id == op && o.phase.is_final())
+            .map(|o| Finished {
+                operation_id: op,
+                success: o.phase == bsm_proto::state::OperationPhase::Completed,
+                reason: o.reason,
+            }))
     }
 
     /// Wait until operation `op` finished. Subscribes first, then checks the history, so
@@ -556,7 +709,12 @@ impl Client {
         self.wait_on(&mut signals, op, timeout)
     }
 
-    fn wait_on(&self, signals: &mut SignalStream, op: OperationId, timeout: Duration) -> Result<Finished> {
+    fn wait_on(
+        &self,
+        signals: &mut SignalStream,
+        op: OperationId,
+        timeout: Duration,
+    ) -> Result<Finished> {
         match signals.wait_finished(op, timeout) {
             Err(e) if e.code == Some(ErrorCode::Timeout) => match self.finished_from_history(op) {
                 Ok(Some(f)) => Ok(f),
@@ -576,7 +734,8 @@ mod tests {
     use bsm_proto::error::BsmError;
     use bsm_proto::progress::Stage;
     use bsm_proto::state::{
-        OperationPhase, SeatState, SessionAvailability, SessionState, TransitionKind, TransitionState,
+        OperationPhase, SeatState, SessionAvailability, SessionState, TransitionKind,
+        TransitionState,
     };
 
     fn status() -> StatusInfo {
@@ -682,7 +841,9 @@ mod tests {
                     Ok(Reply::Operation(if session.is_some() { 100 } else { 101 }))
                 }
                 Method::RequestSwitchUser => Ok(Reply::Operation(102)),
-                Method::RequestLogout { .. } => Err(BsmError::new(ErrorCode::NoSession, "no session")),
+                Method::RequestLogout { .. } => {
+                    Err(BsmError::new(ErrorCode::NoSession, "no session"))
+                }
                 Method::RequestSuspend => Ok(Reply::Operation(5)),
                 Method::RequestReboot => Ok(Reply::Operation(6)),
                 Method::RequestPowerOff => Ok(Reply::Operation(77)),
@@ -706,9 +867,22 @@ mod tests {
     fn rig() -> Rig {
         let bus = PrivateBus::start();
         let (tx, driver) = driver(script());
-        let handle = spawn_with(bus.kind(), tx, Config { timeouts: Timeouts::default(), signal_queue: 64 }).unwrap();
+        let handle = spawn_with(
+            bus.kind(),
+            tx,
+            Config {
+                timeouts: Timeouts::default(),
+                signal_queue: 64,
+            },
+        )
+        .unwrap();
         let client = Client::connect(bus.kind()).unwrap();
-        Rig { _bus: bus, handle, _driver: driver, client }
+        Rig {
+            _bus: bus,
+            handle,
+            _driver: driver,
+            client,
+        }
     }
 
     #[test]
@@ -757,7 +931,10 @@ mod tests {
         let a = std::fs::File::open(&p).unwrap();
         let b = std::fs::File::open(&p).unwrap();
         use std::os::fd::AsFd;
-        let ap = Appearance { accent: "#aabbcc".into(), ..Appearance::default() };
+        let ap = Appearance {
+            accent: "#aabbcc".into(),
+            ..Appearance::default()
+        };
         r.client
             .publish_appearance(&Publish {
                 appearance: &ap,
@@ -791,18 +968,44 @@ mod tests {
         model.count(Stage::OutputsConfigured, 1, 2);
         let mut failed = ProgressModel::new("s0000000b".into(), 10);
         failed.reach(Stage::AuthAccepted);
-        failed.fail(ProgressFailure { stage: Stage::PamSession, code: ErrorCode::PamFailure, message: String::new() });
+        failed.fail(ProgressFailure {
+            stage: Stage::PamSession,
+            code: ErrorCode::PamFailure,
+            message: String::new(),
+        });
         let sent = vec![
             DbusSignal::SessionsChanged { revision: 3 },
-            DbusSignal::SelectedUserChanged { revision: 4, uid: Some(1000) },
-            DbusSignal::SelectedUserChanged { revision: 5, uid: None },
-            DbusSignal::AppearanceChanged { uid: 1000, revision: 6 },
+            DbusSignal::SelectedUserChanged {
+                revision: 4,
+                uid: Some(1000),
+            },
+            DbusSignal::SelectedUserChanged {
+                revision: 5,
+                uid: None,
+            },
+            DbusSignal::AppearanceChanged {
+                uid: 1000,
+                revision: 6,
+            },
             DbusSignal::SessionLaunchProgress { model },
             DbusSignal::SessionLaunchProgress { model: failed },
-            DbusSignal::SessionReadinessChanged { session: "s0000000a".into(), generation: 9, ready: true },
-            DbusSignal::ForegroundChanged { session: Some("s0000000a".into()), generation: Some(9) },
-            DbusSignal::ForegroundChanged { session: None, generation: None },
-            DbusSignal::LockStateChanged { session: "s0000000a".into(), locked: false },
+            DbusSignal::SessionReadinessChanged {
+                session: "s0000000a".into(),
+                generation: 9,
+                ready: true,
+            },
+            DbusSignal::ForegroundChanged {
+                session: Some("s0000000a".into()),
+                generation: Some(9),
+            },
+            DbusSignal::ForegroundChanged {
+                session: None,
+                generation: None,
+            },
+            DbusSignal::LockStateChanged {
+                session: "s0000000a".into(),
+                locked: false,
+            },
             DbusSignal::TransitionChanged {
                 operation_id: 12,
                 kind: TransitionKind::UnlockSlideUp,
@@ -810,7 +1013,11 @@ mod tests {
                 state: TransitionState::Animating,
                 reason: None,
             },
-            DbusSignal::OperationFinished { operation_id: 12, success: false, reason: Some(ErrorCode::Cancelled) },
+            DbusSignal::OperationFinished {
+                operation_id: 12,
+                success: false,
+                reason: Some(ErrorCode::Cancelled),
+            },
         ];
         for s in &sent {
             r.handle.emit(s.clone());
@@ -824,10 +1031,26 @@ mod tests {
                 | DbusSignal::AppearanceChanged { .. }
                 | DbusSignal::SessionReadinessChanged { .. } => assert!(ev.is_none()),
                 DbusSignal::SessionLaunchProgress { model } => {
-                    let Some(MonitorEvent::Progress { session, generation, model: m }) = ev else { panic!() };
-                    assert_eq!((&session, generation, &m), (&model.session, model.generation, model));
+                    let Some(MonitorEvent::Progress {
+                        session,
+                        generation,
+                        model: m,
+                    }) = ev
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(
+                        (&session, generation, &m),
+                        (&model.session, model.generation, model)
+                    );
                 }
-                DbusSignal::TransitionChanged { operation_id, kind, phase, reason, .. } => assert_eq!(
+                DbusSignal::TransitionChanged {
+                    operation_id,
+                    kind,
+                    phase,
+                    reason,
+                    ..
+                } => assert_eq!(
                     ev,
                     Some(MonitorEvent::Transition {
                         operation_id: *operation_id,
@@ -836,7 +1059,11 @@ mod tests {
                         reason: *reason
                     })
                 ),
-                DbusSignal::OperationFinished { operation_id, success, reason } => assert_eq!(
+                DbusSignal::OperationFinished {
+                    operation_id,
+                    success,
+                    reason,
+                } => assert_eq!(
                     ev,
                     Some(MonitorEvent::OperationFinished {
                         operation_id: *operation_id,
@@ -857,21 +1084,50 @@ mod tests {
         let done = r
             .client
             .request_and_wait(Duration::from_secs(5), |c| {
-                r.handle.emit(DbusSignal::OperationFinished { operation_id: 5, success: true, reason: None });
+                r.handle.emit(DbusSignal::OperationFinished {
+                    operation_id: 5,
+                    success: true,
+                    reason: None,
+                });
                 c.request_suspend()
             })
             .unwrap();
-        assert_eq!(done, Finished { operation_id: 5, success: true, reason: None });
+        assert_eq!(
+            done,
+            Finished {
+                operation_id: 5,
+                success: true,
+                reason: None
+            }
+        );
 
         // No signal at all: op 6 is final in the history (failed, reason set).
-        let done = r.client.request_and_wait(Duration::from_millis(300), |c| c.request_reboot()).unwrap();
-        assert_eq!(done, Finished { operation_id: 6, success: false, reason: Some(ErrorCode::ShutdownRejected) });
+        let done = r
+            .client
+            .request_and_wait(Duration::from_millis(300), |c| c.request_reboot())
+            .unwrap();
+        assert_eq!(
+            done,
+            Finished {
+                operation_id: 6,
+                success: false,
+                reason: Some(ErrorCode::ShutdownRejected)
+            }
+        );
 
         // wait_finished on an operation that already ended finds it in the history.
-        assert!(r.client.wait_finished(5, Duration::from_millis(300)).unwrap().success);
+        assert!(
+            r.client
+                .wait_finished(5, Duration::from_millis(300))
+                .unwrap()
+                .success
+        );
 
         // Never finishes (op 8 is in progress in the history, op 77 unknown): a timeout.
-        let e = r.client.request_and_wait(Duration::from_millis(300), |c| c.request_power_off()).unwrap_err();
+        let e = r
+            .client
+            .request_and_wait(Duration::from_millis(300), |c| c.request_power_off())
+            .unwrap_err();
         assert_eq!(e.code, Some(ErrorCode::Timeout));
     }
 }

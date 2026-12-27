@@ -93,9 +93,9 @@
 
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_io::Timer;
@@ -112,7 +112,8 @@ use zbus::zvariant::{self, StructureBuilder, Value};
 
 use super::api::{CallTx, DbusCall, RtInput};
 use crate::core::{
-    Caller, DbusSignal, FdHandle, Method, OperationInfo, PublishRequest, Reply, SessionInfo, StatusInfo, UserInfo,
+    Caller, DbusSignal, FdHandle, Method, OperationInfo, PublishRequest, Reply, SessionInfo,
+    StatusInfo, UserInfo,
 };
 use bsm_proto::scene::OutputInfo;
 
@@ -152,7 +153,10 @@ pub struct Timeouts {
 
 impl Default for Timeouts {
     fn default() -> Self {
-        Self { call: Duration::from_secs(5), publish: Duration::from_secs(25) }
+        Self {
+            call: Duration::from_secs(5),
+            publish: Duration::from_secs(25),
+        }
     }
 }
 
@@ -166,7 +170,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { timeouts: Timeouts::default(), signal_queue: 256 }
+        Self {
+            timeouts: Timeouts::default(),
+            signal_queue: 256,
+        }
     }
 }
 
@@ -323,7 +330,16 @@ pub(crate) fn session_row(s: &SessionInfo) -> SessionRow {
 }
 
 pub(crate) fn output_row(o: &OutputInfo) -> OutputRow {
-    (o.name.clone(), o.x, o.y, o.width, o.height, o.scale_120, o.refresh_mhz, o.transform)
+    (
+        o.name.clone(),
+        o.x,
+        o.y,
+        o.width,
+        o.height,
+        o.scale_120,
+        o.refresh_mhz,
+        o.transform,
+    )
 }
 
 pub(crate) fn transition_row(o: &OperationInfo) -> TransitionRow {
@@ -364,9 +380,15 @@ pub(crate) fn status_dict(s: &StatusInfo) -> Result<HashMap<String, Value<'stati
         m.insert(k::FOREGROUND.into(), Value::from(f.clone()));
     }
     m.insert(k::REVISION.into(), Value::from(s.revision));
-    m.insert(k::GREETER_CONNECTED.into(), Value::from(s.greeter_connected));
+    m.insert(
+        k::GREETER_CONNECTED.into(),
+        Value::from(s.greeter_connected),
+    );
     m.insert(k::HELPER_CONNECTED.into(), Value::from(s.helper_connected));
-    m.insert(k::OUTPUTS.into(), Value::from(u32::try_from(s.outputs).unwrap_or(u32::MAX)));
+    m.insert(
+        k::OUTPUTS.into(),
+        Value::from(u32::try_from(s.outputs).unwrap_or(u32::MAX)),
+    );
     if let Some(op) = &s.operation {
         let (id, kind, phase, state, reason, session) = transition_row(op);
         let st = StructureBuilder::new()
@@ -390,7 +412,11 @@ fn session_arg(s: &str) -> Result<Option<String>, BsmError> {
     if s.is_empty() {
         return Ok(None);
     }
-    if s.len() > MAX_SESSION_ID_LEN || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    if s.len() > MAX_SESSION_ID_LEN
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
         return Err(err(ErrorCode::InvalidArgument, "malformed session id"));
     }
     Ok(Some(s.to_owned()))
@@ -427,7 +453,10 @@ pub(crate) fn validate_image_fd(what: &str, fd: &OwnedFd) -> Result<FdHandle, Bs
     // SAFETY: F_DUPFD_CLOEXEC returns a new descriptor that we own, or -1.
     let dup = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 3) };
     if dup < 0 {
-        return Err(err(ErrorCode::Internal, format!("{what}: cannot duplicate descriptor")));
+        return Err(err(
+            ErrorCode::Internal,
+            format!("{what}: cannot duplicate descriptor"),
+        ));
     }
     // SAFETY: `dup` was just created and nothing else owns it.
     Ok(FdHandle(Arc::new(unsafe { OwnedFd::from_raw_fd(dup) })))
@@ -441,7 +470,10 @@ fn image_arg(what: &str, fds: Vec<zvariant::OwnedFd>) -> Result<Option<FdHandle>
             let fd: OwnedFd = fds.remove(0).into();
             validate_image_fd(what, &fd).map(Some)
         }
-        _ => Err(err(ErrorCode::InvalidArgument, format!("{what}: at most one descriptor"))),
+        _ => Err(err(
+            ErrorCode::InvalidArgument,
+            format!("{what}: at most one descriptor"),
+        )),
     }
 }
 
@@ -461,15 +493,28 @@ pub(crate) fn build_publish(
     let color_scheme = match a.color_scheme.as_str() {
         "dark" => ColorScheme::Dark,
         "light" => ColorScheme::Light,
-        _ => return Err(err(ErrorCode::InvalidArgument, "color_scheme must be dark or light")),
+        _ => {
+            return Err(err(
+                ErrorCode::InvalidArgument,
+                "color_scheme must be dark or light",
+            ));
+        }
     };
     let clock_format = match a.clock_format.as_str() {
         "12h" => ClockFormat::H12,
         "24h" => ClockFormat::H24,
-        _ => return Err(err(ErrorCode::InvalidArgument, "clock_format must be 12h or 24h")),
+        _ => {
+            return Err(err(
+                ErrorCode::InvalidArgument,
+                "clock_format must be 12h or 24h",
+            ));
+        }
     };
     if a.accent.len() > MAX_ACCENT_LEN || !a.accent.is_ascii() {
-        return Err(err(ErrorCode::InvalidArgument, "accent is too long or not ASCII"));
+        return Err(err(
+            ErrorCode::InvalidArgument,
+            "accent is too long or not ASCII",
+        ));
     }
     if a.color_scheme.len() > MAX_SHORT_ARG_LEN || a.clock_format.len() > MAX_SHORT_ARG_LEN {
         return Err(err(ErrorCode::InvalidArgument, "argument too long"));
@@ -477,7 +522,12 @@ pub(crate) fn build_publish(
     let wallpaper = image_arg("wallpaper_fd", wallpaper_fd)?;
     let avatar = image_arg("avatar_fd", avatar_fd)?;
     Ok(PublishRequest {
-        appearance: Appearance { color_scheme, accent: a.accent, clock_format, reduce_motion: a.reduce_motion },
+        appearance: Appearance {
+            color_scheme,
+            accent: a.accent,
+            clock_format,
+            reduce_motion: a.reduce_motion,
+        },
         show_personal_images: a.show_personal_images,
         wallpaper,
         avatar,
@@ -497,24 +547,49 @@ pub(crate) async fn with_timeout<F: Future>(d: Duration, f: F) -> Option<F::Outp
 
 pub(crate) fn read_cgroup(pid: u32) -> Option<String> {
     let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    text.lines().find_map(|l| l.strip_prefix("0::")).map(|s| s.trim().to_owned())
+    text.lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .map(|s| s.trim().to_owned())
 }
 
-async fn resolve_caller(conn: &Connection, hdr: &Header<'_>, budget: Duration) -> Result<Caller, BsmError> {
-    let sender = hdr.sender().ok_or_else(|| err(ErrorCode::Unauthorised, "call without a sender"))?;
+async fn resolve_caller(
+    conn: &Connection,
+    hdr: &Header<'_>,
+    budget: Duration,
+) -> Result<Caller, BsmError> {
+    let sender = hdr
+        .sender()
+        .ok_or_else(|| err(ErrorCode::Unauthorised, "call without a sender"))?;
     let bus_name = sender.as_str().to_owned();
-    let who = || err(ErrorCode::Unauthorised, "caller identity could not be established");
-    let proxy = zbus::fdo::DBusProxy::new(conn).await.map_err(|e| err(ErrorCode::Internal, format!("bus proxy: {e}")))?;
+    let who = || {
+        err(
+            ErrorCode::Unauthorised,
+            "caller identity could not be established",
+        )
+    };
+    let proxy = zbus::fdo::DBusProxy::new(conn)
+        .await
+        .map_err(|e| err(ErrorCode::Internal, format!("bus proxy: {e}")))?;
     let name = zbus::names::BusName::Unique(sender.clone());
     let creds = match with_timeout(budget, proxy.get_connection_credentials(name)).await {
         Some(Ok(c)) => c,
         Some(Err(_)) => return Err(who()),
-        None => return Err(err(ErrorCode::Timeout, "bus did not report the caller in time")),
+        None => {
+            return Err(err(
+                ErrorCode::Timeout,
+                "bus did not report the caller in time",
+            ));
+        }
     };
     let (Some(uid), Some(pid)) = (creds.unix_user_id(), creds.process_id()) else {
         return Err(who());
     };
-    Ok(Caller { uid, pid, bus_name, cgroup: read_cgroup(pid) })
+    Ok(Caller {
+        uid,
+        pid,
+        bus_name,
+        cgroup: read_cgroup(pid),
+    })
 }
 
 /// Most calls one uid may have waiting for the manager at the same time (F7).
@@ -534,7 +609,10 @@ impl InFlight {
             return None;
         }
         *n += 1;
-        Some(Self { map: map.clone(), uid })
+        Some(Self {
+            map: map.clone(),
+            uid,
+        })
     }
 }
 
@@ -571,11 +649,19 @@ impl Service {
         let _slot = InFlight::take(&self.in_flight, caller.uid)
             .ok_or_else(|| err(ErrorCode::Busy, "too many calls in flight for this account"))?;
         let (tx, rx) = async_channel::bounded(1);
-        let item = RtInput::Call(DbusCall { caller, method, reply: tx });
+        let item = RtInput::Call(DbusCall {
+            caller,
+            method,
+            reply: tx,
+        });
         match self.calls.try_send(item) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(err(ErrorCode::Busy, "the session manager is busy")),
-            Err(TrySendError::Disconnected(_)) => return Err(err(ErrorCode::Internal, "manager is not running")),
+            Err(TrySendError::Full(_)) => {
+                return Err(err(ErrorCode::Busy, "the session manager is busy"));
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                return Err(err(ErrorCode::Internal, "manager is not running"));
+            }
         }
         let left = deadline.saturating_duration_since(Instant::now());
         match with_timeout(left, rx.recv()).await {
@@ -612,7 +698,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<Vec<UserRow>, SessionError> {
-        match self.run(conn, &hdr, Method::GetUsers, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetUsers, self.timeouts.call)
+            .await?
+        {
             Reply::Users(v) => Ok(v.iter().map(user_row).collect()),
             other => Err(unexpected(&other)),
         }
@@ -623,7 +712,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<Vec<SessionRow>, SessionError> {
-        match self.run(conn, &hdr, Method::GetSessions, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetSessions, self.timeouts.call)
+            .await?
+        {
             Reply::Sessions(v) => Ok(v.iter().map(session_row).collect()),
             other => Err(unexpected(&other)),
         }
@@ -634,7 +726,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<(bool, u32), SessionError> {
-        match self.run(conn, &hdr, Method::GetSelectedUser, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetSelectedUser, self.timeouts.call)
+            .await?
+        {
             Reply::Selected(u) => Ok((u.is_some(), u.unwrap_or(0))),
             other => Err(unexpected(&other)),
         }
@@ -645,7 +740,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<(bool, String, u64), SessionError> {
-        match self.run(conn, &hdr, Method::GetForegroundSession, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetForegroundSession, self.timeouts.call)
+            .await?
+        {
             Reply::Foreground(Some((id, generation))) => Ok((true, id, generation)),
             Reply::Foreground(None) => Ok((false, String::new(), 0)),
             other => Err(unexpected(&other)),
@@ -657,7 +755,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<HashMap<String, Value<'static>>, SessionError> {
-        match self.run(conn, &hdr, Method::GetStatus, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetStatus, self.timeouts.call)
+            .await?
+        {
             Reply::Status(s) => Ok(status_dict(&s)?),
             other => Err(unexpected(&other)),
         }
@@ -668,7 +769,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<Vec<OutputRow>, SessionError> {
-        match self.run(conn, &hdr, Method::GetOutputs, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetOutputs, self.timeouts.call)
+            .await?
+        {
             Reply::Outputs(v) => Ok(v.iter().map(output_row).collect()),
             other => Err(unexpected(&other)),
         }
@@ -679,7 +783,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<Vec<TransitionRow>, SessionError> {
-        match self.run(conn, &hdr, Method::GetTransitions, self.timeouts.call).await? {
+        match self
+            .run(conn, &hdr, Method::GetTransitions, self.timeouts.call)
+            .await?
+        {
             Reply::Transitions(v) => Ok(v.iter().map(transition_row).collect()),
             other => Err(unexpected(&other)),
         }
@@ -691,7 +798,15 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<(), SessionError> {
-        done(self.run(conn, &hdr, Method::SelectGreeterUser { uid }, self.timeouts.call).await?)
+        done(
+            self.run(
+                conn,
+                &hdr,
+                Method::SelectGreeterUser { uid },
+                self.timeouts.call,
+            )
+            .await?,
+        )
     }
 
     async fn request_lock(
@@ -701,7 +816,15 @@ impl Service {
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<u64, SessionError> {
         let session = session_arg(session)?;
-        operation(self.run(conn, &hdr, Method::RequestLock { session }, self.timeouts.call).await?)
+        operation(
+            self.run(
+                conn,
+                &hdr,
+                Method::RequestLock { session },
+                self.timeouts.call,
+            )
+            .await?,
+        )
     }
 
     async fn request_switch_user(
@@ -709,7 +832,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<u64, SessionError> {
-        operation(self.run(conn, &hdr, Method::RequestSwitchUser, self.timeouts.call).await?)
+        operation(
+            self.run(conn, &hdr, Method::RequestSwitchUser, self.timeouts.call)
+                .await?,
+        )
     }
 
     async fn request_logout(
@@ -719,7 +845,15 @@ impl Service {
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<u64, SessionError> {
         let session = session_arg(session)?;
-        operation(self.run(conn, &hdr, Method::RequestLogout { session }, self.timeouts.call).await?)
+        operation(
+            self.run(
+                conn,
+                &hdr,
+                Method::RequestLogout { session },
+                self.timeouts.call,
+            )
+            .await?,
+        )
     }
 
     async fn request_suspend(
@@ -727,7 +861,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<u64, SessionError> {
-        operation(self.run(conn, &hdr, Method::RequestSuspend, self.timeouts.call).await?)
+        operation(
+            self.run(conn, &hdr, Method::RequestSuspend, self.timeouts.call)
+                .await?,
+        )
     }
 
     async fn request_reboot(
@@ -735,7 +872,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<u64, SessionError> {
-        operation(self.run(conn, &hdr, Method::RequestReboot, self.timeouts.call).await?)
+        operation(
+            self.run(conn, &hdr, Method::RequestReboot, self.timeouts.call)
+                .await?,
+        )
     }
 
     async fn request_power_off(
@@ -743,7 +883,10 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<u64, SessionError> {
-        operation(self.run(conn, &hdr, Method::RequestPowerOff, self.timeouts.call).await?)
+        operation(
+            self.run(conn, &hdr, Method::RequestPowerOff, self.timeouts.call)
+                .await?,
+        )
     }
 
     async fn cancel_operation(
@@ -752,7 +895,17 @@ impl Service {
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<(), SessionError> {
-        done(self.run(conn, &hdr, Method::CancelOperation { operation: operation_id }, self.timeouts.call).await?)
+        done(
+            self.run(
+                conn,
+                &hdr,
+                Method::CancelOperation {
+                    operation: operation_id,
+                },
+                self.timeouts.call,
+            )
+            .await?,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -769,22 +922,44 @@ impl Service {
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<(), SessionError> {
         let request = build_publish(
-            PublishArgs { color_scheme, accent, clock_format, reduce_motion, show_personal_images },
+            PublishArgs {
+                color_scheme,
+                accent,
+                clock_format,
+                reduce_motion,
+                show_personal_images,
+            },
             wallpaper_fd,
             avatar_fd,
         )?;
-        done(self.run(conn, &hdr, Method::PublishAppearance(request), self.timeouts.publish).await?)
+        done(
+            self.run(
+                conn,
+                &hdr,
+                Method::PublishAppearance(request),
+                self.timeouts.publish,
+            )
+            .await?,
+        )
     }
 
     #[zbus(signal)]
     async fn sessions_changed(emitter: &SignalEmitter<'_>, revision: u64) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn selected_user_changed(emitter: &SignalEmitter<'_>, revision: u64, has: bool, uid: u32)
-    -> zbus::Result<()>;
+    async fn selected_user_changed(
+        emitter: &SignalEmitter<'_>,
+        revision: u64,
+        has: bool,
+        uid: u32,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn appearance_changed(emitter: &SignalEmitter<'_>, uid: u32, revision: u64) -> zbus::Result<()>;
+    async fn appearance_changed(
+        emitter: &SignalEmitter<'_>,
+        uid: u32,
+        revision: u64,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     #[allow(clippy::too_many_arguments)]
@@ -821,7 +996,11 @@ impl Service {
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn lock_state_changed(emitter: &SignalEmitter<'_>, session: &str, locked: bool) -> zbus::Result<()>;
+    async fn lock_state_changed(
+        emitter: &SignalEmitter<'_>,
+        session: &str,
+        locked: bool,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn transition_changed(
@@ -961,16 +1140,26 @@ pub const INTROSPECTION_XML: &str = r#"<interface name="org.bingux.Session1">
 async fn emit_signal(emitter: &SignalEmitter<'_>, sig: &DbusSignal) -> zbus::Result<()> {
     let code = |c: &Option<ErrorCode>| c.map(|c| c.as_str()).unwrap_or("");
     match sig {
-        DbusSignal::SessionsChanged { revision } => Service::sessions_changed(emitter, *revision).await,
+        DbusSignal::SessionsChanged { revision } => {
+            Service::sessions_changed(emitter, *revision).await
+        }
         DbusSignal::SelectedUserChanged { revision, uid } => {
-            Service::selected_user_changed(emitter, *revision, uid.is_some(), uid.unwrap_or(0)).await
+            Service::selected_user_changed(emitter, *revision, uid.is_some(), uid.unwrap_or(0))
+                .await
         }
-        DbusSignal::AppearanceChanged { uid, revision } => Service::appearance_changed(emitter, *uid, *revision).await,
+        DbusSignal::AppearanceChanged { uid, revision } => {
+            Service::appearance_changed(emitter, *uid, *revision).await
+        }
         DbusSignal::SessionLaunchProgress { model } => emit_progress(emitter, model).await,
-        DbusSignal::SessionReadinessChanged { session, generation, ready } => {
-            Service::session_readiness_changed(emitter, session, *generation, *ready).await
-        }
-        DbusSignal::ForegroundChanged { session, generation } => {
+        DbusSignal::SessionReadinessChanged {
+            session,
+            generation,
+            ready,
+        } => Service::session_readiness_changed(emitter, session, *generation, *ready).await,
+        DbusSignal::ForegroundChanged {
+            session,
+            generation,
+        } => {
             Service::foreground_changed(
                 emitter,
                 session.is_some(),
@@ -979,8 +1168,16 @@ async fn emit_signal(emitter: &SignalEmitter<'_>, sig: &DbusSignal) -> zbus::Res
             )
             .await
         }
-        DbusSignal::LockStateChanged { session, locked } => Service::lock_state_changed(emitter, session, *locked).await,
-        DbusSignal::TransitionChanged { operation_id, kind, phase, state, reason } => {
+        DbusSignal::LockStateChanged { session, locked } => {
+            Service::lock_state_changed(emitter, session, *locked).await
+        }
+        DbusSignal::TransitionChanged {
+            operation_id,
+            kind,
+            phase,
+            state,
+            reason,
+        } => {
             Service::transition_changed(
                 emitter,
                 *operation_id,
@@ -991,9 +1188,11 @@ async fn emit_signal(emitter: &SignalEmitter<'_>, sig: &DbusSignal) -> zbus::Res
             )
             .await
         }
-        DbusSignal::OperationFinished { operation_id, success, reason } => {
-            Service::operation_finished(emitter, *operation_id, *success, code(reason)).await
-        }
+        DbusSignal::OperationFinished {
+            operation_id,
+            success,
+            reason,
+        } => Service::operation_finished(emitter, *operation_id, *success, code(reason)).await,
     }
 }
 
@@ -1086,7 +1285,11 @@ pub fn spawn(kind: BusKind, calls: impl Into<CallTx>) -> Result<DbusHandle, BsmE
 
 /// Start the service. Returns once the name `org.bingux.Session1` is owned; fails when
 /// the bus is unreachable or the name is taken.
-pub fn spawn_with(kind: BusKind, calls: impl Into<CallTx>, config: Config) -> Result<DbusHandle, BsmError> {
+pub fn spawn_with(
+    kind: BusKind,
+    calls: impl Into<CallTx>,
+    config: Config,
+) -> Result<DbusHandle, BsmError> {
     let (tx, rx) = async_channel::bounded(config.signal_queue.max(1));
     let shared = Arc::new(Shared {
         tx,
@@ -1103,12 +1306,23 @@ pub fn spawn_with(kind: BusKind, calls: impl Into<CallTx>, config: Config) -> Re
         .spawn(move || {
             async_io::block_on(serve(kind, calls, config.timeouts, worker, rx, ready_tx));
         })
-        .map_err(|e| err(ErrorCode::Internal, format!("cannot start the D-Bus thread: {e}")))?;
-    let handle = DbusHandle { shared, thread: Some(thread) };
+        .map_err(|e| {
+            err(
+                ErrorCode::Internal,
+                format!("cannot start the D-Bus thread: {e}"),
+            )
+        })?;
+    let handle = DbusHandle {
+        shared,
+        thread: Some(thread),
+    };
     match ready_rx.recv_timeout(START_TIMEOUT) {
         Ok(Ok(())) => Ok(handle),
         Ok(Err(e)) => Err(e),
-        Err(_) => Err(err(ErrorCode::Timeout, "the D-Bus service did not start in time")),
+        Err(_) => Err(err(
+            ErrorCode::Timeout,
+            "the D-Bus service did not start in time",
+        )),
     }
 }
 
@@ -1130,7 +1344,10 @@ async fn serve(
     let emitter = match SignalEmitter::new(&conn, BUS_PATH) {
         Ok(e) => e,
         Err(e) => {
-            let _ = ready.send(Err(err(ErrorCode::Internal, format!("signal emitter: {e}"))));
+            let _ = ready.send(Err(err(
+                ErrorCode::Internal,
+                format!("signal emitter: {e}"),
+            )));
             return;
         }
     };
@@ -1152,22 +1369,42 @@ async fn serve(
     }
 }
 
-async fn connect_service(kind: &BusKind, calls: CallTx, timeouts: Timeouts) -> Result<Connection, BsmError> {
+async fn connect_service(
+    kind: &BusKind,
+    calls: CallTx,
+    timeouts: Timeouts,
+) -> Result<Connection, BsmError> {
     use zbus::fdo::{RequestNameFlags, RequestNameReply};
     let bus = |e: zbus::Error| err(ErrorCode::Internal, format!("D-Bus: {e}"));
     let conn = builder(kind)
         .map_err(bus)?
-        .serve_at(BUS_PATH, Service { calls, timeouts, in_flight: Arc::default() })
+        .serve_at(
+            BUS_PATH,
+            Service {
+                calls,
+                timeouts,
+                in_flight: Arc::default(),
+            },
+        )
         .map_err(bus)?
         .build()
         .await
         .map_err(bus)?;
     // The builder's own `name()` would queue behind a current owner and report success;
     // ask without queueing so that a second instance fails instead of idling silently.
-    match conn.request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into()).await {
+    match conn
+        .request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
+        .await
+    {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => Ok(conn),
-        Ok(other) => Err(err(ErrorCode::Internal, format!("D-Bus name {BUS_NAME} not acquired: {other:?}"))),
-        Err(zbus::Error::NameTaken) => Err(err(ErrorCode::Internal, format!("D-Bus name {BUS_NAME} is already owned"))),
+        Ok(other) => Err(err(
+            ErrorCode::Internal,
+            format!("D-Bus name {BUS_NAME} not acquired: {other:?}"),
+        )),
+        Err(zbus::Error::NameTaken) => Err(err(
+            ErrorCode::Internal,
+            format!("D-Bus name {BUS_NAME} is already owned"),
+        )),
         Err(e) => Err(bus(e)),
     }
 }
@@ -1218,10 +1455,19 @@ pub(crate) mod testutil {
                 .spawn()
                 .expect("dbus-daemon must be installed for these tests");
             let mut line = String::new();
-            BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("address line");
+            BufReader::new(child.stdout.take().expect("stdout"))
+                .read_line(&mut line)
+                .expect("address line");
             let address = line.trim().to_owned();
-            assert!(address.starts_with("unix:"), "unexpected bus address {address:?}");
-            PrivateBus { child, address, _dir: dir }
+            assert!(
+                address.starts_with("unix:"),
+                "unexpected bus address {address:?}"
+            );
+            PrivateBus {
+                child,
+                address,
+                _dir: dir,
+            }
         }
 
         pub fn kind(&self) -> BusKind {
@@ -1254,7 +1500,9 @@ pub(crate) mod testutil {
             let mut held = Vec::new();
             while let Ok(input) = rx.recv() {
                 if let RtInput::Call(call) = input {
-                    log.lock().unwrap().push((call.caller.clone(), call.method.clone()));
+                    log.lock()
+                        .unwrap()
+                        .push((call.caller.clone(), call.method.clone()));
                     match script(&call.method) {
                         Some(result) => {
                             let _ = call.reply.send_blocking(result);
@@ -1264,17 +1512,26 @@ pub(crate) mod testutil {
                 }
             }
         });
-        (tx, Driver { seen, _thread: thread })
+        (
+            tx,
+            Driver {
+                seen,
+                _thread: thread,
+            },
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::testutil::*;
-    use bsm_proto::paths::BUS_INTERFACE;
     use super::*;
+    use bsm_proto::paths::BUS_INTERFACE;
     use bsm_proto::progress::{ProgressFailure, Stage};
-    use bsm_proto::state::{OperationPhase, SeatState, SessionAvailability, SessionState, TransitionKind, TransitionState};
+    use bsm_proto::state::{
+        OperationPhase, SeatState, SessionAvailability, SessionState, TransitionKind,
+        TransitionState,
+    };
     use futures_lite::StreamExt;
     use std::fs::File;
     use std::io::Write;
@@ -1312,17 +1569,32 @@ mod tests {
             assert_eq!(e.name().as_str(), error_name(code), "{code:?}");
             assert_eq!(code_from_error_name(&error_name(code)), Some(code));
         }
-        assert_eq!(error_name(ErrorCode::Unauthorised), "org.bingux.Session1.Error.Unauthorised");
-        assert_eq!(error_name(ErrorCode::StaleGeneration), "org.bingux.Session1.Error.StaleGeneration");
+        assert_eq!(
+            error_name(ErrorCode::Unauthorised),
+            "org.bingux.Session1.Error.Unauthorised"
+        );
+        assert_eq!(
+            error_name(ErrorCode::StaleGeneration),
+            "org.bingux.Session1.Error.StaleGeneration"
+        );
         assert_eq!(code_from_error_name("org.bingux.Session1.Error.Nope"), None);
-        assert_eq!(code_from_error_name("org.freedesktop.DBus.Error.Failed"), None);
+        assert_eq!(
+            code_from_error_name("org.freedesktop.DBus.Error.Failed"),
+            None
+        );
     }
 
     #[test]
     fn enum_names_are_serde_snake_case() {
         assert_eq!(name_of(&Stage::AuthAccepted), "auth_accepted");
-        assert_eq!(name_of(&SessionAvailability::RunningLocked), "running_locked");
-        assert_eq!(parse_name::<SessionState>("lock_requested"), Some(SessionState::LockRequested));
+        assert_eq!(
+            name_of(&SessionAvailability::RunningLocked),
+            "running_locked"
+        );
+        assert_eq!(
+            parse_name::<SessionState>("lock_requested"),
+            Some(SessionState::LockRequested)
+        );
         assert_eq!(parse_name::<SessionState>("nope"), None);
     }
 
@@ -1344,20 +1616,39 @@ mod tests {
         assert!(validate_image_fd("t", &ro).is_ok());
 
         let wo: OwnedFd = File::create(dir.path().join("w")).unwrap().into();
-        assert_eq!(validate_image_fd("t", &wo).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            validate_image_fd("t", &wo).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
 
-        let rw: OwnedFd =
-            std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap().into();
-        assert_eq!(validate_image_fd("t", &rw).unwrap_err().code, ErrorCode::InvalidArgument);
+        let rw: OwnedFd = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .into();
+        assert_eq!(
+            validate_image_fd("t", &rw).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
 
         let (r, _w) = pipe();
-        assert_eq!(validate_image_fd("t", &r).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            validate_image_fd("t", &r).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
 
         let dirfd: OwnedFd = File::open(dir.path()).unwrap().into();
-        assert_eq!(validate_image_fd("t", &dirfd).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            validate_image_fd("t", &dirfd).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
 
         let dev: OwnedFd = File::open("/dev/null").unwrap().into();
-        assert_eq!(validate_image_fd("t", &dev).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            validate_image_fd("t", &dev).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
 
         // O_PATH descriptor.
         let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
@@ -1366,7 +1657,10 @@ mod tests {
         assert!(p >= 0);
         // SAFETY: fresh descriptor.
         let p = unsafe { OwnedFd::from_raw_fd(p) };
-        assert_eq!(validate_image_fd("t", &p).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            validate_image_fd("t", &p).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
 
         // Too large: a sparse file one byte over the cap.
         let big = dir.path().join("big");
@@ -1374,9 +1668,15 @@ mod tests {
         f.set_len(MAX_IMAGE_BYTES + 1).unwrap();
         drop(f);
         let big: OwnedFd = File::open(&big).unwrap().into();
-        assert_eq!(validate_image_fd("t", &big).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(
+            validate_image_fd("t", &big).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
         let exact = dir.path().join("exact");
-        File::create(&exact).unwrap().set_len(MAX_IMAGE_BYTES).unwrap();
+        File::create(&exact)
+            .unwrap()
+            .set_len(MAX_IMAGE_BYTES)
+            .unwrap();
         let exact: OwnedFd = File::open(&exact).unwrap().into();
         assert!(validate_image_fd("t", &exact).is_ok());
     }
@@ -1392,7 +1692,10 @@ mod tests {
             failed: AtomicU64::new(0),
             owned: AtomicBool::new(true),
         });
-        let h = DbusHandle { shared, thread: None };
+        let h = DbusHandle {
+            shared,
+            thread: None,
+        };
         let start = Instant::now();
         for r in 0..1000 {
             h.emit(DbusSignal::SessionsChanged { revision: r });
@@ -1456,7 +1759,9 @@ mod tests {
                     progress: 100,
                 }])),
                 Method::GetSelectedUser => Ok(Reply::Selected(Some(1000))),
-                Method::GetForegroundSession => Ok(Reply::Foreground(Some(("s0000000a".into(), 77)))),
+                Method::GetForegroundSession => {
+                    Ok(Reply::Foreground(Some(("s0000000a".into(), 77))))
+                }
                 Method::GetStatus => Ok(Reply::Status(sample_status())),
                 Method::GetOutputs => Ok(Reply::Outputs(vec![OutputInfo {
                     name: "Virtual-1".into(),
@@ -1468,21 +1773,25 @@ mod tests {
                     refresh_mhz: 60000,
                     transform: 0,
                 }])),
-                Method::GetTransitions => Ok(Reply::Transitions(vec![
-                    OperationInfo {
-                        id: 4,
-                        kind: TransitionKind::Lock,
-                        phase: OperationPhase::Failed,
-                        state: TransitionState::Failed,
-                        reason: Some(ErrorCode::Inhibited),
-                        session: None,
-                    },
-                ])),
-                Method::SelectGreeterUser { uid: 7 } => Err(BsmError::new(ErrorCode::InvalidAccount, "no such account")),
+                Method::GetTransitions => Ok(Reply::Transitions(vec![OperationInfo {
+                    id: 4,
+                    kind: TransitionKind::Lock,
+                    phase: OperationPhase::Failed,
+                    state: TransitionState::Failed,
+                    reason: Some(ErrorCode::Inhibited),
+                    session: None,
+                }])),
+                Method::SelectGreeterUser { uid: 7 } => {
+                    Err(BsmError::new(ErrorCode::InvalidAccount, "no such account"))
+                }
                 Method::SelectGreeterUser { .. } => Ok(Reply::Done),
-                Method::RequestLock { session: Some(s) } if s == "s0000000a" => Ok(Reply::Operation(11)),
+                Method::RequestLock { session: Some(s) } if s == "s0000000a" => {
+                    Ok(Reply::Operation(11))
+                }
                 Method::RequestLock { session: None } => Ok(Reply::Operation(12)),
-                Method::RequestLock { .. } => Err(BsmError::new(ErrorCode::NoSession, "unknown session")),
+                Method::RequestLock { .. } => {
+                    Err(BsmError::new(ErrorCode::NoSession, "unknown session"))
+                }
                 Method::RequestSwitchUser => Ok(Reply::Operation(13)),
                 Method::RequestLogout { session } => {
                     assert!(session.is_none());
@@ -1516,11 +1825,24 @@ mod tests {
     fn rig(script: Script, timeouts: Timeouts) -> Rig {
         let bus = PrivateBus::start();
         let (tx, driver) = driver(script);
-        let handle = spawn_with(bus.kind(), tx, Config { timeouts, signal_queue: 64 }).expect("spawn");
+        let handle = spawn_with(
+            bus.kind(),
+            tx,
+            Config {
+                timeouts,
+                signal_queue: 64,
+            },
+        )
+        .expect("spawn");
         let conn = async_io::block_on(async {
             super::builder(&bus.kind()).unwrap().build().await.unwrap()
         });
-        Rig { _bus: bus, handle, driver, conn }
+        Rig {
+            _bus: bus,
+            handle,
+            driver,
+            conn,
+        }
     }
 
     fn call<B, R>(conn: &zbus::Connection, member: &str, body: &B) -> Result<R, zbus::Error>
@@ -1529,7 +1851,9 @@ mod tests {
         R: DeserializeOwned + zvariant::Type,
     {
         async_io::block_on(async {
-            let m = conn.call_method(Some(BUS_NAME), BUS_PATH, Some(BUS_INTERFACE), member, body).await?;
+            let m = conn
+                .call_method(Some(BUS_NAME), BUS_PATH, Some(BUS_INTERFACE), member, body)
+                .await?;
             Ok(m.body().deserialize::<R>()?)
         })
     }
@@ -1547,7 +1871,13 @@ mod tests {
         let xml: String = async_io::block_on(async {
             let m = r
                 .conn
-                .call_method(Some(BUS_NAME), BUS_PATH, Some("org.freedesktop.DBus.Introspectable"), "Introspect", &())
+                .call_method(
+                    Some(BUS_NAME),
+                    BUS_PATH,
+                    Some("org.freedesktop.DBus.Introspectable"),
+                    "Introspect",
+                    &(),
+                )
                 .await
                 .unwrap();
             m.body().deserialize::<String>().unwrap()
@@ -1584,25 +1914,67 @@ mod tests {
         let c = &r.conn;
 
         let users: Vec<UserRow> = call(c, "GetUsers", &()).unwrap();
-        assert_eq!(users[0], (1000, "ada".into(), "Ada L".into(), "running_locked".into(), "s0000000a".into(), 3, 4));
+        assert_eq!(
+            users[0],
+            (
+                1000,
+                "ada".into(),
+                "Ada L".into(),
+                "running_locked".into(),
+                "s0000000a".into(),
+                3,
+                4
+            )
+        );
         assert_eq!(users[1].4, "");
         let sessions: Vec<SessionRow> = call(c, "GetSessions", &()).unwrap();
         assert_eq!(
             sessions,
-            vec![("s0000000a".into(), 77, 1000, "locked_background".into(), "running_locked".into(), false, true, 100)]
+            vec![(
+                "s0000000a".into(),
+                77,
+                1000,
+                "locked_background".into(),
+                "running_locked".into(),
+                false,
+                true,
+                100
+            )]
         );
-        assert_eq!(call::<_, (bool, u32)>(c, "GetSelectedUser", &()).unwrap(), (true, 1000));
-        assert_eq!(call::<_, (bool, String, u64)>(c, "GetForegroundSession", &()).unwrap(), (true, "s0000000a".into(), 77));
+        assert_eq!(
+            call::<_, (bool, u32)>(c, "GetSelectedUser", &()).unwrap(),
+            (true, 1000)
+        );
+        assert_eq!(
+            call::<_, (bool, String, u64)>(c, "GetForegroundSession", &()).unwrap(),
+            (true, "s0000000a".into(), 77)
+        );
         let outputs: Vec<OutputRow> = call(c, "GetOutputs", &()).unwrap();
-        assert_eq!(outputs, vec![("Virtual-1".into(), -10, 20, 1920, 1080, 150, 60000, 0)]);
+        assert_eq!(
+            outputs,
+            vec![("Virtual-1".into(), -10, 20, 1920, 1080, 150, 60000, 0)]
+        );
         let tr: Vec<TransitionRow> = call(c, "GetTransitions", &()).unwrap();
-        assert_eq!(tr, vec![(4, "lock".into(), "failed".into(), "failed".into(), "inhibited".into(), "".into())]);
+        assert_eq!(
+            tr,
+            vec![(
+                4,
+                "lock".into(),
+                "failed".into(),
+                "failed".into(),
+                "inhibited".into(),
+                "".into()
+            )]
+        );
 
         let status: HashMap<String, zvariant::OwnedValue> = call(c, "GetStatus", &()).unwrap();
         assert_eq!(status["seat"].downcast_ref::<String>().unwrap(), "greeter");
         assert_eq!(status["selected_uid"].downcast_ref::<u32>().unwrap(), 1000);
         assert!(!status.contains_key("last_used_uid"));
-        assert_eq!(status["foreground"].downcast_ref::<String>().unwrap(), "s0000000a");
+        assert_eq!(
+            status["foreground"].downcast_ref::<String>().unwrap(),
+            "s0000000a"
+        );
         assert_eq!(status["revision"].downcast_ref::<u64>().unwrap(), 9);
         assert!(status["greeter_connected"].downcast_ref::<bool>().unwrap());
         assert!(!status["helper_connected"].downcast_ref::<bool>().unwrap());
@@ -1610,7 +1982,10 @@ mod tests {
         assert!(matches!(&*status["operation"], Value::Structure(_)));
 
         call::<_, ()>(c, "SelectGreeterUser", &(1000u32,)).unwrap();
-        assert_eq!(call::<_, u64>(c, "RequestLock", &("s0000000a",)).unwrap(), 11);
+        assert_eq!(
+            call::<_, u64>(c, "RequestLock", &("s0000000a",)).unwrap(),
+            11
+        );
         assert_eq!(call::<_, u64>(c, "RequestLock", &("",)).unwrap(), 12);
         assert_eq!(call::<_, u64>(c, "RequestSwitchUser", &()).unwrap(), 13);
         assert_eq!(call::<_, u64>(c, "RequestSuspend", &()).unwrap(), 14);
@@ -1628,7 +2003,9 @@ mod tests {
             assert!(caller.bus_name.starts_with(':'));
             assert_eq!(caller.cgroup, my_cgroup);
         }
-        if std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|t| t.lines().any(|l| l.starts_with("0::"))) {
+        if std::fs::read_to_string("/proc/self/cgroup")
+            .is_ok_and(|t| t.lines().any(|l| l.starts_with("0::")))
+        {
             assert!(seen[0].0.cgroup.is_some());
         }
     }
@@ -1638,20 +2015,32 @@ mod tests {
         let r = rig(sample_script(), Timeouts::default());
         let c = &r.conn;
         let e = call::<_, ()>(c, "SelectGreeterUser", &(7u32,)).unwrap_err();
-        assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.InvalidAccount");
+        assert_eq!(
+            error_name_of(&e),
+            "org.bingux.Session1.Error.InvalidAccount"
+        );
         assert!(e.to_string().contains("no such account"), "{e}");
         let e = call::<_, u64>(c, "RequestLogout", &("",)).unwrap_err();
         assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.Unauthorised");
         let e = call::<_, u64>(c, "RequestPowerOff", &()).unwrap_err();
-        assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.StaleGeneration");
+        assert_eq!(
+            error_name_of(&e),
+            "org.bingux.Session1.Error.StaleGeneration"
+        );
         let e = call::<_, u64>(c, "RequestLock", &("nope",)).unwrap_err();
         assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.NoSession");
         // Malformed session ids never reach the core.
         let e = call::<_, u64>(c, "RequestLock", &("../../etc",)).unwrap_err();
-        assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.InvalidArgument");
+        assert_eq!(
+            error_name_of(&e),
+            "org.bingux.Session1.Error.InvalidArgument"
+        );
         let n = r.driver.seen.lock().unwrap().len();
         let e = call::<_, u64>(c, "RequestLock", &("x".repeat(65),)).unwrap_err();
-        assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.InvalidArgument");
+        assert_eq!(
+            error_name_of(&e),
+            "org.bingux.Session1.Error.InvalidArgument"
+        );
         assert_eq!(r.driver.seen.lock().unwrap().len(), n);
     }
 
@@ -1659,42 +2048,73 @@ mod tests {
     fn unanswered_call_times_out_within_the_bound() {
         let r = rig(
             Box::new(|_| None),
-            Timeouts { call: Duration::from_millis(300), publish: Duration::from_millis(600) },
+            Timeouts {
+                call: Duration::from_millis(300),
+                publish: Duration::from_millis(600),
+            },
         );
         let start = Instant::now();
         let e = call::<_, u64>(&r.conn, "RequestReboot", &()).unwrap_err();
         let took = start.elapsed();
         assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.Timeout");
-        assert!(took >= Duration::from_millis(250) && took < Duration::from_secs(3), "{took:?}");
+        assert!(
+            took >= Duration::from_millis(250) && took < Duration::from_secs(3),
+            "{took:?}"
+        );
         let start = Instant::now();
         let e = call::<_, ()>(
             &r.conn,
             "PublishAppearance",
-            &("dark", "#112233", "24h", false, true, Vec::<zvariant::Fd>::new(), Vec::<zvariant::Fd>::new()),
+            &(
+                "dark",
+                "#112233",
+                "24h",
+                false,
+                true,
+                Vec::<zvariant::Fd>::new(),
+                Vec::<zvariant::Fd>::new(),
+            ),
         )
         .unwrap_err();
         assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.Timeout");
-        assert!(start.elapsed() >= Duration::from_millis(550), "publish uses its own bound");
+        assert!(
+            start.elapsed() >= Duration::from_millis(550),
+            "publish uses its own bound"
+        );
     }
 
     #[test]
     fn f7_one_uid_cannot_have_more_than_the_cap_in_flight() {
-        let r = rig(Box::new(|_| None), Timeouts { call: Duration::from_secs(4), publish: Duration::from_secs(4) });
+        let r = rig(
+            Box::new(|_| None),
+            Timeouts {
+                call: Duration::from_secs(4),
+                publish: Duration::from_secs(4),
+            },
+        );
         // Fill the cap with calls the driver never answers, from this process's uid.
         let mut threads = Vec::new();
         for _ in 0..MAX_CALLS_PER_UID {
             let conn = r.conn.clone();
-            threads.push(std::thread::spawn(move || call::<_, u64>(&conn, "RequestReboot", &())));
+            threads.push(std::thread::spawn(move || {
+                call::<_, u64>(&conn, "RequestReboot", &())
+            }));
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         while r.driver.seen.lock().unwrap().len() < MAX_CALLS_PER_UID as usize {
-            assert!(Instant::now() < deadline, "the first calls never reached the driver");
+            assert!(
+                Instant::now() < deadline,
+                "the first calls never reached the driver"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         let start = Instant::now();
         let e = call::<_, u64>(&r.conn, "RequestReboot", &()).unwrap_err();
         assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.Busy");
-        assert!(start.elapsed() < Duration::from_secs(1), "Busy is immediate, not a wait");
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "Busy is immediate, not a wait"
+        );
         for t in threads {
             let _ = t.join();
         }
@@ -1708,8 +2128,21 @@ mod tests {
         let bus = PrivateBus::start();
         // A queue of one that nobody reads.
         let (tx, _rx) = sync_channel::<RtInput>(1);
-        let _handle = spawn_with(bus.kind(), tx, Config { timeouts: Timeouts { call: Duration::from_secs(3), publish: Duration::from_secs(3) }, signal_queue: 8 }).expect("spawn");
-        let conn = async_io::block_on(async { super::builder(&bus.kind()).unwrap().build().await.unwrap() });
+        let _handle = spawn_with(
+            bus.kind(),
+            tx,
+            Config {
+                timeouts: Timeouts {
+                    call: Duration::from_secs(3),
+                    publish: Duration::from_secs(3),
+                },
+                signal_queue: 8,
+            },
+        )
+        .expect("spawn");
+        let conn = async_io::block_on(async {
+            super::builder(&bus.kind()).unwrap().build().await.unwrap()
+        });
         let c2 = conn.clone();
         let first = std::thread::spawn(move || call::<_, u64>(&c2, "RequestReboot", &()));
         std::thread::sleep(Duration::from_millis(300));
@@ -1734,22 +2167,76 @@ mod tests {
         let (pr, _pw) = pipe();
         let none: Vec<zvariant::Fd> = Vec::new();
 
-        let publish = |scheme: &str, accent: &str, clock: &str, wall: Vec<zvariant::Fd>, avatar: Vec<zvariant::Fd>| {
-            call::<_, ()>(c, "PublishAppearance", &(scheme, accent, clock, true, true, wall, avatar))
+        let publish = |scheme: &str,
+                       accent: &str,
+                       clock: &str,
+                       wall: Vec<zvariant::Fd>,
+                       avatar: Vec<zvariant::Fd>| {
+            call::<_, ()>(
+                c,
+                "PublishAppearance",
+                &(scheme, accent, clock, true, true, wall, avatar),
+            )
         };
-        let invalid = |e: zbus::Error| assert_eq!(error_name_of(&e), "org.bingux.Session1.Error.InvalidArgument", "{e}");
+        let invalid = |e: zbus::Error| {
+            assert_eq!(
+                error_name_of(&e),
+                "org.bingux.Session1.Error.InvalidArgument",
+                "{e}"
+            )
+        };
 
-        publish("dark", "#112233", "24h", vec![zvariant::Fd::from(&ro)], none).unwrap();
+        publish(
+            "dark",
+            "#112233",
+            "24h",
+            vec![zvariant::Fd::from(&ro)],
+            none,
+        )
+        .unwrap();
         invalid(publish("purple", "#112233", "24h", vec![], vec![]).unwrap_err());
         invalid(publish("dark", "#112233", "13h", vec![], vec![]).unwrap_err());
         invalid(publish("dark", &"#".repeat(40), "24h", vec![], vec![]).unwrap_err());
-        invalid(publish("dark", "#112233", "24h", vec![zvariant::Fd::from(&wo)], vec![]).unwrap_err());
-        invalid(publish("dark", "#112233", "24h", vec![], vec![zvariant::Fd::from(&wo)]).unwrap_err());
-        let pr_file = File::from(pr);
-        invalid(publish("dark", "#112233", "24h", vec![zvariant::Fd::from(&pr_file)], vec![]).unwrap_err());
         invalid(
-            publish("dark", "#112233", "24h", vec![zvariant::Fd::from(&ro), zvariant::Fd::from(&ro)], vec![])
-                .unwrap_err(),
+            publish(
+                "dark",
+                "#112233",
+                "24h",
+                vec![zvariant::Fd::from(&wo)],
+                vec![],
+            )
+            .unwrap_err(),
+        );
+        invalid(
+            publish(
+                "dark",
+                "#112233",
+                "24h",
+                vec![],
+                vec![zvariant::Fd::from(&wo)],
+            )
+            .unwrap_err(),
+        );
+        let pr_file = File::from(pr);
+        invalid(
+            publish(
+                "dark",
+                "#112233",
+                "24h",
+                vec![zvariant::Fd::from(&pr_file)],
+                vec![],
+            )
+            .unwrap_err(),
+        );
+        invalid(
+            publish(
+                "dark",
+                "#112233",
+                "24h",
+                vec![zvariant::Fd::from(&ro), zvariant::Fd::from(&ro)],
+                vec![],
+            )
+            .unwrap_err(),
         );
         // Only the one good call reached the driver.
         assert_eq!(r.driver.seen.lock().unwrap().len(), 1);
@@ -1765,7 +2252,9 @@ mod tests {
             .path(BUS_PATH)
             .unwrap()
             .build();
-        let mut stream = async_io::block_on(zbus::MessageStream::for_match_rule(rule, &r.conn, Some(64))).unwrap();
+        let mut stream =
+            async_io::block_on(zbus::MessageStream::for_match_rule(rule, &r.conn, Some(64)))
+                .unwrap();
 
         let mut model = ProgressModel::new("s0000000a".into(), 77);
         model.reach(Stage::AuthAccepted);
@@ -1774,19 +2263,47 @@ mod tests {
         model.reach(Stage::GnoblinReady);
         model.count(Stage::OutputsConfigured, 1, 2);
         let mut failed = model.clone();
-        failed.fail(ProgressFailure { stage: Stage::OutputsConfigured, code: ErrorCode::OutputNotReady, message: "slow".into() });
+        failed.fail(ProgressFailure {
+            stage: Stage::OutputsConfigured,
+            code: ErrorCode::OutputNotReady,
+            message: "slow".into(),
+        });
 
         for s in [
             DbusSignal::SessionsChanged { revision: 5 },
-            DbusSignal::SelectedUserChanged { revision: 6, uid: Some(1000) },
-            DbusSignal::SelectedUserChanged { revision: 7, uid: None },
-            DbusSignal::AppearanceChanged { uid: 1000, revision: 2 },
-            DbusSignal::SessionLaunchProgress { model: model.clone() },
+            DbusSignal::SelectedUserChanged {
+                revision: 6,
+                uid: Some(1000),
+            },
+            DbusSignal::SelectedUserChanged {
+                revision: 7,
+                uid: None,
+            },
+            DbusSignal::AppearanceChanged {
+                uid: 1000,
+                revision: 2,
+            },
+            DbusSignal::SessionLaunchProgress {
+                model: model.clone(),
+            },
             DbusSignal::SessionLaunchProgress { model: failed },
-            DbusSignal::SessionReadinessChanged { session: "s0000000a".into(), generation: 77, ready: true },
-            DbusSignal::ForegroundChanged { session: Some("s0000000a".into()), generation: Some(77) },
-            DbusSignal::ForegroundChanged { session: None, generation: None },
-            DbusSignal::LockStateChanged { session: "s0000000a".into(), locked: true },
+            DbusSignal::SessionReadinessChanged {
+                session: "s0000000a".into(),
+                generation: 77,
+                ready: true,
+            },
+            DbusSignal::ForegroundChanged {
+                session: Some("s0000000a".into()),
+                generation: Some(77),
+            },
+            DbusSignal::ForegroundChanged {
+                session: None,
+                generation: None,
+            },
+            DbusSignal::LockStateChanged {
+                session: "s0000000a".into(),
+                locked: true,
+            },
             DbusSignal::TransitionChanged {
                 operation_id: 4,
                 kind: TransitionKind::Lock,
@@ -1794,7 +2311,11 @@ mod tests {
                 state: TransitionState::Failed,
                 reason: Some(ErrorCode::Busy),
             },
-            DbusSignal::OperationFinished { operation_id: 4, success: false, reason: Some(ErrorCode::Busy) },
+            DbusSignal::OperationFinished {
+                operation_id: 4,
+                success: false,
+                reason: Some(ErrorCode::Busy),
+            },
         ] {
             r.handle.emit(s);
         }
@@ -1817,10 +2338,29 @@ mod tests {
         assert_eq!(got[0].0, "SessionsChanged");
         assert_eq!(body(0).deserialize::<(u64,)>().unwrap(), (5,));
         assert_eq!(got[1].0, "SelectedUserChanged");
-        assert_eq!(body(1).deserialize::<(u64, bool, u32)>().unwrap(), (6, true, 1000));
-        assert_eq!(body(2).deserialize::<(u64, bool, u32)>().unwrap(), (7, false, 0));
+        assert_eq!(
+            body(1).deserialize::<(u64, bool, u32)>().unwrap(),
+            (6, true, 1000)
+        );
+        assert_eq!(
+            body(2).deserialize::<(u64, bool, u32)>().unwrap(),
+            (7, false, 0)
+        );
         assert_eq!(body(3).deserialize::<(u32, u64)>().unwrap(), (1000, 2));
-        type Progress = (String, u64, u64, Vec<String>, String, u32, u32, u32, String, String, String, String);
+        type Progress = (
+            String,
+            u64,
+            u64,
+            Vec<String>,
+            String,
+            u32,
+            u32,
+            u32,
+            String,
+            String,
+            String,
+            String,
+        );
         let p: Progress = body(4).deserialize().unwrap();
         assert_eq!(
             p,
@@ -1828,7 +2368,12 @@ mod tests {
                 "s0000000a".into(),
                 77,
                 model.revision,
-                vec!["auth_accepted".into(), "pam_session".into(), "host_connected".into(), "gnoblin_ready".into()],
+                vec![
+                    "auth_accepted".into(),
+                    "pam_session".into(),
+                    "host_connected".into(),
+                    "gnoblin_ready".into()
+                ],
                 "outputs_configured".into(),
                 1,
                 2,
@@ -1840,16 +2385,42 @@ mod tests {
             )
         );
         let p: Progress = body(5).deserialize().unwrap();
-        assert_eq!((p.9.as_str(), p.10.as_str(), p.11.as_str()), ("outputs_configured", "output_not_ready", ""));
-        assert_eq!(body(6).deserialize::<(String, u64, bool)>().unwrap(), ("s0000000a".into(), 77, true));
-        assert_eq!(body(7).deserialize::<(bool, String, u64)>().unwrap(), (true, "s0000000a".into(), 77));
-        assert_eq!(body(8).deserialize::<(bool, String, u64)>().unwrap(), (false, "".into(), 0));
-        assert_eq!(body(9).deserialize::<(String, bool)>().unwrap(), ("s0000000a".into(), true));
         assert_eq!(
-            body(10).deserialize::<(u64, String, String, String, String)>().unwrap(),
-            (4, "lock".into(), "failed".into(), "failed".into(), "busy".into())
+            (p.9.as_str(), p.10.as_str(), p.11.as_str()),
+            ("outputs_configured", "output_not_ready", "")
         );
-        assert_eq!(body(11).deserialize::<(u64, bool, String)>().unwrap(), (4, false, "busy".into()));
+        assert_eq!(
+            body(6).deserialize::<(String, u64, bool)>().unwrap(),
+            ("s0000000a".into(), 77, true)
+        );
+        assert_eq!(
+            body(7).deserialize::<(bool, String, u64)>().unwrap(),
+            (true, "s0000000a".into(), 77)
+        );
+        assert_eq!(
+            body(8).deserialize::<(bool, String, u64)>().unwrap(),
+            (false, "".into(), 0)
+        );
+        assert_eq!(
+            body(9).deserialize::<(String, bool)>().unwrap(),
+            ("s0000000a".into(), true)
+        );
+        assert_eq!(
+            body(10)
+                .deserialize::<(u64, String, String, String, String)>()
+                .unwrap(),
+            (
+                4,
+                "lock".into(),
+                "failed".into(),
+                "failed".into(),
+                "busy".into()
+            )
+        );
+        assert_eq!(
+            body(11).deserialize::<(u64, bool, String)>().unwrap(),
+            (4, false, "busy".into())
+        );
         assert_eq!(r.handle.emitted_signals(), 12);
         assert_eq!(r.handle.dropped_signals(), 0);
     }
@@ -1858,13 +2429,25 @@ mod tests {
     fn emit_through_a_live_service_never_blocks() {
         let bus = PrivateBus::start();
         let (tx, _d) = driver(sample_script());
-        let h = spawn_with(bus.kind(), tx, Config { timeouts: Timeouts::default(), signal_queue: 4 }).unwrap();
+        let h = spawn_with(
+            bus.kind(),
+            tx,
+            Config {
+                timeouts: Timeouts::default(),
+                signal_queue: 4,
+            },
+        )
+        .unwrap();
         assert!(h.name_acquired());
         let start = Instant::now();
         for r in 0..20_000 {
             h.emit(DbusSignal::SessionsChanged { revision: r });
         }
-        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

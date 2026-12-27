@@ -197,8 +197,12 @@ pub struct Evaluation {
 
 impl Evaluation {
     pub fn eligible(&self) -> Vec<Account> {
-        let mut accounts: Vec<Account> =
-            self.candidates.iter().filter(|candidate| candidate.exclusion.is_none()).map(|candidate| candidate.account.clone()).collect();
+        let mut accounts: Vec<Account> = self
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.exclusion.is_none())
+            .map(|candidate| candidate.account.clone())
+            .collect();
         accounts.sort_by_key(|account| (account.display_name.to_lowercase(), account.uid));
         accounts
     }
@@ -213,7 +217,9 @@ pub fn list_accounts(policy: &AccountPolicy) -> Result<Vec<Account>, AccountsErr
 pub fn evaluate(policy: &AccountPolicy) -> Result<Evaluation, AccountsError> {
     let entries = match &policy.passwd {
         PasswdSource::Nss => nss_entries(),
-        PasswdSource::File(path) => parse_passwd(&read_limited(path).map_err(AccountsError::Passwd)?),
+        PasswdSource::File(path) => {
+            parse_passwd(&read_limited(path).map_err(AccountsError::Passwd)?)
+        }
     };
     let (bus_users, accounts_service_error) = if policy.use_accounts_service {
         match query_accounts_service() {
@@ -241,7 +247,8 @@ pub fn evaluate(policy: &AccountPolicy) -> Result<Evaluation, AccountsError> {
     let hidden = read_hidden(policy);
     let (uid_min, uid_max) = login_uid_range(&policy.login_defs);
     let today = policy.today_days.unwrap_or_else(today_days);
-    let bus_by_uid: HashMap<u32, &AccountsServiceUser> = bus_users.iter().map(|user| (user.uid, user)).collect();
+    let bus_by_uid: HashMap<u32, &AccountsServiceUser> =
+        bus_users.iter().map(|user| (user.uid, user)).collect();
 
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
@@ -249,12 +256,17 @@ pub fn evaluate(policy: &AccountPolicy) -> Result<Evaluation, AccountsError> {
         if !seen.insert(entry.uid) {
             continue; // the first entry of a uid wins, like getpwuid
         }
-        let service = bus_by_uid.get(&entry.uid).map(|user| (*user).clone()).or_else(|| read_accounts_service_file(policy, &entry.name));
+        let service = bus_by_uid
+            .get(&entry.uid)
+            .map(|user| (*user).clone())
+            .or_else(|| read_accounts_service_file(policy, &entry.name));
         let from_bus = bus_by_uid.contains_key(&entry.uid);
         let local = service
             .as_ref()
             .and_then(|user| user.local)
-            .unwrap_or_else(|| matches!(policy.passwd, PasswdSource::File(_)) || local_names.contains(&entry.name));
+            .unwrap_or_else(|| {
+                matches!(policy.passwd, PasswdSource::File(_)) || local_names.contains(&entry.name)
+            });
         let shadow_entry = shadow.get(&entry.name);
         let icon_file = service
             .as_ref()
@@ -262,7 +274,10 @@ pub fn evaluate(policy: &AccountPolicy) -> Result<Evaluation, AccountsError> {
             .filter(|icon| !icon.is_empty())
             .map(PathBuf::from)
             .or_else(|| default_icon(policy, &entry.name));
-        let real_name = service.as_ref().map(|user| user.real_name.as_str()).filter(|name| !name.is_empty());
+        let real_name = service
+            .as_ref()
+            .map(|user| user.real_name.as_str())
+            .filter(|name| !name.is_empty());
         let account = Account {
             uid: entry.uid,
             gid: entry.gid,
@@ -270,9 +285,17 @@ pub fn evaluate(policy: &AccountPolicy) -> Result<Evaluation, AccountsError> {
             icon_file,
             home: PathBuf::from(&entry.home),
             shell: entry.shell.clone(),
-            locked: service.as_ref().and_then(|user| user.locked).or(shadow_entry.map(|shadow| shadow.locked)).unwrap_or(false),
+            locked: service
+                .as_ref()
+                .and_then(|user| user.locked)
+                .or(shadow_entry.map(|shadow| shadow.locked))
+                .unwrap_or(false),
             local,
-            source: if from_bus { AccountSource::AccountsService } else { AccountSource::PasswdOnly },
+            source: if from_bus {
+                AccountSource::AccountsService
+            } else {
+                AccountSource::PasswdOnly
+            },
             user_name: entry.name.clone(),
         };
         let exclusion = if !valid_user_name(&entry.name) {
@@ -285,16 +308,25 @@ pub fn evaluate(policy: &AccountPolicy) -> Result<Evaluation, AccountsError> {
             Some(Exclusion::NoLoginShell)
         } else if service.as_ref().is_some_and(|user| user.system_account) {
             Some(Exclusion::SystemAccount)
-        } else if hidden.contains(&entry.name) || hidden.contains(&format!("uid:{}", entry.uid)) || policy.extra_hidden.contains(&entry.name) {
+        } else if hidden.contains(&entry.name)
+            || hidden.contains(&format!("uid:{}", entry.uid))
+            || policy.extra_hidden.contains(&entry.name)
+        {
             Some(Exclusion::Hidden)
-        } else if shadow_entry.and_then(|shadow| shadow.expire_days).is_some_and(|expire| today >= expire) {
+        } else if shadow_entry
+            .and_then(|shadow| shadow.expire_days)
+            .is_some_and(|expire| today >= expire)
+        {
             Some(Exclusion::Disabled)
         } else {
             None
         };
         candidates.push(Candidate { account, exclusion });
     }
-    Ok(Evaluation { candidates, accounts_service_error })
+    Ok(Evaluation {
+        candidates,
+        accounts_service_error,
+    })
 }
 
 fn is_reserved(uid: u32) -> bool {
@@ -313,24 +345,40 @@ pub fn valid_user_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_BYTES
         && !name.starts_with(['-', '.'])
-        && !name.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | ':' | '\0'))
+        && !name
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | ':' | '\0'))
 }
 
 /// The first GECOS field, or the login name; control characters removed, length capped.
 pub fn display_name(gecos: &str, name: &str) -> String {
     let full = gecos.split(',').next().unwrap_or("");
-    let cleaned: String = full.chars().filter(|c| !c.is_control()).take(MAX_DISPLAY_NAME_CHARS).collect();
+    let cleaned: String = full
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_DISPLAY_NAME_CHARS)
+        .collect();
     let cleaned = cleaned.trim();
-    if cleaned.is_empty() { name.to_string() } else { cleaned.to_string() }
+    if cleaned.is_empty() {
+        name.to_string()
+    } else {
+        cleaned.to_string()
+    }
 }
 
 /// `UID_MIN` and `UID_MAX` from login.defs (from `bingux-session`).
 pub fn login_uid_range(login_defs: &Path) -> (u32, u32) {
     let mut range = (DEFAULT_UID_MIN, DEFAULT_UID_MAX);
-    let Ok(text) = read_limited(login_defs) else { return range };
+    let Ok(text) = read_limited(login_defs) else {
+        return range;
+    };
     for line in text.lines() {
         let mut parts = line.split_whitespace();
-        match (parts.next(), parts.next().and_then(|value| value.parse().ok()), parts.next()) {
+        match (
+            parts.next(),
+            parts.next().and_then(|value| value.parse().ok()),
+            parts.next(),
+        ) {
             (Some("UID_MIN"), Some(value), None) => range.0 = value,
             (Some("UID_MAX"), Some(value), None) => range.1 = value,
             _ => {}
@@ -342,7 +390,9 @@ pub fn login_uid_range(login_defs: &Path) -> (u32, u32) {
 fn read_limited(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut text = String::new();
-    fs::File::open(path)?.take(MAX_FILE_BYTES).read_to_string(&mut text)?;
+    fs::File::open(path)?
+        .take(MAX_FILE_BYTES)
+        .read_to_string(&mut text)?;
     Ok(text)
 }
 
@@ -368,7 +418,14 @@ pub fn parse_passwd(text: &str) -> Vec<PasswdEntry> {
 }
 
 fn local_names(policy: &AccountPolicy) -> HashSet<String> {
-    read_limited(&policy.local_passwd).map(|text| parse_passwd(&text).into_iter().map(|entry| entry.name).collect()).unwrap_or_default()
+    read_limited(&policy.local_passwd)
+        .map(|text| {
+            parse_passwd(&text)
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -378,7 +435,9 @@ struct ShadowEntry {
 }
 
 fn read_shadow(policy: &AccountPolicy) -> HashMap<String, ShadowEntry> {
-    let Ok(text) = read_limited(&policy.shadow) else { return HashMap::new() };
+    let Ok(text) = read_limited(&policy.shadow) else {
+        return HashMap::new();
+    };
     text.lines()
         .filter_map(|line| {
             let fields: Vec<&str> = line.split(':').collect();
@@ -388,18 +447,29 @@ fn read_shadow(policy: &AccountPolicy) -> HashMap<String, ShadowEntry> {
             let hash = fields[1];
             let locked = hash.starts_with('!') || hash.starts_with('*');
             let expire_days = fields[7].parse::<i64>().ok().filter(|days| *days >= 0);
-            Some((fields[0].to_string(), ShadowEntry { locked, expire_days }))
+            Some((
+                fields[0].to_string(),
+                ShadowEntry {
+                    locked,
+                    expire_days,
+                },
+            ))
         })
         .collect()
 }
 
 fn today_days() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| (elapsed.as_secs() / 86_400) as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| (elapsed.as_secs() / 86_400) as i64)
+        .unwrap_or(0)
 }
 
 /// `/etc/bsm/hidden-users`: one account name or `uid:N` per line, `#` starts a comment.
 fn read_hidden(policy: &AccountPolicy) -> HashSet<String> {
-    let Ok(text) = read_limited(&policy.hidden_users) else { return HashSet::new() };
+    let Ok(text) = read_limited(&policy.hidden_users) else {
+        return HashSet::new();
+    };
     text.lines()
         .map(|line| line.split('#').next().unwrap_or("").trim())
         .filter(|line| !line.is_empty())
@@ -413,7 +483,10 @@ fn read_accounts_service_file(policy: &AccountPolicy, name: &str) -> Option<Acco
         return None;
     }
     let text = read_limited(&policy.accounts_service_users.join(name)).ok()?;
-    let mut user = AccountsServiceUser { user_name: name.to_string(), ..AccountsServiceUser::default() };
+    let mut user = AccountsServiceUser {
+        user_name: name.to_string(),
+        ..AccountsServiceUser::default()
+    };
     let mut in_user = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -435,7 +508,10 @@ fn default_icon(policy: &AccountPolicy, name: &str) -> Option<PathBuf> {
         return None;
     }
     let path = policy.accounts_service_icons.join(name);
-    fs::symlink_metadata(&path).ok().filter(|metadata| metadata.is_file()).map(|_| path)
+    fs::symlink_metadata(&path)
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .map(|_| path)
 }
 
 static PWENT_LOCK: Mutex<()> = Mutex::new(());
@@ -446,7 +522,9 @@ fn entry_from_passwd(entry: &libc::passwd) -> PasswdEntry {
             String::new()
         } else {
             // SAFETY: libc returns NUL terminated strings that stay valid until the next call.
-            unsafe { CStr::from_ptr(pointer) }.to_string_lossy().into_owned()
+            unsafe { CStr::from_ptr(pointer) }
+                .to_string_lossy()
+                .into_owned()
         }
     };
     PasswdEntry {
@@ -461,7 +539,9 @@ fn entry_from_passwd(entry: &libc::passwd) -> PasswdEntry {
 
 /// Every entry NSS enumerates. `getpwent` keeps global state, so callers are serialised.
 fn nss_entries() -> Vec<PasswdEntry> {
-    let _guard = PWENT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = PWENT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut entries = Vec::new();
     // SAFETY: the enumeration functions are serialised by PWENT_LOCK and every returned
     // pointer is copied before the next call.
@@ -485,7 +565,15 @@ fn nss_lookup_uid(uid: u32) -> Option<PasswdEntry> {
     let mut storage: libc::passwd = unsafe { std::mem::zeroed() };
     let mut result: *mut libc::passwd = std::ptr::null_mut();
     // SAFETY: all pointers are valid for the sizes given; the result points into `buffer`.
-    let status = unsafe { libc::getpwuid_r(uid, &mut storage, buffer.as_mut_ptr().cast(), buffer.len(), &mut result) };
+    let status = unsafe {
+        libc::getpwuid_r(
+            uid,
+            &mut storage,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
     (status == 0 && !result.is_null()).then(|| entry_from_passwd(&storage))
 }
 
@@ -498,7 +586,10 @@ trait Accounts {
     fn list_cached_users(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
 }
 
-#[proxy(interface = "org.freedesktop.Accounts.User", default_service = "org.freedesktop.Accounts")]
+#[proxy(
+    interface = "org.freedesktop.Accounts.User",
+    default_service = "org.freedesktop.Accounts"
+)]
 trait AccountsUser {
     #[zbus(property)]
     fn uid(&self) -> zbus::Result<u64>;
@@ -526,7 +617,9 @@ pub fn query_accounts_service() -> zbus::Result<Vec<AccountsServiceUser>> {
             .path(path)?
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()?;
-        let Ok(uid) = user.uid().map(u32::try_from) else { continue };
+        let Ok(uid) = user.uid().map(u32::try_from) else {
+            continue;
+        };
         let Ok(uid) = uid else { continue };
         users.push(AccountsServiceUser {
             uid,
@@ -551,23 +644,53 @@ mod tests {
         assert_eq!(display_name("Alex Doe,Room 1,,", "alex"), "Alex Doe");
         assert_eq!(display_name(",,,", "alex"), "alex");
         assert_eq!(display_name("  ", "alex"), "alex");
-        assert_eq!(display_name("Evil\u{1b}[31m Name\n", "alex"), "Evil[31m Name");
-        assert_eq!(display_name(&"x".repeat(1000), "alex").chars().count(), MAX_DISPLAY_NAME_CHARS);
+        assert_eq!(
+            display_name("Evil\u{1b}[31m Name\n", "alex"),
+            "Evil[31m Name"
+        );
+        assert_eq!(
+            display_name(&"x".repeat(1000), "alex").chars().count(),
+            MAX_DISPLAY_NAME_CHARS
+        );
     }
 
     #[test]
     fn user_names_that_cannot_be_trusted_in_a_path() {
-        for bad in ["", "a/b", "..", ".hidden", "-rf", "a b", "a:b", "a\nb", &"x".repeat(300)] {
+        for bad in [
+            "",
+            "a/b",
+            "..",
+            ".hidden",
+            "-rf",
+            "a b",
+            "a:b",
+            "a\nb",
+            &"x".repeat(300),
+        ] {
             assert!(!valid_user_name(bad), "{bad:?}");
         }
-        for good in ["alex", "alex.doe", "alex_doe-1", "DOMAIN\\alex", "alex@example.com", "_svc"] {
+        for good in [
+            "alex",
+            "alex.doe",
+            "alex_doe-1",
+            "DOMAIN\\alex",
+            "alex@example.com",
+            "_svc",
+        ] {
             assert!(valid_user_name(good), "{good:?}");
         }
     }
 
     #[test]
     fn nologin_shells() {
-        for shell in ["/sbin/nologin", "/usr/sbin/nologin", "/bin/false", "/usr/bin/false", "/bin/sync", "/usr/bin/nologin"] {
+        for shell in [
+            "/sbin/nologin",
+            "/usr/sbin/nologin",
+            "/bin/false",
+            "/usr/bin/false",
+            "/bin/sync",
+            "/usr/bin/nologin",
+        ] {
             assert!(no_login_shell(shell), "{shell}");
         }
         for shell in ["/bin/bash", "/usr/bin/fish", "/bin/zsh", ""] {
@@ -577,7 +700,15 @@ mod tests {
 
     #[test]
     fn passwd_parsing_skips_malformed_lines() {
-        let entries = parse_passwd("root:x:0:0:root:/root:/bin/bash\nbroken line\n# comment\nalex:x:1000:1000:Alex:/home/alex:/bin/bash\nbad:x:notanumber:1:a:/b:/c\n");
-        assert_eq!(entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(), ["root", "alex"]);
+        let entries = parse_passwd(
+            "root:x:0:0:root:/root:/bin/bash\nbroken line\n# comment\nalex:x:1000:1000:Alex:/home/alex:/bin/bash\nbad:x:notanumber:1:a:/b:/c\n",
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["root", "alex"]
+        );
     }
 }

@@ -42,7 +42,14 @@ fn have(bin: &str) -> bool {
 }
 
 pub fn available() -> Result<(), String> {
-    for b in ["dbus-daemon", "pipewire", "wireplumber", "mutter", "weston-clickdot", "foot"] {
+    for b in [
+        "dbus-daemon",
+        "pipewire",
+        "wireplumber",
+        "mutter",
+        "weston-clickdot",
+        "foot",
+    ] {
         if !have(b) {
             return Err(format!("{b} not installed"));
         }
@@ -56,7 +63,11 @@ impl HostedEnv {
         let _ = std::fs::remove_dir_all(&dir);
         let runtime = dir.join("run");
         std::fs::create_dir_all(&runtime).unwrap();
-        std::fs::set_permissions(&runtime, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(
+            &runtime,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
         let bus_path = dir.join("bus");
         let bus = format!("unix:path={}", bus_path.display());
         let home = dir.join("home");
@@ -72,7 +83,10 @@ impl HostedEnv {
                 .env("XDG_CONFIG_HOME", home.join(".config"))
                 .env("XDG_DATA_HOME", home.join(".local/share"))
                 .env("XDG_CONFIG_DIRS", &empty_xdg)
-                .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}", dir.join("no-system-bus").display()))
+                .env(
+                    "DBUS_SYSTEM_BUS_ADDRESS",
+                    format!("unix:path={}", dir.join("no-system-bus").display()),
+                )
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("DISPLAY");
         };
@@ -83,7 +97,12 @@ impl HostedEnv {
             let mut c = Command::new("dbus-daemon");
             c.args(["--session", "--nofork", &format!("--address={bus}")]);
             isolate(&mut c);
-            children.push(c.stdout(log("dbus")).stderr(log("dbus-err")).spawn().expect("dbus-daemon"));
+            children.push(
+                c.stdout(log("dbus"))
+                    .stderr(log("dbus-err"))
+                    .spawn()
+                    .expect("dbus-daemon"),
+            );
         }
         wait_until(Duration::from_secs(5), || bus_path.exists(), "session bus");
         children.extend(spawn_pipewire(&dir, &runtime, &bus));
@@ -94,14 +113,19 @@ impl HostedEnv {
         let mut cmd;
         if let Some(g) = &real {
             cmd = Command::new(g);
-            cmd.args(["--hosted", "--wayland-display", &display]).env("XDG_SESSION_TYPE", "wayland");
+            cmd.args(["--hosted", "--wayland-display", &display])
+                .env("XDG_SESSION_TYPE", "wayland");
         } else {
             cmd = Command::new("mutter");
-            cmd.args(["--headless", "--wayland", "--no-x11", &format!("--wayland-display={display}")]);
+            cmd.args([
+                "--headless",
+                "--wayland",
+                "--no-x11",
+                &format!("--wayland-display={display}"),
+            ]);
         }
         isolate(&mut cmd);
-        cmd.stdout(log("compositor"))
-            .stderr(log("compositor-err"));
+        cmd.stdout(log("compositor")).stderr(log("compositor-err"));
         let compositor_idx = children.len();
         children.push(cmd.spawn().expect("compositor"));
 
@@ -114,9 +138,16 @@ impl HostedEnv {
         wait_until(
             Duration::from_secs(60),
             || {
-                ["org.gnome.Mutter.ScreenCast", "org.gnome.Mutter.RemoteDesktop", "org.gnome.Mutter.DisplayConfig"]
-                    .iter()
-                    .all(|n| dbus.name_has_owner(zbus::names::BusName::try_from(*n).unwrap()).unwrap_or(false))
+                [
+                    "org.gnome.Mutter.ScreenCast",
+                    "org.gnome.Mutter.RemoteDesktop",
+                    "org.gnome.Mutter.DisplayConfig",
+                ]
+                .iter()
+                .all(|n| {
+                    dbus.name_has_owner(zbus::names::BusName::try_from(*n).unwrap())
+                        .unwrap_or(false)
+                })
             },
             "mutter bus names",
         );
@@ -147,15 +178,31 @@ impl HostedEnv {
                         )
                         .ok()
                         .and_then(|m| {
-                            m.body().deserialize::<zbus::zvariant::OwnedValue>().ok().and_then(|v| bool::try_from(v).ok())
+                            m.body()
+                                .deserialize::<zbus::zvariant::OwnedValue>()
+                                .ok()
+                                .and_then(|v| bool::try_from(v).ok())
                         })
                         .unwrap_or(false)
                 },
                 "org.gnoblin.Hosted1 Ready",
             );
         }
-        wait_until(Duration::from_secs(10), || runtime.join(&display).exists(), "wayland socket");
-        HostedEnv { dir, runtime, bus, display, children, compositor_idx, _stub: stub, real_gnoblin: real.is_some() }
+        wait_until(
+            Duration::from_secs(10),
+            || runtime.join(&display).exists(),
+            "wayland socket",
+        );
+        HostedEnv {
+            dir,
+            runtime,
+            bus,
+            display,
+            children,
+            compositor_idx,
+            _stub: stub,
+            real_gnoblin: real.is_some(),
+        }
     }
 
     /// Run a Wayland client inside the hosted Gnoblin.
@@ -169,7 +216,13 @@ impl HostedEnv {
             .env("DBUS_SESSION_BUS_ADDRESS", &self.bus)
             .env_remove("DISPLAY")
             .stdout(Stdio::null())
-            .stderr(std::fs::File::create(self.dir.join(format!("{}.err", program.rsplit('/').next().unwrap()))).unwrap())
+            .stderr(
+                std::fs::File::create(
+                    self.dir
+                        .join(format!("{}.err", program.rsplit('/').next().unwrap())),
+                )
+                .unwrap(),
+            )
             .spawn()
             .unwrap_or_else(|e| panic!("spawn {program}: {e}"))
     }
@@ -211,7 +264,10 @@ fn spawn_pipewire(dir: &Path, runtime: &Path, bus: &str) -> Vec<Child> {
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("XDG_DATA_HOME", home.join(".local/share"))
             .env("XDG_CONFIG_DIRS", dir.join("xdg"))
-            .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}", dir.join("no-system-bus").display()))
+            .env(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                format!("unix:path={}", dir.join("no-system-bus").display()),
+            )
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY");
     };
@@ -219,13 +275,27 @@ fn spawn_pipewire(dir: &Path, runtime: &Path, bus: &str) -> Vec<Child> {
     let mut out = Vec::new();
     let mut c = Command::new("pipewire");
     isolate(&mut c);
-    out.push(c.stdout(log("pipewire")).stderr(log("pipewire-err")).spawn().expect("pipewire"));
-    wait_until(Duration::from_secs(5), || runtime.join("pipewire-0").exists(), "pipewire socket");
+    out.push(
+        c.stdout(log("pipewire"))
+            .stderr(log("pipewire-err"))
+            .spawn()
+            .expect("pipewire"),
+    );
+    wait_until(
+        Duration::from_secs(5),
+        || runtime.join("pipewire-0").exists(),
+        "pipewire socket",
+    );
     // PipeWire links a capture stream to Mutter's node only with a session
     // manager, exactly as in a real user session.
     let mut c = Command::new("wireplumber");
     isolate(&mut c);
-    out.push(c.stdout(log("wireplumber")).stderr(log("wireplumber-err")).spawn().expect("wireplumber"));
+    out.push(
+        c.stdout(log("wireplumber"))
+            .stderr(log("wireplumber-err"))
+            .spawn()
+            .expect("wireplumber"),
+    );
     std::thread::sleep(Duration::from_millis(800));
     out
 }
