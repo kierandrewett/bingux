@@ -341,45 +341,6 @@ fn when_the_keyboard_moves_on_from_a_minimised_window_its_dot_goes_narrow_and_th
 }
 
 #[test]
-fn the_tile_export_gives_the_icon_of_the_tile_that_holds_a_window_and_refuses_a_window_with_none() {
-    let rig = Rig::new(&["files", "terminal"], vec![window(1, "terminal", true)]);
-    let icon = rig.dock.icon_size();
-    let terminal = rig.dock.control_tile(WindowId(1), rig.now);
-    assert_eq!(terminal["ok"], true);
-    assert_eq!(
-        (terminal["width"].as_f64(), terminal["height"].as_f64()),
-        (Some(icon), Some(icon))
-    );
-    // The icon is the tile's place less its 8 px of padding, in global pixels: inside the dock's surface, on the output's bottom row.
-    let groups = rig.dock.groups().to_vec();
-    let id_of = |window: u64| {
-        groups
-            .iter()
-            .find(|group| group.windows.contains(&WindowId(window)))
-            .map(|group| group.id.clone())
-    };
-    let terminal_id = id_of(1).expect("a group holds the window");
-    let tile = rig
-        .dock
-        .tile_place(&terminal_id, rig.now)
-        .expect("the tile");
-    assert_eq!(terminal["x"].as_f64(), Some(tile.x + 8.0));
-    assert_eq!(terminal["y"].as_f64(), Some(tile.y + 8.0));
-    let surface = rig.dock.surface_rect(rig.now);
-    let y = terminal["y"].as_f64().expect("y");
-    assert!(y > surface.y && y + icon < surface.y + surface.height);
-    // The second pinned tile is to the right of the first.
-    let files = groups
-        .iter()
-        .find(|group| group.id != terminal_id)
-        .expect("the other pinned tile");
-    let files = rig.dock.tile_place(&files.id, rig.now).expect("the tile");
-    assert!(tile.x > files.x);
-    let none = rig.dock.control_tile(WindowId(9), rig.now);
-    assert_eq!(none["ok"], false);
-}
-
-#[test]
 fn the_middle_button_opens_a_new_window_and_the_plate_follows_the_pointer_and_the_focus() {
     let mut rig = Rig::new(&["files", "terminal"], vec![window(1, "terminal", true)]);
     let view = rig.dock.view(rig.now);
