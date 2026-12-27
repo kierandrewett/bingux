@@ -100,6 +100,11 @@ class Run:
         return names
 
 
+def is_bar(row: dict) -> bool:
+    """A window frame's bar: the host names a mounted node `<library>: titlebar#<n>`."""
+    return re.search(r"titlebar#\d+$", row["name"]) is not None
+
+
 def shape(rows: list[dict]) -> Counter:
     """The tree as classes and names, with the numbers of a name (an output, an incarnation) taken out."""
     return Counter((row["class"], re.sub(r"\d+", "N", row["name"])) for row in rows)
@@ -166,13 +171,13 @@ def test_switching_the_window_frames_off_takes_every_frame_away_and_on_again_dra
     first = open_terminal(session, "first")
     second = open_terminal(session, "second")
     session.wait_until(
-        lambda: [row for row in run.nodes() if row["name"].startswith("titlebar")] and True,
+        lambda: [row for row in run.nodes() if is_bar(row)] and True,
         30,
         "a bar on each window",
     )
     framed = run.nodes()
-    bars = [row for row in framed if row["name"].startswith("titlebar")]
-    handles = [row for row in framed if row["name"].startswith("resize-handle")]
+    bars = [row for row in framed if is_bar(row)]
+    handles = [row for row in framed if row["name"].endswith("resize-handle")]
     assert len(bars) == 2 and len(handles) == 16, (
         f"two windows, a bar and eight handles each: {len(bars)} {len(handles)}"
     )
@@ -196,9 +201,7 @@ def test_switching_the_window_frames_off_takes_every_frame_away_and_on_again_dra
     session.screenshot("frames-off")
 
     run.switch(True)
-    session.wait_until(
-        lambda: len([r for r in run.nodes() if r["name"].startswith("titlebar")]) == 2 or None, 30, "bars"
-    )
+    session.wait_until(lambda: len([r for r in run.nodes() if is_bar(r)]) == 2 or None, 30, "bars")
     time.sleep(0.5)
     again = shape(run.nodes())
     assert extra(again, drawn) == {} and extra(drawn, again) == {}, (
