@@ -24,7 +24,8 @@ this reaches your desktop, session bus, home directory or autostart programs.
 It does not prove anything that needs hardware or a service the sandbox does not have:
 
 - Rendering is in software on one virtual 1280x720 monitor. Animation smoothness, GPU paths, multiple monitors,
-  scaling and monitor hot-plug are not tested. (`--gpu` exposes `/dev/dri` to the session; no test depends on it.)
+  scaling and monitor hot-plug are not tested. (`--gpu` exposes `/dev/dri` to the session. Only the blur checks of
+  `session/test_blur.py` on `--renderer gles` and `--renderer vulkan` need it: see item 12 of "Gnoblin gaps found".)
 - There is no PipeWire, NetworkManager, BlueZ, UPower, logind or colord. Audio, networking, Bluetooth, battery,
   suspend and screen recording are not tested here. Settings pages that need them run on the fakes the app
   provides (`BINGUX_SETTINGS_FAKE_*`).
