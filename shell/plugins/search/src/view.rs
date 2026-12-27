@@ -12,6 +12,9 @@ use crate::model::{Body, Model, Row};
 use crate::protocol::{Kind, SearchResult};
 use crate::words;
 
+/// The search engine's mark at a web row: a full-colour mark of bingux-ui (`bingux_ui::marks`).
+const ENGINE_MARK: &str = "duckduckgo";
+
 /// What the message under the field says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyView {
@@ -143,7 +146,7 @@ fn icon_of(row: &Row, picture: &dyn Fn(&str) -> Option<PathBuf>) -> RowIcon {
         Kind::Command | Kind::Database => "system-search-symbolic",
     };
     if web {
-        return RowIcon::Symbolic("web-browser-symbolic".to_owned());
+        return RowIcon::Mark(ENGINE_MARK);
     }
     if file {
         return RowIcon::File {
