@@ -56,7 +56,7 @@ pub use view::{DeskMenuCard, desk_menu_card};
 
 /// Heights, paddings and widths of the menus, each from its line of the QML.
 pub(crate) mod dim {
-    use crate::style::Space;
+    use crate::style::{Desk, Space};
 
     /// A row (`TrayMenu.qml:221`, `DockAppMenu.qml:289`).
     pub(crate) const ROW: f32 = 38.0;

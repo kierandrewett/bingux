@@ -211,7 +211,7 @@ impl Pressable {
     /// strays past the slop does not act.
     pub(crate) fn attach<E>(self, element: E, wiring: PressWiring) -> E
     where
-        E: EventHandlersExt,
+        E: EventHandlersExt + AccessibilityExt,
     {
         let Self {
             face:
