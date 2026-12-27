@@ -709,6 +709,8 @@ impl Core {
         let mut spec = PopupSpec::new("bingux-capture-controls", rect, (rect.width, rect.height));
         spec.rect = Some(rect);
         spec.free = true;
+        // The card is resized and moved every frame while it grows between its pages: each size goes out with the picture drawn for it.
+        spec.resize_with_picture = true;
         spec.keyboard = true;
         spec.grab = false;
         spec.close_on_escape = false;

@@ -327,6 +327,11 @@ pub struct PopupSpec {
     pub clip: Option<Rect>,
     /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
     pub views: Vec<WindowView>,
+    /// Whether [`Handle::resize_popup`] and a move of the card ([`Handle::set_popup_number`] `x` and `y`) wait for the picture drawn
+    /// for the new size and go out in its transaction. The compositor stretches a picture over its node, so a card that is resized
+    /// every frame (it grows between two pages) shows the old picture stretched whenever the content takes a turn longer than the
+    /// frame to draw the new one. A card that is resized once and may show the old picture for a turn leaves this off.
+    pub resize_with_picture: bool,
 }
 
 impl PopupSpec {
@@ -353,6 +358,7 @@ impl PopupSpec {
             input: true,
             views: Vec::new(),
             clip: None,
+            resize_with_picture: false,
         }
     }
 }
@@ -968,6 +974,11 @@ struct PopupState {
     opening: Option<Opening>,
     /// The nodes of its window views (a holder and its view for each), made after the popup's node.
     views: Vec<Nid>,
+    /// A size [`Handle::resize_popup`] asked for, not yet written to the nodes: it goes out in the transaction of the first picture
+    /// of that size, so the compositor never stretches the picture of the old size over the new one.
+    size_pending: bool,
+    /// Whether `x` or `y` was asked for while the size waited: they go out with it.
+    place_pending: bool,
 }
 
 /// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
@@ -1589,6 +1600,32 @@ impl<S: Stage> Shell<S> {
         };
         popup.rect.width = size.0.round();
         popup.rect.height = size.1.round();
+        let (node, rect) = (popup.node, popup.rect);
+        match self.panes.get_mut(&node) {
+            // The nodes take the new size with the picture drawn for it (`paint`): written now, the compositor would show the
+            // picture of the old size stretched over the new one until the new picture came, which is a frame when the turn is
+            // short and several when the content is slow to draw it.
+            Some(pane) if pane.draws && popup.spec.resize_with_picture => {
+                popup.size_pending = true;
+                let scale = pane.requested;
+                configure(pane, (rect.width, rect.height), scale, &self.caps);
+            }
+            pane => {
+                if let Some(pane) = pane {
+                    let scale = pane.requested;
+                    configure(pane, (rect.width, rect.height), scale, &self.caps);
+                }
+                self.write_popup_size(id);
+            }
+        }
+    }
+
+    /// Writes a popup's size, as it is now, to its card and its frame.
+    fn write_popup_size(&mut self, id: PopupId) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        popup.size_pending = false;
         let (node, frame, rect) = (popup.node, popup.frame, popup.rect);
         for (target, property, value) in [
             (node, "width", rect.width),
@@ -1601,10 +1638,6 @@ impl<S: Stage> Shell<S> {
                     &format!("shell: a popup could not be resized: {error}"),
                 );
             }
-        }
-        if let Some(pane) = self.panes.get_mut(&node) {
-            let scale = pane.requested;
-            configure(pane, (rect.width, rect.height), scale, &self.caps);
         }
     }
 
@@ -2856,6 +2889,8 @@ impl<S: Stage> Shell<S> {
             phase: Phase::Open,
             opening,
             views: Vec::new(),
+            size_pending: false,
+            place_pending: false,
         });
         self.sync_catcher(output.id);
         self.apply_views(id, &spec_views);
@@ -2893,6 +2928,11 @@ impl<S: Stage> Shell<S> {
             }
             _ => value,
         };
+        // A card whose new size waits for its picture moves with it: placed first, its old picture would sit at the new place.
+        if popup.size_pending && matches!(property, "x" | "y") {
+            popup.place_pending = true;
+            return;
+        }
         if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
             self.log(
                 Level::Warn,
@@ -3677,6 +3717,41 @@ impl<S: Stage> Shell<S> {
             match written {
                 Ok(()) => {
                     wrote = true;
+                    // A size that was asked for goes out with the picture drawn for it, in one transaction.
+                    if let Some(popup) = self
+                        .popups
+                        .iter_mut()
+                        .find(|popup| popup.node == node && popup.size_pending)
+                    {
+                        popup.size_pending = false;
+                        let place = std::mem::take(&mut popup.place_pending);
+                        let (frame, rect) = (popup.frame, popup.rect);
+                        let origin = popup.clip_origin.unwrap_or_else(|| {
+                            self.outputs
+                                .iter()
+                                .find(|o| o.id == popup.output)
+                                .map_or((0.0, 0.0), |o| (o.x, o.y))
+                        });
+                        let writes = [
+                            (node, "width", rect.width, true),
+                            (node, "height", rect.height, true),
+                            (frame, "width", rect.width, true),
+                            (frame, "x", rect.x - origin.0, place),
+                            (frame, "y", rect.y - origin.1 - PIVOT_BAND / 2.0, place),
+                        ];
+                        for (target, property, value) in writes
+                            .into_iter()
+                            .filter(|write| write.3)
+                            .map(|(target, property, value, _)| (target, property, value))
+                        {
+                            if let Err(error) = self.stage.set(target, property, Val::Num(value)) {
+                                self.stage.log(
+                                    Level::Warn,
+                                    &format!("shell: a popup could not be resized: {error}"),
+                                );
+                            }
+                        }
+                    }
                     // A popup's motion starts with the picture it plays on.
                     let waiting = self
                         .popups
