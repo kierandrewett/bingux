@@ -35,12 +35,18 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in
   the host, and the events the host sends an opener about a popup stop once the opener is gone (`docs/bingux-ui.md`, "Popups").
 - The host has no teardown of its own. When a plugin stops (switched off in `config.kdl`, removed, or ended by a reload with no
-  successor), Gnoblin releases everything the plugin held: every node it made (popups, their catchers and layers, mounted
-  titlebars, surfaces, window frames' resize handles), its claims and input grabs, the keyboard when the seat's focus was on one of
-  its nodes (the window that had it gets it back), the cursor it chose, and the room its surfaces reserved (`docs/write-a-plugin.md`
-  in Gnoblin, "What stopping a plugin removes"). Nothing fades and no content hears `Hooks::on_close`; the contents are dropped
-  with the shell. What only the host knows about (threads and workers) ends in an `on_shutdown` hook. A reload keeps the nodes for
-  the next generation. Switching the plugin on again draws what the first time drew, once.
+  successor), Gnoblin releases what the plugin held (`docs/write-a-plugin.md` in Gnoblin, "What stopping a plugin removes"):
+    - every node it made: popups, their catchers and layers, mounted titlebars, surfaces and window frames' resize handles;
+    - its claims and input grabs;
+    - the keyboard, when the seat's focus was on one of its nodes: the window that had it gets it back;
+    - the cursor it chose, and the room its surfaces reserved.
+
+    Nothing fades and no content hears `Hooks::on_close`; the contents are dropped with the shell.
+
+    What only the host knows about (threads and workers) ends in an `on_shutdown` hook.
+
+    A reload keeps the nodes for the next generation. Switching the plugin on again draws what the first time drew, once.
+
 - A write is a request. A popup takes the keyboard by writing the seat's `focus`, which waits behind the transaction in flight and
   may be refused, so the compositor holds it some frames after the host wrote it, and a key sent in between goes to whatever had
   the keyboard before and is lost. The host tells the opener the popup has the keyboard (`Hooks::on_keyboard`) only once the

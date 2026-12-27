@@ -503,7 +503,10 @@ def test_right_clicks_at_one_place_close_and_open_the_menu_in_turn(start):
         session.click(x, y, button="right", settle=1.0)
         if round_ % 2 == 0:
             session.wait_until(
-                lambda: card_at(session, before, x, y), 10, f"click {round_}: the menu open at the pointer", interval=0.1
+                lambda: card_at(session, before, x, y),
+                10,
+                f"click {round_}: the menu open at the pointer",
+                interval=0.1,
             )
         else:
             session.wait_until(
@@ -531,10 +534,15 @@ def test_right_clicks_spammed_at_one_place_end_in_a_state_the_next_click_flips(s
     session.click(x, y, button="right", settle=1.0)
     if was_open:
         session.wait_until(
-            lambda: popup_box(session, before, session.capture()) is None, 10, "one more click to close the open menu", interval=0.1
+            lambda: popup_box(session, before, session.capture()) is None,
+            10,
+            "one more click to close the open menu",
+            interval=0.1,
         )
     else:
-        session.wait_until(lambda: card_at(session, before, x, y), 10, "one more click to open the closed menu", interval=0.1)
+        session.wait_until(
+            lambda: card_at(session, before, x, y), 10, "one more click to open the closed menu", interval=0.1
+        )
 
 
 def test_a_left_click_on_the_bare_desktop_opens_nothing(start):

@@ -15,7 +15,10 @@ fn walk(node: &Node, parent: u64, out: &mut Vec<Value>) -> gnoblin::Result<()> {
     let mut row = serde_json::Map::new();
     row.insert("id".into(), json!(node.id().0));
     row.insert("class".into(), json!(node.class_name()?));
-    row.insert("name".into(), json!(node.get_text("name").unwrap_or_default()));
+    row.insert(
+        "name".into(),
+        json!(node.get_text("name").unwrap_or_default()),
+    );
     row.insert("parent".into(), json!(parent));
     for property in ["x", "y", "width", "height"] {
         if let Ok(value) = node.get_f64(property) {
