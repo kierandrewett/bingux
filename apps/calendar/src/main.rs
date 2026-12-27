@@ -26,18 +26,22 @@ use std::os::unix::ffi::OsStrExt;
 
 use bingux_ui::prelude::{Application, i18n_id};
 
-const USAGE: &str = "Usage: bingux-calendar [--reminders] [FILE.ics | YYYY-MM-DD | today]...\n\
+const USAGE: &str = "Usage: bingux-calendar [--reminders] [FILE.ics | YYYY-MM-DD | today | URI]...\n\
 \n\
 Opens the calendar, starting it if it is not running. A FILE.ics offers to\n\
 import its events; a date, or `today`, shows that day. A name that is not\n\
-there is reported on stderr and opens nothing.\n\
+there is reported on stderr and opens nothing. A URI of the calendar, such as\n\
+bingux-calendar://date/2026-03-01, opens that place.\n\
 \n\
 --reminders  Run with no window and show reminders as they come due.\n";
 
 /// Turns a launch argument into the address the window reads: a file to
-/// import, or a day to show.
+/// import, or a day to show. An address of the calendar is kept as it is.
 fn normalise(argument: &OsStr) -> String {
     let text = argument.to_string_lossy();
+    if text.starts_with("bingux-calendar:") {
+        return text.into_owned();
+    }
     if text == "today" || text.len() == 10 && text.as_bytes().get(4) == Some(&b'-') {
         return format!("bingux-calendar://date/{text}");
     }
@@ -95,5 +99,30 @@ mod catalogue_tests {
     fn the_catalogue_matches_the_code() {
         bingux_ui::i18n::check::crate_catalogue(env!("CARGO_MANIFEST_DIR"), "calendar")
             .assert_clean();
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use std::ffi::OsStr;
+
+    use super::normalise;
+
+    /// `xdg-open bingux-calendar://date/2026-03-01` reaches the app through the
+    /// desktop entry's scheme handler: the address is kept, not read as the name
+    /// of a file to import.
+    #[test]
+    fn an_address_of_the_calendar_is_kept_as_it_is() {
+        for address in ["bingux-calendar://date/2026-03-01", "bingux-calendar://"] {
+            assert_eq!(normalise(OsStr::new(address)), address);
+        }
+        assert_eq!(
+            normalise(OsStr::new("today")),
+            "bingux-calendar://date/today"
+        );
+        assert_eq!(
+            normalise(OsStr::new("/home/a/b c.ics")),
+            "bingux-calendar://open?file=/home/a/b%20c.ics"
+        );
     }
 }

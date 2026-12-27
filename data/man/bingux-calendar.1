@@ -4,7 +4,7 @@ bingux-calendar \- calendar for the Bingux desktop
 .SH SYNOPSIS
 .B bingux-calendar
 .RB [ \-\-reminders ]
-.RI [ FILE.ics | YYYY-MM-DD | today ]...
+.RI [ FILE.ics | YYYY-MM-DD | today | URI ]...
 .SH DESCRIPTION
 .B bingux-calendar
 opens the Calendar window with day, week, month, year and agenda views, repeating
@@ -25,6 +25,10 @@ Shows that day.
 .TP
 .B today
 Shows today.
+.TP
+.I URI
+A place of the calendar, such as bingux-calendar://date/2026-03-01, the URI
+that a link of the calendar's scheme opens.
 .SH OPTIONS
 .TP
 .B \-\-reminders
