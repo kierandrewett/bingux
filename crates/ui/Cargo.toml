@@ -32,6 +32,40 @@ required-features = ["embed"]
 name = "dock_paint_cost"
 required-features = ["embed"]
 
+# An example that opens a window needs `winit` (`Application::run`); one that draws snapshots needs `testing`. A build of
+# bingux-ui with other features (an embed-only dependant in the same `cargo test`) skips them instead of failing.
+[[example]]
+name = "file_chooser"
+required-features = ["winit", "testing"]
+
+[[example]]
+name = "frame_view"
+required-features = ["winit"]
+
+[[example]]
+name = "title_only"
+required-features = ["winit"]
+
+[[example]]
+name = "scroll_probe"
+required-features = ["winit"]
+
+[[example]]
+name = "files_bench"
+required-features = ["testing"]
+
+[[example]]
+name = "files_view_capture"
+required-features = ["testing"]
+
+[[example]]
+name = "focus_ring_sheet"
+required-features = ["testing"]
+
+[[example]]
+name = "icon_sheet"
+required-features = ["testing"]
+
 [features]
 default = ["winit"]
 # Windows: Freya's winit driver (GPU and software renderers, AccessKit), borderless window
