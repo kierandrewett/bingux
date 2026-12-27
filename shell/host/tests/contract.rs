@@ -1663,6 +1663,30 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
 }
 
 #[test]
+fn the_release_of_the_press_that_opened_a_popup_does_not_close_it() {
+    // A right click that asks for a menu is held while the card appears: its release ends over the catcher, and it is no click
+    // outside, since its press was not there.
+    let mut popups = with_popup(plain_popup);
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(rig, catcher, "release", 900.0, 500.0, 0x111);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "a release with no press on the catcher is not a click outside"
+    );
+
+    pointer(rig, catcher, "press", 900.0, 500.0, 0x111);
+    pointer(rig, catcher, "release", 900.0, 500.0, 0x111);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "a press and its release are one");
+}
+
+#[test]
 fn a_click_on_the_corner_a_card_is_rounded_away_from_is_an_outside_click() {
     // A menu that opens with its corner at the pointer is under the pointer's next click at the same place: the compositor
     // hit-tests the node's rectangle, so the corner the card is cut away from has to count as outside, or the click does nothing.
@@ -1676,7 +1700,10 @@ fn a_click_on_the_corner_a_card_is_rounded_away_from_is_an_outside_click() {
     pointer(rig, node, "press", 30.0, 30.0, 0x111);
     pointer(rig, node, "release", 30.0, 30.0, 0x111);
     rig.turn();
-    assert!(rig.comp.exists(node.0), "a click where the card is drawn is the card's");
+    assert!(
+        rig.comp.exists(node.0),
+        "a click where the card is drawn is the card's"
+    );
 
     pointer(rig, node, "press", 1.0, 1.0, 0x111);
     rig.turn();

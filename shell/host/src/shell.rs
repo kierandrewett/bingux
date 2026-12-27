@@ -19,7 +19,7 @@
 //!   the keyboard grab) when it opens and gives both back when the last popup closes, only if they are still its own.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +32,9 @@ use crate::inset::Insets;
 use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
-use crate::stage::{Event, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Stage, Timed, Val};
+use crate::stage::{
+    Event, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Stage, Timed, Val,
+};
 use crate::timing::{self, Over, Painted, Part, Timing};
 
 /// How long a burst of output changes is waited out before the nodes follow it.
@@ -1067,6 +1069,10 @@ pub struct Shell<S: Stage> {
     settle: Option<Instant>,
     input: InputState,
     hover: Option<Nid>,
+    /// The buttons pressed on a catcher or on a card's cut corner since the popups opened: a release dismisses the popups only if
+    /// its press was seen here. The press that opened a menu (a right click that asks for the window menu, held for longer than
+    /// the card takes to appear) ends over the catcher, and its release is not a click outside.
+    pressed_outside: BTreeSet<u64>,
     cursor: Option<Cursor>,
     focus: Focus,
     deadlines: Vec<(Instant, Deadline)>,
@@ -1106,6 +1112,7 @@ impl<S: Stage> Shell<S> {
             settle: None,
             input: InputState::default(),
             hover: None,
+            pressed_outside: BTreeSet::new(),
             cursor: None,
             focus: Focus {
                 keyboard: Keyboard::Free,
@@ -1423,17 +1430,13 @@ impl<S: Stage> Shell<S> {
                     .values()
                     .any(|layer| layer.catcher == event.node)
                 {
-                    if event.kind == "release" {
-                        self.dismiss_all(now);
-                    }
+                    self.outside_click(&event, now);
                     return;
                 }
                 // A press where a card's rounded corner cuts the card away is outside it: the compositor hit-tests the node's whole
                 // rectangle, and a menu that opens with its corner at the pointer would take the next click at the same place.
                 if self.on_cut_corner(&event) {
-                    if event.kind == "release" {
-                        self.dismiss_all(now);
-                    }
+                    self.outside_click(&event, now);
                     return;
                 }
                 let Some(input) = self.input.map(&event, now) else {
@@ -1606,6 +1609,22 @@ impl<S: Stage> Shell<S> {
         match (centre(event.x, width), centre(event.y, height)) {
             (Some(cx), Some(cy)) => (event.x - cx).hypot(event.y - cy) > radius,
             _ => false,
+        }
+    }
+
+    /// A press or release outside every card: a click outside is a press and its release, so the release dismisses the popups only
+    /// when the press came here too.
+    fn outside_click(&mut self, event: &NodeEvent, now: Instant) {
+        match event.kind.as_str() {
+            "press" => {
+                self.pressed_outside.insert(event.button);
+            }
+            "release" => {
+                if self.pressed_outside.remove(&event.button) {
+                    self.dismiss_all(now);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2725,6 +2744,7 @@ impl<S: Stage> Shell<S> {
     // ---- popups -----------------------------------------------------------------------------------------------------
 
     fn open_popup(&mut self, id: PopupId, spec: Box<PopupSpec>, content: Box<dyn Content>) {
+        self.pressed_outside.clear();
         let live: Vec<&OutputInfo> = self
             .outputs
             .iter()
