@@ -3,18 +3,25 @@
 Each test starts its own headless Gnoblin with the `wallpaper` and `top-bar` plugins and a private home whose wallpaper is a
 picture of hard edges: stripes two logical pixels wide, a step from black to white, and a ramp. What is read is the screenshot.
 
-* With a renderer that draws programs (`--renderer gles`), the bar and a card show the picture through a blur: their pixels are the
-  Gaussian of the picture the blur stands for (a linear fit of the screenshot against it leaves a few levels of error, where the
-  unblurred picture leaves tens), and a profile across the edge turns back nowhere and has no step larger than the Gaussian's.
-* With the software renderer, which draws no program, the bar is opaque: nothing of the picture shows through it.
+* With a renderer that draws programs (`--renderer gles` or `vulkan`), the bar and a card show the picture through a blur: their
+  pixels are the Gaussian of the picture the blur stands for (a linear fit of the screenshot against it leaves a few levels of
+  error, where the unblurred picture leaves tens), and a profile across each edge turns back nowhere and has no step larger than
+  the Gaussian's.
+* With the software renderer, which draws no program, the bar and a card are opaque: nothing of the picture shows through them.
 
 The Gaussian is the blur plugin's default look: sigma `radius / 2 * sqrt(passes)` = 6 * sqrt(3) logical pixels.
+
+Gnoblin's shader watchdog switches a program off for ten seconds after three frames over 50 ms, and nothing sets that budget. A CPU
+rasteriser (Mesa's llvmpipe for GLES, lavapipe for Vulkan) draws the blur of a card in more than 50 ms, so on one the blur is off for
+most of a test whatever the host wrote to the nodes, and the screenshot shows the picture behind the bar and the card sharp. A check
+that fails after the watchdog struck therefore fails naming it (`watchdog_named`), and the blur is tested on a GPU (`--gpu`).
 """
 
 from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -156,6 +163,34 @@ def profile(shot, scale: int, x0: int, x1: int, rows: tuple[int, int]) -> np.nda
     return block[..., :3].mean(axis=2).mean(axis=0)
 
 
+def watchdog_strikes(session: Session) -> list[str]:
+    """The lines of Gnoblin's log in which its shader watchdog switched a program off."""
+    text = session.log_path("gnoblin.log").read_text(errors="replace")
+    return [line.strip() for line in text.splitlines() if "a shader pass took a strike" in line]
+
+
+@contextmanager
+def watchdog_named(session: Session):
+    """Fails naming Gnoblin's shader watchdog when the checks inside fail after it switched a program off.
+
+    Neither the session nor the test can set the watchdog's budget, so a renderer that draws the blur slowly shows it for a few
+    frames at a time. The failure "the card is not the blur of the picture" would send the reader looking for a defect that is not
+    there.
+    """
+    try:
+        yield
+    except AssertionError as failure:
+        strikes = watchdog_strikes(session)
+        if not strikes:
+            raise
+        pytest.fail(
+            f"Gnoblin's shader watchdog switched the blur program off while this test ran ({len(strikes)} strike(s); the last: "
+            f"{strikes[-1][-160:]}). A renderer that draws the blur in more than 50 ms a frame, such as llvmpipe or lavapipe, cannot "
+            f"show it: run this test with --gpu on a machine with a GPU. The check that failed: {failure}",
+            pytrace=False,
+        )
+
+
 @pytest.mark.parametrize("scale", [1, 2])
 def test_the_bar_shows_the_picture_through_a_blur_or_not_at_all(request, start, scale):
     session = start(scale, [BAR_FEATURES_AT])
@@ -170,27 +205,38 @@ def test_the_bar_shows_the_picture_through_a_blur_or_not_at_all(request, start, 
             f"the software bar is opaque, but the picture shows through it by {seen.max() - seen.min():.1f} levels"
         )
         return
-    # The blur of the whole row, then the part under the bar's free span: the picture beyond the span is black.
-    blurred = gaussian(columns(scale, width, [BAR_FEATURES_AT]), SIGMA * scale)[span[0] * scale : span[1] * scale]
-    slope, _, blur_error = fit(seen, blurred)
-    _, _, bare_error = fit(seen, picture)
-    print(
-        f"scale {scale}: against the blur slope {slope:.3f}, error {blur_error:.2f}; against the picture error {bare_error:.2f}"
-    )
-    assert 0.2 < slope < 0.9, f"the bar's fill is translucent over the blur: the picture comes through by {slope:.2f}"
-    assert blur_error < 2.5, (
-        f"the bar is not the blur of the picture: it differs by {blur_error:.2f} levels (the picture itself: {bare_error:.2f})"
-    )
-    assert bare_error > 4 * blur_error, "the bar shows the picture sharp"
-    # Smooth: across the step no sample turns back, and no step between neighbours is larger than the Gaussian's by more than the
-    # noise of the 8-bit pictures the blur is made through.
-    around = slice((STRIPES + BLACK) * scale - 40 * scale, (STRIPES + BLACK + WHITE) * scale + 40 * scale)
-    steps = np.diff(seen[around])
-    reference_steps = np.diff(slope * blurred[around])
-    assert steps.min() > -1.5, f"a profile across the step turns back by {-steps.min():.2f} levels"
-    assert np.abs(steps).max() < np.abs(reference_steps).max() + 2.0, (
-        f"a step of {np.abs(steps).max():.2f} levels where the blur has {np.abs(reference_steps).max():.2f}"
-    )
+    with watchdog_named(session):
+        # The blur of the whole row, then the part under the bar's free span: the picture beyond the span is black.
+        blurred = gaussian(columns(scale, width, [BAR_FEATURES_AT]), SIGMA * scale)[span[0] * scale : span[1] * scale]
+        slope, _, blur_error = fit(seen, blurred)
+        _, _, bare_error = fit(seen, picture)
+        print(
+            f"scale {scale}: against the blur slope {slope:.3f}, error {blur_error:.2f}; against the picture error {bare_error:.2f}"
+        )
+        assert 0.2 < slope < 0.9, (
+            f"the bar's fill is translucent over the blur: the picture comes through by {slope:.2f}"
+        )
+        assert blur_error < 2.5, (
+            f"the bar is not the blur of the picture: it differs by {blur_error:.2f} levels (the picture itself: {bare_error:.2f})"
+        )
+        assert bare_error > 4 * blur_error, "the bar shows the picture sharp"
+        # Smooth: across an edge of the picture no sample turns back, and no step between neighbours is larger than the Gaussian's by
+        # more than the noise of the 8-bit pictures the blur is made through. A window holds one edge and nothing else that
+        # moves the profile: 20 logical pixels each side of the white block's rising edge, and 12 each side of its falling edge,
+        # a cliff to black, which the ramp after it turns back up about 16 px on.
+        rising = (STRIPES + BLACK) * scale
+        falling = (STRIPES + BLACK + WHITE) * scale
+        up, down = slice(rising - 20 * scale, rising + 20 * scale), slice(falling - 12 * scale, falling + 12 * scale)
+        for name, around, sign in (("rising", up, 1), ("falling", down, -1)):
+            steps = np.diff(seen[around])
+            reference_steps = np.diff(slope * blurred[around])
+            assert (sign * steps).min() > -1.5, (
+                f"a profile across the {name} edge turns back by {-(sign * steps).min():.2f} levels"
+            )
+            assert np.abs(steps).max() < np.abs(reference_steps).max() + 2.0, (
+                f"a step of {np.abs(steps).max():.2f} levels across the {name} edge where the blur has "
+                f"{np.abs(reference_steps).max():.2f}"
+            )
 
 
 def test_a_card_shows_the_picture_through_the_blur(request, start):
@@ -208,10 +254,11 @@ def test_a_card_shows_the_picture_through_the_blur(request, start):
         strip = profile(shot, scale, left + 40, right - 40, (top + 3 - 0, top + 9))
         assert strip.max() - strip.min() < 2.0, "the software card is opaque"
         return
-    span = (left + 40, right - 40)
-    seen = profile(shot, scale, *span, (top + 3, top + 9))
-    blurred = gaussian(columns(scale, 1920, [centre - 150]), SIGMA)[span[0] : span[1]]
-    slope, _, error = fit(seen, blurred)
-    print(f"card: slope {slope:.3f}, error {error:.2f}")
-    assert 0.05 < slope < 0.6, f"the card is translucent over the blur: the picture comes through by {slope:.2f}"
-    assert error < 2.0, f"the card is not the blur of the picture: it differs by {error:.2f} levels"
+    with watchdog_named(session):
+        span = (left + 40, right - 40)
+        seen = profile(shot, scale, *span, (top + 3, top + 9))
+        blurred = gaussian(columns(scale, 1920, [centre - 150]), SIGMA)[span[0] : span[1]]
+        slope, _, error = fit(seen, blurred)
+        print(f"card: slope {slope:.3f}, error {error:.2f}")
+        assert 0.05 < slope < 0.6, f"the card is translucent over the blur: the picture comes through by {slope:.2f}"
+        assert error < 2.0, f"the card is not the blur of the picture: it differs by {error:.2f} levels"
