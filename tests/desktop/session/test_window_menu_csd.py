@@ -120,19 +120,23 @@ def settled_window(session: Session, window_id: int, quiet: float = 2.0) -> dict
     raise AssertionError(f"the window {window_id} did not stop moving or resizing")
 
 
-def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> None:
-    """Right clicks at (x, y), one after another: each opens the window menu's card, and Escape closes it before the next."""
-    region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
-    # The window is listed as soon as it has a size, before its first picture is on the screen: the picture the menu is compared
-    # with must be the window's, not the black behind it.
-    deadline = time.monotonic() + 30
-    while not window_drawn(session, region):
-        if time.monotonic() > deadline:
-            session.screenshot("window-not-drawn")
-            shown = [(w["app_id"], w["x"], w["y"], w["width"], w["height"]) for w in session.windows()]
-            raise AssertionError(f"{what} is not drawn in {region}; the windows: {shown}")
-        time.sleep(0.5)
+def right_clicks_open_the_card(session: Session, locate, what: str) -> None:
+    """Right clicks at the place `locate()` gives, one after another: each opens the window menu's card, and Escape closes it before
+    the next. The place is found again before each click: a new window can still be moved into place after it has been drawn."""
     for attempt in range(CLICKS):
+        x, y = locate()
+        region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
+        # The window is listed as soon as it has a size, before its first picture is on the screen: the picture the menu is
+        # compared with must be the window's, not the black behind it.
+        deadline = time.monotonic() + 30
+        while not window_drawn(session, region):
+            if time.monotonic() > deadline:
+                session.screenshot("window-not-drawn")
+                shown = [(w["app_id"], w["x"], w["y"], w["width"], w["height"]) for w in session.windows()]
+                raise AssertionError(f"{what} is not drawn in {region}; the windows: {shown}")
+            time.sleep(0.5)
+            x, y = locate()
+            region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
         # The pointer arrives from elsewhere each time, as a hand brings it, and the press lasts as long as a person's does.
         session.move(x + 160, y + 120)
         session.move(x, y)
@@ -147,6 +151,16 @@ def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> N
         close_menu(session, lambda: not card_drawn(session, before, region), f"click {attempt}")
 
 
+def where(session: Session, window_id: int, dx: float | None, dy: int):
+    """A function that gives the point `dx`, `dy` of the window now (its middle when `dx` is None)."""
+
+    def locate() -> tuple[int, int]:
+        window = next(w for w in session.windows() if w["id"] == window_id)
+        return int(window["x"] + (window["width"] / 2 if dx is None else dx)), int(window["y"]) + dy
+
+    return locate
+
+
 def test_every_right_click_on_a_gtk_header_bar_opens_the_window_menu_the_first_time(start):
     session = start()
     session.run(["mkdir", "-p", "/tmp/bx-control"])
@@ -157,9 +171,9 @@ def test_every_right_click_on_a_gtk_header_bar_opens_the_window_menu_the_first_t
         30,
         "the GTK window to be sized",
     )
-    window = settled_window(session, client.window["id"])
+    settled_window(session, client.window["id"])
     # The middle of the header bar, away from its buttons.
-    right_clicks_open_the_card(session, int(window["x"] + window["width"] / 2), int(window["y"]) + 24, "a GTK window")
+    right_clicks_open_the_card(session, where(session, client.window["id"], None, 24), "a GTK window")
 
 
 def test_every_right_click_on_the_nautilus_header_bar_opens_the_window_menu_the_first_time(start):
@@ -182,8 +196,8 @@ def test_every_right_click_on_the_nautilus_header_bar_opens_the_window_menu_the_
         60,
         "Nautilus to load its folder",
     )
-    window = settled_window(session, client.window["id"], quiet=3.0)
+    settled_window(session, client.window["id"], quiet=3.0)
     session.screenshot("nautilus-header")
     # The middle of Nautilus's header is its path bar, which takes a right click for itself. The title above the sidebar is empty
     # header: about 89 px right of the window's left edge and 23 px below its top.
-    right_clicks_open_the_card(session, int(window["x"]) + 89, int(window["y"]) + 23, "Nautilus")
+    right_clicks_open_the_card(session, where(session, client.window["id"], 89, 23), "Nautilus")
