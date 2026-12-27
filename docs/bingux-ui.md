@@ -6591,6 +6591,14 @@ let mut pixels = vec![0u8; root.pixel_buffer_len()];
   the keymap's name for Shift+Tab, always carries Shift, so Shift+Tab moves the focus back even when the host never heard
   a Shift key (a compositor sends a node no modifier state). `focus_out`
   releases the keys still held.
+- **Wheel steps.** `BINGUX_WHEEL_STEP` is only the distance of a view that declares none. A view or control declares how far a
+  notch goes with a `bingux_ui::wheel::WheelStep`: `pixels(per_notch)` (a touchpad's delta as it is), `rows(per_notch, row)` and
+  `steps(per_notch, pixels_per_step)` (whole units, the remainder kept; a touchpad gives a unit for each `row` or
+  `pixels_per_step` px), `.smooth()` to drop the rounding. `ScrollView::wheel_steps` and `VirtualScrollView::wheel_steps` take a
+  `WheelSteps` (a step per axis, and the Shift-swapped sideways wheel when it differs); `seek_slider(..).wheel(step, size)` and
+  `pill(..).on_wheel(step, f)` declare it on a control; a plugin that hears the compositor's axis multiplies
+  `bingux_shell_host::content::notches(axis)` by `WheelStep::units_for_notches`. The audit of every QML handler is in
+  `design/shell.md` "Wheel steps".
 - **State the host tells the tree.** `set_window_active(bool)` says whether the window the root is in has the keyboard (a header bar
   in the tree dims its title and window buttons while it has not; a root starts active), and `set_maximized(bool)` whether it fills
   its output (the maximise button shows Restore). A host that frames a window with a root of its own sets both from the window.

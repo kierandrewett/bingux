@@ -491,6 +491,7 @@ impl Component for NotificationHistory {
                     .height(Size::auto())
                     .max_height(Size::px(max))
                     .show_scrollbar(true)
+                    .wheel_steps(super::notification_list::notification_wheel_steps())
                     .child(sliding)
                     .into_element(),
                 None => sliding.into_element(),
