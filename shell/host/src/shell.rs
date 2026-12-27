@@ -2227,6 +2227,41 @@ impl<S: Stage> Shell<S> {
 
     // ---- requests ---------------------------------------------------------------------------------------------------
 
+    /// Serves what contents asked for about the size and place of a card that is open, and leaves every other request queued, in its
+    /// order and ahead of what is queued from here on. Returns whether anything was asked, served or not.
+    fn serve_geometry(&mut self) -> bool {
+        let requests = std::mem::take(&mut self.handle.queue.borrow_mut().requests);
+        let open = |id: PopupId| {
+            self.popups
+                .iter()
+                .any(|popup| popup.id == id && popup.is_open())
+        };
+        let (now, later): (Vec<Request>, Vec<Request>) =
+            requests.into_iter().partition(|request| match request {
+                Request::ResizePopup { id, .. } => open(*id),
+                Request::PopupNumber { id, property, .. } => {
+                    matches!(*property, "x" | "y" | "width" | "height") && open(*id)
+                }
+                _ => false,
+            });
+        let any = !now.is_empty() || !later.is_empty();
+        for request in now {
+            match request {
+                Request::ResizePopup { id, size } => self.resize_popup(id, size),
+                Request::PopupNumber {
+                    id,
+                    property,
+                    value,
+                } => self.popup_number(id, property, value),
+                _ => {}
+            }
+        }
+        let mut queue = self.handle.queue.borrow_mut();
+        let added = std::mem::replace(&mut queue.requests, later);
+        queue.requests.extend(added);
+        any
+    }
+
     /// Serves what contents asked for. Returns whether there was anything.
     fn serve_requests(&mut self, now: Instant) -> bool {
         let requests = std::mem::take(&mut self.handle.queue.borrow_mut().requests);
@@ -3555,9 +3590,11 @@ impl<S: Stage> Shell<S> {
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
         self.deferred = false;
-        // Each pane that is to be painted ticks first, and what the ticks ask of the host (a card that wants another size or place) is
-        // served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and not in the
-        // next, where the card would already be asking for a size a little further on.
+        // Each pane that is to be painted ticks first, and what the ticks ask of the host about the rectangle of a card (another size
+        // or place) is served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and
+        // not in the next, where the card would already be asking for a size a little further on. The rest of what they ask (a card
+        // shown, a popup opened, a motion) waits for the turn's pictures, as it always did: a card shown before the picture a
+        // turn left for the next would be shown empty.
         for node in &nodes {
             if let Some(pane) = self.panes.get_mut(node) {
                 let tick_started = Instant::now();
@@ -3566,7 +3603,7 @@ impl<S: Stage> Shell<S> {
             }
         }
         let served_started = Instant::now();
-        let served = self.serve_requests(now);
+        let served = self.serve_geometry();
         self.timing.part(Part::Requests, served_started);
         for node in nodes {
             // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
