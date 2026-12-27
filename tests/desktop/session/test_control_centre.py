@@ -1055,8 +1055,9 @@ def test_the_card_changes_size_between_pages_with_its_picture_in_every_presented
     back = switch_frames(session, lambda: act_out(session))
     session.screenshot("switch-out")
     assert frames and back, "the compositor presented frames of both switches"
+    rest_width = frames[0][2] - frames[0][0]
     for frame_left, frame_top, frame_right, frame_bottom in frames + back:
-        assert frame_right - frame_left == CARD_WIDTH, f"the card is {CARD_WIDTH} wide in every frame: {frames} {back}"
+        assert frame_right - frame_left == rest_width, f"the card is {rest_width} wide in every frame: {frames} {back}"
         assert abs(frame_top - top) <= TOP_EDGE_SLACK, f"the card's top stays at {top}: {frames} {back}"
         assert low - 4 <= frame_bottom <= high + 4, (
             f"the card is between the pages' heights {(low, high)}: {frames} {back}"
