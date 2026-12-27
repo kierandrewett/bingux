@@ -487,6 +487,18 @@ def extent(session: Session, shot, empty, rest: tuple[int, int, int, int]) -> fl
     return max(0.0, (grown_left / left_room + grown_right / right_room) / 2)
 
 
+def content_extent(session: Session, shot, empty, rest: tuple[int, int, int, int]) -> float | None:
+    """How far what the window shows has grown from its place to the whole output: the left and right edges of everything of the window
+    on screen, the client's picture included. A frame that is drawn a turn after the window moved is part of this and not told apart
+    from the window."""
+    found = box(shot, empty, BELOW_THE_BAR)
+    if found is None:
+        return None
+    left_room, right_room = rest[0], WIDTH - rest[2]
+    grown_left, grown_right = rest[0] - found[0], found[2] - rest[2]
+    return max(0.0, (grown_left / left_room + grown_right / right_room) / 2)
+
+
 def describe(frames, asked: float, progress) -> str:
     return ", ".join(
         f"[{frame.begin - asked:+.3f}..{frame.end - asked:+.3f} #{frame.id}: "
@@ -619,10 +631,12 @@ def test_with_reduced_motion_a_maximise_is_instant(start):
     rest = box(session.capture(), empty, BELOW_THE_BAR)
     assert rest is not None
     frames, asked = sampled(session, lambda: scene.click_button(1), 1.0)
+    keep(session, "reduced-motion", frames, asked)
     for frame in frames:
-        value = extent(session, frame.shot, empty, rest)
+        value = content_extent(session, frame.shot, empty, rest)
         assert value is None or value < 0.03 or value > 0.97, (
-            f"a part-way window at {frame.end - asked:+.3f} s: {value:.2f}"
+            f"a part-way window at {frame.end - asked:+.3f} s: {value:.2f}; "
+            + describe(frames, asked, lambda shot: content_extent(session, shot, empty, rest))
         )
     session.wait_until(lambda: scene.maximised(), 10, "the window to be maximised")
     session.log_report().assert_clean()
