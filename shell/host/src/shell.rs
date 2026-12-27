@@ -32,6 +32,7 @@ use crate::inset::Insets;
 use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
+use crate::probe;
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
 use crate::timing::{self, Over, Painted, Part, Timing};
 
@@ -1060,6 +1061,8 @@ pub struct Shell<S: Stage> {
     deferred: bool,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
+    /// The turns taken so far, in the trace lines that say what was written in which turn.
+    turn: u64,
     on_wake: Option<Box<dyn FnMut()>>,
 }
 
@@ -1099,6 +1102,7 @@ impl<S: Stage> Shell<S> {
             timing: Timing::default(),
             deferred: false,
             turn_pixels: 0,
+            turn: 0,
             on_wake: None,
         }
     }
@@ -1245,6 +1249,7 @@ impl<S: Stage> Shell<S> {
             return;
         }
         self.timing.begin();
+        self.turn += 1;
         self.turn_pixels = 0;
         // A panic in a content's turn unwinds out of here (the compositor catches it and delivers the next event). The flag is
         // cleared then too: left set, no request queued afterwards would ask the plugin thread for a turn again.
@@ -1598,6 +1603,19 @@ impl<S: Stage> Shell<S> {
                     &format!("shell: a popup could not be resized: {error}"),
                 );
             }
+        }
+        if self.timing.every() {
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-write turn={} mono_us={} node={} size={}x{}",
+                    self.turn,
+                    timing::mono_us(),
+                    node.0,
+                    rect.width,
+                    rect.height
+                ),
+            );
         }
     }
 
@@ -2827,6 +2845,23 @@ impl<S: Stage> Shell<S> {
             size_pending: false,
             place_pending: false,
         });
+        if self.timing.every() {
+            let seen = self
+                .popups
+                .last()
+                .map(|popup| (popup.spec.name.clone(), popup.rect));
+            let (name, rect) = seen.unwrap_or_default();
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-popup node={} name={} size={}x{}",
+                    node.0,
+                    name.replace(' ', "_"),
+                    rect.width,
+                    rect.height
+                ),
+            );
+        }
         self.sync_catcher(output.id);
         self.apply_views(id, &spec_views);
         self.refocus();
@@ -3573,6 +3608,9 @@ impl<S: Stage> Shell<S> {
             } else {
                 clean_damage(&damage, &pane.frame)
             };
+            if probe::enabled() && pane.draws {
+                probe::stamp(&mut pane.frame);
+            }
             let picture = Picture {
                 width: pane.frame.width(),
                 height: pane.frame.height(),
@@ -3600,6 +3638,20 @@ impl<S: Stage> Shell<S> {
             }
             match written {
                 Ok(()) => {
+                    if self.timing.every() {
+                        self.stage.log(
+                            Level::Info,
+                            &format!(
+                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={}",
+                                self.turn,
+                                timing::mono_us(),
+                                node.0,
+                                picture.width,
+                                picture.height,
+                                pane.scale
+                            ),
+                        );
+                    }
                     // A size that was asked for goes out with the picture drawn for it, in one transaction.
                     if let Some(popup) = self
                         .popups
@@ -3632,6 +3684,19 @@ impl<S: Stage> Shell<S> {
                                     &format!("shell: a popup could not be resized: {error}"),
                                 );
                             }
+                        }
+                        if self.timing.every() {
+                            self.stage.log(
+                                Level::Info,
+                                &format!(
+                                    "shell-write turn={} mono_us={} node={} size={}x{}",
+                                    self.turn,
+                                    timing::mono_us(),
+                                    node.0,
+                                    rect.width,
+                                    rect.height
+                                ),
+                            );
                         }
                     }
                     wrote = true;
