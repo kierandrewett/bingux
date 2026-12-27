@@ -83,7 +83,9 @@ def binaries(plugin_stack):
     wallpaper = plugin_stack.shell_plugin("bingux-shell-wallpaper")
     bar = plugin_stack.shell_plugin("bingux-shell-top-bar")
     if wallpaper is None or bar is None:
-        pytest.skip("bingux-shell-wallpaper or bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`")
+        pytest.skip(
+            "bingux-shell-wallpaper or bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`"
+        )
     return wallpaper, bar
 
 
@@ -159,9 +161,13 @@ def test_the_bar_shows_the_picture_through_a_blur_or_not_at_all(request, start, 
     blurred = gaussian(columns(scale, width, [BAR_FEATURES_AT]), SIGMA * scale)[span[0] * scale : span[1] * scale]
     slope, _, blur_error = fit(seen, blurred)
     _, _, bare_error = fit(seen, picture)
-    print(f"scale {scale}: against the blur slope {slope:.3f}, error {blur_error:.2f}; against the picture error {bare_error:.2f}")
+    print(
+        f"scale {scale}: against the blur slope {slope:.3f}, error {blur_error:.2f}; against the picture error {bare_error:.2f}"
+    )
     assert 0.2 < slope < 0.9, f"the bar's fill is translucent over the blur: the picture comes through by {slope:.2f}"
-    assert blur_error < 2.5, f"the bar is not the blur of the picture: it differs by {blur_error:.2f} levels (the picture itself: {bare_error:.2f})"
+    assert blur_error < 2.5, (
+        f"the bar is not the blur of the picture: it differs by {blur_error:.2f} levels (the picture itself: {bare_error:.2f})"
+    )
     assert bare_error > 4 * blur_error, "the bar shows the picture sharp"
     # Smooth: across the step no sample turns back, and no step between neighbours is larger than the Gaussian's by more than the
     # noise of the 8-bit pictures the blur is made through.

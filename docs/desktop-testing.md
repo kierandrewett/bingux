@@ -621,8 +621,9 @@ Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); n
 4. The cursor is the seat's (`cursor_shape`), not a node's; the host writes it on enter and move and clears it on leave.
 5. Every `pixels` write carries all the rows (`Pixels::encode`); damage only limits the GPU upload. A 2560x64 bar is
    655 KB per write. Partial payloads are already listed in design/shell.md.
-6. The blur plugin does not look at plugin `buffer` nodes, so the host writes the blur plugin's own `program` passes on
-   the node (`shell/host/src/blur.rs`, copied from `plugins/blur/src/program.rs` with a test of the plan's shape).
+6. The blur plugin does not look at plugin `buffer` nodes, so the host gives a node its blur as a `program` effect. The
+   program is Gnoblin's (`gnoblin::blur::plan`, written with `Effect::blur`), the one the blur plugin and a window's
+   `filter` draw; the host keeps no copy of it.
 7. `gnoblinctl` has no layer-shell listing and no tree dump, so tier 3 cannot assert node state and reads screenshots.
 8. `Host::insert_on_top` gives every unparented window to the root first on each call, so each surface that is made
    touches the windows' order.

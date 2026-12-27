@@ -50,11 +50,11 @@ pub mod stall;
 pub mod timing;
 pub mod worker;
 
-/// How the blur behind a surface looks: Gnoblin's own blur settings (`gnoblin::blur`).
-pub use gnoblin::blur::Settings as Blur;
 pub use chores::Chores;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
 pub use curve::Curve;
+/// How the blur behind a surface looks: Gnoblin's own blur settings (`gnoblin::blur`).
+pub use gnoblin::blur::Settings as Blur;
 pub use gnoblin_stage::GnoblinStage;
 pub use inset::Insets;
 pub use late_waker::LateWaker;
