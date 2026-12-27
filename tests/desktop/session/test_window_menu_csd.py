@@ -125,7 +125,13 @@ def right_clicks_open_the_card(session: Session, x: int, y: int, what: str) -> N
     region = (x, y, min(x + CARD[0], session.size[2]), min(y + CARD[1], session.size[3]))
     # The window is listed as soon as it has a size, before its first picture is on the screen: the picture the menu is compared
     # with must be the window's, not the black behind it.
-    session.wait_until(lambda: window_drawn(session, region) or None, 30, f"{what} to be drawn under the pointer")
+    deadline = time.monotonic() + 30
+    while not window_drawn(session, region):
+        if time.monotonic() > deadline:
+            session.screenshot("window-not-drawn")
+            shown = [(w["app_id"], w["x"], w["y"], w["width"], w["height"]) for w in session.windows()]
+            raise AssertionError(f"{what} is not drawn in {region}; the windows: {shown}")
+        time.sleep(0.5)
     for attempt in range(CLICKS):
         # The pointer arrives from elsewhere each time, as a hand brings it, and the press lasts as long as a person's does.
         session.move(x + 160, y + 120)
