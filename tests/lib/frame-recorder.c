@@ -1,21 +1,27 @@
-// A frame recorder for tests in a private Wayland session: it captures the first output over and over with
-// ext-image-copy-capture-v1 and keeps every frame the compositor presents, with the time the compositor gave it.
+// A frame recorder for tests in a private Wayland session: it captures the first output over and
+// over with ext-image-copy-capture-v1 and keeps every frame the compositor presents, with the time
+// the compositor gave it.
 //
 //   frame-recorder MAX_FRAMES
 //
-// The frames are kept in memory while recording and go nowhere near a disk (a busy disk stalls the compositor's plugins). Commands come on standard input, one per line:
+// The frames are kept in memory while recording and go nowhere near a disk (a busy disk stalls the
+// compositor's plugins). Commands come on standard input, one per line:
 //
 //   start   forget the frames kept so far and begin to record; answers "ok" at once
-//   stop    stop recording; answers one "frame INDEX ID FROM_NS TO_NS" line for each frame kept, then
-//           "done WIDTH HEIGHT STRIDE FORMAT COUNT" (FORMAT is the wl_shm format code), then the COUNT kept frames as bytes, one
-//           after another, each the output's rows (STRIDE bytes each, in the buffer's pixel format)
+//   stop    stop recording; answers one "frame INDEX ID FROM_NS TO_NS" line for each frame kept,
+//   then
+//           "done WIDTH HEIGHT STRIDE FORMAT COUNT" (FORMAT is the wl_shm format code), then the
+//           COUNT kept frames as bytes, one after another, each the output's rows (STRIDE bytes
+//           each, in the buffer's pixel format)
 //
-// A frame is "kept" when it is not the one before: the compositor answers a request with its latest frame at once, and the
-// `presentation_time` of that frame is the loop iteration it was presented in, not a time (Gnoblin sends its tick counter as milliseconds),
-// so it only tells one frame from another and gives their order. ID is that value. When a frame was on the screen is bracketed by this
-// program's own CLOCK_MONOTONIC readings: it was presented after the request before the one that returned it was sent (FROM_NS),
-// else that request would have returned it, and before this program saw it ready (TO_NS). Both are within a few milliseconds of each
-// other unless the machine is busy, and are never wrong. It talks to the compositor named by WAYLAND_DISPLAY only.
+// A frame is "kept" when it is not the one before: the compositor answers a request with its latest
+// frame at once, and the `presentation_time` of that frame is the loop iteration it was presented
+// in, not a time (Gnoblin sends its tick counter as milliseconds), so it only tells one frame from
+// another and gives their order. ID is that value. When a frame was on the screen is bracketed by
+// this program's own CLOCK_MONOTONIC readings: it was presented after the request before the one
+// that returned it was sent (FROM_NS), else that request would have returned it, and before this
+// program saw it ready (TO_NS). Both are within a few milliseconds of each other unless the machine
+// is busy, and are never wrong. It talks to the compositor named by WAYLAND_DISPLAY only.
 //
 // Built by tests/desktop/bxdesktop/frames.py with the protocols of tests/protocols/.
 #define _POSIX_C_SOURCE 200809L
@@ -54,7 +60,7 @@ static struct frame {
     uint64_t id;
     uint64_t from_ns;
     uint64_t to_ns;
-} * kept;
+}* kept;
 static int count;
 static bool recording;
 static uint64_t last_id = UINT64_MAX;
@@ -84,8 +90,8 @@ static void global(void* data, struct wl_registry* registry, uint32_t name, cons
     else if (strcmp(interface, wl_output_interface.name) == 0 && !output)
         output = wl_registry_bind(registry, name, &wl_output_interface, 1);
     else if (strcmp(interface, ext_output_image_capture_source_manager_v1_interface.name) == 0)
-        source_manager = wl_registry_bind(
-            registry, name, &ext_output_image_capture_source_manager_v1_interface, 1);
+        source_manager = wl_registry_bind(registry, name,
+                                          &ext_output_image_capture_source_manager_v1_interface, 1);
     else if (strcmp(interface, ext_image_copy_capture_manager_v1_interface.name) == 0)
         copy_manager =
             wl_registry_bind(registry, name, &ext_image_copy_capture_manager_v1_interface, 1);
@@ -172,8 +178,8 @@ static void frame_transform(void* data, struct ext_image_copy_capture_frame_v1* 
     (void)t;
 }
 
-static void frame_damage(void* data, struct ext_image_copy_capture_frame_v1* f, int32_t x, int32_t y,
-                         int32_t w, int32_t h) {
+static void frame_damage(void* data, struct ext_image_copy_capture_frame_v1* f, int32_t x,
+                         int32_t y, int32_t w, int32_t h) {
     (void)data;
     (void)f;
     (void)x;
@@ -197,8 +203,9 @@ static void frame_ready(void* data, struct ext_image_copy_capture_frame_v1* f) {
     drop_frame();
     if (!recording)
         return;
-    // The compositor answers a request with its latest frame at once, so a frame is asked for again a little before the next one
-    // is due (the output is drawn at most every 16 ms) and not in a loop that copies the same picture a thousand times a second.
+    // The compositor answers a request with its latest frame at once, so a frame is asked for again
+    // a little before the next one is due (the output is drawn at most every 16 ms) and not in a
+    // loop that copies the same picture a thousand times a second.
     long pause_ns = 10000000;
     if (pending_id != last_id) {
         kept[count].id = pending_id;
@@ -249,7 +256,8 @@ int main(int argc, char** argv) {
     if (max_frames <= 0)
         die("MAX_FRAMES must be positive");
 
-    // A recorder that takes the machine's time from the compositor makes the motions it records slower.
+    // A recorder that takes the machine's time from the compositor makes the motions it records
+    // slower.
     setpriority(PRIO_PROCESS, 0, 10);
 
     display = wl_display_connect(NULL);
@@ -327,7 +335,8 @@ int main(int argc, char** argv) {
                     wl_display_roundtrip(display);
                     for (int i = 0; i < count; i++)
                         printf("frame %d %llu %llu %llu\n", i, (unsigned long long)kept[i].id,
-                               (unsigned long long)kept[i].from_ns, (unsigned long long)kept[i].to_ns);
+                               (unsigned long long)kept[i].from_ns,
+                               (unsigned long long)kept[i].to_ns);
                     printf("done %u %u %u %u %d\n", width, height, stride, format, count);
                     if (fwrite(memory, one, (size_t)count, stdout) != (size_t)count)
                         die("cannot write the frames");
