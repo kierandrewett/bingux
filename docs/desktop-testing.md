@@ -597,6 +597,19 @@ dock hover scenarios, writes the numbers to `smoothness-<scenario>.json` in the 
 where a card's size and picture disagree. Run it with both variables set, `--renderer software|gles`, and
 `BINGUX_SMOOTHNESS_SCALE` for the output's scale.
 
+How the numbers are read:
+
+- A frame agrees when the picture's own rectangle, as its stamp places it, lies inside the card's rectangle with the same margin on
+  opposite sides. The card's rectangle is everything that differs from the empty screen, so it includes what the compositor draws
+  around a node (nothing on GLES, a few pixels on each side in software): the check is on how the margins compare, not on the card's
+  rectangle being the picture's.
+- A card that fades or scales in its own motion blurs the stamp, so the frames just after a recorded `note()` (one second) are not
+  judged; a card with no readable stamp at any other time (`frames_unreadable_at_rest`) is a picture stretched over its node.
+- `turns_out_of_step` counts the turns after which the node's size and picture disagree, over the whole log: a turn that writes a
+  picture alone keeps the size an earlier turn gave, so the log is read from the start and the recording's turns are picked after.
+- `turn_gap_ms` is the gap between the turns that wrote to the card, pauses included; `burst_gap_ms` is the gaps of 100 ms or less,
+  the rhythm of one motion (its median, 90th percentile and spread).
+
 ## Log policy
 
 `bxdesktop/logs.py` sorts every log line that looks wrong into one of three classes. `error` fails the test

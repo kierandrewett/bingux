@@ -36,6 +36,8 @@ pytestmark = pytest.mark.needs_gnoblin
 
 SCALE = float(os.environ.get("BINGUX_SMOOTHNESS_SCALE", "2"))
 LIMIT = 200
+# How long after a card starts a motion of its own (a fade of 160 ms, a tooltip's dwell before it) its frames are left unjudged.
+MOTION_S = 1.0
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +68,7 @@ class Recording:
         self.recorder.limit = LIMIT
         self.frames: list = []
         self.began = self.ended = 0.0
+        self.moments: list[float] = []
 
     def __enter__(self) -> Recording:
         self.recorder.start()
@@ -76,6 +79,10 @@ class Recording:
         self.ended = time.monotonic()
         self.frames = list(self.recorder.stop())
 
+    def note(self) -> None:
+        """A moment at which a card starts a motion of its own (opening, closing, fading in)."""
+        self.moments.append(time.monotonic())
+
 
 def scenario(session: Session, name: str, recording: Recording, blank, popup: str, region=None) -> dict:
     """Reads a recording: the numbers of the card that opened as `popup`, written to the artefacts."""
@@ -84,9 +91,18 @@ def scenario(session: Session, name: str, recording: Recording, blank, popup: st
     nodes = [node for node, (called, _) in opened.items() if called == popup]
     assert nodes, f"the host logged no popup named {popup}: {opened}"
     node = nodes[-1]
-    written = [w for w in smoothness.writes(lines) if recording.began - 1.0 <= w.at <= recording.ended + 0.2]
+    written = smoothness.writes(lines)
     readings = smoothness.read(recording.frames, blank.pixels, region)
-    result = smoothness.summary(readings, written, node, opened[node][1])
+    window = (recording.began - 1.0, recording.ended + 0.2)
+    result = smoothness.summary(readings, written, node, opened[node][1], window)
+    # A card fades and scales in its own motion, which blurs the stamp: those frames cannot be read and are not judged.
+    result["frames_unreadable_at_rest"] = len(
+        [
+            r
+            for r in readings
+            if r.unreadable and not any(at <= (r.begin + r.end) / 2 <= at + MOTION_S for at in recording.moments)
+        ]
+    )
     result["scenario"] = name
     result["scale"] = SCALE
     result["slow_turns"] = len([line for line in lines if "shell: slow turn" in line or "shell: slow callback" in line])
@@ -95,6 +111,7 @@ def scenario(session: Session, name: str, recording: Recording, blank, popup: st
             "at": round((r.begin + r.end) / 2 - recording.began, 3),
             "box": r.box,
             "mark": r.mark and [r.mark.width, r.mark.height],
+            "margins": r.margins(),
             "error": r.error(),
         }
         for r in readings
@@ -107,7 +124,9 @@ def scenario(session: Session, name: str, recording: Recording, blank, popup: st
 def settled_card(result: dict) -> None:
     """What every card must show in every frame: the picture drawn for its size, and nothing stretched."""
     assert result["frames_with_card"], "the recording shows the card"
-    assert result["frames_unreadable"] == 0, f"stamps stretched past reading in {result['frames_unreadable']} frames"
+    assert result["frames_unreadable_at_rest"] == 0, (
+        f"stamps stretched past reading in {result['frames_unreadable_at_rest']} frames"
+    )
     assert result["frames_disagreeing"] == 0, (
         f"{result['frames_disagreeing']} frames show a picture drawn for another size"
     )
@@ -141,8 +160,10 @@ def test_opening_and_closing_the_control_centre_keeps_its_picture_with_its_size(
     blank = session.settled()
     with Recording(session) as recording:
         for _ in range(2):
+            recording.note()
             request(session, "open")
             time.sleep(1.2)
+            recording.note()
             request(session, "close")
             time.sleep(1.0)
     result = scenario(session, "control-centre-open-close", recording, blank, "bingux-controls")
@@ -150,23 +171,39 @@ def test_opening_and_closing_the_control_centre_keeps_its_picture_with_its_size(
     assert result["turns_out_of_step"] == 0, (
         f"{result['turns_out_of_step']} turns left the node's size and picture apart"
     )
-    assert result["frames_unreadable"] == 0
+    assert result["frames_unreadable_at_rest"] == 0
     assert result["frames_disagreeing"] == 0
+
+
+def wait_dock_at_scale(session: Session, geometry: Geometry):
+    """`wait_dock` for an output that is not at scale 1: the geometry is in logical pixels, the captures are in the output's."""
+    x, y = geometry.tile_x(0), geometry.y
+
+    def drawn() -> bool:
+        box = tuple(round(value * SCALE) for value in (x - 20, y - 20, x + 20, y + 20))
+        return not session.capture().is_blank(box, spread=6)
+
+    session.wait_until(drawn, 40.0, "the dock to be drawn")
+    return session.settled(tuple(round(value * SCALE) for value in geometry.region))
 
 
 def test_resting_on_a_dock_tile_keeps_the_tooltip_with_its_picture(dock_start):  # noqa: F811
     session = dock_start()
     at_scale(session)
     geometry = Geometry(session, 2)
-    blank = wait_dock(session, geometry)
+    blank = wait_dock_at_scale(session, geometry)
     x = geometry.tile_x(0)
     # Where the tooltip's card shows, in the frames' own pixels: over the tile, above the dock.
     above = tuple(round(value * SCALE) for value in (x - 200, geometry.top - 90, x + 200, geometry.top - 2))
     with Recording(session) as recording:
         for _ in range(3):
+            recording.note()
             session.move(x, int(geometry.centre_y), settle=1.2)
+            recording.note()
             session.move(x, int(geometry.top) - 200, settle=0.8)
     result = scenario(session, "dock-hover", recording, blank, "bingux-dock-tooltip", region=above)
     assert result["turns_out_of_step"] == 0, (
         f"{result['turns_out_of_step']} turns left the node's size and picture apart"
     )
+    assert result["frames_unreadable_at_rest"] == 0
+    assert result["frames_disagreeing"] == 0

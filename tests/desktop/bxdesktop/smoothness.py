@@ -25,6 +25,10 @@ import numpy as np
 MAGIC = (0xA5, 0x5A, 0xC3)
 # The mark's first pixel, in the picture's own pixels, and what follows it (`probe::mark`).
 MARK_AT = (60, 6)
+# The most the compositor draws outside a node's rectangle on any side (a shadow or an outline), in frame pixels.
+HALO = 8
+# Turns of one motion are this close (milliseconds) at most; a longer gap is a pause between motions.
+BURST_MS = 100.0
 WRITE = re.compile(r"shell-write turn=(\d+) mono_us=(\d+) node=(\d+) (picture|size)=(\d+)x(\d+)(?: scale=([\d.]+))?")
 POPUP = re.compile(r"shell-popup node=(\d+) name=(\S*)(?: size=(\d+)x(\d+))?")
 
@@ -77,34 +81,37 @@ class Reading:
     def size(self) -> tuple[int, int] | None:
         return None if self.box is None else (self.box[2] - self.box[0], self.box[3] - self.box[1])
 
-    def error(self) -> int | None:
-        """How far the card is from being its picture scaled evenly, in pixels: its width against the picture's width at the scale its
-        height gives, and where the stamp lies in the card against where that scale puts it. None where the frame cannot say (no
-        card, or a stamp the stretch has blurred past reading, which `unreadable` counts)."""
+    def margins(self) -> tuple[int, int, int, int] | None:
+        """How far the picture's own rectangle (where its stamp puts it, one picture pixel to a frame pixel) lies inside the card's
+        rectangle: left, top, right, bottom. The card's rectangle is everything that differs from the empty screen, so it takes in what
+        the compositor draws around the node (a shadow or an outline: none on GLES, two pixels a side in software); a picture drawn for
+        another size leaves the margins of one pair of sides unlike. None where the frame cannot say."""
         if self.box is None or self.mark is None:
             return None
-        width, height = self.size or (0, 0)
-        scale = height / self.mark.height
-        placed = (self.mark.x - self.box[0], self.mark.y - self.box[1])
-        return round(
-            max(
-                abs(width - self.mark.width * scale),
-                abs(placed[0] - MARK_AT[0] * scale),
-                abs(placed[1] - MARK_AT[1] * scale),
-            )
+        left = self.mark.x - MARK_AT[0]
+        top = self.mark.y - MARK_AT[1]
+        return (
+            left - self.box[0],
+            top - self.box[1],
+            self.box[2] - (left + self.mark.width),
+            self.box[3] - (top + self.mark.height),
         )
 
+    def error(self) -> int | None:
+        """How far the card is from showing its picture as drawn, in pixels: the larger of how unlike the margins of opposite sides
+        are, and how far any margin lies outside what the compositor draws around a node (`HALO`). None where the frame cannot say (no
+        card, or a stamp that a stretch or a motion's scale has blurred past reading, which `unreadable` counts)."""
+        margins = self.margins()
+        if margins is None:
+            return None
+        left, top, right, bottom = margins
+        outside = max(max(0, -side, side - HALO) for side in margins)
+        return max(abs(left - right), abs(top - bottom), outside)
+
     def agrees(self, slack: int = 3) -> bool | None:
-        """Whether the picture on the card was drawn for the card's size in this frame (a card that a motion scales evenly agrees)."""
+        """Whether the picture on the card was drawn for the card's size in this frame."""
         error = self.error()
         return None if error is None else error <= slack
-
-    @property
-    def scale(self) -> float | None:
-        """How much bigger the card is than its picture: 1 at rest, other than 1 only while a motion scales it."""
-        if self.box is None or self.mark is None:
-            return None
-        return (self.size or (0, 0))[1] / self.mark.height
 
     @property
     def unreadable(self) -> bool:
@@ -241,17 +248,29 @@ def cadence(times: list[float]) -> Cadence:
     )
 
 
-def summary(readings: list[Reading], written: list[Write], node: int, opened: tuple[int, int] | None = None) -> dict:
-    """The numbers of one scenario: what the frames show, what the log says, how evenly each came."""
+def summary(
+    readings: list[Reading],
+    written: list[Write],
+    node: int,
+    opened: tuple[int, int] | None = None,
+    window: tuple[float, float] | None = None,
+) -> dict:
+    """The numbers of one scenario: what the frames show, what the log says, how evenly each came.
+
+    `written` is every write of the run, not only those of the recording: a turn that wrote a picture alone leaves the node at the size an
+    earlier turn gave it, and a log cut at the start of the recording does not know that size. `window` (seconds of the log's clock) then
+    picks the turns that count."""
     seen = [reading for reading in readings if reading.box is not None]
     judged = [reading for reading in seen if reading.agrees() is not None]
     bad = [reading for reading in judged if not reading.agrees()]
     unreadable = [reading for reading in seen if reading.unreadable]
-    turns = states(written, node, opened)
+    turns = [state for state in states(written, node, opened) if window is None or window[0] <= state.at <= window[1]]
     judged_turns = [state for state in turns if state.agrees is not None]
     out_of_step = [state for state in judged_turns if not state.agrees]
     frame_gaps = cadence([(reading.begin + reading.end) / 2 for reading in seen])
     turn_gaps = cadence([state.at for state in turns])
+    # The turns of one motion come close together; the gaps between motions (the typist's pauses) are not its rhythm.
+    burst_gaps = [gap for gap in turn_gaps.values if gap <= BURST_MS]
     heights = [reading.size[1] for reading in seen if reading.size]
     steps = [abs(later - earlier) for earlier, later in zip(heights, heights[1:], strict=False) if later != earlier]
     return {
@@ -261,7 +280,6 @@ def summary(readings: list[Reading], written: list[Write], node: int, opened: tu
         "frames_disagreeing": len(bad),
         "frames_unreadable": len(unreadable),
         "worst_frame_error_px": max((r.error() or 0 for r in judged), default=0),
-        "frames_scaled_by_motion": len([r for r in judged if abs((r.scale or 1.0) - 1.0) > 0.01]),
         "turns_written": len(turns),
         "turns_judged": len(judged_turns),
         "turns_out_of_step": len(out_of_step),
@@ -274,6 +292,12 @@ def summary(readings: list[Reading], written: list[Write], node: int, opened: tu
             "p50": round(turn_gaps.p50, 1),
             "p90": round(turn_gaps.p90, 1),
             "worst": round(turn_gaps.worst, 1),
+        },
+        "burst_gap_ms": {
+            "count": len(burst_gaps),
+            "p50": round(statistics.median(burst_gaps), 1) if burst_gaps else 0.0,
+            "p90": round(sorted(burst_gaps)[int(0.9 * (len(burst_gaps) - 1))], 1) if burst_gaps else 0.0,
+            "stdev": round(statistics.pstdev(burst_gaps), 1) if burst_gaps else 0.0,
         },
         "height_step_px": {
             "p50": statistics.median(steps) if steps else 0,
