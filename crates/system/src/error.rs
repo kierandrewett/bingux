@@ -98,6 +98,13 @@ impl From<zbus::Error> for Error {
             }
             zbus::Error::InputOutput(io) => Self::unavailable(format!("D-Bus: {io}")),
             zbus::Error::Address(text) => Self::unavailable(format!("D-Bus: {text}")),
+            zbus::Error::IncorrectType
+            | zbus::Error::SignatureMismatch(..)
+            | zbus::Error::ExcessData
+            | zbus::Error::InvalidField
+            | zbus::Error::InvalidReply => {
+                Self::invalid(format!("unexpected D-Bus value: {error}"))
+            }
             other => Self::failed(format!("D-Bus: {other}")),
         }
     }
@@ -106,12 +113,6 @@ impl From<zbus::Error> for Error {
 impl From<zbus::fdo::Error> for Error {
     fn from(error: zbus::fdo::Error) -> Self {
         zbus::Error::from(error).into()
-    }
-}
-
-impl From<zbus::zvariant::Error> for Error {
-    fn from(error: zbus::zvariant::Error) -> Self {
-        Self::invalid(format!("unexpected D-Bus value: {error}"))
     }
 }
 

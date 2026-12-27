@@ -106,9 +106,10 @@ use bsm_proto::progress::ProgressModel;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zbus::Connection;
+use zbus::Variant;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{self, StructureBuilder, Value};
+use zbus::wire::StructureBuilder;
 
 use super::api::{CallTx, DbusCall, RtInput};
 use crate::core::{
@@ -136,7 +137,7 @@ pub enum BusKind {
     Address(String),
 }
 
-pub(crate) fn builder(kind: &BusKind) -> zbus::Result<zbus::connection::Builder<'static>> {
+pub(crate) fn builder(kind: &BusKind) -> zbus::connection::Builder<'static> {
     match kind {
         BusKind::System => zbus::connection::Builder::system(),
         BusKind::Session => zbus::connection::Builder::session(),
@@ -366,28 +367,31 @@ pub(crate) mod status_key {
     pub const OPERATION: &str = "operation";
 }
 
-pub(crate) fn status_dict(s: &StatusInfo) -> Result<HashMap<String, Value<'static>>, BsmError> {
+pub(crate) fn status_dict(s: &StatusInfo) -> Result<HashMap<String, Variant<'static>>, BsmError> {
     use status_key as k;
-    let mut m: HashMap<String, Value<'static>> = HashMap::new();
-    m.insert(k::SEAT.into(), Value::from(name_of(&s.seat)));
+    let mut m: HashMap<String, Variant<'static>> = HashMap::new();
+    m.insert(k::SEAT.into(), Variant::from(name_of(&s.seat)));
     if let Some(u) = s.selected_uid {
-        m.insert(k::SELECTED_UID.into(), Value::from(u));
+        m.insert(k::SELECTED_UID.into(), Variant::from(u));
     }
     if let Some(u) = s.last_used_uid {
-        m.insert(k::LAST_USED_UID.into(), Value::from(u));
+        m.insert(k::LAST_USED_UID.into(), Variant::from(u));
     }
     if let Some(f) = &s.foreground {
-        m.insert(k::FOREGROUND.into(), Value::from(f.clone()));
+        m.insert(k::FOREGROUND.into(), Variant::from(f.clone()));
     }
-    m.insert(k::REVISION.into(), Value::from(s.revision));
+    m.insert(k::REVISION.into(), Variant::from(s.revision));
     m.insert(
         k::GREETER_CONNECTED.into(),
-        Value::from(s.greeter_connected),
+        Variant::from(s.greeter_connected),
     );
-    m.insert(k::HELPER_CONNECTED.into(), Value::from(s.helper_connected));
+    m.insert(
+        k::HELPER_CONNECTED.into(),
+        Variant::from(s.helper_connected),
+    );
     m.insert(
         k::OUTPUTS.into(),
-        Value::from(u32::try_from(s.outputs).unwrap_or(u32::MAX)),
+        Variant::from(u32::try_from(s.outputs).unwrap_or(u32::MAX)),
     );
     if let Some(op) = &s.operation {
         let (id, kind, phase, state, reason, session) = transition_row(op);
@@ -400,7 +404,7 @@ pub(crate) fn status_dict(s: &StatusInfo) -> Result<HashMap<String, Value<'stati
             .add_field(session)
             .build()
             .map_err(|e| err(ErrorCode::Internal, format!("status operation: {e}")))?;
-        m.insert(k::OPERATION.into(), Value::Structure(st));
+        m.insert(k::OPERATION.into(), Variant::Structure(st));
     }
     Ok(m)
 }
@@ -462,7 +466,7 @@ pub(crate) fn validate_image_fd(what: &str, fd: &OwnedFd) -> Result<FdHandle, Bs
     Ok(FdHandle(Arc::new(unsafe { OwnedFd::from_raw_fd(dup) })))
 }
 
-fn image_arg(what: &str, fds: Vec<zvariant::OwnedFd>) -> Result<Option<FdHandle>, BsmError> {
+fn image_arg(what: &str, fds: Vec<zbus::OwnedFd>) -> Result<Option<FdHandle>, BsmError> {
     let mut fds = fds;
     match fds.len() {
         0 => Ok(None),
@@ -487,8 +491,8 @@ pub(crate) struct PublishArgs {
 
 pub(crate) fn build_publish(
     a: PublishArgs,
-    wallpaper_fd: Vec<zvariant::OwnedFd>,
-    avatar_fd: Vec<zvariant::OwnedFd>,
+    wallpaper_fd: Vec<zbus::OwnedFd>,
+    avatar_fd: Vec<zbus::OwnedFd>,
 ) -> Result<PublishRequest, BsmError> {
     let color_scheme = match a.color_scheme.as_str() {
         "dark" => ColorScheme::Dark,
@@ -754,7 +758,7 @@ impl Service {
         &self,
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
-    ) -> Result<HashMap<String, Value<'static>>, SessionError> {
+    ) -> Result<HashMap<String, Variant<'static>>, SessionError> {
         match self
             .run(conn, &hdr, Method::GetStatus, self.timeouts.call)
             .await?
@@ -916,8 +920,8 @@ impl Service {
         clock_format: String,
         reduce_motion: bool,
         show_personal_images: bool,
-        wallpaper_fd: Vec<zvariant::OwnedFd>,
-        avatar_fd: Vec<zvariant::OwnedFd>,
+        wallpaper_fd: Vec<zbus::OwnedFd>,
+        avatar_fd: Vec<zbus::OwnedFd>,
         #[zbus(connection)] conn: &Connection,
         #[zbus(header)] hdr: Header<'_>,
     ) -> Result<(), SessionError> {
@@ -1304,7 +1308,7 @@ pub fn spawn_with(
     let thread = std::thread::Builder::new()
         .name("bsm-dbus".into())
         .spawn(move || {
-            async_io::block_on(serve(kind, calls, config.timeouts, worker, rx, ready_tx));
+            zbus::block_on(serve(kind, calls, config.timeouts, worker, rx, ready_tx));
         })
         .map_err(|e| {
             err(
@@ -1377,7 +1381,6 @@ async fn connect_service(
     use zbus::fdo::{RequestNameFlags, RequestNameReply};
     let bus = |e: zbus::Error| err(ErrorCode::Internal, format!("D-Bus: {e}"));
     let conn = builder(kind)
-        .map_err(bus)?
         .serve_at(
             BUS_PATH,
             Service {
@@ -1386,14 +1389,13 @@ async fn connect_service(
                 in_flight: Arc::default(),
             },
         )
-        .map_err(bus)?
         .build()
         .await
         .map_err(bus)?;
     // The builder's own `name()` would queue behind a current owner and report success;
     // ask without queueing so that a second instance fails instead of idling silently.
     match conn
-        .request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
+        .request_name_with_flags(BUS_NAME, RequestNameFlags::DO_NOT_QUEUE)
         .await
     {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => Ok(conn),
@@ -1834,9 +1836,7 @@ mod tests {
             },
         )
         .expect("spawn");
-        let conn = async_io::block_on(async {
-            super::builder(&bus.kind()).unwrap().build().await.unwrap()
-        });
+        let conn = zbus::block_on(async { super::builder(&bus.kind()).build().await.unwrap() });
         Rig {
             _bus: bus,
             handle,
@@ -1847,10 +1847,10 @@ mod tests {
 
     fn call<B, R>(conn: &zbus::Connection, member: &str, body: &B) -> Result<R, zbus::Error>
     where
-        B: Serialize + zvariant::DynamicType,
-        R: DeserializeOwned + zvariant::Type,
+        B: Serialize + zbus::DynamicType,
+        R: DeserializeOwned + zbus::Type,
     {
-        async_io::block_on(async {
+        zbus::block_on(async {
             let m = conn
                 .call_method(Some(BUS_NAME), BUS_PATH, Some(BUS_INTERFACE), member, body)
                 .await?;
@@ -1868,7 +1868,7 @@ mod tests {
     #[test]
     fn introspection_matches_constant() {
         let r = rig(sample_script(), Timeouts::default());
-        let xml: String = async_io::block_on(async {
+        let xml: String = zbus::block_on(async {
             let m = r
                 .conn
                 .call_method(
@@ -1967,7 +1967,7 @@ mod tests {
             )]
         );
 
-        let status: HashMap<String, zvariant::OwnedValue> = call(c, "GetStatus", &()).unwrap();
+        let status: HashMap<String, zbus::OwnedVariant> = call(c, "GetStatus", &()).unwrap();
         assert_eq!(status["seat"].downcast_ref::<String>().unwrap(), "greeter");
         assert_eq!(status["selected_uid"].downcast_ref::<u32>().unwrap(), 1000);
         assert!(!status.contains_key("last_used_uid"));
@@ -1979,7 +1979,7 @@ mod tests {
         assert!(status["greeter_connected"].downcast_ref::<bool>().unwrap());
         assert!(!status["helper_connected"].downcast_ref::<bool>().unwrap());
         assert_eq!(status["outputs"].downcast_ref::<u32>().unwrap(), 2);
-        assert!(matches!(&*status["operation"], Value::Structure(_)));
+        assert!(matches!(&*status["operation"], Variant::Structure(_)));
 
         call::<_, ()>(c, "SelectGreeterUser", &(1000u32,)).unwrap();
         assert_eq!(
@@ -2071,8 +2071,8 @@ mod tests {
                 "24h",
                 false,
                 true,
-                Vec::<zvariant::Fd>::new(),
-                Vec::<zvariant::Fd>::new(),
+                Vec::<zbus::Fd>::new(),
+                Vec::<zbus::Fd>::new(),
             ),
         )
         .unwrap_err();
@@ -2140,9 +2140,7 @@ mod tests {
             },
         )
         .expect("spawn");
-        let conn = async_io::block_on(async {
-            super::builder(&bus.kind()).unwrap().build().await.unwrap()
-        });
+        let conn = zbus::block_on(async { super::builder(&bus.kind()).build().await.unwrap() });
         let c2 = conn.clone();
         let first = std::thread::spawn(move || call::<_, u64>(&c2, "RequestReboot", &()));
         std::thread::sleep(Duration::from_millis(300));
@@ -2165,13 +2163,13 @@ mod tests {
         let ro = File::open(&img).unwrap();
         let wo = File::create(dir.path().join("w")).unwrap();
         let (pr, _pw) = pipe();
-        let none: Vec<zvariant::Fd> = Vec::new();
+        let none: Vec<zbus::Fd> = Vec::new();
 
         let publish = |scheme: &str,
                        accent: &str,
                        clock: &str,
-                       wall: Vec<zvariant::Fd>,
-                       avatar: Vec<zvariant::Fd>| {
+                       wall: Vec<zbus::Fd>,
+                       avatar: Vec<zbus::Fd>| {
             call::<_, ()>(
                 c,
                 "PublishAppearance",
@@ -2186,44 +2184,19 @@ mod tests {
             )
         };
 
-        publish(
-            "dark",
-            "#112233",
-            "24h",
-            vec![zvariant::Fd::from(&ro)],
-            none,
-        )
-        .unwrap();
+        publish("dark", "#112233", "24h", vec![zbus::Fd::from(&ro)], none).unwrap();
         invalid(publish("purple", "#112233", "24h", vec![], vec![]).unwrap_err());
         invalid(publish("dark", "#112233", "13h", vec![], vec![]).unwrap_err());
         invalid(publish("dark", &"#".repeat(40), "24h", vec![], vec![]).unwrap_err());
-        invalid(
-            publish(
-                "dark",
-                "#112233",
-                "24h",
-                vec![zvariant::Fd::from(&wo)],
-                vec![],
-            )
-            .unwrap_err(),
-        );
-        invalid(
-            publish(
-                "dark",
-                "#112233",
-                "24h",
-                vec![],
-                vec![zvariant::Fd::from(&wo)],
-            )
-            .unwrap_err(),
-        );
+        invalid(publish("dark", "#112233", "24h", vec![zbus::Fd::from(&wo)], vec![]).unwrap_err());
+        invalid(publish("dark", "#112233", "24h", vec![], vec![zbus::Fd::from(&wo)]).unwrap_err());
         let pr_file = File::from(pr);
         invalid(
             publish(
                 "dark",
                 "#112233",
                 "24h",
-                vec![zvariant::Fd::from(&pr_file)],
+                vec![zbus::Fd::from(&pr_file)],
                 vec![],
             )
             .unwrap_err(),
@@ -2233,7 +2206,7 @@ mod tests {
                 "dark",
                 "#112233",
                 "24h",
-                vec![zvariant::Fd::from(&ro), zvariant::Fd::from(&ro)],
+                vec![zbus::Fd::from(&ro), zbus::Fd::from(&ro)],
                 vec![],
             )
             .unwrap_err(),
@@ -2248,13 +2221,15 @@ mod tests {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(BUS_INTERFACE)
-            .unwrap()
             .path(BUS_PATH)
-            .unwrap()
-            .build();
-        let mut stream =
-            async_io::block_on(zbus::MessageStream::for_match_rule(rule, &r.conn, Some(64)))
-                .unwrap();
+            .build()
+            .unwrap();
+        let mut stream = zbus::block_on(zbus::MessageStream::for_match_rule(
+            rule,
+            &r.conn,
+            std::num::NonZeroUsize::new(64),
+        ))
+        .unwrap();
 
         let mut model = ProgressModel::new("s0000000a".into(), 77);
         model.reach(Stage::AuthAccepted);
@@ -2321,7 +2296,7 @@ mod tests {
         }
 
         let mut got: Vec<(String, zbus::Message)> = Vec::new();
-        async_io::block_on(async {
+        zbus::block_on(async {
             while got.len() < 12 {
                 let m = futures_lite::future::or(async { stream.next().await }, async {
                     Timer::after(Duration::from_secs(5)).await;

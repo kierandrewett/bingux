@@ -24,7 +24,7 @@ lofty = "0.22"
 # Freedesktop thumbnails of films.
 png = "0.17"
 # MPRIS on the session bus.
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus = "6.9"
 async-channel = "2"
 # Settings and the Last.fm account.
 serde = { version = "1", features = ["derive"] }

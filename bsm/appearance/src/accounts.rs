@@ -30,9 +30,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use zbus::blocking::Connection;
+use zbus::OwnedObjectPath;
 use zbus::proxy;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::{Connection, block_on};
 
 use crate::publish::ACCOUNTS_SERVICE_ICONS;
 
@@ -609,30 +609,33 @@ trait AccountsUser {
 
 /// Asks AccountsService for its cached users on the system bus.
 pub fn query_accounts_service() -> zbus::Result<Vec<AccountsServiceUser>> {
-    let connection = Connection::system()?;
-    let accounts = AccountsProxyBlocking::new(&connection)?;
-    let mut users = Vec::new();
-    for path in accounts.list_cached_users()? {
-        let user = AccountsUserProxyBlocking::builder(&connection)
-            .path(path)?
-            .cache_properties(zbus::proxy::CacheProperties::No)
-            .build()?;
-        let Ok(uid) = user.uid().map(u32::try_from) else {
-            continue;
-        };
-        let Ok(uid) = uid else { continue };
-        users.push(AccountsServiceUser {
-            uid,
-            user_name: user.user_name().unwrap_or_default(),
-            real_name: user.real_name().unwrap_or_default(),
-            icon_file: user.icon_file().unwrap_or_default(),
-            locked: user.locked().ok(),
-            // A user whose flag cannot be read is treated as a system account: fail closed.
-            system_account: user.system_account().unwrap_or(true),
-            local: user.local_account().ok(),
-        });
-    }
-    Ok(users)
+    block_on(async {
+        let connection = Connection::system().await?;
+        let accounts = AccountsProxy::new(&connection).await?;
+        let mut users = Vec::new();
+        for path in accounts.list_cached_users().await? {
+            let user = AccountsUserProxy::builder(&connection)
+                .path(path)
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()
+                .await?;
+            let Ok(uid) = user.uid().await.map(u32::try_from) else {
+                continue;
+            };
+            let Ok(uid) = uid else { continue };
+            users.push(AccountsServiceUser {
+                uid,
+                user_name: user.user_name().await.unwrap_or_default(),
+                real_name: user.real_name().await.unwrap_or_default(),
+                icon_file: user.icon_file().await.unwrap_or_default(),
+                locked: user.locked().await.ok(),
+                // A user whose flag cannot be read is treated as a system account: fail closed.
+                system_account: user.system_account().await.unwrap_or(true),
+                local: user.local_account().await.ok(),
+            });
+        }
+        Ok(users)
+    })
 }
 
 #[cfg(test)]

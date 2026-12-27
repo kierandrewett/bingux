@@ -27,10 +27,11 @@
 //! Exercised against the service of `runtime::dbus` on a private bus only.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::os::fd::BorrowedFd;
 use std::time::{Duration, Instant};
 
-use async_io::{Timer, block_on};
+use async_io::Timer;
 use bsm_proto::control::{Appearance, MonitorEvent};
 use bsm_proto::error::ErrorCode;
 use bsm_proto::paths::{BUS_INTERFACE, BUS_NAME, BUS_PATH};
@@ -40,8 +41,9 @@ use bsm_proto::state::{Generation, OperationId, SessionId};
 use futures_lite::StreamExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use zbus::zvariant::{self, DynamicType, OwnedValue, Value};
+use zbus::block_on;
 use zbus::{Connection, Message, MessageStream};
+use zbus::{DynamicType, OwnedVariant, Variant};
 
 use super::dbus::{
     ALL_CODES, BusKind, OutputRow, SessionRow, TransitionRow, UserRow, builder,
@@ -100,12 +102,6 @@ impl From<zbus::Error> for ClientError {
                 message: e.to_string(),
             },
         }
-    }
-}
-
-impl From<zvariant::Error> for ClientError {
-    fn from(e: zvariant::Error) -> Self {
-        Self::local(None, format!("malformed reply: {e}"))
     }
 }
 
@@ -187,19 +183,19 @@ fn operation_info(r: TransitionRow) -> Result<OperationInfo> {
     })
 }
 
-fn dict_get<T>(m: &HashMap<String, OwnedValue>, key: &str) -> Result<T>
+fn dict_get<T>(m: &HashMap<String, OwnedVariant>, key: &str) -> Result<T>
 where
-    for<'a> T: TryFrom<&'a Value<'a>>,
-    for<'a> <T as TryFrom<&'a Value<'a>>>::Error: Into<zvariant::Error>,
+    for<'a> T: TryFrom<&'a Variant<'a>>,
+    for<'a> <T as TryFrom<&'a Variant<'a>>>::Error: Into<zbus::Error>,
 {
     let v = m.get(key).ok_or_else(|| malformed(key))?;
     v.downcast_ref::<T>().map_err(|_| malformed(key))
 }
 
-fn dict_opt<T>(m: &HashMap<String, OwnedValue>, key: &str) -> Result<Option<T>>
+fn dict_opt<T>(m: &HashMap<String, OwnedVariant>, key: &str) -> Result<Option<T>>
 where
-    for<'a> T: TryFrom<&'a Value<'a>>,
-    for<'a> <T as TryFrom<&'a Value<'a>>>::Error: Into<zvariant::Error>,
+    for<'a> T: TryFrom<&'a Variant<'a>>,
+    for<'a> <T as TryFrom<&'a Variant<'a>>>::Error: Into<zbus::Error>,
 {
     if m.contains_key(key) {
         dict_get(m, key).map(Some)
@@ -208,12 +204,12 @@ where
     }
 }
 
-fn status_info(m: HashMap<String, OwnedValue>) -> Result<StatusInfo> {
+fn status_info(m: HashMap<String, OwnedVariant>) -> Result<StatusInfo> {
     use status_key as k;
     let operation = match m.get(k::OPERATION) {
         None => None,
         Some(v) => {
-            let Value::Structure(s) = &**v else {
+            let Variant::Structure(s) = &**v else {
                 return Err(malformed(k::OPERATION));
             };
             let f = s.fields();
@@ -526,7 +522,7 @@ impl Client {
     }
 
     pub fn connect(kind: BusKind) -> Result<Self> {
-        let conn = block_on(async { builder(&kind)?.build().await })?;
+        let conn = block_on(async { builder(&kind).build().await })?;
         Ok(Self {
             conn,
             timeout: DEFAULT_TIMEOUT,
@@ -541,7 +537,7 @@ impl Client {
     fn call<B, R>(&self, member: &str, body: &B) -> Result<R>
     where
         B: Serialize + DynamicType,
-        R: DeserializeOwned + zvariant::Type,
+        R: DeserializeOwned + zbus::Type,
     {
         let timeout = self.timeout;
         block_on(async {
@@ -641,8 +637,8 @@ impl Client {
     }
 
     pub fn publish_appearance(&self, p: &Publish<'_>) -> Result<()> {
-        fn fds<'f>(fd: Option<BorrowedFd<'f>>) -> Vec<zvariant::Fd<'f>> {
-            fd.into_iter().map(zvariant::Fd::from).collect()
+        fn fds<'f>(fd: Option<BorrowedFd<'f>>) -> Vec<zbus::Fd<'f>> {
+            fd.into_iter().map(zbus::Fd::from).collect()
         }
         self.call(
             "PublishAppearance",
@@ -663,14 +659,14 @@ impl Client {
     pub fn signals(&self) -> Result<SignalStream> {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender(BUS_NAME)?
-            .interface(BUS_INTERFACE)?
-            .path(BUS_PATH)?
-            .build();
+            .sender(BUS_NAME)
+            .interface(BUS_INTERFACE)
+            .path(BUS_PATH)
+            .build()?;
         let stream = block_on(MessageStream::for_match_rule(
             rule,
             &self.conn,
-            Some(SIGNAL_QUEUE),
+            NonZeroUsize::new(SIGNAL_QUEUE),
         ))?;
         Ok(SignalStream { stream })
     }

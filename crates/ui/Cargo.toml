@@ -160,7 +160,7 @@ toml = "1"
 # The session bus for `platform`: portal Settings, OpenURI and Inhibit,
 # Notifications, ScreenSaver, logind. Blocking calls, on worker threads, each
 # with its own time limit. Already in the build through Freya's accessibility.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = "6.9"
 # Locale data and formatters behind bingux_ui::format (numbers, dates, lists,
 # plurals, relative time, currency): ICU4X, Unicode licence.
 icu = "2.4"

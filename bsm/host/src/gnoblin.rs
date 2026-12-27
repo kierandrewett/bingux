@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, anyhow};
 use futures_util::stream::{self, SelectAll, Stream, StreamExt};
 use futures_util::{FutureExt, select_biased};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, proxy};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::msg::Msg;
 
@@ -40,8 +40,10 @@ pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
     default_path = "/org/gnome/Mutter/ScreenCast"
 )]
 trait ScreenCast {
-    fn create_session(&self, properties: HashMap<&str, Value<'_>>)
-    -> zbus::Result<OwnedObjectPath>;
+    fn create_session(
+        &self,
+        properties: HashMap<&str, Variant<'_>>,
+    ) -> zbus::Result<OwnedObjectPath>;
 }
 
 pub mod sc {
@@ -55,13 +57,13 @@ pub mod sc {
         fn stop(&self) -> zbus::Result<()>;
         fn record_virtual(
             &self,
-            properties: HashMap<&str, Value<'_>>,
+            properties: HashMap<&str, Variant<'_>>,
         ) -> zbus::Result<OwnedObjectPath>;
         #[zbus(signal)]
         fn closed(&self) -> zbus::Result<()>;
     }
 }
-pub use sc::{ScreenCastSessionProxy, ScreenCastSessionProxyBlocking};
+pub use sc::ScreenCastSessionProxy;
 
 #[proxy(
     interface = "org.gnome.Mutter.ScreenCast.Stream",
@@ -73,7 +75,7 @@ trait ScreenCastStream {
     #[zbus(signal)]
     fn pipe_wire_stream_added(&self, node_id: u32) -> zbus::Result<()>;
     #[zbus(property)]
-    fn parameters(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    fn parameters(&self) -> zbus::Result<HashMap<String, OwnedVariant>>;
 }
 
 #[proxy(
@@ -97,15 +99,15 @@ pub mod rd {
         #[zbus(name = "ConnectToEIS")]
         fn connect_to_eis(
             &self,
-            options: HashMap<&str, Value<'_>>,
-        ) -> zbus::Result<zbus::zvariant::OwnedFd>;
+            options: HashMap<&str, Variant<'_>>,
+        ) -> zbus::Result<zbus::OwnedFd>;
         #[zbus(signal)]
         fn closed(&self) -> zbus::Result<()>;
         #[zbus(property)]
         fn session_id(&self) -> zbus::Result<String>;
     }
 }
-pub use rd::{RemoteDesktopSessionProxy, RemoteDesktopSessionProxyBlocking};
+pub use rd::RemoteDesktopSessionProxy;
 
 pub type DcMode = (
     String,
@@ -114,12 +116,12 @@ pub type DcMode = (
     f64,
     f64,
     Vec<f64>,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
 pub type DcMonitor = (
     (String, String, String, String),
     Vec<DcMode>,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
 pub type DcLogical = (
     i32,
@@ -128,9 +130,9 @@ pub type DcLogical = (
     u32,
     bool,
     Vec<(String, String, String, String)>,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
-type DcApplyMonitor = (String, String, HashMap<String, Value<'static>>);
+type DcApplyMonitor = (String, String, HashMap<String, Variant<'static>>);
 type DcApplyLogical = (i32, i32, f64, u32, bool, Vec<DcApplyMonitor>);
 
 #[proxy(
@@ -145,14 +147,14 @@ trait DisplayConfig {
         u32,
         Vec<DcMonitor>,
         Vec<DcLogical>,
-        HashMap<String, OwnedValue>,
+        HashMap<String, OwnedVariant>,
     )>;
     fn apply_monitors_config(
         &self,
         serial: u32,
         method: u32,
         logical_monitors: Vec<DcApplyLogical>,
-        properties: HashMap<&str, Value<'_>>,
+        properties: HashMap<&str, Variant<'_>>,
     ) -> zbus::Result<()>;
 }
 
@@ -237,7 +239,7 @@ pub fn spawn(tx: calloop::channel::Sender<Msg>) -> Result<Handle> {
     let join = std::thread::Builder::new()
         .name("bsm-host-dbus".into())
         .spawn(move || {
-            let result = async_io::block_on(run(cmd_rx, tx.clone()));
+            let result = zbus::block_on(run(cmd_rx, tx.clone()));
             match result {
                 Ok(()) => {}
                 Err(e) => {
@@ -498,7 +500,7 @@ impl App {
         let session_id = rd.session_id().await.context("RemoteDesktop SessionId")?;
         let sc_main = ScreenCastProxy::new(&self.conn).await?;
         let mut props = HashMap::new();
-        props.insert("remote-desktop-session-id", Value::from(session_id));
+        props.insert("remote-desktop-session-id", Variant::from(session_id));
         let sc_path = sc_main
             .create_session(props)
             .await
@@ -577,7 +579,7 @@ impl App {
         let mut props = HashMap::new();
         // 2 = metadata: the cursor image travels as stream metadata and bsm
         // draws it, so there is exactly one cursor on screen.
-        props.insert("cursor-mode", Value::from(2u32));
+        props.insert("cursor-mode", Variant::from(2u32));
         let path = sessions
             .sc
             .record_virtual(props)

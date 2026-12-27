@@ -163,28 +163,28 @@ fn prune_when_names_vanish(bus: Bus, state: Arc<Mutex<State>>) -> Result<Sender<
                     }
                     state.lock().unwrap().items.retain(|other| *other != item);
                     let connection = bus.connection();
-                    let _ = connection.emit_signal(
+                    let _ = zbus::block_on(connection.emit_signal(
                         None::<&str>,
                         WATCHER_PATH,
                         INTERFACE,
                         "StatusNotifierItemUnregistered",
                         &(item.as_str(),),
-                    );
+                    ));
                     let remaining: Vec<String> = state.lock().unwrap().items.clone();
-                    let changed: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> = [(
+                    let changed: std::collections::HashMap<&str, zbus::Variant<'_>> = [(
                         "RegisteredStatusNotifierItems",
-                        zbus::zvariant::Value::from(remaining),
+                        zbus::Variant::from(remaining),
                     )]
                     .into_iter()
                     .collect();
                     let invalidated: Vec<&str> = Vec::new();
-                    let _ = connection.emit_signal(
+                    let _ = zbus::block_on(connection.emit_signal(
                         None::<&str>,
                         WATCHER_PATH,
                         "org.freedesktop.DBus.Properties",
                         "PropertiesChanged",
                         &(INTERFACE, changed, invalidated),
-                    );
+                    ));
                 }
             }
         })

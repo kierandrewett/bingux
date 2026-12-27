@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use bingux_sni::{Bus, Category, ErrorKind, Item, MenuEvent, Orientation, Status, Toggle, Tray};
 use bingux_system::testing::{Fake, PrivateBus, array_of, eventually, object_path};
-use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
+use zbus::wire::StructureBuilder;
+use zbus::{OwnedVariant, Variant};
 
 const APP: &str = "org.example.App";
 const ITEM: &str = "/StatusNotifierItem";
@@ -16,14 +17,14 @@ const MENU: &str = "/MenuBar";
 const MENU_IFACE: &str = "com.canonical.dbusmenu";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
-type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
-    let value: Value<'static> = value.into();
+fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
+    let value: Variant<'static> = value.into();
     value.try_to_owned().unwrap()
 }
 
-fn props(entries: Vec<(&str, Value<'static>)>) -> HashMap<String, OwnedValue> {
+fn props(entries: Vec<(&str, Variant<'static>)>) -> HashMap<String, OwnedVariant> {
     entries
         .into_iter()
         .map(|(k, v)| (k.to_string(), owned(v)))
@@ -32,12 +33,12 @@ fn props(entries: Vec<(&str, Value<'static>)>) -> HashMap<String, OwnedValue> {
 
 /// A menu entry as it sits among its parent's children: a variant holding
 /// the `(ia{sv}av)` structure.
-fn child(id: i32, entries: Vec<(&str, Value<'static>)>, kids: Vec<OwnedValue>) -> OwnedValue {
+fn child(id: i32, entries: Vec<(&str, Variant<'static>)>, kids: Vec<OwnedVariant>) -> OwnedVariant {
     let dict = bingux_system::testing::dict_sv(entries);
     let kids = array_of(
         "v",
         kids.into_iter()
-            .map(|kid| Value::Value(Box::new(Value::from(kid))))
+            .map(|kid| Variant::Variant(Box::new(Variant::from(kid))))
             .collect(),
     );
     let structure = StructureBuilder::new()
@@ -46,11 +47,11 @@ fn child(id: i32, entries: Vec<(&str, Value<'static>)>, kids: Vec<OwnedValue>) -
         .append_field(kids)
         .build()
         .unwrap();
-    owned(Value::Structure(structure))
+    owned(Variant::Structure(structure))
 }
 
-fn pixmap(width: i32, height: i32, bytes: Vec<u8>) -> Value<'static> {
-    Value::Structure(
+fn pixmap(width: i32, height: i32, bytes: Vec<u8>) -> Variant<'static> {
+    Variant::Structure(
         StructureBuilder::new()
             .add_field(width)
             .add_field(height)
@@ -109,7 +110,7 @@ fn app(private: &PrivateBus) -> App {
         ITEM,
         ITEM_IFACE,
         "ToolTip",
-        Value::Structure(
+        Variant::Structure(
             StructureBuilder::new()
                 .add_field("example-tip".to_string())
                 .append_field(array_of("(iiay)", vec![]))
@@ -152,20 +153,20 @@ fn app(private: &PrivateBus) -> App {
             assert_eq!((parent, depth, names.len()), (0, -1, 0));
             let sub = child(
                 5,
-                vec![("label", Value::from("Sub entry".to_string()))],
+                vec![("label", Variant::from("Sub entry".to_string()))],
                 vec![],
             );
             let kids = vec![
                 child(
                     1,
                     vec![
-                        ("label", Value::from("_Open".to_string())),
-                        ("icon-name", Value::from("document-open".to_string())),
+                        ("label", Variant::from("_Open".to_string())),
+                        ("icon-name", Variant::from("document-open".to_string())),
                         (
                             "shortcuts",
                             array_of(
                                 "as",
-                                vec![Value::from(vec!["Control".to_string(), "O".to_string()])],
+                                vec![Variant::from(vec!["Control".to_string(), "O".to_string()])],
                             ),
                         ),
                     ],
@@ -173,24 +174,24 @@ fn app(private: &PrivateBus) -> App {
                 ),
                 child(
                     2,
-                    vec![("type", Value::from("separator".to_string()))],
+                    vec![("type", Variant::from("separator".to_string()))],
                     vec![],
                 ),
                 child(
                     3,
                     vec![
-                        ("label", Value::from("Mute__all".to_string())),
-                        ("toggle-type", Value::from("checkmark".to_string())),
-                        ("toggle-state", Value::from(1i32)),
-                        ("enabled", Value::from(false)),
+                        ("label", Variant::from("Mute__all".to_string())),
+                        ("toggle-type", Variant::from("checkmark".to_string())),
+                        ("toggle-state", Variant::from(1i32)),
+                        ("enabled", Variant::from(false)),
                     ],
                     vec![],
                 ),
                 child(
                     4,
                     vec![
-                        ("label", Value::from("More".to_string())),
-                        ("children-display", Value::from("submenu".to_string())),
+                        ("label", Variant::from("More".to_string())),
+                        ("children-display", Variant::from("submenu".to_string())),
                     ],
                     vec![sub],
                 ),
@@ -199,7 +200,7 @@ fn app(private: &PrivateBus) -> App {
                 0,
                 props(vec![(
                     "children-display",
-                    Value::from("submenu".to_string()),
+                    Variant::from("submenu".to_string()),
                 )]),
                 kids,
             );
@@ -211,7 +212,7 @@ fn app(private: &PrivateBus) -> App {
         fake.method(
             MENU_IFACE,
             "Event",
-            move |_, _, (id, event, _data, _time): (i32, String, OwnedValue, u32)| {
+            move |_, _, (id, event, _data, _time): (i32, String, OwnedVariant, u32)| {
                 calls.lock().unwrap().push(format!("Event {id} {event}"));
                 Ok(())
             },
@@ -410,7 +411,7 @@ fn an_item_whose_application_goes_is_dropped() {
     assert_eq!(tray.items().unwrap().len(), 1);
     let watch = tray.watch().unwrap();
     while watch.changed() {}
-    app.bus.connection().release_name(APP).unwrap();
+    zbus::block_on(app.bus.connection().release_name(APP)).unwrap();
     eventually("the item to be dropped", || {
         tray.items().unwrap().is_empty()
     });

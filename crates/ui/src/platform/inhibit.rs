@@ -29,8 +29,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedFd, OwnedObjectPath, Value};
+use zbus::{Connection, block_on};
+use zbus::{OwnedFd, OwnedObjectPath, Variant};
 
 use super::bus::{self, BusError, Target, step};
 
@@ -171,20 +171,20 @@ impl Drop for Inhibitor {
         let release = move || {
             for part in parts {
                 let _ = match part {
-                    Part::Portal(path) => connection.call_method(
+                    Part::Portal(path) => block_on(connection.call_method(
                         Some(PORTAL.destination),
                         path.as_str(),
                         Some(REQUEST),
                         "Close",
                         &(),
-                    ),
-                    Part::ScreenSaver(cookie, target) => connection.call_method(
+                    )),
+                    Part::ScreenSaver(cookie, target) => block_on(connection.call_method(
                         Some(target.destination),
                         target.path,
                         Some(target.interface),
                         "UnInhibit",
                         &(cookie,),
-                    ),
+                    )),
                     // Dropping the descriptor releases it.
                     Part::Logind(_) => continue,
                 };
@@ -211,7 +211,7 @@ pub fn inhibit(application: &str, reason: &str, what: What) -> Result<Inhibitor,
     // Without a session bus the portal and ScreenSaver cannot be asked, but
     // logind, on the system bus, still can.
     let session = bus::connect().ok();
-    let system: SystemBus = Arc::new(Connection::system);
+    let system: SystemBus = Arc::new(|| block_on(Connection::system()));
     acquire(session.as_ref(), &system, application, reason, what)
 }
 
@@ -244,8 +244,8 @@ pub(crate) fn acquire(
     let mut last = BusError::NoBus;
 
     if let Some(connection) = session {
-        let options: HashMap<String, Value<'static>> =
-            HashMap::from([("reason".to_owned(), Value::from(reason.to_owned()))]);
+        let options: HashMap<String, Variant<'static>> =
+            HashMap::from([("reason".to_owned(), Variant::from(reason.to_owned()))]);
         let portal = step(connection, STEP, move |connection| {
             let handle: OwnedObjectPath = bus::call_on(
                 connection,
@@ -410,7 +410,7 @@ mod tests {
             &self,
             _window: String,
             flags: u32,
-            options: HashMap<String, zbus::zvariant::OwnedValue>,
+            options: HashMap<String, zbus::OwnedVariant>,
         ) -> OwnedObjectPath {
             let reason = options
                 .get("reason")
@@ -458,10 +458,12 @@ mod tests {
             "/org/freedesktop/portal/desktop",
             Portal(Arc::clone(&log)),
         );
-        portal
-            .object_server()
-            .at(REQUEST_PATH, Request(Arc::clone(&log)))
-            .unwrap();
+        block_on(
+            portal
+                .object_server()
+                .at(REQUEST_PATH, Request(Arc::clone(&log))),
+        )
+        .unwrap();
         let client = bus.client();
         let hold = acquire(
             Some(&client),

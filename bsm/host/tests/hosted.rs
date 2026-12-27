@@ -349,25 +349,22 @@ fn two_outputs_become_two_monitors_at_the_requested_positions() {
             "scale 2: 960x540 logical is 1920x1080 pixels"
         );
         // Ask Gnoblin: two logical monitors, B at x=800 with scale 2.
-        let conn = zbus::blocking::connection::Builder::address(env.bus.as_str())
-            .unwrap()
-            .build()
-            .unwrap();
-        let reply = conn
-            .call_method(
-                Some("org.gnome.Mutter.DisplayConfig"),
-                "/org/gnome/Mutter/DisplayConfig",
-                Some("org.gnome.Mutter.DisplayConfig"),
-                "GetCurrentState",
-                &(),
-            )
-            .unwrap();
+        let conn =
+            zbus::block_on(zbus::connection::Builder::address(env.bus.as_str()).build()).unwrap();
+        let reply = zbus::block_on(conn.call_method(
+            Some("org.gnome.Mutter.DisplayConfig"),
+            "/org/gnome/Mutter/DisplayConfig",
+            Some("org.gnome.Mutter.DisplayConfig"),
+            "GetCurrentState",
+            &(),
+        ))
+        .unwrap();
         let body = reply.body();
         let (_serial, _monitors, logical, _props): (
             u32,
             Vec<bsm_host::gnoblin::DcMonitor>,
             Vec<bsm_host::gnoblin::DcLogical>,
-            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            std::collections::HashMap<String, zbus::OwnedVariant>,
         ) = body.deserialize().unwrap();
         let mut places: Vec<(i32, i32, f64)> = logical.iter().map(|l| (l.0, l.1, l.2)).collect();
         places.sort_by_key(|p| p.0);
@@ -502,25 +499,22 @@ fn desktop_ready_waits_for_gnoblins_own_layer_list() {
             s.reports.iter().any(|r| r.kind == OUTPUT_CONFIGURED)
         });
         // The connector Gnoblin gave the virtual monitor.
-        let conn = zbus::blocking::connection::Builder::address(env.bus.as_str())
-            .unwrap()
-            .build()
-            .unwrap();
-        let reply = conn
-            .call_method(
-                Some("org.gnome.Mutter.DisplayConfig"),
-                "/org/gnome/Mutter/DisplayConfig",
-                Some("org.gnome.Mutter.DisplayConfig"),
-                "GetCurrentState",
-                &(),
-            )
-            .unwrap();
+        let conn =
+            zbus::block_on(zbus::connection::Builder::address(env.bus.as_str()).build()).unwrap();
+        let reply = zbus::block_on(conn.call_method(
+            Some("org.gnome.Mutter.DisplayConfig"),
+            "/org/gnome/Mutter/DisplayConfig",
+            Some("org.gnome.Mutter.DisplayConfig"),
+            "GetCurrentState",
+            &(),
+        ))
+        .unwrap();
         let body = reply.body();
         let (_s, monitors, _l, _p): (
             u32,
             Vec<bsm_host::gnoblin::DcMonitor>,
             Vec<bsm_host::gnoblin::DcLogical>,
-            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            std::collections::HashMap<String, zbus::OwnedVariant>,
         ) = body.deserialize().unwrap();
         let connector = monitors[0].0.0.clone();
         eprintln!("DisplayConfig connector: {connector}");
@@ -652,18 +646,16 @@ fn session_actions_from_gnoblin_are_forwarded_to_bsmctl() {
         standin.wait_for("output_configured", T, |s| {
             s.reports.iter().any(|r| r.kind == OUTPUT_CONFIGURED)
         });
-        let conn = zbus::blocking::connection::Builder::address(env.bus.as_str())
-            .unwrap()
-            .build()
-            .unwrap();
+        let conn =
+            zbus::block_on(zbus::connection::Builder::address(env.bus.as_str()).build()).unwrap();
         for action in ["logout", "poweroff", "hibernate"] {
-            conn.emit_signal(
+            zbus::block_on(conn.emit_signal(
                 None::<&str>,
                 "/org/gnoblin/Hosted1",
                 "org.gnoblin.Hosted1",
                 "ActionRequested",
                 &(action,),
-            )
+            ))
             .unwrap();
         }
         wait_until(

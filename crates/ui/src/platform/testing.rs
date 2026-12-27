@@ -14,8 +14,8 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use zbus::blocking::Connection;
-use zbus::blocking::connection::Builder;
+use zbus::connection::Builder;
+use zbus::{Connection, block_on};
 
 /// The daemon's whole configuration: a session bus on a socket in `{dir}`, any
 /// client of the same user may talk to it and own any name, and there is no
@@ -92,9 +92,7 @@ impl PrivateBus {
 
     /// A plain client connection.
     pub(crate) fn client(&self) -> Connection {
-        Builder::address(self.address.as_str())
-            .expect("the daemon's address")
-            .build()
+        block_on(Builder::address(self.address.as_str()).build())
             .expect("a connection to the private bus")
     }
 
@@ -105,14 +103,13 @@ impl PrivateBus {
         path: &str,
         interface: I,
     ) -> Connection {
-        Builder::address(self.address.as_str())
-            .expect("the daemon's address")
-            .name(name.to_owned())
-            .expect("a bus name")
-            .serve_at(path.to_owned(), interface)
-            .expect("an object path")
-            .build()
-            .expect("a service on the private bus")
+        block_on(
+            Builder::address(self.address.as_str())
+                .name(name.to_owned())
+                .serve_at(path.to_owned(), interface)
+                .build(),
+        )
+        .expect("a service on the private bus")
     }
 }
 

@@ -31,7 +31,7 @@ pub struct HostedEnv {
     pub display: String,
     children: Vec<Child>,
     compositor_idx: usize,
-    _stub: Option<zbus::blocking::Connection>,
+    _stub: Option<zbus::Connection>,
     pub real_gnoblin: bool,
 }
 
@@ -130,11 +130,9 @@ impl HostedEnv {
         children.push(cmd.spawn().expect("compositor"));
 
         // Wait for Mutter's services.
-        let session = zbus::blocking::connection::Builder::address(bus.as_str())
-            .unwrap()
-            .build()
+        let session = zbus::block_on(zbus::connection::Builder::address(bus.as_str()).build())
             .expect("connect to the private bus");
-        let dbus = zbus::blocking::fdo::DBusProxy::new(&session).unwrap();
+        let dbus = zbus::block_on(zbus::fdo::DBusProxy::new(&session)).unwrap();
         wait_until(
             Duration::from_secs(60),
             || {
@@ -145,7 +143,7 @@ impl HostedEnv {
                 ]
                 .iter()
                 .all(|n| {
-                    dbus.name_has_owner(zbus::names::BusName::try_from(*n).unwrap())
+                    zbus::block_on(dbus.name_has_owner(zbus::names::BusName::try_from(*n).unwrap()))
                         .unwrap_or(false)
                 })
             },
@@ -153,14 +151,13 @@ impl HostedEnv {
         );
         if real.is_none() {
             stub = Some(
-                zbus::blocking::connection::Builder::address(bus.as_str())
-                    .unwrap()
-                    .name("org.gnoblin.Hosted1")
-                    .unwrap()
-                    .serve_at("/org/gnoblin/Hosted1", Hosted1Stub)
-                    .unwrap()
-                    .build()
-                    .expect("serve Hosted1 stub"),
+                zbus::block_on(
+                    zbus::connection::Builder::address(bus.as_str())
+                        .name("org.gnoblin.Hosted1")
+                        .serve_at("/org/gnoblin/Hosted1", Hosted1Stub)
+                        .build(),
+                )
+                .expect("serve Hosted1 stub"),
             );
         }
         if real.is_some() {
@@ -168,22 +165,21 @@ impl HostedEnv {
             wait_until(
                 Duration::from_secs(90),
                 || {
-                    session
-                        .call_method(
-                            Some("org.gnoblin.Hosted1"),
-                            "/org/gnoblin/Hosted1",
-                            Some("org.freedesktop.DBus.Properties"),
-                            "Get",
-                            &("org.gnoblin.Hosted1", "Ready"),
-                        )
-                        .ok()
-                        .and_then(|m| {
-                            m.body()
-                                .deserialize::<zbus::zvariant::OwnedValue>()
-                                .ok()
-                                .and_then(|v| bool::try_from(v).ok())
-                        })
-                        .unwrap_or(false)
+                    zbus::block_on(session.call_method(
+                        Some("org.gnoblin.Hosted1"),
+                        "/org/gnoblin/Hosted1",
+                        Some("org.freedesktop.DBus.Properties"),
+                        "Get",
+                        &("org.gnoblin.Hosted1", "Ready"),
+                    ))
+                    .ok()
+                    .and_then(|m| {
+                        m.body()
+                            .deserialize::<zbus::OwnedVariant>()
+                            .ok()
+                            .and_then(|v| bool::try_from(v).ok())
+                    })
+                    .unwrap_or(false)
                 },
                 "org.gnoblin.Hosted1 Ready",
             );

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use zbus::fdo;
 use zbus::message::Header;
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{Connection, interface};
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 use crate::binguxctl::Ctl;
 use crate::identity::{self, Identity};
@@ -40,11 +40,11 @@ impl Screenshot {
     }
 }
 
-fn refused() -> (u32, HashMap<String, OwnedValue>) {
+fn refused() -> (u32, HashMap<String, OwnedVariant>) {
     (RESPONSE_OTHER, HashMap::new())
 }
 
-fn wants_interactive(options: &HashMap<String, OwnedValue>) -> bool {
+fn wants_interactive(options: &HashMap<String, OwnedVariant>) -> bool {
     options
         .get("interactive")
         .and_then(|value| bool::try_from(value).ok())
@@ -58,7 +58,7 @@ fn wants_interactive(options: &HashMap<String, OwnedValue>) -> bool {
 fn decide(
     store: &store::Store,
     identity: &Identity,
-    options: &HashMap<String, OwnedValue>,
+    options: &HashMap<String, OwnedVariant>,
 ) -> Option<bool> {
     match resolve_level(store, Capability::Screenshot, Some(identity)) {
         Level::Deny => None,
@@ -82,8 +82,8 @@ impl Screenshot {
         handle: ObjectPath<'_>,
         app_id: &str,
         _parent_window: &str,
-        options: HashMap<String, OwnedValue>,
-    ) -> (u32, HashMap<String, OwnedValue>) {
+        options: HashMap<String, OwnedVariant>,
+    ) -> (u32, HashMap<String, OwnedVariant>) {
         let Some(sender) = header.sender().map(|name| name.to_string()) else {
             return refused();
         };
@@ -135,7 +135,7 @@ impl Screenshot {
         let _ = server.remove::<RequestObject, _>(path).await;
 
         match outcome {
-            Outcome::Saved(uri) => match OwnedValue::try_from(Value::from(uri)) {
+            Outcome::Saved(uri) => match OwnedVariant::try_from(Variant::from(uri)) {
                 Ok(value) => {
                     let mut results = HashMap::new();
                     results.insert("uri".to_owned(), value);

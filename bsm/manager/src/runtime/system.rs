@@ -38,20 +38,22 @@
 //! intended by `bsm.rules`.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use async_io::{Timer, block_on};
+use async_io::Timer;
 use bsm_proto::error::{BsmError, ErrorCode};
 use bsm_proto::state::PowerAction;
 use futures_lite::StreamExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use zbus::zvariant::{self, DynamicType, Value};
+use zbus::block_on;
 use zbus::{Connection, Message, MessageStream};
+use zbus::{DynamicType, Variant};
 
 use super::api::{RtInput, SystemServices};
 use super::dbus::{BusKind, builder, with_timeout};
@@ -129,7 +131,7 @@ async fn call_on<B, R>(
 ) -> Result<R, BsmError>
 where
     B: Serialize + DynamicType,
-    R: DeserializeOwned + zvariant::Type,
+    R: DeserializeOwned + zbus::Type,
 {
     let call = conn.call_method(Some(dest), path, Some(iface), member, body);
     let reply = with_timeout(limit, call)
@@ -151,7 +153,7 @@ where
 
 /// Take the sleep delay inhibitor and return its descriptor.
 async fn take_inhibitor(conn: &Connection, limit: Duration) -> Result<OwnedFd, BsmError> {
-    let fd: zvariant::OwnedFd = call_on(
+    let fd: zbus::OwnedFd = call_on(
         conn,
         limit,
         "Inhibit",
@@ -251,20 +253,19 @@ impl LogindSystem {
     ) -> Result<Arc<LogindSystem>, BsmError> {
         let (conn, stream, fd) = block_on(async {
             let conn = builder(&bus)
-                .map_err(|e| map_error("connect", &e))?
                 .build()
                 .await
                 .map_err(|e| map_error("connect", &e))?;
             let rule = zbus::MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
                 .sender(LOGIND)
-                .and_then(|b| b.interface(LOGIND_MANAGER))
-                .and_then(|b| b.member("PrepareForSleep"))
-                .and_then(|b| b.path(LOGIND_PATH))
-                .map_err(|e| map_error("match rule", &e))?
-                .build();
+                .interface(LOGIND_MANAGER)
+                .member("PrepareForSleep")
+                .path(LOGIND_PATH)
+                .build()
+                .map_err(|e| map_error("match rule", &e))?;
             // Subscribe before taking the inhibitor so that no signal is missed.
-            let stream = MessageStream::for_match_rule(rule, &conn, Some(16))
+            let stream = MessageStream::for_match_rule(rule, &conn, NonZeroUsize::new(16))
                 .await
                 .map_err(|e| map_error("subscribe PrepareForSleep", &e))?;
             let fd = take_inhibitor(&conn, config.call_timeout).await?;
@@ -310,7 +311,7 @@ impl LogindSystem {
     ) -> Result<R, BsmError>
     where
         B: Serialize + DynamicType,
-        R: DeserializeOwned + zvariant::Type,
+        R: DeserializeOwned + zbus::Type,
     {
         block_on(call_on(
             &self.inner.conn,
@@ -349,14 +350,14 @@ impl SystemServices for LogindSystem {
         // A one-shot caller (`bsmctl reboot`) is gone by the time the check runs, and a
         // `system-bus-name` subject of a vanished name fails with NameHasNoOwner. The caller's
         // logind session, taken from the manager's own registry, outlives it.
-        let subject: (&str, HashMap<&str, Value<'_>>) = match logind_session {
+        let subject: (&str, HashMap<&str, Variant<'_>>) = match logind_session {
             Some(id) => (
                 "unix-session",
-                HashMap::from([("session-id", Value::from(id))]),
+                HashMap::from([("session-id", Variant::from(id))]),
             ),
             None => (
                 "system-bus-name",
-                HashMap::from([("name", Value::from(caller.bus_name.as_str()))]),
+                HashMap::from([("name", Variant::from(caller.bus_name.as_str()))]),
             ),
         };
         let details: HashMap<&str, &str> = HashMap::new();
@@ -576,14 +577,14 @@ mod tests {
             who: &str,
             why: &str,
             mode: &str,
-        ) -> zbus::fdo::Result<zvariant::OwnedFd> {
+        ) -> zbus::fdo::Result<zbus::OwnedFd> {
             let (ours, theirs) =
                 UnixStream::pair().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
             ours.set_nonblocking(true).unwrap();
             let mut s = self.0.lock().unwrap();
             s.inhibitors
                 .push((ours, [what.into(), who.into(), why.into(), mode.into()]));
-            Ok(zvariant::OwnedFd::from(OwnedFd::from(theirs)))
+            Ok(zbus::OwnedFd::from(OwnedFd::from(theirs)))
         }
 
         async fn list_inhibitors(&self) -> Vec<(String, String, String, String, u32, u32)> {
@@ -644,7 +645,7 @@ mod tests {
     impl FakePolkit {
         async fn check_authorization(
             &self,
-            subject: (String, HashMap<String, zvariant::OwnedValue>),
+            subject: (String, HashMap<String, zbus::OwnedVariant>),
             action_id: &str,
             details: HashMap<String, String>,
             flags: u32,
@@ -691,15 +692,10 @@ mod tests {
         let fake: Shared = Arc::default();
         let fake_conn = block_on(async {
             builder(&bus.kind())
-                .unwrap()
                 .serve_at(LOGIND_PATH, FakeLogin(fake.clone()))
-                .unwrap()
                 .serve_at(POLKIT_PATH, FakePolkit(fake.clone()))
-                .unwrap()
                 .name(LOGIND)
-                .unwrap()
                 .name(POLKIT)
-                .unwrap()
                 .build()
                 .await
                 .unwrap()
