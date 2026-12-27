@@ -13,6 +13,7 @@ The Gaussian is the blur plugin's default look: sigma `radius / 2 * sqrt(passes)
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -100,6 +101,8 @@ def start(request, plugin_stack, artifact_root, binaries):
         # The mode is 1920x1080 physical, so the output is 1920 / scale logical pixels wide.
         width, height = 1920 // scale, 1080 // scale
         picture = make_picture(directory / "picture.png", scale, width, height, starts)
+        # The session sees its own home, not the artifact directory: the picture goes in the home and the preference names it there.
+        home = os.environ.get("HOME") or f"/home/{os.environ.get('USER', 'bingux')}"
         session = Session(
             plugin_stack,
             directory,
@@ -111,7 +114,10 @@ def start(request, plugin_stack, artifact_root, binaries):
                 plugins=(native_plugin("wallpaper", wallpaper), native_plugin("top-bar", bar)),
             ),
             services=(),
-            home_files={"bingux.toml": preferences(str(picture))},
+            home_files={
+                ".config/bingux/bingux.toml": preferences(f"{home}/Pictures/blur.png"),
+                "Pictures/blur.png": picture.read_bytes(),
+            },
         )
         sessions.append(session)
         session.start()
@@ -120,6 +126,13 @@ def start(request, plugin_stack, artifact_root, binaries):
         session.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}", f"scale={scale}")
         session.relayout()
         time.sleep(1.5)
+
+        def picture_shown() -> bool:
+            # The wallpaper decodes the picture on a worker: until it is done the stage is black.
+            block = session.capture().region((starts[0] * scale, 300, (starts[0] + STRIPES) * scale, 360))
+            return bool(block.max() - block.min() > 100)
+
+        session.wait_until(picture_shown, 60, "the wallpaper's picture to be drawn")
         return session
 
     yield start
