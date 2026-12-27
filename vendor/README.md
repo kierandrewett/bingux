@@ -78,6 +78,12 @@ task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream l
 - `freya-winit/src/bingux_scroll.rs` and `renderer.rs`: the wheel step is 64 px
   per notch (upstream 53) and touchpad movement is 1x (upstream 2x).
   `BINGUX_WHEEL_STEP` and `BINGUX_TOUCHPAD_FACTOR` override them.
+- `freya-core/src/bingux_input.rs` (`WheelStep`, `WheelSteps`, `WheelRemainder`) and
+  `freya-components/src/scrollviews/{scrollview,virtual_scrollview,wheel_accel}.rs`: a scroll view declares its own wheel rule
+  with `wheel_steps` (a line notch and a touchpad's delta per axis, whole rows or steps with the remainder kept, and the rule of
+  the Shift-swapped wheel). `BINGUX_WHEEL_STEP` is the distance of a view that declares none: a line delta still arrives scaled by
+  it and the rule divides it out. `wheel_accel::apply` takes the pixels a notch moves on each axis. Held by `bingux-ui`'s
+  `desktop::tests` (the table, notification list and slider wheel tests).
 - `freya-core/src/events/emittable.rs`: a wheel event of `WheelSource::Pixel` (a touchpad) is divided
   by the window's scale factor, as the cursor beside it already is. Its delta is in physical pixels and
   the scroll offset is logical, so on a display scaled 2x the content moved twice as far as the fingers.
