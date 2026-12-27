@@ -75,11 +75,17 @@ fn saturated(family: Option<&'static str>) -> usize {
 #[test]
 fn emoji_named_by_family_draw_in_colour() {
     let drawn = saturated(Some("Noto Color Emoji"));
-    assert!(drawn > 400, "only {drawn} saturated pixels: the glyphs are missing");
+    assert!(
+        drawn > 400,
+        "only {drawn} saturated pixels: the glyphs are missing"
+    );
 }
 
 #[test]
 fn emoji_with_no_family_draw_in_colour_by_fallback() {
     let drawn = saturated(None);
-    assert!(drawn > 400, "only {drawn} saturated pixels: the glyphs are missing");
+    assert!(
+        drawn > 400,
+        "only {drawn} saturated pixels: the glyphs are missing"
+    );
 }
