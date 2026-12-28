@@ -7525,6 +7525,127 @@ fn the_layout_menus_selection_slides_to_the_row_the_arrow_reaches() {
     );
 }
 
+/// A PNG of one colour, `side` pixels square, written by hand (stored deflate blocks) for the tests of a picture's loading.
+fn solid_png(path: &std::path::Path, side: u32, rgb: [u8; 3]) {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffff_u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    0xedb8_8320 ^ (crc >> 1)
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let body: Vec<u8> = kind.iter().chain(data).copied().collect();
+        out.extend(&body);
+        out.extend(crc(&body).to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for _ in 0..side {
+        raw.push(0);
+        for _ in 0..side {
+            raw.extend(rgb);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (at, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(at + 1 == blocks.len()));
+        zlib.extend((block.len() as u16).to_le_bytes());
+        zlib.extend((!(block.len() as u16)).to_le_bytes());
+        zlib.extend(*block);
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for byte in &raw {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    zlib.extend(((b << 16) | a).to_be_bytes());
+    let mut header = Vec::new();
+    header.extend(side.to_be_bytes());
+    header.extend(side.to_be_bytes());
+    header.extend([8, 2, 0, 0, 0]);
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    chunk(&mut png, b"IHDR", &header);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).expect("the picture is written");
+}
+
+#[derive(PartialEq)]
+struct CoverSwap;
+
+impl Component for CoverSwap {
+    fn render(&self) -> impl IntoElement {
+        let mut next = use_state(|| false);
+        let dir = std::env::temp_dir();
+        let name = if next() { "blue" } else { "red" };
+        let path = dir.join(format!("bingux-cover-{}-{name}.png", std::process::id()));
+        rect()
+            .width(Size::px(200.0))
+            .height(Size::px(200.0))
+            .on_press(move |_| next.set(true))
+            .child(
+                crate::media::artwork(Some(path), "A song")
+                    .cross_fade(true)
+                    .side(96.0),
+            )
+    }
+}
+
+fn cover_swap() -> Element {
+    CoverSwap.into_element()
+}
+
+/// `AlbumArtwork.qml`: a new cover fades in over the old one along a straight line in 220 ms; half way both show.
+#[test]
+fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
+    let dir = std::env::temp_dir();
+    let id = std::process::id();
+    solid_png(
+        &dir.join(format!("bingux-cover-{id}-red.png")),
+        8,
+        [230, 30, 30],
+    );
+    solid_png(
+        &dir.join(format!("bingux-cover-{id}-blue.png")),
+        8,
+        [30, 30, 230],
+    );
+    let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
+    shot.shot.settle(Duration::from_millis(400));
+    let at = |shot: &mut Shot| shot.at(48.0, 48.0);
+    let first = at(&mut shot);
+    assert!(
+        first.r() > 200 && first.b() < 80,
+        "the red cover: {}",
+        colour_to_hex(first)
+    );
+    shot.press(48.0, 48.0);
+    shot.release(48.0, 48.0);
+    shot.shot.settle(Duration::from_millis(110));
+    let middle = at(&mut shot);
+    assert!(
+        middle.r() > 60 && middle.b() > 60 && middle.r() < 200 && middle.b() < 200,
+        "half way both covers show: {}",
+        colour_to_hex(middle)
+    );
+    shot.shot.settle(Duration::from_millis(400));
+    let end = at(&mut shot);
+    assert!(
+        end.b() > 200 && end.r() < 80,
+        "the blue cover: {}",
+        colour_to_hex(end)
+    );
+}
+
 /// `BarTooltip.qml`: a pointer that rests on the selector brings a bubble with the layout's name and "Super + Space to
 /// switch" under it, 8 px below.
 #[test]

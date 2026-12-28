@@ -113,7 +113,11 @@ nothing. The QML shared one metrics feed between the bar and the sidebar; two pl
 reads the same socket. What differs from the QML: the monitor is the popup's page rather than a `compact` flavour of it.
 
 **Media.** The service is read every second, which is also what moves the seek bar. A cover is drawn when the player names a
-`file://` path; any other cover (an address) shows the fallback glyph. The art does not expand or cross-fade, and the skip buttons
+`file://` path, or a web address: that is fetched once, on a thread of its own (`covers.rs`, `curl`), into `$XDG_CACHE_HOME/bingux/covers`,
+and drawn from the file once it is there (the fallback glyph shows meanwhile and when the fetch fails). The cache keeps the twelve addresses
+asked for last, as `AlbumArtCache.capacity` does. A new cover fades in over the old one in 220 ms along a straight line
+(`Artwork::cross_fade`; `AlbumArtwork.qml`, `Theme.mediaArtMotion`). The art does not expand (the QML opens the card with the picture
+expanded when there is a cover), and the skip buttons
 seek ten seconds for a track longer than ten minutes (the QML's other tests for a video player are not ported).
 
 Each panel's content is made the first time it is shown while the sidebar is open and then kept: closing, switching and

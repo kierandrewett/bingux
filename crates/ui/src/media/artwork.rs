@@ -15,6 +15,7 @@ use freya::prelude::*;
 
 use crate::component::ComponentName;
 use crate::icons::{self, Icon};
+use crate::motion::use_tween_curve;
 use crate::style::*;
 use crate::surface::use_tokens;
 
@@ -51,6 +52,7 @@ pub struct Artwork {
     size: Dim,
     side: Option<f32>,
     label: Option<String>,
+    cross_fade: bool,
 }
 
 /// The picture at `source`, or the fallback made from `seed` (the album's or
@@ -63,6 +65,7 @@ pub fn artwork(source: Option<PathBuf>, seed: impl Into<String>) -> Artwork {
         size: Dim::Box24,
         side: None,
         label: None,
+        cross_fade: false,
     }
 }
 
@@ -83,6 +86,14 @@ impl Artwork {
     /// from the room it has.
     pub fn side(mut self, side: f32) -> Self {
         self.side = Some(side.max(1.0));
+        self
+    }
+
+    /// A new `source` fades in over the one it replaces, over 220 ms along a straight line (`AlbumArtwork.qml`: two images whose
+    /// opacities run to 1 and 0 together, `Theme.mediaArtMotion`), where it would otherwise replace it at once. The fallback
+    /// takes part as a picture of its own.
+    pub fn cross_fade(mut self, cross_fade: bool) -> Self {
+        self.cross_fade = cross_fade;
         self
     }
 
@@ -124,9 +135,52 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
     Color::from_rgb(channel(r), channel(g), channel(b))
 }
 
+/// The two pictures of a cross-fading [`Artwork`].
+#[derive(Clone, PartialEq)]
+struct Layers {
+    first: Option<PathBuf>,
+    second: Option<PathBuf>,
+    first_in_front: bool,
+}
+
+impl Layers {
+    fn front(&self) -> &Option<PathBuf> {
+        if self.first_in_front {
+            &self.first
+        } else {
+            &self.second
+        }
+    }
+}
+
 impl Component for Artwork {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        // Two pictures, one in front: a new source goes in the one behind and the front changes (`AlbumArtwork.qml`).
+        let mut layers = use_state(|| Layers {
+            first: self.source.clone(),
+            second: None,
+            first_in_front: true,
+        });
+        use_side_effect_with_deps(&self.source, move |source: &Option<PathBuf>| {
+            let mut layers = layers.write();
+            if layers.front() == source {
+                return;
+            }
+            if layers.first_in_front {
+                layers.second = source.clone();
+            } else {
+                layers.first = source.clone();
+            }
+            layers.first_in_front = !layers.first_in_front;
+        });
+        // Every hook runs on every render, cross-fading or not.
+        let layers = layers.read().clone();
+        let first = use_tween_curve(
+            if layers.first_in_front { 1.0 } else { 0.0 },
+            DeskMotion::MediaArt.duration(&tokens),
+            Curve::Linear,
+        );
         let width = self.side.unwrap_or_else(|| self.size.px());
         let height = if self.kind == ArtworkKind::Video {
             (width * 9.0 / 16.0).round()
@@ -160,19 +214,39 @@ impl Component for Artwork {
         )
         .child(icons::icon(self.kind.glyph(), glyph_size, glyph_colour))
         .into();
-        let picture: Element = match &self.source {
-            Some(path) => {
-                let error = fallback.clone();
-                ImageViewer::new(path.clone())
+        let picture_of = |source: &Option<PathBuf>| -> Element {
+            match source {
+                Some(path) => {
+                    let error = fallback.clone();
+                    ImageViewer::new(path.clone())
+                        .width(Size::fill())
+                        .height(Size::fill())
+                        .aspect_ratio(AspectRatio::Max)
+                        .image_cover(ImageCover::Center)
+                        .loading_placeholder(fallback.clone())
+                        .error_renderer(move |_: String| error.clone())
+                        .into()
+                }
+                None => fallback.clone(),
+            }
+        };
+        let picture: Element = if self.cross_fade {
+            let layer = |source: &Option<PathBuf>, opacity: f32| {
+                rect()
+                    .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::fill())
                     .height(Size::fill())
-                    .aspect_ratio(AspectRatio::Max)
-                    .image_cover(ImageCover::Center)
-                    .loading_placeholder(fallback.clone())
-                    .error_renderer(move |_: String| error.clone())
-                    .into()
-            }
-            None => fallback,
+                    .opacity(opacity)
+                    .child(picture_of(source))
+            };
+            rect()
+                .width(Size::fill())
+                .height(Size::fill())
+                .child(layer(&layers.first, first))
+                .child(layer(&layers.second, 1.0 - first))
+                .into()
+        } else {
+            picture_of(&self.source)
         };
         rect()
             .component("Artwork")

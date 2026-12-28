@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::covers::Covers;
 use bingux_shell_host::LateWaker;
 use bingux_shell_host::Say;
 use bingux_shell_panes::ui::state_message::{StateMessage, Tone};
@@ -35,7 +36,7 @@ pub struct PlayerView {
     pub identity: String,
     pub title: String,
     pub artist: String,
-    /// The cover, when the player names a file for it.
+    /// The cover, when the player names a file for it, or an address that has been fetched ([`crate::covers`]).
     pub art: Option<PathBuf>,
     pub playing: bool,
     pub position: f64,
@@ -69,7 +70,7 @@ impl PlayerView {
     }
 }
 
-/// The path a `file://` cover names; a cover that is not a local file has no picture here and shows the fallback.
+/// The path a `file://` cover names; any other address has no file of its own and is [fetched](crate::covers::Covers).
 fn art_path(url: &str) -> Option<PathBuf> {
     let path = url.strip_prefix("file://")?;
     let mut decoded = Vec::with_capacity(path.len());
@@ -92,7 +93,7 @@ fn art_path(url: &str) -> Option<PathBuf> {
 }
 
 /// What a player is read as.
-fn view_of(player: &MediaPlayer) -> PlayerView {
+fn view_of(player: &MediaPlayer, covers: &Covers) -> PlayerView {
     let length = player
         .length()
         .ok()
@@ -102,7 +103,10 @@ fn view_of(player: &MediaPlayer) -> PlayerView {
         identity: player.identity().unwrap_or_default(),
         title: player.title().unwrap_or_default(),
         artist: player.artist().unwrap_or_default().join(", "),
-        art: art_path(&player.art_url().unwrap_or_default()),
+        art: {
+            let url = player.art_url().unwrap_or_default();
+            art_path(&url).or_else(|| covers.file(&url))
+        },
         playing: player.playback().ok() == Some(PlaybackState::Playing),
         position: player.position().unwrap_or(0.0).max(0.0),
         length,
@@ -124,6 +128,7 @@ pub struct Media {
     state: Shared<Vec<PlayerView>>,
     service: Option<MediaService>,
     players: RefCell<Vec<MediaPlayer>>,
+    covers: Covers,
     wake: LateWaker,
 }
 
@@ -142,6 +147,7 @@ impl Media {
             state: Shared::new(Vec::new()),
             service,
             players: RefCell::default(),
+            covers: Covers::new(),
             wake,
         });
         media.refresh();
@@ -158,7 +164,10 @@ impl Media {
             return;
         };
         let players = service.players().unwrap_or_default();
-        let views: Vec<PlayerView> = players.iter().map(view_of).collect();
+        let views: Vec<PlayerView> = players
+            .iter()
+            .map(|player| view_of(player, &self.covers))
+            .collect();
         *self.players.borrow_mut() = players;
         if self.state.set(views) {
             self.wake.wake();
@@ -276,6 +285,7 @@ impl Component for Card {
         let muted = DeskPaint::Muted.color(&tokens);
         let art = artwork(player.art.clone(), player.heading())
             .kind(ArtworkKind::Song)
+            .cross_fade(true)
             .side(48.0)
             .label(format!("{} cover", player.heading()));
         let head = rect()
