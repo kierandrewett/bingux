@@ -24,7 +24,8 @@ this reaches your desktop, session bus, home directory or autostart programs.
 It does not prove anything that needs hardware or a service the sandbox does not have:
 
 - Rendering is in software on one virtual 1280x720 monitor. Animation smoothness, GPU paths, multiple monitors,
-  scaling and monitor hot-plug are not tested. (`--gpu` exposes `/dev/dri` to the session; no test depends on it.)
+  scaling and monitor hot-plug are not tested. (`--gpu` exposes `/dev/dri` to the session. Only the blur checks of
+  `session/test_blur.py` on `--renderer gles` and `--renderer vulkan` need it: see item 12 of "Gnoblin gaps found".)
 - There is no PipeWire, NetworkManager, BlueZ, UPower, logind or colord. Audio, networking, Bluetooth, battery,
   suspend and screen recording are not tested here. Settings pages that need them run on the fakes the app
   provides (`BINGUX_SETTINGS_FAKE_*`).
@@ -648,8 +649,9 @@ Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 13); n
 4. The cursor is the seat's (`cursor_shape`), not a node's; the host writes it on enter and move and clears it on leave.
 5. Every `pixels` write carries all the rows (`Pixels::encode`); damage only limits the GPU upload. A 2560x64 bar is
    655 KB per write. Partial payloads are already listed in design/shell.md.
-6. The blur plugin does not look at plugin `buffer` nodes, so the host writes the blur plugin's own `program` passes on
-   the node (`shell/host/src/blur.rs`, copied from `plugins/blur/src/program.rs` with a test of the plan's shape).
+6. The blur plugin does not look at plugin `buffer` nodes, so the host gives a node its blur as a `program` effect. The
+   program is Gnoblin's (`gnoblin::blur::plan`, written with `Effect::blur`), the one the blur plugin and a window's
+   `filter` draw; the host keeps no copy of it.
 7. `gnoblinctl` has no layer-shell listing and no tree dump, so tier 3 cannot assert node state and reads screenshots.
 8. `Host::insert_on_top` gives every unparented window to the root first on each call, so each surface that is made
    touches the windows' order.
@@ -660,9 +662,13 @@ output, and this build serves no method on it`, although `--help` lists them. Th
     its process SIGTERM (`Session.close_window`).
 11. The session's Wayland socket is `gnoblin-wayland.sock` and its IPC socket `gnoblin/ipc.sock`, both in the runtime
     directory; the docs name `WAYLAND_DISPLAY` but not the socket's name. Xwayland needs `/tmp/.X11-unix` to exist.
-12. On llvmpipe the 8-pass blur program costs 88 ms a frame for a 400x600 node, and the compositor switches it off for that
-    node after three frames over its 50 ms budget. The effect is correct and the renderer cannot afford it, so the blur is
-    untestable without a GPU.
+12. Gnoblin's shader watchdog switches a program off for ten seconds after three frames over 50 ms, and nothing sets that
+    budget: there is no `config.kdl` key and no environment variable (`user-shaders false` switches every shader off). A
+    CPU rasteriser takes 83 to 188 ms a frame for the blur of a card (llvmpipe under `--renderer gles`, lavapipe under
+    `--renderer vulkan`), so the bar and the card are drawn sharp for most of a session there, although the host wrote the
+    blur to their nodes. The effect is right: a Gnoblin build that differs only in a 5 s budget passes the bar and card
+    checks of `session/test_blur.py` on both renderers. The checks fail after a strike naming the watchdog, and the blur
+    is tested on a GPU (`--gpu`).
 13. The `presentation_time` of an `ext-image-copy-capture-v1` frame is the compositor's loop iteration count written as
     milliseconds, not a time on `CLOCK_MONOTONIC` (`capture_image_copy.rs`, `complete_image_copy`; Gnoblin issue 918). A
     test that records frames (`bxdesktop/frames.py`) can tell frames apart and order them, and brackets when each was

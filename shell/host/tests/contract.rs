@@ -1139,15 +1139,11 @@ fn corners_shadows_borders_and_blur_are_node_effects_in_paint_order() {
     );
     assert_eq!(
         shape.last(),
-        Some(&("pass:6", 1)),
+        Some(&("pass:7", 1)),
         "the resolve is at full resolution"
     );
-    assert_eq!(
-        blur.program.len(),
-        8,
-        "the blur plugin's plan for its defaults"
-    );
-    assert_eq!(blur.pad, 51.0);
+    assert_eq!(blur.program.len(), 9, "gnoblin::blur plan for the defaults");
+    assert_eq!(blur.pad, 58.0);
     assert!(
         blur.program
             .last()

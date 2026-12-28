@@ -1970,6 +1970,7 @@ impl<S: Stage> Shell<S> {
             handle: self.handle.clone(),
         };
         let mut content = (self.surfaces[index].factory)(&attach);
+        content.attached(&attach);
         content.set_waker(self.waker());
         laps.lap("factory");
         let scale = self.scale_of(node, output.scale);
@@ -2206,6 +2207,7 @@ impl<S: Stage> Shell<S> {
                 handle: self.handle.clone(),
             };
             let mut content = (self.surfaces[index].factory)(&attach);
+            content.attached(&attach);
             content.set_waker(self.waker());
             let scale = self.scale_of(node, output.scale);
             let mut pane = Pane {
