@@ -125,10 +125,9 @@ osd {
 
 ## Not ported yet
 
-- The compositor's own OSD requests have no Gnoblin 0.2 equivalent in the SDK, so the plugin never shows them. Gnoblin 0.1
-  raised `gnoblin.osd.requested` on its control socket, `bingux-statusd` forwarded it, and which Mutter actions raised it was never
-  established; the daemon no longer subscribes. A request would need an event of the compositor with an icon name, a label, an
-  optional level and the output it is for.
+- The compositor's own OSD requests: decided, nothing is missing from the SDK. Gnoblin has no producer that raises one, so the plugin
+  shows a card only for what `osd::show` is given (`gnoblinctl plugin call osd::show ICON LABEL LEVEL MAX`) and for what the audio
+  service reports.
 - Volume and microphone cards are not a gap: the plugin follows the default output and input of Gnoblin's audio service (`service.rs`,
   `audio.rs`), and the daemon's `osd-v2.sock` serves only the lock screen's copy of the card.
 - Brightness has no producer, as in the QML (`docs/desktop-shell.md`, "OSD socket protocol v2"). The card supports it and `osd::show` accepts it.
