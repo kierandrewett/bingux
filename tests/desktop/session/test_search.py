@@ -302,7 +302,8 @@ def test_a_tap_of_super_opens_the_card_above_the_middle_and_a_second_closes_it(s
     assert abs((x0 + x1) / 2 - width / 2) <= 1, "centred"
     layer = height - BAR - DOCK
     top = BAR + max(16, min(layer * 0.38 - 34, layer - DOCK - 16 - 64))
-    assert top - 1 <= y0 <= top + 2, f"the card's top {y0} against {top}"
+    # The plugin puts the card on a whole pixel, up to half a pixel under the formula, and the stroke the compositor draws is 1 px out.
+    assert top - 1.5 <= y0 <= top + 2, f"the card's top {y0} against {top}"
     assert 64 <= y1 - y0 <= 66, box
     session.key("Super_L")
     wait_for_card(session, blank, present=False)

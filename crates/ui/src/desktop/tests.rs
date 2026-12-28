@@ -3857,7 +3857,7 @@ fn a_cut_out_is_drawn_with_its_owners_transform_once() {
             "tile scaled by 1.06",
             dragged_tile_cut_out,
             &[(19.0, 19.0), (22.0, 22.0)],
-            &[(8.0, 8.0), (27.0, 27.0), (30.0, 40.0)],
+            &[(10.0, 10.0), (27.0, 27.0), (30.0, 40.0)],
         ),
         (
             "owner turned a quarter",
