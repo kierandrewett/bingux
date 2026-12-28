@@ -2200,6 +2200,16 @@ struct BarContent {
     core: Rc<Core>,
 }
 
+impl BarContent {
+    /// Tab past the toolbar's last button, or Shift+Tab past its first, reaches the close card: in the QML the close button is
+    /// one more Tab stop of the toolbar's window. The turn that moved the focus notes the wrap, and it may draw nothing.
+    fn hand_over(&mut self) {
+        if self.inner.take_focus_left().is_some() {
+            self.core.focus_close();
+        }
+    }
+}
+
 impl Content for BarContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         self.inner.resize(width, height, scale, caps);
@@ -2233,6 +2243,7 @@ impl Content for BarContent {
         }
         self.core.pump_tip(now);
         self.inner.tick(now);
+        self.hand_over();
         self.core.veil_check(now);
     }
 
@@ -2253,11 +2264,7 @@ impl Content for BarContent {
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
         let damage = self.inner.render(frame);
-        // Tab past the toolbar's last button, or Shift+Tab past its first, reaches the close card: in the QML the close button is
-        // one more Tab stop of the toolbar's window.
-        if self.inner.take_focus_left().is_some() {
-            self.core.focus_close();
-        }
+        self.hand_over();
         damage
     }
 
@@ -2304,6 +2311,19 @@ struct CloseKeys {
     core: std::rc::Weak<Core>,
 }
 
+impl PlainContent {
+    /// Tab or Shift+Tab wrapped round the card's one button: the keyboard goes back to the toolbar. The turn
+    /// that wraps the focus notes it and draws nothing (the focus stays on the one button), so it is read in the tick as well.
+    fn hand_back(&mut self) {
+        if self.keys.is_some()
+            && self.inner.take_focus_left().is_some()
+            && let Some(core) = self.keys.as_ref().and_then(|keys| keys.core.upgrade())
+        {
+            core.focus_toolbar();
+        }
+    }
+}
+
 impl Content for PlainContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         self.inner.resize(width, height, scale, caps);
@@ -2337,6 +2357,7 @@ impl Content for PlainContent {
 
     fn tick(&mut self, now: Instant) {
         self.inner.tick(now);
+        self.hand_back();
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -2345,12 +2366,7 @@ impl Content for PlainContent {
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
         let damage = self.inner.render(frame);
-        if self.keys.is_some()
-            && self.inner.take_focus_left().is_some()
-            && let Some(core) = self.keys.as_ref().and_then(|keys| keys.core.upgrade())
-        {
-            core.focus_toolbar();
-        }
+        self.hand_back();
         damage
     }
 
