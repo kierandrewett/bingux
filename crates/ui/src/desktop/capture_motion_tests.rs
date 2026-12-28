@@ -84,8 +84,9 @@ fn row(shot: &mut Snapshot) -> Area {
         .expect("the Advanced row is drawn")
 }
 
-/// The chevron's ink: where the pixels of the row's right end that are brighter than its fill have their weight, relative to the
-/// middle of that end. A chevron turning about its own middle moves this point round the middle.
+/// Which way the chevron points: the vector from the weight of the pixels of the row's right end that are brighter than its fill to
+/// the weight of the part of that ink farthest from it (the arms' ends). It turns with the chevron about whatever point the chevron
+/// is placed on, so where the glyph sits in the row does not matter, only that it has a pointing end.
 fn ink(shot: &mut Snapshot, area: Area) -> (f32, f32) {
     let png = shot.runner().render();
     let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
@@ -107,20 +108,39 @@ fn ink(shot: &mut Snapshot, area: Area) -> (f32, f32) {
         (u32::from(bytes[at + 2]) + u32::from(bytes[at + 1]) + u32::from(bytes[at])) as f32 / 3.0
     };
     let base = luma(left as usize, top as usize + 2);
-    let (mut weight, mut sum_x, mut sum_y) = (0.0f32, 0.0f32, 0.0f32);
+    let mut ink = Vec::new();
+    let (mut weight, mut sum_x, mut sum_y, mut strongest) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
     for y in top as usize..bottom as usize {
         for x in left as usize..right as usize {
             let amount = (luma(x, y) - base).max(0.0);
             weight += amount;
             sum_x += amount * x as f32;
             sum_y += amount * y as f32;
+            strongest = strongest.max(amount);
+            ink.push((x as f32, y as f32, amount));
         }
     }
     assert!(weight > 0.0, "the chevron is drawn");
-    (
-        sum_x / weight - (left + right) / 2.0,
-        sum_y / weight - (top + bottom) / 2.0,
-    )
+    let (middle_x, middle_y) = (sum_x / weight, sum_y / weight);
+    // The ink that counts is what is at least a quarter as bright as the brightest pixel; its far part is what lies at least 0.7 of the
+    // farthest distance from the middle.
+    let counted = ink
+        .iter()
+        .filter(|(_, _, amount)| *amount >= strongest / 4.0);
+    let reach = counted
+        .clone()
+        .map(|(x, y, _)| (x - middle_x).hypot(y - middle_y))
+        .fold(0.0f32, f32::max);
+    let (mut far, mut far_x, mut far_y) = (0.0f32, 0.0f32, 0.0f32);
+    for (x, y, amount) in counted {
+        if (x - middle_x).hypot(y - middle_y) >= 0.7 * reach {
+            far += amount;
+            far_x += amount * x;
+            far_y += amount * y;
+        }
+    }
+    assert!(far > 0.0, "the chevron has ends");
+    (far_x / far - middle_x, far_y / far - middle_y)
 }
 
 /// The angle of the chevron's ink from the angle it has shut, in degrees.
