@@ -287,7 +287,7 @@ so they are made invisible (opacity 0) and shown together, in one write, when ev
 and its picture has landed (`EmbedRoot::is_whole`). A picture that has not landed 750 ms after the first card was ticked is not waited
 for. A selector with no frozen picture is not held.
 
-## Not done
+## Since the first version
 
 - The recording guide is shown: while a region is recorded `open_guides` puts a thin shade over every output that leaves the bar
   clear, with an outline and the markers round the region (`RecordingRegion.qml`; `surface.rs`, `open_guides` and `close_guides`). The

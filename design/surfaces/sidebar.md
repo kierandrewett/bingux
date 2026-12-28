@@ -110,8 +110,7 @@ service, the service lister, the process helper) are one crate, `shell/panes`; t
 `Desk` of their own and answer the views' `Actions` with the surfaces they have (a popup to resize there, nothing to resize
 here). The sidebar's desk starts when the System or Calendar panel is first shown, so a sidebar that never shows them reads
 nothing. The QML shared one metrics feed between the bar and the sidebar; two plugins cannot share a process-local feed, so each
-reads the same socket. What differs from the QML: the sidebar shows no tooltip card, so a table row's tooltip is not shown, and the
-monitor is the popup's page rather than a `compact` flavour of it.
+reads the same socket. What differs from the QML: the monitor is the popup's page rather than a `compact` flavour of it.
 
 **Media.** The service is read every second, which is also what moves the seek bar. A cover is drawn when the player names a
 `file://` path; any other cover (an address) shows the fallback glyph. The art does not expand or cross-fade, and the skip buttons
