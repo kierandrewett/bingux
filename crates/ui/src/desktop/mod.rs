@@ -107,7 +107,7 @@ pub use dock::{
 pub use emoji::{
     EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EMOJI_CATEGORIES, EMOJI_CELL_HEIGHT, EMOJI_COLUMNS,
     EMOJI_CONTENT_HEIGHT, EMOJI_CONTENT_WIDTH, EmojiActions, EmojiCategory, EmojiCell, EmojiFocus,
-    EmojiPicker, EmojiView, SKIN_TONE_IDS, SKIN_TONES, emoji_picker,
+    EmojiPicker, EmojiTip, EmojiView, SKIN_TONE_IDS, SKIN_TONES, emoji_picker,
 };
 pub use folder::{
     COLUMNS as FOLDER_COLUMNS, CardCell, CardGeometry, CardIcon, CardPage, CardRect, CellPlate,

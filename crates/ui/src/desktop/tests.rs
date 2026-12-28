@@ -4923,6 +4923,96 @@ fn the_switchers_sound_badge_takes_the_icons_colour_once_it_is_read() {
     let _ = std::fs::remove_file(&icon);
 }
 
+/// An icon file of one red square of its own, for the test that cuts the icon (the test above removes the file it uses).
+fn cut_icon() -> String {
+    let path = std::env::temp_dir().join(format!(
+        "bingux-switcher-cut-icon-{}.svg",
+        std::process::id()
+    ));
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#e03030"/></svg>"##,
+    )
+    .expect("the icon file is written");
+    path.to_string_lossy().into_owned()
+}
+
+fn strip_badged(effects: bool) -> Element {
+    let mut cards = strip_cards();
+    cards[0].icon = cut_icon();
+    cards[0].audio = true;
+    cards[0].notifications = 3;
+    cards[0].effects = effects;
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(cards, layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+fn strip_badged_plain() -> Element {
+    strip_badged(false)
+}
+
+fn strip_badged_cut() -> Element {
+    strip_badged(true)
+}
+
+/// `AppIcon.qml:67-100`: with effects the header's icon loses its pixels under each badge and 1 px past its edge, so the card shows
+/// through the ring round the sound badge and the count. The icon is red and the card dark: what differs from the strip with no
+/// effects is a ring, and each pixel of it is darker in the cut strip.
+#[test]
+fn the_switchers_icon_is_cut_away_round_its_badges_when_the_renderer_has_effects() {
+    // Both strips draw the badge in the icon's colour: it is read first, so neither shows the desktop's accent in its place.
+    let icon = cut_icon();
+    let tokens = tokens(Scheme::PreferDark, false);
+    let (card, accent) = (
+        DeskPaint::Elevated.color(&tokens),
+        Paint::Accent.color(&tokens),
+    );
+    prefetch_icon_accent(&icon);
+    let start = std::time::Instant::now();
+    while icon_accent(&icon, card, accent).color == accent
+        && start.elapsed() < Duration::from_secs(20)
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut plain = render_whole(
+        "strip-badged-plain",
+        strip_badged_plain,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut cut = render_whole(
+        "strip-badged-cut",
+        strip_badged_cut,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (with, without) = (cut.bitmap(), plain.bitmap());
+    let mut taken = 0;
+    for y in 0..with.height {
+        for x in 0..with.width {
+            let (after, before) = (with.pixel(x, y), without.pixel(x, y));
+            if !close(after, before, 40) {
+                assert!(
+                    after.r() < before.r(),
+                    "the cut shows the card where the icon was, at {x}, {y}: {after:?} against {before:?}"
+                );
+                taken += 1;
+            }
+        }
+    }
+    assert!(
+        (8..300).contains(&taken),
+        "a ring of the icon is cut away round the two badges: {taken} pixels differ"
+    );
+    let _ = std::fs::remove_file(cut_icon());
+}
+
 /// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
 /// 44 px taller, the chosen card is on a plate of the hover fill, and the cards are 4 px apart.
 #[test]
@@ -8288,5 +8378,133 @@ impl Component for ScopedRoot2 {
             desktop_scope(inner).into_element()
         };
         scheme_scope(self.scheme, inner)
+    }
+}
+
+// ---- The emoji picker at the sizes a card takes -----------------------------------------------------------------------------
+
+/// The picker over 40 emoji in a card of `width` by `height`, drawn by the host as the plugin draws it.
+fn emoji_card(width: f32, height: f32) -> Element {
+    let cells: Vec<EmojiCell> = (0..40)
+        .map(|index| EmojiCell {
+            emoji: "\u{1f600}".to_owned(),
+            name: format!("Emoji {index}"),
+        })
+        .collect();
+    let view = EmojiView {
+        query: String::new(),
+        cells: std::rc::Rc::new(cells),
+        selected: 0,
+        category: String::new(),
+        tone: 0,
+        tone_open: false,
+        focus: EmojiFocus::Search,
+        error: String::new(),
+        empty: String::new(),
+        hint: String::new(),
+        reveal: 0,
+        reset: 0,
+    };
+    let actions = EmojiActions {
+        on_query: EventHandler::new(|_: String| {}),
+        on_hover: EventHandler::new(|_: usize| {}),
+        on_choose: EventHandler::new(|_: usize| {}),
+        on_category: EventHandler::new(|_: String| {}),
+        on_tone_button: EventHandler::new(|()| {}),
+        on_tone: EventHandler::new(|_: usize| {}),
+        on_outside: EventHandler::new(|()| {}),
+        on_tip: EventHandler::new(|_: Option<EmojiTip>| {}),
+    };
+    popup_card(emoji_picker(view, actions).into_element())
+        .draw(ChromeDraw::Host)
+        .width_px(width)
+        .height_px(height)
+        .into_element()
+}
+
+/// What a card takes on an output 300 px wide (the plugin's `place`: the output's width less 16) and one 400 px tall (its height
+/// less the bar and the dock).
+fn emoji_card_narrow() -> Element {
+    emoji_card(284.0, 380.0)
+}
+
+fn emoji_card_wide() -> Element {
+    emoji_card(440.0, 408.0)
+}
+
+/// The first row of the grid: the buttons of the topmost row, left to right.
+fn emoji_first_row(tree: &crate::inspector::snapshot::Snapshot) -> Vec<freya::prelude::Area> {
+    let mut tiles: Vec<freya::prelude::Area> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("EmojiTile"))
+        .filter_map(|node| node.area)
+        .collect();
+    tiles.sort_by(|a, b| {
+        a.min_y()
+            .total_cmp(&b.min_y())
+            .then(a.min_x().total_cmp(&b.min_x()))
+    });
+    let top = tiles.first().map_or(0.0, |tile| tile.min_y());
+    tiles.retain(|tile| (tile.min_y() - top).abs() < 1.0);
+    tiles
+}
+
+/// `EmojiPicker.qml:688-692`: `cellWidth: width / 8`, `cellHeight: 48`, a button 2 px smaller each way. The card keeps to its
+/// output when the output is narrow (`place`: 284 by 380 on 300 wide), so the grid is the card's width less the 16 px of padding on
+/// each side, an eighth of it a cell: the eight buttons of a row end where the grid does and none is cut or wrapped.
+#[test]
+fn a_narrow_emoji_card_has_eight_cells_an_eighth_of_its_grid_wide_each() {
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        for (name, build, size, content) in [
+            (
+                "emoji-narrow",
+                emoji_card_narrow as fn() -> Element,
+                (284.0, 380.0),
+                284.0 - 32.0,
+            ),
+            (
+                "emoji-wide",
+                emoji_card_wide as fn() -> Element,
+                (440.0, 408.0),
+                EMOJI_CONTENT_WIDTH,
+            ),
+        ] {
+            let mut shot = render_bare_scaled(name, build, size, scale, scheme, flat);
+            let tree = shot.tree();
+            let row = emoji_first_row(&tree);
+            let cell = content / EMOJI_COLUMNS as f32;
+            assert_eq!(
+                row.len(),
+                EMOJI_COLUMNS,
+                "{name} {scheme:?} x{scale}: eight buttons in the first row, not {}",
+                row.len()
+            );
+            for (index, tile) in row.iter().enumerate() {
+                assert!(
+                    (tile.width() - (cell - 2.0)).abs() < EPS,
+                    "{name} {scheme:?} x{scale}: button {index} is {} wide, a cell less 2 px is {}",
+                    tile.width(),
+                    cell - 2.0
+                );
+                assert!(
+                    (tile.height() - (EMOJI_CELL_HEIGHT - 2.0)).abs() < EPS,
+                    "{name} {scheme:?} x{scale}: button {index} is {} high",
+                    tile.height()
+                );
+                assert!(
+                    (tile.min_x() - (row[0].min_x() + cell * index as f32)).abs() < EPS,
+                    "{name} {scheme:?} x{scale}: button {index} starts at {}, a cell after the one before",
+                    tile.min_x()
+                );
+            }
+            let last = row.last().expect("a last button");
+            assert!(
+                last.max_x() <= size.0 - 16.0 + EPS,
+                "{name} {scheme:?} x{scale}: the row ends at {}, inside the card's padding",
+                last.max_x()
+            );
+        }
     }
 }

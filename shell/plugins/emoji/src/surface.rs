@@ -14,9 +14,10 @@ use bingux_shell_host::{
     Attach, Caps, Chores, Content, Curve, Damage, Frame, Handle, Input, OutputCache, OutputInfo,
     PopupId, PopupMotion, PopupSpec, Rect, Waker, Zoom,
 };
+use bingux_shell_panes::tooltip::Place;
 use bingux_ui::desktop::{
-    ChromeDraw, EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EmojiActions, EmojiView, desktop_scope,
-    emoji_picker, flat_desktop_scope, popup_card,
+    AnchorRect, ChromeDraw, EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EmojiActions, EmojiTip, EmojiView,
+    desktop_scope, emoji_picker, flat_desktop_scope, popup_card,
 };
 use bingux_ui::embed::view::{EventHandler, IntoElement};
 use bingux_ui::embed::{Appearance, Shared};
@@ -59,6 +60,21 @@ pub fn place(output: &OutputInfo) -> Rect {
     )
 }
 
+/// What the plugin outside the card does with the tooltip the picker's controls ask for.
+pub enum TipChange {
+    /// Show `text` over the control `key` at `anchor`, in the pixels of the output `place` names.
+    Ask {
+        key: String,
+        text: String,
+        anchor: AnchorRect,
+        place: Place,
+    },
+    /// The pointer left the control `key`.
+    Release(String),
+    /// The card closed or the tone row opened: no tooltip stays.
+    Clear,
+}
+
 /// What the plugin outside the card is told.
 pub trait Outside {
     /// An emoji was chosen: it is announced, and a notice asks for the shortcut again (`EmojiPicker.qml:225-231`).
@@ -73,6 +89,8 @@ pub trait Outside {
     fn panel(&self, open: bool);
     /// A problem worth a log line.
     fn warn(&self, text: &str);
+    /// A tooltip is asked for, withdrawn or cleared (`EmojiPicker.qml:566-570,677-681`: the tips are popups outside the card).
+    fn tip(&self, _change: TipChange) {}
 }
 
 /// The picker: model, card and files.
@@ -96,6 +114,8 @@ pub struct Core {
     staged: RefCell<Option<String>>,
     /// Whether the program that types the staged emoji is running (`inserting`): a press of the shortcut meanwhile does nothing.
     inserting: Cell<bool>,
+    /// The control whose tooltip was asked for last and not withdrawn.
+    tip_key: RefCell<Option<String>>,
 }
 
 impl Core {
@@ -124,6 +144,7 @@ impl Core {
             activations: Cell::new(0),
             staged: RefCell::default(),
             inserting: Cell::new(false),
+            tip_key: RefCell::default(),
         })
     }
 
@@ -303,6 +324,7 @@ impl Core {
         if let Some(id) = self.current.take() {
             self.handle.close_popup(id);
             self.picker.borrow_mut().closed();
+            self.clear_tip();
             self.outside.panel(false);
         }
     }
@@ -312,7 +334,47 @@ impl Core {
         if self.current.get() == Some(id) {
             self.current.set(None);
             self.picker.borrow_mut().closed();
+            self.clear_tip();
             self.outside.panel(false);
+        }
+    }
+
+    /// The pointer came to a control that has a tooltip, or left it. The control is in the card's pixels; the tooltip is placed in
+    /// the output's.
+    fn tip_changed(&self, tip: Option<EmojiTip>) {
+        let Some(tip) = tip else {
+            if let Some(key) = self.tip_key.take() {
+                self.outside.tip(TipChange::Release(key));
+            }
+            return;
+        };
+        let Some(output) = self.target() else {
+            return;
+        };
+        let card = place(&output);
+        let anchor = AnchorRect {
+            x: tip.anchor.x + (card.x - output.x) as f32,
+            y: tip.anchor.y + (card.y - output.y) as f32,
+            ..tip.anchor
+        };
+        let place = Place {
+            handle: self.handle.clone(),
+            connector: output.connector.clone(),
+            output: Rect::new(output.x, output.y, output.width, output.height),
+        };
+        *self.tip_key.borrow_mut() = Some(tip.key.clone());
+        self.outside.tip(TipChange::Ask {
+            key: tip.key,
+            text: tip.text,
+            anchor,
+            place,
+        });
+    }
+
+    /// No tooltip stays: the card closed or the tone row opened.
+    fn clear_tip(&self) {
+        if self.tip_key.take().is_some() {
+            self.outside.tip(TipChange::Clear);
         }
     }
 
@@ -329,6 +391,7 @@ impl Core {
         let tone_button = Rc::clone(self);
         let tone = Rc::clone(self);
         let outside = Rc::clone(self);
+        let tip = Rc::clone(self);
         EmojiActions {
             on_query: EventHandler::new(query),
             on_hover: EventHandler::new(move |index: usize| {
@@ -345,6 +408,7 @@ impl Core {
             }),
             on_tone_button: EventHandler::new(move |()| {
                 tone_button.picker.borrow_mut().open_tones();
+                tone_button.clear_tip();
                 tone_button.publish();
             }),
             on_tone: EventHandler::new(move |index: usize| {
@@ -358,6 +422,7 @@ impl Core {
                 outside.picker.borrow_mut().close_tones();
                 outside.publish();
             }),
+            on_tip: EventHandler::new(move |change: Option<EmojiTip>| tip.tip_changed(change)),
         }
     }
 

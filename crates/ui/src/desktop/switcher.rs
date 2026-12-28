@@ -48,6 +48,11 @@ const HEADER_ICON: f32 = 24.0;
 const PLACEHOLDER_OPACITY: f32 = 0.3;
 /// The size of a badge on the header icon (`:605`).
 const BADGE: f32 = 12.0;
+/// How far the icon is cut away past a badge's edge (`DockBadge.cutoutMargin`: `max(1, round(2 * 12 / 24))` at the header's badge).
+const CUT_OUT_MARGIN: f32 = 1.0;
+/// How many layers over the icon's own nodes a badge is painted: the icon's effects may nest it deeper than its badges, which are
+/// siblings after it (`desktop::dock`'s `BADGE_LAYER`).
+const BADGE_LAYER: i16 = 8;
 
 /// A rectangle in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -222,6 +227,9 @@ pub struct SwitcherCard {
     pub notifications: u32,
     /// Show the application's icon in the picture's frame, because the picture is not there (yet).
     pub placeholder: bool,
+    /// The renderer draws icon effects (the dock's `AppBody::effects`): the icon is cut away round each badge, as `AppIcon.qml:67-100`
+    /// masks it. Without them, the flat palette, the badge covers the icon's pixels.
+    pub effects: bool,
 }
 
 impl SwitcherCard {
@@ -233,6 +241,7 @@ impl SwitcherCard {
             audio: false,
             notifications: 0,
             placeholder: false,
+            effects: false,
         }
     }
 }
@@ -447,6 +456,7 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             // ui-lint: allow(a badge is 12 px high and as wide as its count)
             .height(Size::px(BADGE))
             .min_width(Size::px(BADGE))
+            .layer(Layer::Relative(BADGE_LAYER))
             .child(
                 DESK_TEXT_STRONG
                     .in_ink(Ink::OnDanger)
@@ -478,19 +488,58 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             // ui-lint: allow(a badge is 12 px)
             .width(Size::px(BADGE))
             .height(Size::px(BADGE))
+            .layer(Layer::Relative(BADGE_LAYER))
             .child(icon(
                 Icon::AudioVolumeHigh,
                 IconSize::Mark,
                 colours.foreground,
             ))
     });
+    let mut face = app_icon(card.icon.clone(), IconSize::Large);
+    let mut cuts = Vec::new();
+    if card.effects {
+        let (edge, lift) = (size + GRID_GAP / 2.0, -GRID_GAP / 2.0);
+        if card.notifications > 0 {
+            let wide = count_width(card.notifications);
+            cuts.push(cut_out(edge - wide, lift, wide));
+        }
+        if card.audio {
+            cuts.push(cut_out(edge - BADGE, edge - BADGE, BADGE));
+        }
+    }
+    if !cuts.is_empty() {
+        face = face.cut_outs(cuts);
+    }
     rect()
         .component("SwitcherIcon")
         // ui-lint: allow(the icon slot is 24 px)
         .width(Size::px(size))
         .height(Size::px(size))
-        .child(app_icon(card.icon.clone(), IconSize::Large))
+        .child(face)
         .maybe_child(notification)
         .maybe_child(audio)
         .into_element()
+}
+
+/// How wide the count badge is: as wide as its text, at least a circle (the 8 px count is about 4.8 px a character).
+fn count_width(count: u32) -> f32 {
+    let characters = if count > 99 {
+        3
+    } else {
+        count.to_string().len()
+    };
+    (characters as f32 * 4.8).max(BADGE)
+}
+
+/// The cut round a badge whose box is `width` by `BADGE` at `left`, `top` in the icon (`AppIcon.qml:67-100`): the icon loses its
+/// pixels under the badge and `CUT_OUT_MARGIN` past each edge.
+fn cut_out(left: f32, top: f32, width: f32) -> CutOut {
+    CutOut {
+        x: left - CUT_OUT_MARGIN,
+        y: top - CUT_OUT_MARGIN,
+        width: width + CUT_OUT_MARGIN * 2.0,
+        height: BADGE + CUT_OUT_MARGIN * 2.0,
+        radius: BADGE / 2.0 + CUT_OUT_MARGIN,
+        strength: 1.0,
+    }
 }

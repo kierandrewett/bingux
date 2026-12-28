@@ -492,12 +492,14 @@ dependencies = [
  "bingux-config",
  "bingux-shell-host",
  "bingux-ui",
+ "futures-lite",
  "gnoblin",
  "gnoblin-proto",
  "gnoblin-testkit",
  "gnoblin-tree-client",
  "serde_json",
  "tempfile",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -505,6 +507,7 @@ name = "bingux-shell-emoji"
 version = "0.1.0"
 dependencies = [
  "bingux-shell-host",
+ "bingux-shell-panes",
  "bingux-ui",
  "gnoblin",
  "gnoblin-proto",

@@ -206,6 +206,18 @@ pub fn launch_failed(group: &str, serial: u64, message: &str) {
     }
 }
 
+/// The Retry button of a failure notice was pressed: the app's group starts again, as a click on its tile starts it. A group that
+/// is no longer in the dock has nothing to start. Runs on the plugin's thread.
+pub fn retry_launch(group: &str) {
+    if let Some(plugin) = active() {
+        plugin
+            .dock
+            .borrow_mut()
+            .launch(group, false, Instant::now());
+        plugin.changed(Instant::now());
+    }
+}
+
 impl Plugin {
     pub fn new(
         host: &Host,

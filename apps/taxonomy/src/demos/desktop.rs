@@ -1658,6 +1658,7 @@ fn emoji_actions() -> EmojiActions {
         on_tone_button: EventHandler::new(|()| {}),
         on_tone: EventHandler::new(|_: usize| {}),
         on_outside: EventHandler::new(|()| {}),
+        on_tip: EventHandler::new(|_: Option<EmojiTip>| {}),
     }
 }
 

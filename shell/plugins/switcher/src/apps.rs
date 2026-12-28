@@ -57,7 +57,8 @@ impl AppInfo {
 }
 
 /// The entry for an application id: by id, then by what Quickshell's `heuristicLookup` tries: the id in lower case, the last
-/// part of a reverse-domain id, and an entry whose own id or name is the id apart from its case.
+/// part of a reverse-domain id, an entry whose `StartupWMClass` is the id apart from its case (a window's app id is its class, and
+/// an entry names the class its windows carry), and an entry whose own id or name is the id apart from its case.
 pub fn lookup(dirs: &Dirs, app_id: &str) -> Option<DesktopEntry> {
     let id = app_id.strip_suffix(".desktop").unwrap_or(app_id);
     if id.is_empty() {
@@ -70,7 +71,13 @@ pub fn lookup(dirs: &Dirs, app_id: &str) -> Option<DesktopEntry> {
             return Some(entry);
         }
     }
-    scan(dirs).into_iter().find(|entry| {
+    let entries = scan(dirs);
+    if let Some(entry) = entries.iter().find(|entry| {
+        !entry.startup_class.is_empty() && entry.startup_class.to_lowercase() == lower
+    }) {
+        return Some(entry.clone());
+    }
+    entries.into_iter().find(|entry| {
         let stem = entry
             .id
             .strip_suffix(".desktop")
@@ -278,6 +285,27 @@ mod tests {
             AppInfo::of(lookup(&dirs(&root), "plain")).icon,
             GENERIC_ICON
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// `heuristicLookup`: a window's app id is its class, and an entry names the class its windows carry in `StartupWMClass`, so an
+    /// app id that is no entry's id or name is found by it, apart from its case; the entry's name and icon are then the window's.
+    #[test]
+    fn an_entry_is_found_by_its_startup_class() {
+        let root = scratch("class");
+        let dir = root.join("share").join("applications");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("org.example.Viewer.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Image Viewer\nExec=true\nIcon=viewer-icon\nStartupWMClass=ViewerWindow\n",
+        )
+        .unwrap();
+        let found = lookup(&dirs(&root), "viewerwindow").unwrap();
+        assert_eq!(found.name, "Image Viewer");
+        let info = AppInfo::of(Some(found));
+        assert_eq!(info.icon, "viewer-icon");
+        assert_eq!(info.startup_class, "ViewerWindow");
+        assert!(lookup(&dirs(&root), "other-window").is_none());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

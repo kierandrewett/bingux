@@ -133,12 +133,12 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 
 ## Not done
 
-The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`), drawn by the picker's own tree (`hover_tip`), inside the card and below the control. **Differs from the QML**, whose tips are popups above the control and outside the card ("Skin tone" over the card's top edge, the category name over its tab): a card cannot draw outside its own surface. The tone button's tip is held back while the tone row is open (`!tonePopup.opened`).
+The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`) in a free popup above the control and outside the card, as the QML's tips are: the picker's controls report where the pointer is (`EmojiActions::on_tip`, `EmojiTip`) and the plugin drives the tooltip card the top bar and the sidebar use (`bingux_shell_panes::tooltip`), so the card's edge does not cut it. The tone button's tip is held back while the tone row is open (`!tonePopup.opened`).
 
 - Caret placement, above. **Gnoblin gap**, not worked around: `text_input_v3` gives the compositor the caret rectangle
   (`set_cursor_rectangle`), and Gnoblin gives a plugin no call that reads it, so the card cannot be put at the caret, nor can the QML's
   220 ms anchor wait (`EmojiPicker.qml:177-195`) be kept. The QML skips it too under the native protocol (`:129-130`).
-- Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
+- Cards narrower than 456 px or shorter than 380 px follow the QML's size rule; `a_narrow_emoji_card_has_eight_cells_an_eighth_of_its_grid_wide_each` (`crates/ui/src/desktop/tests.rs`) holds the grid's cell size at 284 by 380.
 
 Read since the first version: the recents and the skin tone the QML wrote, under
 `<state>/quickshell/*/<shell id>/emoji/` (`EmojiHost.qml:27`; the folder's name depends on where Quickshell ran, so each is looked at and
