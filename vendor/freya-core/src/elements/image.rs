@@ -197,6 +197,10 @@ pub struct ImageData {
     pub blur: f32,
     /// How much more saturated the image is drawn than it is, from -1 (grey) to 1 (twice as saturated); 0 leaves it as it is.
     pub saturation: f32,
+    /// How far the picture reaches past the element's box above and to the left of it, and so below and to the right of it, along
+    /// each axis, in device pixels: it is drawn at its own size from that far above and left of the box, and the clip to the box is
+    /// as much wider. For a picture that carries what is drawn round it (a shadow baked into it).
+    pub bleed: (f32, f32),
 }
 
 #[derive(PartialEq, Clone)]
@@ -362,6 +366,10 @@ impl ElementExt for ImageElement {
             rect.bottom -= height_offset;
         }
 
+        rect.left -= self.image_data.bleed.0;
+        rect.right -= self.image_data.bleed.0;
+        rect.top -= self.image_data.bleed.1;
+        rect.bottom -= self.image_data.bleed.1;
         if self.image_data.snap_to_grid {
             rect = SkRect::new(
                 rect.left.round(),
@@ -370,6 +378,9 @@ impl ElementExt for ImageElement {
                 rect.bottom.round(),
             );
             area = area.round();
+        }
+        if self.image_data.bleed != (0.0, 0.0) {
+            area = area.inflate(self.image_data.bleed.0, self.image_data.bleed.1);
         }
 
         context.canvas.save();

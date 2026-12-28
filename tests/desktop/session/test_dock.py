@@ -47,6 +47,7 @@ def desktop_entry(name: str) -> str:
 LAUNCHER = """#!/bin/sh
 # What launch-application.py does for the dock: starts the program of the desktop entry, detached.
 export WAYLAND_DISPLAY={display}
+echo "$@" >> /tmp/launches
 while [ "$1" != "--" ]; do shift; done
 shift
 name="${{1%.desktop}}"
@@ -102,7 +103,7 @@ def start(request, plugin_stack, artifact_root, dock_binary):
         notifications: bool = False,
         notifications_first: bool = False,
         blocks: tuple[Block, ...] = (),
-        extra_files: dict[str, str] | None = None,
+        extra_files: dict[str, bytes | str] | None = None,
         programs: dict[str, str] | None = None,
         dbus_services: dict[str, str] | None = None,
     ) -> Session:
@@ -785,12 +786,27 @@ def test_a_click_on_a_folder_tile_opens_its_card_over_it_and_a_click_on_an_app_s
     # An app of the card: a click starts it (it has no window) and the card goes.
     session.click(*card.cell(1), settle=0.3)
     session.wait_until(lambda: apps_windows(session, "beta"), 30, "beta's window")
-    # The card's place is under beta's window for its top part, so only what the window does not cover is compared with the
-    # empty stage: below the window's foot the card is the only thing there.
+    # The card's place is under beta's window for part of it, and where the compositor puts a new window varies: only what the
+    # window does not cover is compared with the empty stage. Below the window's foot is the part the card is the only thing in; when
+    # the window comes down too far for that, the largest band of the card's place the window leaves (above, left or right of it).
     properties = window_properties(session, "beta")
-    foot = int(properties["y"]) + int(properties["height"]) + 8
-    below = (card.left + 10, max(card.top + 10, foot), card.left + card.width - 10, card.bottom - 10)
-    assert below[3] - below[1] > 40, f"the window leaves too little of the card's place to look at: {below}"
+    left, top = int(properties["x"]), int(properties["y"])
+    right, foot = left + int(properties["width"]), top + int(properties["height"])
+    place = (card.left + 10, card.top + 10, card.left + card.width - 10, card.bottom - 10)
+    bands = [
+        (place[0], max(place[1], foot + 8), place[2], place[3]),
+        (place[0], place[1], place[2], min(place[3], top - 8)),
+        (place[0], place[1], min(place[2], left - 8), place[3]),
+        (max(place[0], right + 8), place[1], place[2], place[3]),
+    ]
+
+    def room(band: tuple[int, int, int, int]) -> int:
+        return max(0, band[2] - band[0]) * max(0, band[3] - band[1])
+
+    below = bands[0] if bands[0][3] - bands[0][1] > 40 else max(bands, key=room)
+    assert below[3] - below[1] > 40 and below[2] - below[0] > 40, (
+        f"the window ({left}, {top}, {right}, {foot}) leaves too little of the card's place to look at: {below}"
+    )
     try:
         session.wait_until(
             lambda: session.capture().changed_fraction(idle, below, tolerance=6) < 0.02, 15, "the card to close"
@@ -1351,6 +1367,54 @@ def test_the_dock_and_its_menu_follow_the_desktops_accent_and_scheme_with_no_res
     gsettings(session, "accent-color", "'red'")
     session.wait_until(lambda: hue_of(accent_of(session.capture(), box)) == "red", 30, "the open menu to turn red")
     session.screenshot("menu-red")
+    session.log_report().assert_clean()
+
+
+# ---- Steam games ---------------------------------------------------------------------------------------------------------------
+
+
+def steam_manifest(app_id: str, name: str) -> str:
+    return f'"AppState"\n{{\n\t"appid"\t\t"{app_id}"\n\t"name"\t\t"{name}"\n}}\n'
+
+
+def test_a_steam_games_window_is_a_tile_named_for_the_game_and_its_click_runs_the_launcher(start):
+    """`steam-games.py` and `SteamApplications.js`: a window whose app id is `steam_app_<id>` belongs to the installed game with that id,
+    which the dock reads from the Steam library (placeholder ids and names here) with no desktop entry for it. The tile is the game's,
+    and a middle click on it (a new window, `desktop.dock_middle_click`) asks the launcher for `steam_app_<id>`, as the QML did."""
+    library = ".local/share/Steam/steamapps"
+    session = start(
+        extra_files={
+            f"{library}/appmanifest_1000002.acf": steam_manifest("1000002", "Example Game Two"),
+            f"{library}/appmanifest_1000003.acf": steam_manifest("1000003", "Example Game Three"),
+        }
+    )
+    wait_dock(session, Geometry(session, 2))
+    game = session.launch(
+        ["foot", "-a", "steam_app_1000002", "-T", "Example Game Two", "sleep", "600"], title="Example Game Two"
+    )
+    geometry = Geometry(session, 3, pinned=2)
+
+    def listed() -> dict | None:
+        text = session.gnoblinctl("plugin", "call", "dock::list")
+        apps = json.loads(text[text.index("{") : text.rindex("}") + 1])["apps"]
+        return next((app for app in apps if app["id"] == "steam_app_1000002"), None)
+
+    found = session.wait_until(listed, 30, "the game's tile")
+    assert found["name"] == "Example Game Two", found
+    assert found["windows"] == 1 and found["pinned"] is False, found
+    session.wait_until(lambda: drawn(session, geometry, 2), 30, "the game's tile to be drawn")
+    session.screenshot("steam-game-tile")
+    # A middle click starts the game again: the launcher is asked for the game by its id.
+    session.move(geometry.tile_x(2), geometry.y, settle=0.3)
+    press(session, "middle")
+    release(session, "middle")
+
+    def asked() -> bool:
+        calls = session.root / "tmp" / "launches"
+        return calls.exists() and any("steam_app_1000002" in line for line in calls.read_text().splitlines())
+
+    session.wait_until(asked, 30, "the launcher to be asked for the game")
+    assert game is not None
     session.log_report().assert_clean()
 
 

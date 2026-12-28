@@ -4,6 +4,7 @@ pub mod accordion;
 pub mod activable;
 pub mod activable_context;
 pub mod attached;
+pub mod baked;
 pub mod button;
 pub mod cache;
 #[cfg(feature = "calendar")]

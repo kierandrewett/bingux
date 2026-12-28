@@ -8,7 +8,7 @@ use bingux_system::ErrorKind;
 use bingux_system::network::{DeviceKind, HiddenSecurity, NetworkManager, Security, VpnKind};
 use bingux_system::testing::{array_of, eventually, object_path};
 use support::*;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 const WIRELESS_AP_RSN_PSK: u32 = 0x108;
 const RSN_SAE: u32 = 0x408;
@@ -82,8 +82,7 @@ fn with_scene() -> Nm {
         |_, _, _: ()| {
             Ok((1..=6)
                 .map(|i| {
-                    zbus::zvariant::OwnedObjectPath::try_from(format!("{ROOT}/AccessPoint/{i}"))
-                        .unwrap()
+                    zbus::OwnedObjectPath::try_from(format!("{ROOT}/AccessPoint/{i}")).unwrap()
                 })
                 .collect::<Vec<_>>())
         },
@@ -115,8 +114,8 @@ fn overview_reads_radios_devices_and_vpns() {
         array_of(
             "a{sv}",
             vec![dict(vec![
-                ("address", Value::from("192.168.0.72".to_string())),
-                ("prefix", Value::from(24u32)),
+                ("address", Variant::from("192.168.0.72".to_string())),
+                ("prefix", Variant::from(24u32)),
             ])],
         ),
     );
@@ -132,7 +131,10 @@ fn overview_reads_radios_devices_and_vpns() {
         "NameserverData",
         array_of(
             "a{sv}",
-            vec![dict(vec![("address", Value::from("1.1.1.1".to_string()))])],
+            vec![dict(vec![(
+                "address",
+                Variant::from("1.1.1.1".to_string()),
+            )])],
         ),
     );
     add_saved(
@@ -154,7 +156,7 @@ fn overview_reads_radios_devices_and_vpns() {
                 "vpn",
                 vec![(
                     "service-type",
-                    Value::from("org.freedesktop.NetworkManager.openvpn".to_string()),
+                    Variant::from("org.freedesktop.NetworkManager.openvpn".to_string()),
                 )],
             )],
         ),
@@ -220,11 +222,11 @@ fn wifi_merges_access_points_and_marks_saved_networks() {
             vec![
                 (
                     "802-11-wireless",
-                    vec![("ssid", Value::from(b"Home".to_vec()))],
+                    vec![("ssid", Variant::from(b"Home".to_vec()))],
                 ),
                 (
                     "802-11-wireless-security",
-                    vec![("key-mgmt", Value::from("wpa-psk".to_string()))],
+                    vec![("key-mgmt", Variant::from("wpa-psk".to_string()))],
                 ),
             ],
         ),
@@ -238,8 +240,8 @@ fn wifi_merges_access_points_and_marks_saved_networks() {
             vec![(
                 "802-11-wireless",
                 vec![
-                    ("ssid", Value::from(b"Hotspot".to_vec())),
-                    ("mode", Value::from("ap".to_string())),
+                    ("ssid", Variant::from(b"Hotspot".to_vec())),
+                    ("mode", Variant::from("ap".to_string())),
                 ],
             )],
         ),
@@ -411,8 +413,8 @@ fn a_failed_join_removes_the_profile_it_created() {
               _,
               (settings, device, _): (
             Sections,
-            zbus::zvariant::OwnedObjectPath,
-            zbus::zvariant::OwnedObjectPath,
+            zbus::OwnedObjectPath,
+            zbus::OwnedObjectPath,
         )| {
             let uuid = text(&settings, "connection", "uuid");
             let mut guard = world.lock().unwrap();
@@ -449,8 +451,8 @@ fn a_failed_join_removes_the_profile_it_created() {
             });
             let _ = uuid;
             Ok((
-                zbus::zvariant::OwnedObjectPath::try_from(path).unwrap(),
-                zbus::zvariant::OwnedObjectPath::try_from(active).unwrap(),
+                zbus::OwnedObjectPath::try_from(path).unwrap(),
+                zbus::OwnedObjectPath::try_from(active).unwrap(),
             ))
         }
     });
@@ -513,8 +515,8 @@ fn disconnect_forget_and_secrets() {
             vec![(
                 "802-11-wireless-security",
                 vec![
-                    ("key-mgmt", Value::from("wpa-psk".to_string())),
-                    ("psk", Value::from("p:a\\ss;w,o\"rd1".to_string())),
+                    ("key-mgmt", Variant::from("wpa-psk".to_string())),
+                    ("psk", Variant::from("p:a\\ss;w,o\"rd1".to_string())),
                 ],
             )],
         ),

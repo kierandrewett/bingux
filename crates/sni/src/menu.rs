@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use bingux_system::{Bus, Error, Result};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use crate::MENU_INTERFACE;
 use crate::item::{Item, split_key};
@@ -102,36 +102,36 @@ impl MenuEvent {
     }
 }
 
-type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-fn text(props: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+fn text(props: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
     props
         .get(key)
         .and_then(|value| value.downcast_ref::<&str>().ok())
         .map(str::to_string)
 }
 
-fn flag(props: &HashMap<String, OwnedValue>, key: &str, default: bool) -> bool {
+fn flag(props: &HashMap<String, OwnedVariant>, key: &str, default: bool) -> bool {
     props
         .get(key)
         .and_then(|value| value.downcast_ref::<bool>().ok())
         .unwrap_or(default)
 }
 
-fn shortcut(props: &HashMap<String, OwnedValue>) -> Vec<Vec<String>> {
-    let Some(Value::Array(chords)) = props.get("shortcuts").map(|value| &**value) else {
+fn shortcut(props: &HashMap<String, OwnedVariant>) -> Vec<Vec<String>> {
+    let Some(Variant::Array(chords)) = props.get("shortcuts").map(|value| &**value) else {
         return Vec::new();
     };
     chords
         .iter()
         .filter_map(|chord| {
-            let Value::Array(keys) = chord else {
+            let Variant::Array(keys) = chord else {
                 return None;
             };
             Some(
                 keys.iter()
                     .filter_map(|key| match key {
-                        Value::Str(key) => Some(key.to_string()),
+                        Variant::Str(key) => Some(key.to_string()),
                         _ => None,
                     })
                     .collect(),
@@ -212,7 +212,7 @@ pub(crate) fn about_to_show(bus: &Bus, item: &Item, id: i32) -> Result<bool> {
 
 pub(crate) fn event(bus: &Bus, item: &Item, id: i32, event: MenuEvent) -> Result<()> {
     let (service, path) = target(item)?;
-    let data = Value::from(0i32);
+    let data = Variant::from(0i32);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as u32)

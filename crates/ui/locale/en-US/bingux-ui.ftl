@@ -2751,6 +2751,8 @@ ui-session-layout-hint = Super + Space to switch
 ui-session-bar-notifications = Notifications
 # Spoken name of the search button in the lock screen's bar, which is disabled while the session is locked.
 ui-session-bar-search = Search
+# Spoken name of the system monitors pill in the lock screen's bar, which does nothing while the session is locked.
+ui-session-bar-metrics = System monitors
 
 ## The login screen
 

@@ -88,13 +88,14 @@ Gnoblin's bundled `lock-screen` plugin would draw over `bingux-lock` and take th
 ### Session bar
 
 The bar at the top of the lock screen has the controls a locked session may use: the search button (dimmed), the clock, the
-keyboard layout selector, the cluster of network, volume and Bluetooth icons, and the notification bell. Only the selector does
+system monitor pill (the processor and memory readouts of the desktop's bar, with their 60 s graphs, while `bingux-statusd`'s
+metrics feed is fresh), the keyboard layout selector, the cluster of network, volume and Bluetooth icons, and the notification bell. Only the selector does
 something: its label rolls to the new layout, a resting pointer brings a tooltip with the layout's name and "Super + Space to
 switch", and a press opens a menu (drawn inside the lock surface, because lock surfaces cannot parent popup windows) with the
 layout in use lit. The menu lists the layouts of `bingux-statusd` and runs `gnoblinctl input select`. Super+Space (with Shift,
 backwards) steps to the next layout with the menu up, and letting go of Super closes it. On Gnoblin 0.2 the layouts have no
 source a lock client can read and `gnoblinctl input select` does not exist, so the selector does not appear
-(`design/surfaces/session-lock.md`, "The keyboard layout selector"). Everything else is shown and answers
+(`design/surfaces/session-lock.md`, "The keyboard layout selector"). The monitor pill and everything else are shown and answer
 the pointer with its hover layer.
 Nothing else opens from the lock: applications, search, tray menus, settings and notification content are not reachable.
 

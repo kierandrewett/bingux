@@ -275,17 +275,18 @@ fn warm_fonts(host: &Host) -> Option<crate::worker::Worker> {
 /// one waits for it. Over the budget it logs `shell: slow turn (...): entry of <plugin>` as a turn does, which the session tests
 /// fail on; with `BINGUX_SHELL_TIMING=1` each entry logs `shell-entry plugin=<plugin> cpu_us=<n>` at info level.
 pub fn timed_entry<T>(g: &Gnoblin, plugin: &str, entry: impl FnOnce() -> T) -> T {
-    let before = timing::thread_cpu();
+    let meter = Meter::start();
     let result = entry();
-    let cpu = timing::thread_cpu().saturating_sub(before);
+    let cpu = meter.cpu();
     let budget = timing::budget_from_env();
     if cpu > budget {
         g.say(
             LogLevel::Warn,
             &format!(
-                "shell: slow turn (budget {} us of cpu, writes apart): entry of {plugin}: cpu_us={}",
+                "shell: slow turn (budget {} us of cpu, writes apart): entry of {plugin}: cpu_us={} {}",
                 budget.as_micros(),
-                cpu.as_micros()
+                cpu.as_micros(),
+                meter.spent().turn_fields()
             ),
         );
     } else if timing::mode_from_env() == timing::Mode::Every {

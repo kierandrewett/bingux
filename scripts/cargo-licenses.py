@@ -42,6 +42,7 @@ PROGRAMS = {
     "bingux-preview": "bingux-preview",
     "bingux-calendar": "bingux-calendar",
     "bingux-taxonomy": "bingux-taxonomy",
+    "bingux-media": "bingux-media-app",
     "bingux-preview-host": "bingux-preview-host",
     "bingux-config": "bingux-config",
     "bingux-searchd": "bingux-searchd",
@@ -55,8 +56,8 @@ PROGRAMS = {
 
 # The package that ships each program (pkgsmith/), and the licences that package adds for files
 # that are not Rust crates (Quickshell, which the shell binary embeds, is LGPL; the project's own
-# code is GPL). Settings, Files, Calendar, Preview and Taxonomy are the application packages; every other program is
-# part of `bingux`.
+# code is GPL). Each application is its own package of the same name; every other program is part of
+# `bingux`.
 PACKAGE_OF = {
     "bingux-settings": "bingux-settings",
     "bingux-files": "bingux-files",
@@ -66,6 +67,7 @@ PACKAGE_OF = {
     "bingux-preview": "bingux-preview",
     "bingux-calendar": "bingux-calendar",
     "bingux-taxonomy": "bingux-taxonomy",
+    "bingux-media": "bingux-media",
     "bingux-preview-host": "bingux",
     "bingux-config": "bingux",
     "bingux-searchd": "bingux",
