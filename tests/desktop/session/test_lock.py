@@ -28,8 +28,10 @@ from pathlib import Path
 
 import pytest
 from bxdesktop import imaging
-from bxdesktop.kdl import Block
+from bxdesktop.kdl import Block, native_plugin
 from bxdesktop.session import SessionError
+from test_notifications import PLUGIN as NOTIFICATIONS_PLUGIN
+from test_notifications import HEIGHT, WIDTH, baseline, history, notify, serving, state, wait_cards
 
 # needs_lock_build: the program is a test build with a scripted PAM stack; tests/desktop/lock-session.sh builds both and runs this file.
 pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_lock_build]
@@ -932,3 +934,43 @@ def test_the_screen_follows_the_accent_and_the_scheme_chosen_while_it_is_locked(
     assert max(backdrop()) < 140, "the lock never goes light"
     assert rig.state() == "locked"
     unlocked_by_password(rig)
+
+
+def test_the_toasts_are_held_while_the_session_is_locked_and_come_back_on_unlock(start_lock, plugin_stack):
+    """`NotificationSurface.qml:54-55` (`visible: !inputSuspended`): a hold puts the cards away, keeps what arrives meanwhile, and
+    the toasts whose time has not run out show again when it lets go.
+
+    The compositor refuses screen capture while it is locked, so the hold is read from the plugin's status export and the toasts'
+    return from the screen after the unlock.
+    """
+    binary = plugin_stack.shell_plugin("bingux-shell-notifications")
+    if binary is None:
+        pytest.skip("bingux-shell-notifications is not built: `cargo build --manifest-path shell/Cargo.toml`")
+    session = start_lock(plugins=(native_plugin(NOTIFICATIONS_PLUGIN, binary),))
+    session.wait_until(lambda: state(session) == "running", 30, "the notifications plugin to run")
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", f"mode={WIDTH}x{HEIGHT}@60.000", "scale=1")
+    session.relayout()
+    time.sleep(1.0)
+    session.wait_until(lambda: serving(session), 30, "Gnoblin to serve the notification name")
+    session.move(WIDTH // 2, HEIGHT - 20)
+    base = baseline(session)
+    notify(session, "Before the lock", "", app="Files")
+    wait_cards(session, base, 1, name="toast")
+    assert not history(session)["suspended"]
+
+    rig = Rig(session)
+    rig.stack()
+    rig.clear_frames()
+    rig.lock()
+    assert history(rig.session)["suspended"], "the lock puts the cards away"
+    notify(rig.session, "During the lock", "", app="Files")
+    time.sleep(1.0)
+    assert history(rig.session)["suspended"]
+    assert rig.state() == "locked"
+
+    rig.type(PASSWORD)
+    rig.submit()
+    session.wait_until(rig.unlocked, 30, "the session to unlock")
+    session.wait_until(lambda: not history(session)["suspended"], 20, "the cards to come back")
+    wait_cards(session, base, 2, name="toasts")

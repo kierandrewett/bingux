@@ -54,9 +54,9 @@ use bingux_shell_host::dock_edge;
 use bingux_shell_host::panels;
 use bingux_shell_host::{Caps, Rect, Worker};
 use bingux_ui::embed::Appearance;
-use gnoblin::{Gnoblin, LogLevel, Val};
+use gnoblin::{Gnoblin, LockState, LogLevel, Val};
 
-use crate::hub::{Hub, Out};
+use crate::hub::{Hold, Hub, Out};
 
 thread_local! {
     /// The plugin's hub: every native plugin shares one thread, but each library has its own thread-locals.
@@ -143,8 +143,38 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("notifications: idle time is not available, so nothing stays on screen while you are away: {error}"),
         );
     }
+    if let Err(error) = follow_lock(g) {
+        host.say(
+            LogLevel::Warn,
+            &format!(
+                "notifications: the session's lock is not followed, so toasts show over it: {error}"
+            ),
+        );
+    }
     exports(g)?;
     DND.with(|dnd| *dnd.borrow_mut() = service::dnd::watch(g));
+    Ok(())
+}
+
+/// Puts the cards away while the session is anything but `unlocked` (covering, locked or failed safe), and brings them back
+/// when it is unlocked. `status().lock_state` is absent when the session has no lock, which counts as unlocked.
+fn follow_lock(g: &Gnoblin) -> gnoblin::Result<()> {
+    let session = g.session()?;
+    let tell = |state: Option<LockState>| {
+        if let Some(hub) = active() {
+            hub.set_suspended(Hold::Lock, state.is_some_and(|s| s != LockState::Unlocked));
+        }
+    };
+    tell(
+        session
+            .status()
+            .ok()
+            .flatten()
+            .and_then(|status| status.lock_state),
+    );
+    session
+        .on_lock_state_changed(move |_, _, state, _| tell(Some(state)))?
+        .keep();
     Ok(())
 }
 
@@ -166,10 +196,11 @@ fn arg_card(args: &[Val], at: usize) -> Option<i64> {
 
 fn status(hub: &Hub) -> String {
     format!(
-        "{{\"count\":{},\"open\":{},\"doNotDisturb\":{}}}",
+        "{{\"count\":{},\"open\":{},\"doNotDisturb\":{},\"suspended\":{}}}",
         hub.count(),
         hub.history_open(),
-        hub.do_not_disturb()
+        hub.do_not_disturb(),
+        hub.suspended()
     )
 }
 
@@ -288,7 +319,7 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
     })?;
     panels::follow(g.host(), "notifications", panels::CAPTURE_PANEL, |opened| {
         if let Some(hub) = active() {
-            hub.set_suspended(opened);
+            hub.set_suspended(Hold::Capture, opened);
         }
     });
     panels::listen(
