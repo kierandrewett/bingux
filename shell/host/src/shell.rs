@@ -32,6 +32,7 @@ use crate::inset::Insets;
 use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
+use crate::probe;
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
 use crate::timing::{self, Over, Painted, Part, Timing};
 
@@ -315,11 +316,6 @@ pub struct PopupSpec {
     pub clip: Option<Rect>,
     /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
     pub views: Vec<WindowView>,
-    /// Whether [`Handle::resize_popup`] and a move of the card ([`Handle::set_popup_number`] `x` and `y`) wait for the picture drawn
-    /// for the new size and go out in its transaction. The compositor stretches a picture over its node, so a card that is resized
-    /// every frame (it grows between two pages) shows the old picture stretched whenever the content takes a turn longer than the
-    /// frame to draw the new one. A card that is resized once and may show the old picture for a turn leaves this off.
-    pub resize_with_picture: bool,
 }
 
 impl PopupSpec {
@@ -346,7 +342,6 @@ impl PopupSpec {
             input: true,
             views: Vec::new(),
             clip: None,
-            resize_with_picture: false,
         }
     }
 }
@@ -1060,6 +1055,8 @@ pub struct Shell<S: Stage> {
     deferred: bool,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
+    /// The turns taken so far, in the trace lines that say what was written in which turn.
+    turn: u64,
     on_wake: Option<Box<dyn FnMut()>>,
 }
 
@@ -1099,6 +1096,7 @@ impl<S: Stage> Shell<S> {
             timing: Timing::default(),
             deferred: false,
             turn_pixels: 0,
+            turn: 0,
             on_wake: None,
         }
     }
@@ -1245,6 +1243,7 @@ impl<S: Stage> Shell<S> {
             return;
         }
         self.timing.begin();
+        self.turn += 1;
         self.turn_pixels = 0;
         // A panic in a content's turn unwinds out of here (the compositor catches it and delivers the next event). The flag is
         // cleared then too: left set, no request queued afterwards would ask the plugin thread for a turn again.
@@ -1562,25 +1561,25 @@ impl<S: Stage> Shell<S> {
         let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
             return;
         };
-        popup.rect.width = size.0.round();
-        popup.rect.height = size.1.round();
+        let size = (size.0.round(), size.1.round());
+        if (popup.rect.width, popup.rect.height) == size {
+            return;
+        }
+        popup.rect.width = size.0;
+        popup.rect.height = size.1;
         let (node, rect) = (popup.node, popup.rect);
-        match self.panes.get_mut(&node) {
+        let Some(pane) = self.panes.get_mut(&node) else {
+            return;
+        };
+        let scale = pane.requested;
+        configure(pane, (rect.width, rect.height), scale, &self.caps);
+        if pane.draws {
             // The node takes the new size with the picture drawn for it (`paint`): written now, the compositor would show the
             // picture of the old size stretched over the new one until the new picture came, which is a frame when the turn is
             // short and several when the content is slow to draw it.
-            Some(pane) if pane.draws && popup.spec.resize_with_picture => {
-                popup.size_pending = true;
-                let scale = pane.requested;
-                configure(pane, (rect.width, rect.height), scale, &self.caps);
-            }
-            pane => {
-                if let Some(pane) = pane {
-                    let scale = pane.requested;
-                    configure(pane, (rect.width, rect.height), scale, &self.caps);
-                }
-                self.write_popup_size(id);
-            }
+            popup.size_pending = true;
+        } else {
+            self.write_popup_size(id);
         }
     }
 
@@ -1598,6 +1597,19 @@ impl<S: Stage> Shell<S> {
                     &format!("shell: a popup could not be resized: {error}"),
                 );
             }
+        }
+        if self.timing.every() {
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-write turn={} mono_us={} node={} size={}x{}",
+                    self.turn,
+                    timing::mono_us(),
+                    node.0,
+                    rect.width,
+                    rect.height
+                ),
+            );
         }
     }
 
@@ -2215,6 +2227,41 @@ impl<S: Stage> Shell<S> {
 
     // ---- requests ---------------------------------------------------------------------------------------------------
 
+    /// Serves what contents asked for about the size and place of a card that is open, and leaves every other request queued, in its
+    /// order and ahead of what is queued from here on. Returns whether anything was asked, served or not.
+    fn serve_geometry(&mut self) -> bool {
+        let requests = std::mem::take(&mut self.handle.queue.borrow_mut().requests);
+        let open = |id: PopupId| {
+            self.popups
+                .iter()
+                .any(|popup| popup.id == id && popup.is_open())
+        };
+        let (now, later): (Vec<Request>, Vec<Request>) =
+            requests.into_iter().partition(|request| match request {
+                Request::ResizePopup { id, .. } => open(*id),
+                Request::PopupNumber { id, property, .. } => {
+                    matches!(*property, "x" | "y" | "width" | "height") && open(*id)
+                }
+                _ => false,
+            });
+        let any = !now.is_empty() || !later.is_empty();
+        for request in now {
+            match request {
+                Request::ResizePopup { id, size } => self.resize_popup(id, size),
+                Request::PopupNumber {
+                    id,
+                    property,
+                    value,
+                } => self.popup_number(id, property, value),
+                _ => {}
+            }
+        }
+        let mut queue = self.handle.queue.borrow_mut();
+        let added = std::mem::replace(&mut queue.requests, later);
+        queue.requests.extend(added);
+        any
+    }
+
     /// Serves what contents asked for. Returns whether there was anything.
     fn serve_requests(&mut self, now: Instant) -> bool {
         let requests = std::mem::take(&mut self.handle.queue.borrow_mut().requests);
@@ -2827,6 +2874,23 @@ impl<S: Stage> Shell<S> {
             size_pending: false,
             place_pending: false,
         });
+        if self.timing.every() {
+            let seen = self
+                .popups
+                .last()
+                .map(|popup| (popup.spec.name.clone(), popup.rect));
+            let (name, rect) = seen.unwrap_or_default();
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-popup node={} name={} size={}x{}",
+                    node.0,
+                    name.replace(' ', "_"),
+                    rect.width,
+                    rect.height
+                ),
+            );
+        }
         self.sync_catcher(output.id);
         self.apply_views(id, &spec_views);
         self.refocus();
@@ -3526,6 +3590,21 @@ impl<S: Stage> Shell<S> {
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
         self.deferred = false;
+        // Each pane that is to be painted ticks first, and what the ticks ask of the host about the rectangle of a card (another size
+        // or place) is served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and
+        // not in the next, where the card would already be asking for a size a little further on. The rest of what they ask (a card
+        // shown, a popup opened, a motion) waits for the turn's pictures, as it always did: a card shown before the picture a
+        // turn left for the next would be shown empty.
+        for node in &nodes {
+            if let Some(pane) = self.panes.get_mut(node) {
+                let tick_started = Instant::now();
+                pane.content.tick(now);
+                self.timing.part(Part::Tick, tick_started);
+            }
+        }
+        let served_started = Instant::now();
+        let served = self.serve_geometry();
+        self.timing.part(Part::Requests, served_started);
         for node in nodes {
             // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
             // is always painted, so a picture bigger than the slice still gets made.
@@ -3540,9 +3619,6 @@ impl<S: Stage> Shell<S> {
                 continue;
             };
             let owed = std::mem::replace(&mut pane.owed, Owed::Nothing);
-            let tick_started = Instant::now();
-            pane.content.tick(now);
-            self.timing.part(Part::Tick, tick_started);
             // A root made in this turn, or a tick that took long, has used the slice: its first frame (layout and paint) is the
             // next turn's, so a first root costs two turns of a few milliseconds each and not one of the sum. Once per pane.
             if !pane.rested && self.timing.elapsed() >= timing::SLICE {
@@ -3573,6 +3649,9 @@ impl<S: Stage> Shell<S> {
             } else {
                 clean_damage(&damage, &pane.frame)
             };
+            if probe::enabled() && pane.draws {
+                probe::stamp(&mut pane.frame);
+            }
             let picture = Picture {
                 width: pane.frame.width(),
                 height: pane.frame.height(),
@@ -3600,6 +3679,20 @@ impl<S: Stage> Shell<S> {
             }
             match written {
                 Ok(()) => {
+                    if self.timing.every() {
+                        self.stage.log(
+                            Level::Info,
+                            &format!(
+                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={}",
+                                self.turn,
+                                timing::mono_us(),
+                                node.0,
+                                picture.width,
+                                picture.height,
+                                pane.scale
+                            ),
+                        );
+                    }
                     // A size that was asked for goes out with the picture drawn for it, in one transaction.
                     if let Some(popup) = self
                         .popups
@@ -3633,6 +3726,19 @@ impl<S: Stage> Shell<S> {
                                 );
                             }
                         }
+                        if self.timing.every() {
+                            self.stage.log(
+                                Level::Info,
+                                &format!(
+                                    "shell-write turn={} mono_us={} node={} size={}x{}",
+                                    self.turn,
+                                    timing::mono_us(),
+                                    node.0,
+                                    rect.width,
+                                    rect.height
+                                ),
+                            );
+                        }
                     }
                     wrote = true;
                     // A popup's motion starts with the picture it plays on.
@@ -3662,7 +3768,7 @@ impl<S: Stage> Shell<S> {
         for node in lost {
             self.node_gone(node, now);
         }
-        wrote || settled
+        wrote || settled || served
     }
 
     /// Starts the opening of a popup whose first picture has just been written: the fade, the zoom and the slide on its node.

@@ -515,6 +515,13 @@ the numbers do not show. The rules instead:
   tile size cannot be paced, so a cover surface (the wallpaper) is cut into tiles of at most 2048 by 1080 pixels: 1080p is one
   tile, 4K four, 5K nine. A new picture of a cover is revealed only after every tile has drawn it, so no frame shows tiles of two
   pictures (`shell/plugins/wallpaper/tests/contract.rs`: `a_change_that_takes_several_turns_to_write_fades_in_only_when_every_tile_shows_the_new_picture`).
+- A popup's size and place reach the compositor in the transaction of the picture drawn for them, for every popup: the
+  compositor stretches a picture over its node, so a size written ahead of its picture shows the old picture stretched until the
+  new one comes (a turn, or several when the content is slow). `Handle::resize_popup` and a move that follows it only record the
+  new rectangle and make the content draw for it; `paint` writes the picture, then the rectangle, in one turn. What a content asks
+  of the host in its tick (another size, another place) is served before any picture of the turn is drawn, so the picture of
+  that turn is the one for the rectangle it writes. `BINGUX_SHELL_PROBE=1` and `BINGUX_SHELL_TIMING=1` let a test check this
+  frame by frame (`docs/desktop-testing.md`).
 - Work that waits (decoding a picture, reading a preference file, looking up an application, a child process) runs on threads of the
   plugin's own, whose answers come back through `g.host().poster()`.
 - Known items over the budget, with where the time goes (the host splits a turn into `events`, `reconcile`, `deadlines`, `requests`,
