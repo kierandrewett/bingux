@@ -12,8 +12,8 @@ use crate::model::{Body, Model, Row};
 use crate::protocol::{Kind, SearchResult};
 use crate::words;
 
-/// The search engine's mark at a web row (`icons/duckduckgo.svg`).
-const ENGINE_MARK: &[u8] = include_bytes!("../assets/duckduckgo.svg");
+/// The search engine's mark at a web row: a full-colour mark of bingux-ui (`bingux_ui::marks`).
+const ENGINE_MARK: &str = "duckduckgo";
 
 /// What the message under the field says.
 #[derive(Clone, Debug, PartialEq)]
