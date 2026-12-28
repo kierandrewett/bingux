@@ -316,8 +316,18 @@ fn an_idle_card_writes_no_pixels() {
     s.core.open();
     s.rig.advance(Duration::from_millis(600));
     let card = open_card(&s.rig);
+    // A field that has the keyboard blinks its caret on the machine's clock for as long as it has it, which is a repaint by design:
+    // a card with the keyboard in the field is idle only between two blinks, and which of the two a stretch of turns falls in depends
+    // on how much real time they took. Tab moves the keyboard to the tone button and takes it from the field; the test then takes
+    // turns until the card has nothing left to paint.
+    s.rig.comp.key(card.0, "Tab", "", true);
+    s.rig.comp.key(card.0, "Tab", "", false);
+    assert!(
+        s.rig.rest(Duration::from_secs(10)),
+        "the card keeps asking for frames"
+    );
     let before = s.rig.stage().picture_writes(card);
-    assert!(before > 0, "the first frame was written");
+    assert!(before > 0, "the card painted its first frame");
     for _ in 0..5 {
         s.rig.advance(Duration::from_millis(200));
     }
