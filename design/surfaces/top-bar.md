@@ -144,8 +144,9 @@ A row of the Processes or Services table has a tooltip of its own (`ProcessTable
   Super+Space and Super+Shift+Space to cycle (`InputSourceSelector.qml:121-143`); and take each layout's short label (`US`) and menu
   name ("English (US)") from XKB's registry (`xkeyboard-config`'s `base.xml`), because the id does not carry them. The session
   test presses Super+Space and checks that the label and the keysyms of typed keys change.
-- Screen sharing, recordings by other applications and location need a capture list the SDK lacks. Their indicators and
-  stop actions are not drawn.
+- Screen sharing, recordings by other applications and location need a capture list and a location-in-use property the SDK
+  lacks (Gnoblin issue #964). Their indicators and stop actions are not drawn. `Privacy.camera_in_use` also turns on while a screen
+  is shared (Gnoblin issue #959), so the camera mark shows for a screen share until that is fixed.
 
 ## Done and not done
 
