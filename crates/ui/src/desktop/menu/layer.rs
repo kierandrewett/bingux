@@ -159,8 +159,9 @@ impl Component for DeskMenuLayer {
         let popup = use_native_popup();
         // The rows and buttons of this menu may show a tip over it.
         use_provide_context(|| crate::controls::tooltip::InsideMenu);
+        let passive = self.open.menu.passive;
         use_side_effect(move || {
-            if !closing {
+            if !closing && !passive {
                 focus.request_focus();
             }
         });
@@ -293,6 +294,7 @@ impl Component for DeskMenuLayer {
                     origin: (0.0, 0.0),
                     on_dismiss: dismiss.clone(),
                     content,
+                    keyboard: !menu.passive,
                 },
             );
             if closing {

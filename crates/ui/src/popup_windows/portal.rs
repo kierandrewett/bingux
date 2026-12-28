@@ -71,6 +71,8 @@ pub(crate) struct Want {
     pub(crate) on_dismiss: EventHandler<()>,
     /// What the popup shows.
     pub(crate) content: Element,
+    /// Whether the popup takes the keyboard while it is up.
+    pub(crate) keyboard: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,7 +146,13 @@ impl NativePopup {
         }
         inner.content.publish(want.content);
         match inner.phase.get() {
-            Phase::Closed => self.open(backend, want.placement, want.parent, want.origin),
+            Phase::Closed => self.open(
+                backend,
+                want.placement,
+                want.parent,
+                want.origin,
+                want.keyboard,
+            ),
             Phase::Opening | Phase::Open => {
                 if let Some(token) = inner.token.get()
                     && inner.size.get() != want.placement.size
@@ -163,6 +171,7 @@ impl NativePopup {
         placement: PopupRequest,
         parent: Parent,
         origin: (f32, f32),
+        keyboard: bool,
     ) {
         let inner = self.inner.clone();
         inner.size.set(placement.size);
@@ -199,6 +208,7 @@ impl NativePopup {
             contexts: snapshot_contexts(),
             origin,
             on_event,
+            keyboard,
             #[cfg(feature = "embed")]
             gutter: backend.gutter(),
             #[cfg(feature = "embed")]

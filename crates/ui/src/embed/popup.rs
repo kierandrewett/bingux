@@ -139,7 +139,7 @@ impl PopupBackend for Tracked {
             }
         });
         let root_popup = matches!(request.parent, Parent::Window(_));
-        if !root_popup {
+        if !root_popup || !request.keyboard {
             return self.inner.open(request);
         }
         // The token is only known once the backend has returned it, and a backend may answer

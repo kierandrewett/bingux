@@ -902,7 +902,7 @@ impl Inner {
         spec.zoom_from = self.zoom_from.get();
         // The opener handles Escape and everything else: it keeps the keyboard and closes the menu through the backend.
         spec.close_on_escape = false;
-        spec.keyboard = true;
+        spec.keyboard = request.takes_keyboard();
         spec.parent = parent_popup;
         spec.key_target = Some(node);
         spec.hooks = Hooks {
