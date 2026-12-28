@@ -289,9 +289,8 @@ Each is a decision or a gap; none is hidden.
   a viewport of at most 320 px that scrolls, as `DockNotifications.qml:35` does; the menu does not grow with them. A small picture
   stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`). While there is more under the fold, and the palette is not the flat one of software
   rendering, the list's bottom 64 px fade (`NotificationStack.qml:346-380`: a mask whose alpha runs from 1 to `1 - bottomFade`
-  through `smoothstep`; `layer.enabled` is off under the QML's software rendering). The engine has no mask layer, so the fade is
-  the menu's surface (`DeskPaint::Popup`) painted over the foot with the alpha the mask takes away; where the QML lets the glass
-  show through the cards, the surface lies over them instead.
+  through `smoothstep`; `layer.enabled` is off under the QML's software rendering). The fade is the host's
+  mask over the viewport (`EdgeFade`, 64 px, the strength `bottomFade`), so the menu's surface shows through the cards as the QML's does.
 - The window-actions menu offers Restore or Minimise, Maximise, Fullscreen, "Move to <workspace>" for every other workspace (when
   there is more than one) and Close. The "..." button of a window row opens it at the button's place as the layout
   arithmetic gives it, within a few pixels of the QML's (the menu component does not report where a row's button is).

@@ -6423,18 +6423,17 @@ fn the_notifications_of_a_menu_are_a_list_that_scrolls_past_320() {
         );
         // `NotificationStack.qml:346-380`: with more under the fold the last 64 px fade out, the cards' alpha being
         // `smoothstep(0, 1, 1 - bottomFade * t)` from 64 px above the foot (t = 0) to the foot (t = 1); `bottomFade` is 1 here
-        // (more than 64 px still to come). The fade is the menu's surface over the cards with the alpha that is taken.
-        let popup = DeskPaint::Popup.color(&tokens);
+        // (more than 64 px still to come). The host masks the viewport, so what is behind the list shows through the cards.
         let base_at = |y: f32| if y % (one + 8.0) < one { card } else { stage };
         let fade_at = |t: f32, shot: &mut Shot| {
             let y = NOTIFICATION_LIST_MAX - 64.0 * (1.0 - t);
             let seen = 1.0 - t;
             let seen = seen * seen * (3.0 - 2.0 * seen);
-            let alpha = ((1.0 - seen) * f32::from(popup.a())).round() as u8;
+            let alpha = (seen * 255.0).round() as u8;
             assert_close(
                 &format!("the fade {t} of the way down"),
                 shot.at(M + 6.0, M + y),
-                over(popup.with_a(alpha), base_at(y)),
+                over(base_at(y).with_a(alpha), stage),
             );
         };
         if flat {
