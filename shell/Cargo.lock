@@ -465,7 +465,6 @@ dependencies = [
  "signal-hook",
  "wayland-client",
  "wayland-protocols",
- "wayland-protocols-misc",
  "zbus 6.9.0",
 ]
 
