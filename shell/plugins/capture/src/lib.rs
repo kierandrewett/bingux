@@ -128,10 +128,13 @@ impl Outside for Events {
     }
 }
 
-/// The windows the window target lists, the one with the keyboard first, then the ones before it, then those that never had it: the
-/// order of the focus history, which is the nearest thing to stacking order Gnoblin gives a plugin (the tree has no stacking), and
-/// the order the hover pick walks to find the window under the pointer. A window with no identifier on the toplevel list yet is listed
-/// all the same, with an empty one: it hides the windows under it from the pick, and it cannot be chosen (`Window::pickable`).
+/// The windows the window target lists, the topmost first: the order the hover pick walks to find the window under the pointer.
+/// The compositor paints the tree depth first, "children after their parent, each sibling after the one below it", and a window
+/// that no plugin has parented yet is above all of them, so the order is the walk of the tree from the root (the windows in it,
+/// back to front), then the windows it did not reach by node id, the whole list turned round ([`tree_order`]). The focus history
+/// (the one with the keyboard first) only settles windows the tree does not place. A window with no identifier on the toplevel
+/// list yet is listed all the same, with an empty one: it hides the windows under it from the pick, and it cannot be chosen
+/// (`Window::pickable`).
 fn windows(g: &Gnoblin) -> Vec<Window> {
     use gnoblin::stdlib::prelude::*;
 
@@ -174,25 +177,29 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
                 .collect()
         })
         .unwrap_or_default();
+    let top_first = tree_order(g.host());
     match listed() {
         Ok(clients) => listed_windows(
-            clients
-                .iter()
-                .filter_map(|client| {
-                    Some(Seen {
-                        id: client.id().ok()?.parse().ok()?,
-                        alive: client.alive().unwrap_or(false),
-                        visible: client.visible().unwrap_or(false),
-                        minimised: client.minimised().unwrap_or(false),
-                        x: client.x().unwrap_or(0.0),
-                        y: client.y().unwrap_or(0.0),
-                        width: client.width().ok()?,
-                        height: client.height().ok()?,
-                        title: client.title().unwrap_or_default(),
-                        app_id: client.app_id().unwrap_or_default(),
+            stacked(
+                clients
+                    .iter()
+                    .filter_map(|client| {
+                        Some(Seen {
+                            id: client.id().ok()?.parse().ok()?,
+                            alive: client.alive().unwrap_or(false),
+                            visible: client.visible().unwrap_or(false),
+                            minimised: client.minimised().unwrap_or(false),
+                            x: client.x().unwrap_or(0.0),
+                            y: client.y().unwrap_or(0.0),
+                            width: client.width().ok()?,
+                            height: client.height().ok()?,
+                            title: client.title().unwrap_or_default(),
+                            app_id: client.app_id().unwrap_or_default(),
+                        })
                     })
-                })
-                .collect(),
+                    .collect(),
+                &top_first,
+            ),
             &toplevels,
         ),
         Err(error) => {
@@ -203,6 +210,46 @@ fn windows(g: &Gnoblin) -> Vec<Window> {
             Vec::new()
         }
     }
+}
+
+/// The window nodes of the tree, the topmost first. The compositor paints depth first, so the walk of the tree from its root (a
+/// node before its children, the siblings in order) lists the windows back to front, and a window no plugin has parented, which
+/// the compositor counts as topmost, comes after them by node id: the stock focus and raise policy makes each raised window the
+/// last child of the root. Empty when the tree cannot be read.
+fn tree_order(host: &gnoblin::Host) -> Vec<u64> {
+    let Ok(root) = host.root() else {
+        return Vec::new();
+    };
+    let mut order = Vec::new();
+    let mut walk = vec![root];
+    while let Some(node) = walk.pop() {
+        if node.class_name().is_ok_and(|class| class == "window") {
+            order.push(node.id().0);
+        }
+        if let Ok(children) = node.children() {
+            walk.extend(children.into_iter().rev());
+        }
+    }
+    let mut unparented: Vec<u64> = host
+        .windows()
+        .map(|nodes| nodes.iter().map(|node| node.id().0).collect())
+        .unwrap_or_default();
+    unparented.sort_unstable();
+    order.extend(unparented.into_iter().filter(|id| !order.contains(id)));
+    order.reverse();
+    order
+}
+
+/// `seen` with the windows `top_first` places first, in its order. The rest keep the order they came in (the focus history),
+/// after the ones the tree placed.
+fn stacked(mut seen: Vec<Seen>, top_first: &[u64]) -> Vec<Seen> {
+    seen.sort_by_key(|window| {
+        top_first
+            .iter()
+            .position(|id| *id == window.id)
+            .unwrap_or(usize::MAX)
+    });
+    seen
 }
 
 /// What the compositor says of one window, before the window target lists it.
@@ -609,6 +656,19 @@ mod tests {
             title: format!("w{id}"),
             app_id: String::new(),
         }
+    }
+
+    #[test]
+    fn the_tree_places_the_windows_and_the_focus_history_settles_the_rest() {
+        // The history has the keyboard's window (3) first, then 1, 4 and 2; the tree has 2 raised last and 9 unplaced.
+        let history = vec![seen(3), seen(1), seen(4), seen(2), seen(9)];
+        let ids = |list: Vec<Seen>| list.iter().map(|w| w.id).collect::<Vec<_>>();
+        assert_eq!(ids(stacked(history, &[2, 3, 1])), [2, 3, 1, 4, 9]);
+        assert_eq!(
+            ids(stacked(vec![seen(5), seen(6)], &[])),
+            [5, 6],
+            "with no tree the history stands"
+        );
     }
 
     #[test]

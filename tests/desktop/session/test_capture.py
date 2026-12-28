@@ -298,6 +298,43 @@ def test_the_window_target_chooses_the_window_under_the_pointer(start):
     assert status(session)["window"] is not None
 
 
+def window_named(session: Session, title: str) -> dict:
+    return next(w for w in session.windows() if w.get("title") == title)
+
+
+def test_the_hover_pick_follows_the_stacking_order_of_overlapping_windows(start):
+    """The window under the pointer is the topmost of the windows there: raising the one underneath puts it first, and raising the
+    other puts that one first again (the tree's order, not the order the windows had the keyboard in)."""
+    session, _ = start()
+    session.place("stack-a", 200, 200, 600, 400)
+    session.place("stack-b", 500, 300, 600, 400)
+    session.launch(["foot", "-T", "stack-a", "-a", "stack-a"], title="stack-a")
+    second = session.launch(["foot", "-T", "stack-b", "-a", "stack-b"], title="stack-b")
+    session.wait_focused(second)
+    one, two = window_named(session, "stack-a"), window_named(session, "stack-b")
+    overlap = (650, 450)  # inside both windows
+    assert one["x"] < 650 < one["x"] + one["width"] and two["x"] < 650 < two["x"] + two["width"], (one, two)
+    assert one["y"] < 450 < one["y"] + one["height"] and two["y"] < 450 < two["y"] + two["height"], (one, two)
+
+    def raise_window(window: dict, outside: tuple[int, int]) -> None:
+        session.click(*outside, settle=0.6)
+        session.wait_until(lambda: window_named(session, window["title"]).get("focused"), 10, "the click to focus it")
+
+    def picked_after_raising(window: dict, outside: tuple[int, int]) -> int | None:
+        raise_window(window, outside)
+        open_tool(session)
+        session.click(1059, 936)
+        time.sleep(0.5)
+        assert status(session)["target"] == "window"
+        session.move(*overlap, settle=0.5)
+        picked = status(session)["window"]
+        session.key("Escape", settle=0.5)
+        return picked
+
+    assert picked_after_raising(one, (250, 250)) == one["id"], "the window raised last is the one picked"
+    assert picked_after_raising(two, (1050, 650)) == two["id"], "and so is the other once it is raised"
+
+
 # -- Captures -------------------------------------------------------------------------------------------------------------------
 
 SHOTS = "/tmp/shots"
