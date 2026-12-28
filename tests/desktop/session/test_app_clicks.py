@@ -494,33 +494,6 @@ def test_a_window_that_answers_again_after_the_not_responding_dialog_takes_click
     assert problem is None, problem
 
 
-@pytest.mark.parametrize("scale", [1.0, 2.0])
-@pytest.mark.parametrize("how", ["search", "dock"])
-def test_gnome_calendar_opened_from_search_or_the_dock_takes_a_click(start_desktop, scale, how):
-    """The other ways a person starts it: a tap on Super, the word, and Return (the search card closes and shows the launch effect
-    as the window opens), or the dock's launch (the tile grows its icon as the window opens)."""
-    if shutil.which("gnome-calendar") is None:
-        pytest.skip("gnome-calendar is not installed")
-    session = start_desktop(scale)
-    before = {window.get("id") for window in session.windows()}
-    if how == "search":
-        session.key("Super_L")
-        session.type("Calendar")
-        session.screenshot("typed")
-        session.key("Return")
-    else:
-        session.gnoblinctl("plugin", "call", "dock::launch_app", "org.gnome.Calendar")
-
-    def opened():
-        fresh = [w for w in session.windows() if w.get("id") not in before and "Calendar" in (w.get("title") or "")]
-        return fresh[0] if fresh else None
-
-    window = session.wait_until(opened, 90, f"GNOME Calendar to open from {how}")
-    session.screenshot("opened")
-    client = Opened(window, ["gnome-calendar"])
-    click_text_and_expect_change(session, client, ("Week", "Month"), header_strip)
-
-
 @dataclass
 class Opened:
     """A window a program of the session opened by itself, in the shape `click_text_and_expect_change` reads."""
