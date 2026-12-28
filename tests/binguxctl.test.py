@@ -263,6 +263,76 @@ class Routing(unittest.TestCase):
         run(["dock", "pin", "files"], fake)
         self.assertEqual(fake.calls()[-1], ("dock::pin", ["files"]))
 
+    def test_keyboard_lists_selects_and_cycles_through_the_bars_exports(self):
+        def source(identity, name):
+            return {"type": "xkb", "id": identity, "shortName": identity.upper(), "displayName": name}
+
+        layouts = [source("gb", "English (UK)"), source("de", "German"), source("fr", "French")]
+
+        def listing(current, ready=True):
+            return json.dumps(
+                {
+                    "desktopStateAvailable": ready,
+                    "inputSources": layouts if ready else [],
+                    "currentInputSource": layouts[current] if ready else None,
+                }
+            )
+
+        fake = FakeGnoblinctl({"top-bar::keyboard": listing(1), "top-bar::keyboard-select": '{"ok":true}'})
+        _, out, _ = run(["keyboard", "list"], fake)
+        self.assertEqual(
+            json.loads(out),
+            {
+                "ready": True,
+                "busy": False,
+                "error": None,
+                "sources": [
+                    {"type": "xkb", "id": "gb", "name": "English (UK)", "selected": False},
+                    {"type": "xkb", "id": "de", "name": "German", "selected": True},
+                    {"type": "xkb", "id": "fr", "name": "French", "selected": False},
+                ],
+            },
+        )
+        self.assertEqual(fake.calls(), [("top-bar::keyboard", [])])
+        status, out, _ = run(["keyboard", "select", "xkb", "fr"], fake)
+        self.assertEqual((status, json.loads(out)), (0, {"ok": True, "pending": True}))
+        self.assertEqual(fake.calls()[-1], ("top-bar::keyboard-select", ["xkb", "fr"]))
+        run(["keyboard", "next"], fake)
+        self.assertEqual(fake.calls()[-1], ("top-bar::keyboard-select", ["xkb", "fr"]))
+        run(["keyboard", "previous"], fake)
+        self.assertEqual(fake.calls()[-1], ("top-bar::keyboard-select", ["xkb", "gb"]))
+        wrapping = FakeGnoblinctl({"top-bar::keyboard": listing(2), "top-bar::keyboard-select": '{"ok":true}'})
+        run(["keyboard", "next"], wrapping)
+        self.assertEqual(wrapping.calls()[-1], ("top-bar::keyboard-select", ["xkb", "gb"]))
+
+    def test_keyboard_refuses_what_the_seat_cannot_take_and_says_why(self):
+        layouts = [{"type": "xkb", "id": "gb", "shortName": "GB", "displayName": "English (UK)"}]
+        ready = json.dumps({"desktopStateAvailable": True, "inputSources": layouts, "currentInputSource": layouts[0]})
+        fake = FakeGnoblinctl({"top-bar::keyboard": ready, "top-bar::keyboard-select": '{"ok":true}'})
+        status, out, _ = run(["keyboard", "select", "xkb", "zz"], fake)
+        self.assertEqual((status, json.loads(out)["error"]), (1, "Keyboard source not found; use keyboard list"))
+        self.assertNotIn("top-bar::keyboard-select", [name for name, _ in fake.calls()])
+        unreadable = FakeGnoblinctl(
+            {
+                "top-bar::keyboard": '{"desktopStateAvailable":false,"inputSources":[],"currentInputSource":null}',
+                "top-bar::keyboard-select": '{"ok":true}',
+            }
+        )
+        status, out, _ = run(["keyboard", "next"], unreadable)
+        self.assertEqual((status, json.loads(out)["error"]), (1, "Keyboard controls are unavailable or busy"))
+        self.assertEqual(run(["keyboard", "list"], unreadable)[0], 0)
+        refusing = FakeGnoblinctl(
+            {
+                "top-bar::keyboard": ready,
+                "top-bar::keyboard-select": '{"ok":false,"error":"the seat lists no keyboard layout"}',
+            }
+        )
+        status, out, _ = run(["keyboard", "select", "xkb", "gb"], refusing)
+        self.assertEqual((status, json.loads(out)["error"]), (1, "the seat lists no keyboard layout"))
+        status, _, err = run(["keyboard", "list"], FakeGnoblinctl({}))
+        self.assertEqual(status, 1)
+        self.assertIn("top-bar::keyboard is not exported", err)
+
     def test_a_command_whose_plugin_is_not_running_says_so(self):
         status, _, err = run(["search", "open"], FakeGnoblinctl({"sidebar::open": "ok"}))
         self.assertEqual(status, 1)
@@ -311,7 +381,6 @@ class Routing(unittest.TestCase):
             (["awake", "toggle"], "controls::awake"),
             (["vpn", "list"], "controls::vpn"),
             (["controls", "list"], "controls::visibility"),
-            (["keyboard", "list"], "top-bar::keyboard"),
         ):
             with self.subTest(words=words):
                 status, _, err = run(words, FakeGnoblinctl({}))
