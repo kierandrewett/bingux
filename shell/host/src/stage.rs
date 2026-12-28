@@ -131,7 +131,9 @@ pub struct OutputInfo {
     pub width: f64,
     /// Height in logical pixels.
     pub height: f64,
-    /// Device pixels per logical pixel (`output_scale`).
+    /// Device pixels per logical pixel the output is composed at (`effective_scale`): the scale every picture is drawn at. It is
+    /// the user's scale times the supersample factor, not the user's own `output_scale`: a picture drawn at that is stretched by
+    /// the factor and shows soft.
     pub scale: f64,
     /// Whether the output is on.
     pub enabled: bool,

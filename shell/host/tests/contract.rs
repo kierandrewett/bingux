@@ -893,7 +893,7 @@ fn a_burst_of_output_changes_moves_the_node_once() {
     rig.turn();
     rig.advance(Duration::from_millis(10));
     rig.comp
-        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+        .external_set(DP1, "effective_scale", MirrorValue::Double(2.0));
     rig.advance(Duration::from_millis(10));
     rig.comp.external_set(DP1, "x", MirrorValue::Double(100.0));
     rig.advance(Duration::from_millis(9));
@@ -941,7 +941,7 @@ fn a_content_is_told_once_when_its_output_changes_after_it_was_made() {
     rig.turn();
     rig.advance(Duration::from_millis(10));
     rig.comp
-        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+        .external_set(DP1, "effective_scale", MirrorValue::Double(2.0));
     rig.advance(Duration::from_millis(9));
     assert!(
         seen.borrow().outputs.is_empty(),
@@ -971,6 +971,40 @@ fn a_content_is_told_once_when_its_output_changes_after_it_was_made() {
     assert!(
         seen.borrow().renders > renders,
         "the host asks for a frame after the news"
+    );
+}
+
+#[test]
+fn a_supersampled_output_is_drawn_at_the_scale_clients_are_told_not_the_users() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 800.0, 600.0), 2.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    assert_eq!(picture(&mut rig, node).width, 1600);
+
+    // The user's scale stays 2. A supersample factor of 2 composes the output at 4, which is what clients are told, so
+    // a picture made at 2 would be stretched to twice its size before the average-down and show soft.
+    rig.comp
+        .external_set(DP1, "supersample", MirrorValue::Double(2.0));
+    rig.comp
+        .external_set(DP1, "effective_scale", MirrorValue::Double(4.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(31));
+    let after = picture(&mut rig, node);
+    assert_eq!(
+        (after.width, after.height),
+        (3200, 128),
+        "repainted at the scale the output composes at"
+    );
+    assert_eq!(
+        seen.borrow().resizes.last().map(|(_, _, scale, _)| *scale),
+        Some(4.0)
+    );
+    assert_eq!(
+        seen.borrow().outputs.last().map(|output| output.scale),
+        Some(4.0),
+        "a content hears the scale to draw at"
     );
 }
 
