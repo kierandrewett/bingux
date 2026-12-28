@@ -4,9 +4,10 @@ Gnoblin composes an output at `scale * supersample` and averages the frame down 
 Wayland app's text is drawn at it and stays sharp. The shell draws its own pictures too (a tooltip, a bar, a card): when it
 sized them from the user's scale alone, the compositor stretched them by the factor first and every edge came out soft.
 
-What is read: the tooltip of a dock tile at scale 2, once with no supersampling and once with a factor of 2. The second
-capture is the composed frame, `mode * supersample` pixels, so it is averaged down by the factor the way the display averages it
-(an exact box average) before the two are compared. Two numbers of the tooltip's box say how sharp it is: the energy of the
+What is read: the tooltip of a dock tile at scale 2, once with no supersampling and once with a factor of 2. Gnoblin gives a
+screenshot tool the frame the display shows, `mode` pixels at every factor, because such a tool sizes its buffer from the
+mode; the display averages the composed frame down with an exact box average. Two numbers of the tooltip's box say how sharp
+it is: the energy of the
 luminance gradient (it falls when edges spread over more pixels) and the pixels an edge takes to go from the wallpaper to the
 bubble. The supersampled tooltip must be as sharp as the plain one. The renderer is the session's (`--renderer`).
 """
@@ -39,15 +40,11 @@ KEPT = 0.85
 
 
 def shown(shot: imaging.Screenshot) -> imaging.Screenshot:
-    """The frame the display shows: the captured frame averaged down to the mode, an exact box average rounded half up."""
-    width, height = shot.size
-    factor = width // MODE_SIZE[0]
-    assert (width, height) == (MODE_SIZE[0] * factor, MODE_SIZE[1] * factor), f"the capture is {width}x{height}"
-    if factor == 1:
-        return shot
-    blocks = shot.pixels.reshape(height // factor, factor, width // factor, factor, 3).astype(np.uint32)
-    count = factor * factor
-    return imaging.Screenshot(shot.path, ((blocks.sum(axis=(1, 3)) + count // 2) // count).astype(np.uint8))
+    """The captured frame, which has the mode's size at every supersample factor."""
+    assert shot.size == MODE_SIZE, (
+        f"the capture is {shot.size[0]}x{shot.size[1]}, not the mode {MODE_SIZE[0]}x{MODE_SIZE[1]}"
+    )
+    return shot
 
 
 def apply(session, factor: int) -> None:
@@ -126,6 +123,10 @@ def test_a_dock_tooltip_is_as_sharp_on_a_supersampled_output_as_on_a_plain_one(d
         "its edges are spread over more pixels"
     )
     plain_width, doubled_width = edge_width(plain.pixels, plain_box), edge_width(doubled.pixels, plain_box)
+    print(
+        f"SHARPNESS gradient energy: supersample 1 {plain_energy:.0f}, supersample 2 {doubled_energy:.0f} "
+        f"({doubled_energy / plain_energy:.3f} of it); edge width: {plain_width} px at 1, {doubled_width} px at 2"
+    )
     assert doubled_width <= plain_width + 1, (
         f"the bubble's edge takes {doubled_width} px at a supersample factor of 2 and {plain_width} px at 1"
     )

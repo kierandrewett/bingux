@@ -2054,7 +2054,7 @@ dependencies = [
 [[package]]
 name = "gnoblin"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-macros",
 ]
@@ -2062,7 +2062,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-animation"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-types",
 ]
@@ -2070,7 +2070,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-client"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-model",
  "gnoblin-proto",
@@ -2082,12 +2082,12 @@ dependencies = [
 [[package]]
 name = "gnoblin-core-abi"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 
 [[package]]
 name = "gnoblin-log"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "tracing",
 ]
@@ -2095,12 +2095,12 @@ dependencies = [
 [[package]]
 name = "gnoblin-macros"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 
 [[package]]
 name = "gnoblin-model"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-schema",
  "gnoblin-types",
@@ -2110,7 +2110,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-proto"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-schema",
  "gnoblin-types",
@@ -2124,7 +2124,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-render"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-animation",
  "gnoblin-core-abi",
@@ -2138,7 +2138,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-render-frame"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-render",
  "gnoblin-types",
@@ -2150,7 +2150,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-schema"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-types",
  "serde",
@@ -2160,7 +2160,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-secret"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "zeroize",
 ]
@@ -2168,7 +2168,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-testkit"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-model",
  "gnoblin-proto",
@@ -2183,7 +2183,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-tree-client"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 dependencies = [
  "gnoblin-client",
  "gnoblin-log",
@@ -2196,7 +2196,7 @@ dependencies = [
 [[package]]
 name = "gnoblin-types"
 version = "0.2.0-alpha.0"
-source = "git+https://github.com/kierandrewett/gnoblin?rev=eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895#eba1ddfb0a60d65a4a55b1c1cd060d28bf5f4895"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=a53422a4966cec7791d198fb8c0d0a208dac5026#a53422a4966cec7791d198fb8c0d0a208dac5026"
 
 [[package]]
 name = "half"
