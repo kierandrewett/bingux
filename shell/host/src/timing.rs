@@ -33,6 +33,9 @@ use std::time::{Duration, Instant};
 
 use crate::stage::Nid;
 
+/// A start whose steps took this much CPU time logs them (`shell-laps`, [`Laps`]).
+pub const LAPS_FLOOR: Duration = Duration::from_millis(1);
+
 /// The most CPU time one turn may take: well under a frame of a 60 Hz output (16.7 ms), so a turn of any plugin never makes a
 /// frame late by itself, and several plugins' turns in a row still fit.
 pub const BUDGET: Duration = Duration::from_millis(5);
@@ -114,6 +117,8 @@ struct Tally {
     pixels: u64,
     pixels_written: u64,
     first_paints: u32,
+    /// Each kind of request served this turn: its time and how many.
+    requests: Vec<(&'static str, Duration, usize)>,
 }
 
 /// The shell's timer.
@@ -184,6 +189,24 @@ impl Timing {
         self.tally.parts[part as usize] += since.elapsed();
     }
 
+    /// Adds the time since `since` to the requests of `kind` (a part of [`Part::Requests`]): a turn line says which kinds the
+    /// time went to (`requests_by=`).
+    pub fn request(&mut self, kind: &'static str, since: Instant) {
+        let spent = since.elapsed();
+        match self
+            .tally
+            .requests
+            .iter_mut()
+            .find(|(name, ..)| *name == kind)
+        {
+            Some((_, time, count)) => {
+                *time += spent;
+                *count += 1;
+            }
+            None => self.tally.requests.push((kind, spent, 1)),
+        }
+    }
+
     /// Adds a render that wrote nothing (no damage).
     pub fn rendered(&mut self, render: Duration, stages: [f64; 3]) {
         self.tally.render += render;
@@ -245,12 +268,13 @@ impl Timing {
         let (stage, calls) = crate::gnoblin_stage::take_calls();
         let pump = take_pump();
         let components_text = components_field(take_components());
+        let requests_text = requests_field(&tally.requests);
         let micros = |d: Duration| d.as_micros();
         let ms = |v: f64| (v * 1000.0) as u64;
         let other =
             wall.saturating_sub(tally.render + stage + tally.parts.iter().sum::<Duration>());
         let line = format!(
-            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} tasks_us={} input_us={} access_us={} root_globals_us={} root_fonts_us={} root_pump_us={} other_us={}{} painted={} pixels={} first_paints={}",
+            "total_us={} cpu_us={} render_us={} layout_us={} paint_us={} compare_us={} write_us={} write_cpu_us={} stage_us={} stage_calls={} events_us={} reconcile_us={} deadlines_us={} requests_us={} tick_us={} build_us={} apply_us={} fonts_us={} measure_us={} tasks_us={} input_us={} access_us={} root_globals_us={} root_fonts_us={} root_pump_us={} other_us={}{}{} painted={} pixels={} first_paints={}",
             micros(wall),
             micros(cpu),
             micros(tally.render),
@@ -277,6 +301,7 @@ impl Timing {
             ms(pump[8]),
             ms(pump[9]),
             micros(other),
+            requests_text,
             components_text,
             tally.painted,
             tally.pixels,
@@ -564,6 +589,45 @@ impl Spent {
     }
 }
 
+/// Where the CPU time of a stretch of one thread went, in named steps: `lap` closes the step that ran since the last one. A long
+/// start logs its steps (`shell-laps`), so that a slow entry can be told apart from the log alone.
+#[derive(Debug)]
+pub struct Laps {
+    last: Duration,
+    steps: Vec<(&'static str, u128)>,
+}
+
+impl Laps {
+    pub fn begin() -> Self {
+        Self {
+            last: thread_cpu(),
+            steps: Vec::new(),
+        }
+    }
+
+    pub fn lap(&mut self, what: &'static str) {
+        let now = thread_cpu();
+        self.steps
+            .push((what, now.saturating_sub(self.last).as_micros()));
+        self.last = now;
+    }
+
+    /// `name total_us=<n> step=<us> ...` (steps of 100 us or more), or `None` when the steps took less than `floor` in all.
+    pub fn line(&self, name: &str, floor: Duration) -> Option<String> {
+        let total: u128 = self.steps.iter().map(|(_, spent)| spent).sum();
+        if total < floor.as_micros() {
+            return None;
+        }
+        let parts: Vec<String> = self
+            .steps
+            .iter()
+            .filter(|(_, spent)| *spent >= 100)
+            .map(|(step, spent)| format!("{step}={spent}"))
+            .collect();
+        Some(format!("{name} total_us={total} {}", parts.join(" ")))
+    }
+}
+
 /// Starts the content library's own stage timers (layout, paint, comparison), when there is one.
 pub fn time_stages() {
     #[cfg(feature = "embed")]
@@ -616,6 +680,31 @@ fn components_field(list: Vec<(String, f64, usize)>) -> String {
     } else {
         format!(" components={}", parts.join(","))
     }
+}
+
+/// The ` requests_by=kind:ms:count,...` field of a turn line: the kinds of request that took 0.3 ms or more, longest first, or
+/// nothing. A kind may hold another's time (`popup build` is a part of `OpenPopupWith`).
+fn requests_field(list: &[(&'static str, Duration, usize)]) -> String {
+    let mut kept: Vec<_> = list
+        .iter()
+        .filter(|(_, time, _)| *time >= Duration::from_micros(300))
+        .collect();
+    kept.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    if kept.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = kept
+        .into_iter()
+        .take(4)
+        .map(|(kind, time, count)| {
+            format!(
+                "{}:{:.1}:{count}",
+                kind.replace(' ', "_"),
+                time.as_secs_f64() * 1e3
+            )
+        })
+        .collect();
+    format!(" requests_by={}", parts.join(","))
 }
 
 /// Layout, paint and comparison times since the last call, in milliseconds.
