@@ -1638,9 +1638,11 @@ def test_the_retry_button_of_the_failure_notice_starts_the_app_again(start):
             seen["card"] = boxes[0]
         return bool(boxes)
 
-    # The service closes a notification after 5 s: poll quickly, and read the button from a picture taken once the card has stopped.
-    session.wait_until(toast, 20, "the toast of the failure notice", interval=0.1)
-    time.sleep(0.4)
+    # The notice never expires (`shell_notify.py` waited ten minutes for the button), so the card waits for the click: no race with
+    # the service's 5 s default.
+    session.wait_until(toast, 20, "the toast of the failure notice")
+    time.sleep(6.0)  # longer than the service's default expiry
+    session.wait_until(toast, 5, "the notice to be up still after the service's default 5 s")
     shot = session.capture()
     boxes = cards(shot, base, column)
     assert boxes, "the toast is still up"
