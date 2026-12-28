@@ -7,8 +7,7 @@ are from `shell/bingux`).
 
 ## What the Gnoblin SDK cannot do yet
 
-- **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer and modifiers) and a way to
-  offer snap targets. The SDK has neither.
+- **Snap assist** (`SnapAssist.qml`) is the `snap-zones` plugin (`design/surfaces/snap-zones.md`).
 - **Pad help** (`PadHelpSurface.qml`) needs the request that a tablet pad's `help` button makes. Gnoblin's configuration has the
   action (`pad-button N { action "help" }`, "Ask the plugin to show pad help"), but no hook, event or signal of the SDK carries it
   to a plugin, and the DRM backend announces no pad at all (the toolkit's libinput source drops a pad's events). The request the
