@@ -151,6 +151,20 @@ pub struct Size {
     pub height: u32,
 }
 
+/// `size` with its width cut to what is left of `area` when `gap` logical pixels are kept clear at each side: a card that is
+/// wider than the room an output (less what a sidebar covers) leaves it. A `gap` of 0 and a stretched width (0) are left alone;
+/// a room of nothing still leaves one pixel, since a width of 0 would stretch the surface.
+pub fn narrowed(size: Size, gap: u32, area: Rect) -> Size {
+    if gap == 0 || size.width == 0 {
+        return size;
+    }
+    let room = (area.width - 2.0 * f64::from(gap)).max(1.0).floor();
+    Size {
+        width: size.width.min(room as u32),
+        height: size.height,
+    }
+}
+
 /// The rectangle a surface takes on `output`. All numbers are whole, because the tree takes whole sizes and a fractional
 /// position blurs a picture drawn for a pixel grid. A stretched side that has no pair of anchors falls back to the output's
 /// full side.
@@ -369,6 +383,29 @@ mod tests {
 
     const OUTPUT: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
     const SECOND: Rect = Rect::new(1920.0, 0.0, 1280.0, 720.0);
+
+    #[test]
+    fn a_wide_surface_is_narrowed_to_the_room_that_is_left_and_only_then() {
+        let card = Size {
+            width: 360,
+            height: 100,
+        };
+        let area = |width| Rect::new(0.0, 0.0, width, 600.0);
+        assert_eq!(narrowed(card, 16, area(1920.0)), card);
+        assert_eq!(narrowed(card, 16, area(392.0)), card);
+        assert_eq!(narrowed(card, 16, area(300.0)).width, 268);
+        assert_eq!(narrowed(card, 0, area(300.0)), card, "no gap, no narrowing");
+        assert_eq!(
+            narrowed(card, 16, area(20.0)).width,
+            1,
+            "never 0, which stretches"
+        );
+        let stretched = Size {
+            width: 0,
+            height: 32,
+        };
+        assert_eq!(narrowed(stretched, 16, area(300.0)), stretched);
+    }
 
     #[test]
     fn a_top_bar_stretches_across_and_sits_at_the_top() {

@@ -7,12 +7,14 @@
 //! ```
 //!
 //! The block takes no other key. The card is 360 by 100 logical pixels with a level bar, 80 tall without one and 80 square for an
-//! action that is unavailable (the surface takes the size of the card on show, and no more than the narrowest output leaves:
-//! `OsdCard.qml:66-67`), centred along the bottom of each output, 16 pixels over the dock: it keeps the room the dock's top edge
-//! leaves under it plus the dock's padding of 8, which the dock publishes (`bingux_shell_host::dock_edge`) and the card follows as
-//! the dock's icons grow and shrink, so 120 pixels up with the default dock, and as the QML did (`dockTopFromBottom +
-//! dockPadding`) while no dock reports. It is a tight `overlay` buffer node that takes no input and never the keyboard, so a click goes through
-//! it to the window below. Its look (corners of 24, the two 1 px outlines) is node effects; the picture is [`OsdCard`].
+//! action that is unavailable (the surface takes the size of the card on show, `OsdCard.qml:66-67`), centred along the bottom of each
+//! output, 16 pixels over the dock: it keeps the room the dock's top edge leaves under it plus the dock's padding of 8, which the dock
+//! publishes (`bingux_shell_host::dock_edge`) and the card follows as the dock's icons grow and shrink, so 120 pixels up with the
+//! default dock, and as the QML did (`dockTopFromBottom + dockPadding`) while no dock reports. On each output the card is no wider
+//! than that output leaves it, less the sidebar's inset there and a padding unit of 16 at each side (`OsdSurface.qml:22-25`,
+//! `OsdCard.qml:66`): the host cuts each output's node to its own room (`SurfaceSpec::side_gap`). It is a tight `overlay` buffer node
+//! that takes no input and never the keyboard, so a click goes through it to the window below. Its look (corners of 24, the two 1 px
+//! outlines) is node effects; the picture is [`OsdCard`].
 //!
 //! Environment, read once as the QML shell reads it: `BINGUX_REDUCED_MOTION=1` plays every motion in no time. The
 //! compositor's own reduced-motion setting and a renderer with no programs (the flat palette) do the same.
@@ -57,6 +59,9 @@ use crate::surface::{Hub, OsdContent};
 /// The gap between the card and what is under it, `Theme.gap * 2`.
 const ABOVE_DOCK: f64 = 16.0;
 
+/// The padding unit kept clear at each side of the room an output leaves the card (`Theme.osdPadding`).
+const SIDE_GAP: u32 = 16;
+
 /// Where the card stands over the dock: the room the dock's edge leaves under it, and the surface once it is on a shell.
 struct Placement {
     /// What the dock's edge says (`bingux_shell_host::dock_edge`), as a card keeps clear of it.
@@ -81,33 +86,6 @@ pub struct Osd {
     placement: Rc<Placement>,
     /// The size the surface was last given.
     sized: Rc<Cell<(u32, u32)>>,
-    /// The card last shown: what the surface is sized to again when an output's width changes.
-    last: Rc<RefCell<Option<OsdReading>>>,
-}
-
-/// Gives the surface the size the card of `reading` has on the outputs `hub` knows, if that is not the size it has.
-fn fit_to(
-    hub: &Hub,
-    surface: &RefCell<Option<(Handle, SurfaceId)>>,
-    sized: &Cell<(u32, u32)>,
-    reading: &OsdReading,
-) {
-    let (width, height) = reading.card_size(hub.free_width());
-    let size = (width.round() as u32, height.round() as u32);
-    if sized.get() == size {
-        return;
-    }
-    if let Some((handle, id)) = surface.borrow().as_ref() {
-        sized.set(size);
-        handle.set_surface(
-            *id,
-            Some(Size {
-                width: size.0,
-                height: size.1,
-            }),
-            None,
-        );
-    }
 }
 
 impl Default for Osd {
@@ -126,7 +104,6 @@ impl Osd {
                 surface: RefCell::new(None),
             }),
             sized: Rc::new(Cell::new(Self::full_size())),
-            last: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -149,11 +126,25 @@ impl Osd {
         )
     }
 
-    /// Gives the surface the size the card of `reading` has: 100 px tall with a bar and 80 without, the icon alone 80 square,
-    /// and no wider than the narrowest output leaves (`OsdCard.qml:66-67`). Every output's surface takes it.
+    /// Gives the surface the size the card of `reading` has: 100 px tall with a bar and 80 without, the icon alone 80 square
+    /// (`OsdCard.qml:66-67`). The width is the card's own: the host narrows it on each output that leaves less.
     fn fit(&self, reading: &OsdReading) {
-        *self.last.borrow_mut() = Some(reading.clone());
-        fit_to(&self.hub, &self.placement.surface, &self.sized, reading);
+        let (width, height) = reading.card_size(None);
+        let size = (width.round() as u32, height.round() as u32);
+        if self.sized.get() == size {
+            return;
+        }
+        if let Some((handle, id)) = self.placement.surface.borrow().as_ref() {
+            self.sized.set(size);
+            handle.set_surface(
+                *id,
+                Some(Size {
+                    width: size.0,
+                    height: size.1,
+                }),
+                None,
+            );
+        }
     }
 
     /// The surface's spec: bottom centre, tight to the card, above the dock, taking no input.
@@ -171,6 +162,7 @@ impl Osd {
         spec.input = false;
         // Centred in the desktop area a sidebar leaves (`OsdSurface.qml:22-25`).
         spec.inset = true;
+        spec.side_gap = SIDE_GAP;
         spec
     }
 
@@ -184,18 +176,6 @@ impl Osd {
             }),
         );
         *self.placement.surface.borrow_mut() = Some((shell.handle(), surface));
-        // An output that goes or changes its mode moves the narrowest width: the surface follows without waiting for the next card.
-        let (hub, placement, sized, last) = (
-            Rc::downgrade(&self.hub),
-            Rc::clone(&self.placement),
-            Rc::clone(&self.sized),
-            Rc::clone(&self.last),
-        );
-        self.hub.set_refit(Box::new(move || {
-            if let (Some(hub), Some(reading)) = (hub.upgrade(), last.borrow().clone()) {
-                fit_to(&hub, &placement.surface, &sized, &reading);
-            }
-        }));
     }
 
     /// Shows `reading` on the outputs `targets` names, from `now`.

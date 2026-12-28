@@ -835,6 +835,53 @@ fn a_surface_that_keeps_to_the_desktop_area_moves_into_what_a_sidebar_leaves() {
 }
 
 #[test]
+fn a_surface_with_a_side_gap_is_cut_to_the_room_each_output_leaves_it() {
+    let mut rig = two_outputs();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut card = SurfaceSpec::new(
+        "card",
+        Band::Overlay,
+        Anchor::BOTTOM,
+        Size {
+            width: 360,
+            height: 100,
+        },
+    );
+    card.inset = true;
+    card.side_gap = 16;
+    rig.shell.add_surface(card, probe_factory(&seen));
+    rig.start();
+    let (first, second) = (rig.node("card DP-1"), rig.node("card HDMI-A-1"));
+    assert_eq!(rect_of(&rig, first), (780.0, 980.0, 360.0, 100.0));
+    assert_eq!(rect_of(&rig, second), (2380.0, 620.0, 360.0, 100.0));
+
+    // A sidebar leaves 320 px on the first output: the card there is 288 wide and centred in them; the other output is as it was.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            right: 1600,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect_of(&rig, first), (16.0, 980.0, 288.0, 100.0));
+    assert_eq!(rect_of(&rig, second), (2380.0, 620.0, 360.0, 100.0));
+    let resized = seen
+        .borrow()
+        .resizes
+        .iter()
+        .any(|r| (r.0, r.1) == (288.0, 100.0));
+    assert!(resized, "the content was told its narrower width");
+
+    rig.shell
+        .handle()
+        .set_output_insets("DP-1", Insets::default());
+    rig.turn();
+    assert_eq!(rect_of(&rig, first), (780.0, 980.0, 360.0, 100.0));
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
 fn a_content_can_keep_the_pointer_and_give_it_back() {
     let mut rig = two_outputs();
     let seen = Rc::new(RefCell::new(Seen::default()));

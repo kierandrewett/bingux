@@ -477,6 +477,25 @@ def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
     session.screenshot("muted")
 
 
+def test_the_card_on_an_output_narrower_than_392_is_as_wide_as_the_output_less_32(start):
+    """`OsdCard.qml:66-67`: the free width is the output's less a padding unit of 16 at each side."""
+    session = start()
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", "mode=360x300@60.000", "scale=1")
+    session.relayout()
+    time.sleep(1.0)
+    blank = session.settled().pixels.copy()
+    _, _, width, height = session.size
+    assert width == 360, session.size
+    _, box = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    session.screenshot("narrow-output")
+    assert box is not None
+    x0, _, x1, _ = box
+    assert abs((x1 - x0) - (360 - 32 + 2)) <= 3, box
+    assert abs((x0 + x1) / 2 - width / 2) <= 2, "centred"
+    session.log_report().assert_clean()
+
+
 @pytest.mark.parametrize("scale", [1.25, 1.5, 2.0])
 def test_the_card_is_360_by_100_logical_pixels_at_every_scale(start, scale):
     session = start(name=f"-{scale}")
