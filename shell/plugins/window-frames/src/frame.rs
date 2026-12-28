@@ -70,6 +70,19 @@ impl WindowFrame {
     fn handle_node(&self, at: usize) -> &Node {
         &self.handles[at]
     }
+
+    /// Where the compositor has put `handle` in the window's coordinates: its node's own `x` and `y`, which it works out from the
+    /// size the window shows (`pin`, `pin_offset`).
+    pub fn handle_place(&self, handle: Handle) -> gnoblin::Result<(f64, f64)> {
+        let Some((_, node)) = Handle::ALL
+            .iter()
+            .zip(&self.handles)
+            .find(|(each, _)| **each == handle)
+        else {
+            return Ok((0.0, 0.0));
+        };
+        Ok((node.get_f64("x")?, node.get_f64("y")?))
+    }
 }
 
 /// Every frame of the plugin, by window.
