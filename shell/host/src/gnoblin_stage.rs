@@ -423,6 +423,7 @@ impl Stage for GnoblinStage {
                     Val::Text(value) => held.set(property, value),
                     Val::Node(value) => held.set(property, NodeId(value.0)),
                     Val::List(value) => held.set(property, value),
+                    Val::Texts(value) => held.set(property, gnoblin::tree::Value::Texts(value)),
                 };
                 written.map_err(|e| fail_on_nodes(property, &e))
             });
