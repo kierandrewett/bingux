@@ -11,10 +11,8 @@ appears at once there, and the tests that follow say so.
 
 Differences from the QML shell that remain (parity shots: `~/.cache/bingux-shell-port/parity/wallpaper/INDEX.md`), each with its reason:
 
-* The card fades in over 160 ms and out over 120 ms as the QML's does, but it does not also scale from 0.9 about its top middle
-  (`ShellPopup.qml:97-98,121-129`: `DesktopMenu.qml` sets no reveal origin, so the default one holds). Gnoblin pivots a node's
-  scale about the node's middle only, and a scale about the middle would grow the card from the wrong place; this closes when
-  Gnoblin's node pivot (PR 879) lands.
+* The card fades in over 160 ms and out over 120 ms and opens from 0.9 about its top middle, as the QML's does; the compositor
+  plays both (`test_the_card_grows_from_0_9_about_its_top_middle`). Only `--renderer gles` shows them.
 * The labels of the reference harness are about 8 % narrower than the shell's: its session has no Adwaita Sans, the shell's face,
   and falls back to Noto Sans. The card is as wide as its widest label wants and at least 220 px (`TrayMenu.qml:24-35`), so it
   is 222 px wide with Adwaita Sans (the widest label, "Change Background…", is 158 px wide) and 220 px in the reference.
@@ -511,6 +509,38 @@ def test_the_menu_keeps_off_the_bottom_and_right_edges(start):
     assert box is not None
     assert box[2] <= left + width - 8 + 2, f"8 px from the right edge: {box}"
     assert box[3] <= top + height - 112 + 2, f"above the dock's room: {box}"
+
+
+@pytest.mark.parametrize("renderer", ["gles"])
+def test_the_card_grows_from_0_9_about_its_top_middle(request, start, renderer):
+    """`ShellPopup.qml:97-98,121-129`: a frame of the card while it fades in is smaller than the card at rest, with its top edge and
+    its horizontal middle where they are at rest: it grows about the middle of its top edge, not about the middle of the card."""
+    if request.config.getoption("--renderer") != renderer:
+        pytest.skip("motion is drawn by the gles renderer: run with --renderer gles")
+    session = start_with_pictures(start, {"a.png": (1920, 1080, 1)})
+    before = session.settled()
+    # The first card of a session is made on the plugin's thread and takes as long as the machine is busy: it is opened and
+    # closed once so that the second one is quick enough to be seen opening.
+    open_menu(session, before, 300, 200)
+    session.key("Escape")
+    session.settled()
+    session.click(300, 200, button="right")
+    frames = [(time.monotonic(), session.capture()) for _ in range(12)]
+    final = popup_box(session, before, session.settled())
+    assert final is not None, "the card ends drawn"
+    sampled = [(at, popup_box(session, before, shot)) for at, shot in frames]
+    boxes = [box for _, box in sampled if box is not None]
+    assert boxes, "a frame shows the card"
+    if too_slow_to_sample([(at, None) for at, _ in sampled], fade=0.16):
+        pytest.skip("each capture takes too long on this machine to be sure of a frame of a 160 ms fade")
+    final_width = final[2] - final[0]
+    smaller = [box for box in boxes if box[2] - box[0] < final_width - 6]
+    assert smaller, f"a frame has the card smaller than it ends ({final_width} px): {boxes}"
+    for left, top, right, bottom in smaller:
+        assert abs(top - final[1]) <= 2, (
+            f"the top edge stays where it ends: {(left, top, right, bottom)} against {final}"
+        )
+        assert abs((left + right) / 2 - (final[0] + final[2]) / 2) <= 3, "and so does its middle"
 
 
 def test_the_card_has_the_qml_s_fill_edges_and_no_shadow(request, start):

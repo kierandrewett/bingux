@@ -108,11 +108,12 @@ outside press for that card.
 | Fill      | rgb 48 at 0.8 over the blurred picture; opaque rgb 44 with no blur on a renderer without `program` effects                                                                                                                                                     | `ShellPopup.qml:93`, `Theme.qml:98,101`                |
 | Edges     | 20 px corners, a 1 px outline inside the edge (rgb 80 at 0.75), a 1 px stroke outside it (black at 0.5), no shadow                                                                                                                                             | `ShellPopup.qml:94-95`, `PanelOutline.qml:8-27`        |
 | Row fill  | the hover fill under the pointer, and on the row the keyboard is on: Down and Up walk the rows and wrap, Enter and Space start the row, Escape closes; nothing is lit on opening                                                                               | `TrayMenu.qml:233,309-328`, `MenuNavigator.qml:75-129` |
-| Motion    | the card fades in over 160 ms and out over 120 ms, both out cubic; none with reduced motion or on a renderer without `program` effects                                                                                                                         | `ShellPopup.qml:121-169`                               |
+| Motion    | the card fades in over 160 ms and out over 120 ms, both out cubic, and opens from 0.9 about the middle of its top edge; none with reduced motion or on a renderer without `program` effects                                                                    | `ShellPopup.qml:121-169`                               |
 | Placement | the card's corner is at the pointer; it is kept inside the output with 8 px at the sides, 40 px at the top (the bar and its gap) and 112 px at the bottom (the dock's room and its gap), slides along an edge and never flips to the other side of the pointer | `ShellPopup.qml:243-246`, `DesktopMenu.qml:15-16`      |
 
-The card only fades. The QML also scales it from 0.9 about its top middle (`ShellPopup.qml:97-98,121-129`); that waits for Gnoblin to
-take a pivot on a node, because a scale about the node's middle would grow the card from the wrong place. The opener's root takes
+The card grows from 0.9 to 1 about the middle of its top edge while it fades in (`ShellPopup.qml:97-98,121-129`): `card_style` gives the
+backend `zoom_from`, the host sets the card's `pivot_x` 0.5 and `pivot_y` 0, and the compositor plays one scale track beside the fade.
+Closing only fades. The opener's root takes
 its transparency from the process's preferences, so a renderer without `program` effects asks bingux-ui for the flat palette once,
 before the first menu opens.
 

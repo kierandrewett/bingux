@@ -30,6 +30,7 @@ use bingux_ui::embed::view::{
 };
 use bingux_ui::embed::{Appearance, PointerButton};
 use bingux_ui::prelude::use_overlays;
+use bingux_ui::style::Desk;
 
 use crate::menu::{Entry, Launcher, dispatch};
 
@@ -39,6 +40,9 @@ pub struct CardStyle {
     /// How the card appears and goes: it fades in over 160 ms and out over 120 ms, both along out cubic (`Theme.popupOpenMotion`,
     /// `Theme.popupCloseMotion`). None when motion is off.
     pub motion: Option<PopupMotion>,
+    /// The scale the card opens at and grows from along `motion`, about the middle of its top edge (`Theme.popupOpenScale`,
+    /// `ShellPopup.qml:97-98,121-129`). None when motion is off, since the zoom plays with the fade.
+    pub zoom_from: Option<f64>,
     /// The renderer has no `program` effects, so no blur: the card and its rows take the flat palette (opaque, `Theme.flatSurfaces`)
     /// and every motion is off, as the QML does under software rendering (`Theme.qml:82,233`).
     pub flat: bool,
@@ -48,8 +52,8 @@ pub struct CardStyle {
 
 /// The style of the card on a renderer with `caps`, for `appearance`.
 ///
-/// The card only fades. The QML also scales it from 0.9 about its top middle (`ShellPopup.qml:97-98,121-129`), which waits for
-/// Gnoblin to take a pivot on a node: it scales about the node's middle, and the card would grow from the wrong place.
+/// The card fades and grows from 0.9 about its top middle (`ShellPopup.qml:97-98,121-129`): the host sets the card's pivot to the
+/// middle of the edge it hangs from.
 pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
     let flat = !caps.program;
     let mut appearance = appearance.clone();
@@ -62,6 +66,7 @@ pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
         close: Some((chrome.close_ms as f64 / 1000.0, Curve::OutCubic)),
     });
     CardStyle {
+        zoom_from: motion.map(|_| f64::from(Desk::POPUP_INITIAL_SCALE)),
         motion,
         flat,
         appearance,
@@ -259,8 +264,12 @@ impl Content for Desktop {
                 ..current
             });
         }
+        let popups = EmbedPopups::new(self.attach.handle.clone(), menu_look, style.motion);
+        if let Some(scale) = style.zoom_from {
+            popups.set_zoom_from(scale);
+        }
         self.styled = Some(Styled {
-            popups: EmbedPopups::new(self.attach.handle.clone(), menu_look, style.motion),
+            popups,
             appearance: style.appearance,
         });
     }
@@ -372,6 +381,21 @@ mod tests {
         assert_eq!(motion.curve, Curve::OutCubic);
         assert_eq!(motion.slide, 0.0, "it does not slide");
         assert_eq!(motion.close, Some((0.12, Curve::OutCubic)));
+    }
+
+    #[test]
+    fn the_card_grows_from_0_9_only_while_it_plays_motion() {
+        assert_eq!(
+            card_style(&appearance(), &GPU).zoom_from,
+            Some(0.9),
+            "`Theme.popupOpenScale`"
+        );
+        assert_eq!(card_style(&appearance(), &SOFTWARE).zoom_from, None);
+        let caps = Caps {
+            reduced_motion: true,
+            ..GPU
+        };
+        assert_eq!(card_style(&appearance(), &caps).zoom_from, None);
     }
 
     #[test]

@@ -668,6 +668,8 @@ struct Inner {
     handle: Handle,
     look: LookOf,
     motion: Option<PopupMotion>,
+    /// The scale each popup grows from along `motion` (`PopupSpec::zoom_from`), about the edge it hangs from.
+    zoom_from: Cell<Option<f64>>,
     roots: RefCell<HashMap<u64, RootInfo>>,
     popups: RefCell<HashMap<Token, PopupInfo>>,
     next: Cell<Token>,
@@ -702,6 +704,7 @@ impl EmbedPopups {
                 handle,
                 look: Rc::new(look),
                 motion,
+                zoom_from: Cell::new(None),
                 roots: RefCell::default(),
                 popups: RefCell::default(),
                 next: Cell::new(1),
@@ -711,6 +714,12 @@ impl EmbedPopups {
                 waker: RefCell::new(None),
             }),
         }
+    }
+
+    /// Makes each popup of this backend open at `scale` and grow to its size along the motion's time and curve, about the middle
+    /// of the edge it hangs from. It needs a motion: a backend with none plays no zoom.
+    pub fn set_zoom_from(&self, scale: f64) {
+        self.inner.zoom_from.set(Some(scale));
     }
 
     /// Makes the host take a turn whenever a popup of this backend has gone, however it ended (an outside click, its node
@@ -890,6 +899,7 @@ impl Inner {
         let mut spec = PopupSpec::new("bingux-popup", Rect::default(), (rect.width, rect.height));
         spec.rect = Some(rect);
         spec.motion = self.motion;
+        spec.zoom_from = self.zoom_from.get();
         // The opener handles Escape and everything else: it keeps the keyboard and closes the menu through the backend.
         spec.close_on_escape = false;
         spec.keyboard = true;
