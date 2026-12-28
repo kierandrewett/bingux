@@ -1,12 +1,13 @@
 //! Covers a player names by address (`mpris:artUrl` of `https://…`), as `AlbumArtwork.qml` shows them: the QML's `Image` fetches
 //! the address and `AlbumArtCache.qml` keeps the last twelve decoded. Here each address is fetched once, on a thread of its own
-//! (`curl`, as the control centre does for its address lookup), into a file of the user's cache, and the card draws the file.
+//! (`ureq`, as the workspace's other crates fetch), into a file of the user's cache, and the card draws the file.
 //! The cache keeps the twelve addresses asked for last ([`CAPACITY`]); the files of the others are deleted.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::{cell::RefCell, fs};
 
 use bingux_shell_host::Worker;
@@ -14,9 +15,9 @@ use bingux_shell_host::Worker;
 /// How many covers are kept (`AlbumArtCache.capacity`).
 pub const CAPACITY: usize = 12;
 /// The biggest cover fetched, in bytes.
-const MAX_BYTES: &str = "16777216";
-/// How long a fetch may take, in seconds.
-const MAX_SECONDS: &str = "20";
+const MAX_BYTES: u64 = 16 << 20;
+/// How long a fetch may take.
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The covers fetched so far.
 pub struct Covers {
@@ -52,27 +53,25 @@ fn cache_dir() -> PathBuf {
 
 fn download(url: &str, to: &Path) -> bool {
     let part = to.with_extension("part");
-    let fetched = Command::new("curl")
-        .args([
-            "--silent",
-            "--fail",
-            "--location",
-            "--proto",
-            "=http,https",
-            "--max-time",
-            MAX_SECONDS,
-            "--max-filesize",
-            MAX_BYTES,
-            "--output",
-        ])
-        .arg(&part)
-        .arg("--")
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .into();
+    let fetched = agent
+        .get(url)
+        .call()
+        .ok()
+        .and_then(|mut response| {
+            let mut bytes = Vec::new();
+            response
+                .body_mut()
+                .as_reader()
+                .take(MAX_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (bytes.len() as u64 <= MAX_BYTES).then_some(bytes)
+        })
+        .is_some_and(|bytes| fs::write(&part, bytes).is_ok());
     if fetched && fs::rename(&part, to).is_ok() {
         true
     } else {
