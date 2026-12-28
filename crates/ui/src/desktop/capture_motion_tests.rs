@@ -1,5 +1,5 @@
 //! The capture toolbar's settings page, frame by frame: a headless window steps the animation clock 16 ms at a time, and the tests
-//! read the pixels of the Advanced row's chevron.
+//! read the turn the Advanced row's chevron is drawn with in each frame.
 //!
 //! In the QML the chevron of a navigation row turns over `Theme.motion` (120 ms) along out cubic when the row's state changes
 //! (`ControlRow.qml:186-191`, used by `CaptureOptionRow` for Advanced). The test flips Advanced with a key and holds each frame's
@@ -7,7 +7,6 @@
 
 use std::time::Duration;
 
-use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
 use torin::prelude::Area;
 
@@ -84,56 +83,20 @@ fn row(shot: &mut Snapshot) -> Area {
         .expect("the Advanced row is drawn")
 }
 
-/// The chevron's ink: where the pixels of the row's right end that are brighter than its fill have their weight, relative to the
-/// middle of that end. A chevron turning about its own middle moves this point round the middle.
-fn ink(shot: &mut Snapshot, area: Area) -> (f32, f32) {
-    let png = shot.runner().render();
-    let image = SkImage::from_encoded(SkData::new_copy(&png)).expect("the frame decodes");
-    let mut surface =
-        raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
-    surface.canvas().draw_image(&image, (0, 0), None);
-    let info = surface.canvas().image_info();
-    let row_bytes = info.min_row_bytes();
-    let mut bytes = vec![0u8; info.compute_byte_size(row_bytes)];
-    assert!(
-        surface
-            .canvas()
-            .read_pixels(&info, &mut bytes, row_bytes, (0, 0))
-    );
-    let (left, right) = (area.max_x() - 34.0, area.max_x() - 6.0);
-    let (top, bottom) = (area.min_y(), area.max_y());
-    let luma = |x: usize, y: usize| {
-        let at = y * row_bytes + x * 4;
-        (u32::from(bytes[at + 2]) + u32::from(bytes[at + 1]) + u32::from(bytes[at])) as f32 / 3.0
-    };
-    let base = luma(left as usize, top as usize + 2);
-    let (mut weight, mut sum_x, mut sum_y) = (0.0f32, 0.0f32, 0.0f32);
-    for y in top as usize..bottom as usize {
-        for x in left as usize..right as usize {
-            let amount = (luma(x, y) - base).max(0.0);
-            weight += amount;
-            sum_x += amount * x as f32;
-            sum_y += amount * y as f32;
-        }
-    }
-    assert!(weight > 0.0, "the chevron is drawn");
-    (
-        sum_x / weight - (left + right) / 2.0,
-        sum_y / weight - (top + bottom) / 2.0,
-    )
-}
-
-/// The angle of the chevron's ink from the angle it has shut, in degrees.
-fn turned(of: (f32, f32), shut: (f32, f32)) -> f32 {
-    let angle = |(x, y): (f32, f32)| y.atan2(x).to_degrees();
-    let mut turn = angle(of) - angle(shut);
-    while turn < -180.0 {
-        turn += 360.0;
-    }
-    while turn > 180.0 {
-        turn -= 360.0;
-    }
-    turn
+/// How far the Advanced row's chevron is turned in the frame just drawn, in degrees: the rotation of the element in the row's right
+/// end that carries one. The glyph itself is a few pixels across, too few to read an angle from its ink.
+fn turn(shot: &mut Snapshot, area: Area) -> f32 {
+    shot.runner()
+        .find(|node, element| {
+            let at = node.layout().visible_area();
+            let in_the_right_end = at.min_x() >= area.max_x() - 34.0
+                && at.max_x() <= area.max_x()
+                && at.min_y() >= area.min_y()
+                && at.max_y() <= area.max_y();
+            let rotation = element.effect()?.rotation?;
+            in_the_right_end.then_some(rotation)
+        })
+        .expect("the Advanced row's chevron is drawn turned")
 }
 
 fn out_cubic(t: f32) -> f32 {
@@ -142,11 +105,11 @@ fn out_cubic(t: f32) -> f32 {
 }
 
 /// `frames` frames after a flip: how far round the chevron has turned in each, in degrees.
-fn turns(shot: &mut Snapshot, area: Area, shut: (f32, f32), frames: usize) -> Vec<f32> {
+fn turns(shot: &mut Snapshot, area: Area, frames: usize) -> Vec<f32> {
     (0..frames)
         .map(|_| {
             frame(shot);
-            turned(ink(shot, area), shut)
+            turn(shot, area)
         })
         .collect()
 }
@@ -155,9 +118,12 @@ fn turns(shot: &mut Snapshot, area: Area, shut: (f32, f32), frames: usize) -> Ve
 fn the_advanced_chevron_turns_a_quarter_over_120_ms_along_out_cubic_and_back() {
     let mut shot = shot(Scene { start_open: false });
     let area = row(&mut shot);
-    let shut = ink(&mut shot, area);
+    assert!(
+        turn(&mut shot, area).abs() < 0.5,
+        "Advanced shut: a chevron that does not turn"
+    );
     shot.key(Key::Character("x".into()));
-    let opening = turns(&mut shot, area, shut, 12);
+    let opening = turns(&mut shot, area, 12);
     let open = *opening.last().expect("frames");
     assert!(
         (open.abs() - 90.0).abs() < 8.0,
@@ -185,7 +151,7 @@ fn the_advanced_chevron_turns_a_quarter_over_120_ms_along_out_cubic_and_back() {
     );
 
     shot.key(Key::Character("x".into()));
-    let closing = turns(&mut shot, area, shut, 12);
+    let closing = turns(&mut shot, area, 12);
     assert!(
         closing.last().expect("frames").abs() < 8.0,
         "shut again, it points as it did: {closing:?}"
@@ -202,11 +168,11 @@ fn the_advanced_chevron_turns_a_quarter_over_120_ms_along_out_cubic_and_back() {
 fn a_page_that_opens_with_advanced_open_has_the_chevron_turned_already() {
     let mut shot = shot(Scene { start_open: true });
     let area = row(&mut shot);
-    let open = ink(&mut shot, area);
+    let open = turn(&mut shot, area);
     frame(&mut shot);
-    let after = ink(&mut shot, area);
+    let after = turn(&mut shot, area);
     assert!(
-        turned(after, open).abs() < 2.0,
-        "a chevron that mounts open does not turn: {open:?} then {after:?}"
+        (open - 90.0).abs() < 0.5 && (after - open).abs() < 0.5,
+        "a chevron that mounts open is a quarter turned and does not turn: {open} then {after}"
     );
 }
