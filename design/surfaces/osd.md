@@ -7,8 +7,8 @@ below are from `shell/bingux` before the removal; `git log --diff-filter=D -- sh
 
 ## Surface per output
 
-| Surface      | Band    | Anchors | Size    | Margin from the bottom | Takes input | Draws        |
-| ------------ | ------- | ------- | ------- | ---------------------- | ----------- | ------------ |
+| Surface      | Band    | Anchors | Size                                                                                         | Margin from the bottom | Takes input | Draws        |
+| ------------ | ------- | ------- | -------------------------------------------------------------------------------------------- | ---------------------- | ----------- | ------------ |
 | `bingux-osd` | overlay | bottom  | 360x100 at start; then the card on show: 360x100, 360x80, 80x80, narrower on a narrow output | dock's edge + 24       | no          | one OSD card |
 
 - The QML had one full-output transparent window per screen (`OsdSurface.qml:15-66`), unmapped while idle. The plugin has a
@@ -23,8 +23,9 @@ dockPadding + gap * 2` (`shell.qml:354`, `Dock.qml:446`, `Theme.qml:214`) = 88 +
   (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry"), the card follows it as the dock's icons grow and shrink (a dock of 80
   puts it at 144, one of 32 at 96), and takes the QML's value while no dock reports (120). The edge is the same on every output, as the
   QML's number was.
-- The sidebar inset (`leftInset`, `rightInset`, `:22-25,57-58`) moves the card on the sidebar's output while the sidebar slides. The
-  sidebar is not a plugin yet, so there is no inset: see "Not ported yet".
+- The sidebar's inset (`leftInset`, `rightInset`, `:22-25,57-58`) centres the card in the area the sidebar leaves on its output. The
+  surface is made with `spec.inset` and `inset::follow` (`osd/src/lib.rs`), so the host re-places it while the sidebar slides. The
+  `follow` callback is empty: the card draws nothing of the insets.
 
 ## Card
 
@@ -128,10 +129,9 @@ osd {
   raised `gnoblin.osd.requested` on its control socket, `bingux-statusd` forwarded it, and which Mutter actions raised it was never
   established; the daemon no longer subscribes. A request would need an event of the compositor with an icon name, a label, an
   optional level and the output it is for.
-- Volume and microphone cards need nothing from the daemon: the plugin follows the default output and input of Gnoblin's audio
-  service (`service.rs`, `audio.rs`). The daemon's `osd-v2.sock` now serves only the lock screen's copy of the card.
+- Volume and microphone cards are not a gap: the plugin follows the default output and input of Gnoblin's audio service (`service.rs`,
+  `audio.rs`), and the daemon's `osd-v2.sock` serves only the lock screen's copy of the card.
 - Brightness has no producer, as in the QML (`docs/desktop-shell.md`, "OSD socket protocol v2"). The card supports it and `osd::show` accepts it.
-- The sidebar's inset waits for the sidebar plugin.
 - `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette) belongs to the lock (`shell/lock/src/osd.rs`). The lock
   handles the volume and microphone keys itself with `wpctl` (`osd::Action::of`, `app.rs`), because Gnoblin's key bindings do not run while the
   session is locked; the card comes from the daemon's record. This line used to say the keys were missing.

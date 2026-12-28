@@ -16,7 +16,7 @@ are from `shell/bingux`).
   plugin needs: an event (or a signal of the `seat`) naming the pad device (id, name, type), the output the pointer is on, its
   buttons with the actions the configuration gives them, its mode groups and its rings, strips and dials. That is new public
   API, so it is Gnoblin's owner's decision; the card waits for it.
-- **"Always on Visible Workspace"** (`WindowMenu.qml:98`) is not offered. Evidence (Gnoblin `05f620cdd`, the revision `shell/Cargo.toml`
+- **"Always on Visible Workspace"** (`WindowMenu.qml:98`) is not offered. Evidence (Gnoblin `1e3d93b5f`, the revision `shell/Cargo.toml`
   pins): the one sticky switch is the export `window-state::sticky` (`plugins/window-state/src/exports.rs:278`), which toggles the
   window that has the keyboard (`on_focused`), not a window named by the caller, and nothing reads whether a window is sticky
   (`grep -rn sticky crates/gnoblin/src` finds no `Client`, `ClientState` or `WindowState` member). `window-state::sticky-rule WINDOW

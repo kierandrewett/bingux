@@ -135,21 +135,15 @@ A row of the Processes or Services table has a tooltip of its own (`ProcessTable
 
 ## Gnoblin gaps
 
-- Keyboard layouts: the bar cannot list, read or switch the session's layouts, so the selector is not drawn (the QML hides it
-  while the compositor's input state is unavailable, `StatusBar.qml:205`). Gnoblin 0.1 offered them on its control socket, which
-  `bingux-statusd` read and forwarded in its metrics record; Gnoblin 0.2 has no such socket, the pinned SDK's `seat` node has no
-  member for them, and the layouts of `config.kdl`'s `input-sources` are read by the compositor alone. The bar needs three
-  members of the main seat: a read-only list property of the layouts the session switches between, one `kind:id` item each in the
-  configuration's order (`xkb:us`, `xkb:gb+dvorak`); a read-only integer property with the index of the layout in use, with a
-  change event, which also moves when a per-window layout is restored on a focus change; and a method that switches to the layout
-  at an index and that the plugin host may call. Gnoblin's open pull request 878 (branch `js-SeatInputSources`) adds exactly
-  `input_sources`, `active_input_source` and `select_input_source(index)`. After it merges the bar needs the pinned `gnoblin`
-  revision in `shell/Cargo.toml` and the build box's Gnoblin prefix moved past it; `Keyboard` (`available`, `sources`,
-  `current`) filled in `sources.rs` from the property and its change event; `Plugin::select_keyboard` calling the method and
-  setting `Keyboard.error` when the call fails; Super+Space and Super+Shift+Space bound to cycle (`InputSourceSelector.qml:121-143`);
-  and each layout's two names, which the id does not carry: the short label (`US`) and the name the menu shows ("English (US)")
-  come from XKB's registry (`xkeyboard-config`'s `base.xml`). The session test then presses Super+Space and checks that the label
-  and the keysyms of typed keys change.
+- Keyboard layouts: the main seat has `input_sources` (a read-only list of `kind:id` items in the configuration's order, such as
+  `xkb:us` and `xkb:gb+dvorak`), `active_input_source` (the index in use, with a change event; it also moves when a per-window
+  layout is restored on a focus change) and the method `select_input_source(index)`, from Gnoblin PR 878 (`8c2c04616`, in the pinned
+  revision). The bar does not read them, so the selector is not drawn (the QML hides it while the compositor's input state is
+  unavailable, `StatusBar.qml:205`). Missing in the plugin: `Keyboard` (`available`, `sources`, `current`) filled in `sources.rs` from the
+  property and its change event; call the method from `Plugin::select_keyboard` and set `Keyboard.error` when the call fails; bind
+  Super+Space and Super+Shift+Space to cycle (`InputSourceSelector.qml:121-143`); and take each layout's short label (`US`) and menu
+  name ("English (US)") from XKB's registry (`xkeyboard-config`'s `base.xml`), because the id does not carry them. The session
+  test presses Super+Space and checks that the label and the keysyms of typed keys change.
 - Screen sharing, recordings by other applications and location need a capture list the SDK lacks. Their indicators and
   stop actions are not drawn.
 
