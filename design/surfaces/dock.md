@@ -257,7 +257,7 @@ Each is a decision or a gap; none is hidden.
   The dock sets them as `AppIcon.qml:30-95` and `Dock.qml:2284-2289` do, and only with a renderer that draws the glass palette
   (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`desktop::ICON_SHADOW`, derived below), a clear ring 2 px
   wide round each badge (the badge's circle and `cutoutMargin`, scaled by the badge's opacity, so a badge fading in clears its ring
-  as it comes) and the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
+  as it comes; the notification badge is as wide as its count's drawn text and 12 px of padding, at least the circle, measured with the count's own style as `DockBadge.qml:17` does, and the switcher's cut shares the code, `desktop/badge.rs`) and the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
 - The shadow's blur is not a Gaussian: `AppIcon.qml:36-39` is a `MultiEffect` with `shadowBlur: 0.28` and `blurMax` left at its default of 32
   (`qquickmultieffect_p_p.h:160`, `blurMultiplier` 0 at `:161`; Qt 6.9.3, `qtdeclarative/src/effects`). The effect draws a pyramid, not a
   kernel:

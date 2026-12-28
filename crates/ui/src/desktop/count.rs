@@ -37,10 +37,7 @@ const STEP_LIMIT: i64 = 5;
 pub fn animated_count(value: i64) -> AnimatedCount {
     AnimatedCount {
         value,
-        style: TextStyle {
-            size: TextSize::Dense,
-            ..DESK_TEXT_STRONG
-        },
+        style: count_style(),
         format: label,
         labels: None,
         step_values: true,
@@ -48,8 +45,16 @@ pub fn animated_count(value: i64) -> AnimatedCount {
     }
 }
 
+/// The text of a count unless it says otherwise.
+pub(super) fn count_style() -> TextStyle {
+    TextStyle {
+        size: TextSize::Dense,
+        ..DESK_TEXT_STRONG
+    }
+}
+
 /// `AnimatedCount.label`: the count, `99+` past 99.
-fn label(value: i64) -> String {
+pub(super) fn label(value: i64) -> String {
     if value > CAP {
         format!("{CAP}+")
     } else {

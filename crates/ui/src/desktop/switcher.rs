@@ -541,5 +541,11 @@ fn count_text(count: u32) -> String {
 
 /// How wide the count badge is: as wide as its drawn text, at least a circle.
 fn count_width(count: u32) -> f32 {
-    text_badge_width(&count_text(count), DESK_TEXT_STRONG, COUNT_SIZE, 0.0, BADGE)
+    text_badge_width(
+        &count_text(count),
+        DESK_TEXT_STRONG,
+        Some(COUNT_SIZE),
+        0.0,
+        BADGE,
+    )
 }

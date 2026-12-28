@@ -5,6 +5,7 @@
 use freya::prelude::*;
 
 use crate::controls::path_label::text_width_at;
+use crate::controls::text_width;
 use crate::typography::TextStyle;
 
 /// The cut that clears the icon round a badge whose box is `width` by `height` at `left`, `top` in the icon, and `margin` past each
@@ -25,17 +26,21 @@ pub(super) fn badge_cut(
     }
 }
 
-/// How wide a badge is that holds `text` in `style` at `size` with `padding` in all: as wide as the drawn text, at least `least`
-/// (a circle). The text is measured as the label draws it. Before the engine has its fonts there is nothing to measure and the
-/// badge is the circle.
+/// How wide a badge is that holds `text` in `style` with `padding` in all: as wide as the drawn text, at least `least` (a circle).
+/// The text is measured as the label draws it, at `size` or, with none, at the style's own. Before the engine has its fonts there is
+/// nothing to measure and the badge is the circle.
 pub(super) fn text_badge_width(
     text: &str,
     style: TextStyle,
-    size: f32,
+    size: Option<f32>,
     padding: f32,
     least: f32,
 ) -> f32 {
-    text_width_at(text, style, size).map_or(least, |width| (width + padding).max(least))
+    let width = match size {
+        Some(size) => text_width_at(text, style, size),
+        None => Some(text_width(text, style)),
+    };
+    width.map_or(least, |width| (width + padding).max(least))
 }
 
 #[cfg(test)]
@@ -45,7 +50,7 @@ mod tests {
 
     #[test]
     fn a_badge_is_as_wide_as_its_measured_text_and_at_least_a_circle() {
-        let width = |text: &str| text_badge_width(text, DESK_TEXT_STRONG, 8.0, 0.0, 12.0);
+        let width = |text: &str| text_badge_width(text, DESK_TEXT_STRONG, Some(8.0), 0.0, 12.0);
         assert_eq!(width("1"), 12.0, "a digit is narrower than the circle");
         assert!(
             width("99+") > 12.0,
@@ -56,8 +61,24 @@ mod tests {
         let measured = text_width_at("99+", DESK_TEXT_STRONG, 8.0).expect("the fonts are there");
         assert_eq!(width("99+"), measured.max(12.0));
         assert_eq!(
-            text_badge_width("99+", DESK_TEXT_STRONG, 8.0, 12.0, 12.0),
+            text_badge_width("99+", DESK_TEXT_STRONG, Some(8.0), 12.0, 12.0),
             measured + 12.0
+        );
+    }
+
+    #[test]
+    fn the_docks_count_badge_grows_with_its_text_past_the_circle() {
+        let style = crate::desktop::count::count_style();
+        let wide = |text: &str| text_badge_width(text, style, None, 12.0, 24.0);
+        assert_eq!(
+            wide("7"),
+            24.0,
+            "a digit and its padding fit the 24 px circle"
+        );
+        assert!(
+            wide("99+") > 24.0,
+            "three characters do not: {}",
+            wide("99+")
         );
     }
 
