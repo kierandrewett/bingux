@@ -2790,6 +2790,253 @@ fn a_picture_that_is_not_kept_shows_the_error_of_a_failed_raster() {
     assert_ne!(pixels, picture, "the picture is gone and the error is up");
 }
 
+// ---- An icon's effects, baked into its picture --------------------------------------------------------------------------
+
+use freya_components::baked::{bakes_landed, set_live_only};
+
+/// An icon of the shape most icons have: a rounded square with a clear margin round it, and a mark in it.
+const FILE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f8cf7"/><stop offset="1" stop-color="#2556c7"/></linearGradient></defs><rect x="4" y="4" width="48" height="48" rx="11" fill="url(#g)"/><circle cx="28" cy="28" r="10" fill="#ffffff"/></svg>"##;
+
+/// The icon as a file, written once for the run: an icon given by its path is read from it.
+static FILE_ICON_PATH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let dir = std::env::temp_dir().join(format!("bingux-ui-file-icon-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the icon");
+    let path = dir.join("icon.svg");
+    std::fs::write(&path, FILE_ICON).expect("the icon is written");
+    path.to_string_lossy().into_owned()
+});
+
+fn file_icon() -> &'static str {
+    &FILE_ICON_PATH
+}
+
+/// A 56 px icon from a file on a plain ground, with or without the effects the dock gives its icons: the shadow, the clear ring of a
+/// badge cut out of its corner, and a grey part way to full.
+fn file_icon_root(effects: bool, scheme: Scheme, scale: f64) -> EmbedRoot {
+    icon_root(file_icon(), effects, scheme, scale)
+}
+
+/// [`file_icon_root`] for the icon called `name`.
+fn icon_root(name: &'static str, effects: bool, scheme: Scheme, scale: f64) -> EmbedRoot {
+    EmbedRoot::new(
+        move || {
+            let tokens = use_tokens();
+            let mut icon = crate::app_icon::app_icon(name, IconSize::App).edge(56.0);
+            if effects {
+                icon = icon
+                    .silhouette_shadow(crate::desktop::ICON_SHADOW)
+                    .cut_outs(vec![CutOut {
+                        x: 34.0,
+                        y: -6.0,
+                        width: 28.0,
+                        height: 28.0,
+                        radius: 14.0,
+                        strength: 1.0,
+                    }])
+                    .desaturate(0.6);
+            }
+            rect()
+                .expanded()
+                .tw(&tokens, &[bg(Paint::Bg), p(S4)])
+                .child(icon)
+                .into_element()
+        },
+        (88.0, 88.0),
+        scale,
+        Appearance {
+            scheme,
+            ..appearance()
+        },
+    )
+}
+
+/// The frame of `root` once every picture in it is in, however long a loaded machine takes to make them. Every frame is drawn into
+/// the one buffer, which is what [`EmbedRoot::render`] keeps its damage against.
+fn frame_when_whole(root: &mut EmbedRoot) -> Vec<u8> {
+    let mut pixels = vec![0u8; root.pixel_buffer_len()];
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        root.tick(Instant::now());
+        root.render(&mut pixels);
+        if root.is_whole() || Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(root.is_whole(), "the root becomes whole");
+    // The turns after the last picture landed draw it.
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(16));
+        root.tick(Instant::now());
+        root.render(&mut pixels);
+    }
+    pixels
+}
+
+/// The largest difference in any channel between two frames, and how many pixels differ by more than `by` in some channel.
+fn difference(a: &[u8], b: &[u8], by: u8) -> (u8, usize) {
+    assert_eq!(a.len(), b.len(), "the frames are the same size");
+    let (mut worst, mut differing) = (0, 0);
+    for (x, y) in a.chunks(4).zip(b.chunks(4)) {
+        let most = x
+            .iter()
+            .zip(y)
+            .map(|(p, q)| p.abs_diff(*q))
+            .max()
+            .unwrap_or(0);
+        worst = worst.max(most);
+        if most > by {
+            differing += 1;
+        }
+    }
+    (worst, differing)
+}
+
+/// The box, as `(left, top, right, bottom)` in device pixels, of the pixels that are not the ground (the frame's first pixel).
+fn ink(frame: &[u8], width: usize) -> Option<(usize, usize, usize, usize)> {
+    let ground = &frame[..4];
+    let mut found: Option<(usize, usize, usize, usize)> = None;
+    for (index, pixel) in frame.chunks(4).enumerate() {
+        if pixel.iter().zip(ground).any(|(p, q)| p.abs_diff(*q) > 2) {
+            let (x, y) = (index % width, index / width);
+            found = Some(match found {
+                None => (x, y, x + 1, y + 1),
+                Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)),
+            });
+        }
+    }
+    found
+}
+
+/// Writes the frames as PPM files in a folder of the temporary directory, to look at when two of them differ; returns the folder.
+fn dump_frames(scheme: Scheme, scale: f64, width: usize, frames: [(&str, &[u8]); 3]) -> String {
+    let dir = std::env::temp_dir().join(format!("bingux-ui-baked-frames-{scheme:?}-{scale}x"));
+    std::fs::create_dir_all(&dir).expect("a folder for the frames");
+    for (name, frame) in frames {
+        let mut file = format!("P6\n{width} {}\n255\n", frame.len() / 4 / width).into_bytes();
+        for pixel in frame.chunks(4) {
+            file.extend_from_slice(&pixel[..3]);
+        }
+        std::fs::write(dir.join(format!("{name}.ppm")), file).expect("a frame is written");
+    }
+    dir.display().to_string()
+}
+
+/// Draws the effects live on this thread's windows until dropped.
+struct LiveOnly;
+
+impl LiveOnly {
+    fn on() -> Self {
+        set_live_only(true);
+        Self
+    }
+}
+
+impl Drop for LiveOnly {
+    fn drop(&mut self) {
+        set_live_only(false);
+    }
+}
+
+/// An icon from a file has its effects drawn into its picture once, on a worker, and the picture is what each frame draws. It is
+/// the live effect, to within a level or two of rounding in the shadow's blur: the baked and the live frame are compared over the
+/// whole icon and the room round it, at 1x and 2x in both schemes, and the effects are seen to be in the frame at all.
+#[test]
+fn an_icon_with_its_effects_baked_into_its_picture_is_the_live_effect_drawn_once() {
+    // The lookup of the icon is cached before the roots mount, so none of them is drawn as a slot still looking it up.
+    crate::app_icon::resolve(file_icon(), 112);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let landed = bakes_landed();
+            let live = {
+                let _live = LiveOnly::on();
+                frame_when_whole(&mut file_icon_root(true, scheme, scale))
+            };
+            assert_eq!(
+                bakes_landed(),
+                landed,
+                "{scheme:?} x{scale}: the live frame has no baked picture in it"
+            );
+            let baked = frame_when_whole(&mut file_icon_root(true, scheme, scale));
+            assert!(
+                bakes_landed() > landed,
+                "{scheme:?} x{scale}: the effects were baked into a picture"
+            );
+            let plain = frame_when_whole(&mut file_icon_root(false, scheme, scale));
+
+            let (worst, differing) = difference(&live, &baked, 2);
+            let width = (88.0 * scale) as usize;
+            // Evaluated only when an assertion below fails: it writes the frames out to be looked at.
+            let seen = || {
+                format!(
+                    "ink live {:?}, baked {:?}, plain {:?}; frames in {}",
+                    ink(&live, width),
+                    ink(&baked, width),
+                    ink(&plain, width),
+                    dump_frames(
+                        scheme,
+                        scale,
+                        width,
+                        [("live", &live), ("baked", &baked), ("plain", &plain)]
+                    ),
+                )
+            };
+            assert!(
+                worst <= 6,
+                "{scheme:?} x{scale}: the baked frame is within 6 levels of the live one, and is up to {worst} from it \
+                 ({differing} pixels are more than 2 from it); {}",
+                seen()
+            );
+            let (_, shown) = difference(&plain, &baked, 10);
+            assert!(
+                shown > 300,
+                "{scheme:?} x{scale}: the effects show in the baked frame: {shown} pixels are more than 10 levels from the plain icon's; {}",
+                seen()
+            );
+        }
+    }
+}
+
+/// The tile of an icon the theme has not got is drawn from one picture of the tile and its glyph when it has effects, so they are
+/// baked into it like a file icon's and not drawn live in every frame: a bake lands, the shadow and the cut-out show in the frame,
+/// and the frame stays within a few levels of the live one (the picture's tile and glyph are anti-aliased by another rasteriser).
+#[test]
+fn the_tile_of_an_icon_the_theme_has_not_got_has_its_effects_baked_into_its_picture() {
+    const NAME: &str = "no-such-icon-for-the-baked-tile";
+    crate::app_icon::resolve(NAME, 112);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let landed = bakes_landed();
+            let live = {
+                let _live = LiveOnly::on();
+                frame_when_whole(&mut icon_root(NAME, true, scheme, scale))
+            };
+            assert_eq!(
+                bakes_landed(),
+                landed,
+                "{scheme:?} x{scale}: the live frame has no baked picture in it"
+            );
+            let baked = frame_when_whole(&mut icon_root(NAME, true, scheme, scale));
+            assert!(
+                bakes_landed() > landed,
+                "{scheme:?} x{scale}: the effects of the generic tile were baked into a picture"
+            );
+            let plain = frame_when_whole(&mut icon_root(NAME, false, scheme, scale));
+            let (worst, differing) = difference(&live, &baked, 8);
+            assert!(
+                worst <= 40 && differing < 400,
+                "{scheme:?} x{scale}: the baked tile is the live one to within the rasterisers' edges: up to {worst} levels from it, \
+                 {differing} pixels more than 8 from it"
+            );
+            let (_, shown) = difference(&plain, &baked, 10);
+            assert!(
+                shown > 300,
+                "{scheme:?} x{scale}: the effects show in the baked frame: {shown} pixels are more than 10 levels from the plain tile's"
+            );
+        }
+    }
+}
+
 /// A plugin that measures text in its own turn (a list that cuts each path to the room it has) does it outside any root. It measures
 /// with the engine its roots draw with, which the warm-up has made ready, and remembers the widths: with the system's own collection,
 /// cold, and nothing remembered, each turn that rebuilt the list measured every string again (45 ms of a search turn). The style is

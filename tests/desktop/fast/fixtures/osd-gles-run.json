@@ -1,0 +1,668 @@
+{
+  "sessions": [
+    {
+      "canary": "canary start work_us=2048 sleep_us=0 short_us=455\ncanary stall n=1 at_ms=0 cpu_us=6441 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=70716 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=68940 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=65569 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=73830 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=73430 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=5514 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=70425 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=81011 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=6519 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=69105 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=7457 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=73902 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=70638 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=68780 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=5294 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=74702 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=73117 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=5678 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=65426 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=73299 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=69928 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=6786 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=73010 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=73981 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=5518 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=73088 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=5483 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=72048 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=5257 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=73982 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=5625 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=143229 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=138593 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=68871 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=5510 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=74700 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=62694 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=68298 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=70052 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=73316 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=5700 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=5322 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=5173 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=64751 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=5645 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=70378 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=68734 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=68409 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=66001 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=71718 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=68760 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=72306 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=72694 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=71895 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=67867 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=70714 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=73425 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=74199 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=74020 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=5003 wall_us=0\ncanary stall n=62 at_ms=0 cpu_us=69180 wall_us=0\ncanary stall n=63 at_ms=0 cpu_us=73295 wall_us=0\ncanary stall n=64 at_ms=0 cpu_us=69993 wall_us=0\ncanary stall n=65 at_ms=0 cpu_us=5158 wall_us=0\ncanary stall n=66 at_ms=0 cpu_us=6428 wall_us=0\ncanary stall n=67 at_ms=0 cpu_us=71568 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=71568 wall_us=0 work_us=455 short=333\ncanary stall n=2 at_ms=0 cpu_us=70795 wall_us=0 work_us=455 short=333\ncanary stall n=3 at_ms=0 cpu_us=67322 wall_us=0 work_us=455 short=333\ncanary stall n=4 at_ms=0 cpu_us=65668 wall_us=0 work_us=455 short=333\ncanary stall n=5 at_ms=0 cpu_us=68118 wall_us=0 work_us=455 short=333\ncanary stall n=6 at_ms=0 cpu_us=71730 wall_us=0 work_us=455 short=333\ncanary stall n=7 at_ms=0 cpu_us=72005 wall_us=0 work_us=455 short=333\ncanary stall n=8 at_ms=0 cpu_us=68344 wall_us=0 work_us=455 short=333\ncanary stall n=9 at_ms=0 cpu_us=129197 wall_us=0 work_us=455 short=333\ncanary stall n=10 at_ms=0 cpu_us=69995 wall_us=0 work_us=455 short=333\ncanary stall n=11 at_ms=0 cpu_us=72526 wall_us=0 work_us=455 short=333\ncanary stall n=12 at_ms=0 cpu_us=70576 wall_us=0 work_us=455 short=333\ncanary stall n=13 at_ms=0 cpu_us=68784 wall_us=0 work_us=455 short=333\ncanary bursts n=880 at_ms=0 short=333\n",
+      "timed": 8,
+      "turns": {
+        "osd/first": 1,
+        "osd/tick": 3,
+        "osd/write": 3,
+        "wallpaper/first": 3,
+        "wallpaper/render": 1,
+        "wallpaper/write": 3
+      },
+      "cpu_us": {
+        "osd/deadlines": 3,
+        "osd/events": 3,
+        "osd/first": 62,
+        "osd/other": 128,
+        "osd/render": 605,
+        "osd/requests": 14,
+        "osd/tick": 2666,
+        "osd/write": 140,
+        "wallpaper/first": 1615,
+        "wallpaper/other": 131,
+        "wallpaper/render": 481,
+        "wallpaper/write": 7511
+      },
+      "risk": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.018,
+        "osd/other": 0.146,
+        "osd/render": 0.733,
+        "osd/requests": 0.017,
+        "osd/tick": 2.925,
+        "osd/write": 0.139,
+        "wallpaper/first": 3.616,
+        "wallpaper/other": 0.326,
+        "wallpaper/render": 1.196,
+        "wallpaper/write": 18.362
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.062,
+        "osd/other": 0.129,
+        "osd/render": 0.615,
+        "osd/requests": 0.014,
+        "osd/tick": 2.686,
+        "osd/write": 0.14,
+        "wallpaper/first": 1.615,
+        "wallpaper/other": 0.155,
+        "wallpaper/render": 0.571,
+        "wallpaper/write": 8.09
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=200507 cpu_us=138080 render_us=860 write_cpu_us=67316 events_us=0 reconcile_us=0 deadlines_us=0 requests_us=0 tick_us=2 other_us=100564 first_paints=1 runnable_wait_us=194843 voluntary_switches=0 forced_switches=7 plugin=\"wallpaper\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=1909 sleep_us=0 short_us=477\ncanary stall n=1 at_ms=0 cpu_us=74551 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=72822 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=75108 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=74588 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=70342 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=71322 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=69006 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=72992 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=73405 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=74115 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=71350 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=73398 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=72787 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=69230 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=72105 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=71169 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=72090 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=68150 wall_us=0 work_us=477 short=185\ncanary stall n=2 at_ms=0 cpu_us=68479 wall_us=0 work_us=477 short=185\ncanary bursts n=504 at_ms=0 short=185\n",
+      "timed": 4,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/tick": 2, "osd/write": 3 },
+      "cpu_us": {
+        "osd/deadlines": 3,
+        "osd/events": 3,
+        "osd/first": 107,
+        "osd/other": 958,
+        "osd/render": 546,
+        "osd/requests": 20,
+        "osd/tick": 2540,
+        "osd/write": 278
+      },
+      "risk": {
+        "osd/deadlines": 0.004,
+        "osd/events": 0.003,
+        "osd/first": 0.047,
+        "osd/other": 1.329,
+        "osd/render": 0.746,
+        "osd/requests": 0.028,
+        "osd/tick": 2.989,
+        "osd/write": 0.291
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.107,
+        "osd/other": 0.958,
+        "osd/render": 0.546,
+        "osd/requests": 0.02,
+        "osd/tick": 2.543,
+        "osd/write": 0.278
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2005 sleep_us=0 short_us=501\ncanary stall n=1 at_ms=0 cpu_us=5415 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=72073 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=5971 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=7167 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=80291 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=72611 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=69801 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=67863 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=5511 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=5696 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=73287 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=5481 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=5685 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=73275 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=72460 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=73615 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=5195 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=144364 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=5905 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=70797 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=13775 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=5055 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=77894 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=74260 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=7088 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=137358 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=72004 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=69139 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=71315 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=70068 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=72303 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=74751 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=5672 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=73480 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=72484 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=142577 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=73564 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=5241 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=73228 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=74267 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=72756 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=72260 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=143339 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=73389 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=71470 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=74658 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=69698 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=71336 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=71359 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=141023 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=73626 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=71574 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=7756 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=6352 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=5417 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=69490 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=75540 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=74350 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=71298 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=74150 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=70683 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=70982 wall_us=0 work_us=501 short=230\ncanary stall n=2 at_ms=0 cpu_us=9215 wall_us=0 work_us=501 short=230\ncanary stall n=3 at_ms=0 cpu_us=74205 wall_us=0 work_us=501 short=230\ncanary stall n=4 at_ms=0 cpu_us=71768 wall_us=0 work_us=501 short=230\ncanary stall n=5 at_ms=0 cpu_us=71996 wall_us=0 work_us=501 short=230\ncanary stall n=6 at_ms=0 cpu_us=68299 wall_us=0 work_us=501 short=230\ncanary stall n=7 at_ms=0 cpu_us=71758 wall_us=0 work_us=501 short=230\ncanary stall n=8 at_ms=0 cpu_us=71542 wall_us=0 work_us=501 short=230\ncanary stall n=9 at_ms=0 cpu_us=71392 wall_us=0 work_us=501 short=230\ncanary stall n=10 at_ms=0 cpu_us=70662 wall_us=0 work_us=501 short=230\ncanary stall n=11 at_ms=0 cpu_us=70115 wall_us=0 work_us=501 short=230\ncanary stall n=12 at_ms=0 cpu_us=70723 wall_us=0 work_us=501 short=230\ncanary stall n=13 at_ms=0 cpu_us=70218 wall_us=0 work_us=501 short=230\ncanary bursts n=585 at_ms=0 short=230\n",
+      "timed": 3,
+      "turns": { "osd/first": 1, "osd/tick": 2, "osd/write": 3 },
+      "cpu_us": {
+        "osd/deadlines": 2,
+        "osd/events": 2,
+        "osd/first": 75,
+        "osd/other": 154,
+        "osd/render": 822,
+        "osd/requests": 20,
+        "osd/tick": 2911,
+        "osd/write": 475
+      },
+      "risk": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.037,
+        "osd/other": 0.226,
+        "osd/render": 1.263,
+        "osd/requests": 0.032,
+        "osd/tick": 4.296,
+        "osd/write": 0.538
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.002,
+        "osd/events": 0.002,
+        "osd/first": 0.075,
+        "osd/other": 0.155,
+        "osd/render": 0.832,
+        "osd/requests": 0.02,
+        "osd/tick": 2.936,
+        "osd/write": 0.478
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2036 sleep_us=0 short_us=452\ncanary stall n=1 at_ms=0 cpu_us=70547 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=71653 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=66196 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=73149 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=10021 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=11962 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=70794 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=5193 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=68153 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=72181 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=72224 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=73379 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=66222 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=70675 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=71646 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=73788 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=73782 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=71842 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=70387 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=70904 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=71721 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=68860 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=72460 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=73396 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=68922 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=72435 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=73759 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=73545 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=73290 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=144914 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=74034 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=72599 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=6267 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=72822 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=70816 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=69145 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=75120 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=74642 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=72543 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=139494 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=69663 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=75580 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=70196 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=130983 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=71163 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=72242 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=67820 wall_us=0 work_us=452 short=262\ncanary stall n=2 at_ms=0 cpu_us=72246 wall_us=0 work_us=452 short=262\ncanary stall n=3 at_ms=0 cpu_us=71518 wall_us=0 work_us=452 short=262\ncanary stall n=4 at_ms=0 cpu_us=68858 wall_us=0 work_us=452 short=262\ncanary stall n=5 at_ms=0 cpu_us=68897 wall_us=0 work_us=452 short=262\ncanary stall n=6 at_ms=0 cpu_us=67532 wall_us=0 work_us=452 short=262\ncanary bursts n=696 at_ms=0 short=262\n",
+      "timed": 10,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/tick": 7, "osd/write": 7 },
+      "cpu_us": {
+        "osd/deadlines": 5,
+        "osd/events": 4,
+        "osd/first": 67,
+        "osd/other": 2131,
+        "osd/render": 2444,
+        "osd/requests": 46,
+        "osd/tick": 7221,
+        "osd/write": 589
+      },
+      "risk": {
+        "osd/deadlines": 0.007,
+        "osd/events": 0.005,
+        "osd/first": 0.033,
+        "osd/other": 3.366,
+        "osd/render": 3.82,
+        "osd/requests": 0.066,
+        "osd/tick": 9.654,
+        "osd/write": 0.721
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.005,
+        "osd/events": 0.004,
+        "osd/first": 0.067,
+        "osd/other": 2.102,
+        "osd/render": 2.454,
+        "osd/requests": 0.046,
+        "osd/tick": 7.168,
+        "osd/write": 0.584
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=91030 cpu_us=70335 render_us=0 write_cpu_us=0 events_us=0 reconcile_us=0 deadlines_us=0 requests_us=0 tick_us=91018 other_us=11 first_paints=0 runnable_wait_us=20696 voluntary_switches=0 forced_switches=1 plugin=\"osd\"",
+        "WARN   compositor/core         shell: slow write (6 ms of cpu for each million pixels at most): total_us=190451 cpu_us=67287 render_us=0 write_cpu_us=67089 events_us=2 reconcile_us=0 deadlines_us=1 requests_us=17 tick_us=2 other_us=351 first_paints=1 runnable_wait_us=123151 voluntary_switches=0 forced_switches=3 plugin=\"osd\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=1991 sleep_us=0 short_us=497\ncanary stall n=1 at_ms=0 cpu_us=5370 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=70686 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=72134 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=74908 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=75473 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=74345 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=73493 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=7437 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=6702 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=71224 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=72944 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=5584 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=71477 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=75687 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=5083 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=74221 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=75101 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=71536 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=72679 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=5519 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=5013 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=74655 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=72547 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=72497 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=25421 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=70974 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=71459 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=5242 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=5573 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=73761 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=70996 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=72277 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=72170 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=5426 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=73521 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=74684 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=71767 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=74688 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=143351 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=71393 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=71700 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=69253 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=69074 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=72238 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=71766 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=79620 wall_us=0 work_us=497 short=177\ncanary stall n=2 at_ms=0 cpu_us=69950 wall_us=0 work_us=497 short=177\ncanary bursts n=456 at_ms=0 short=177\n",
+      "timed": 10,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/render": 2, "osd/tick": 6, "osd/write": 9 },
+      "cpu_us": {
+        "osd/deadlines": 4,
+        "osd/events": 10,
+        "osd/first": 119,
+        "osd/other": 910,
+        "osd/render": 2223,
+        "osd/requests": 20,
+        "osd/tick": 4334,
+        "osd/write": 687
+      },
+      "risk": {
+        "osd/deadlines": 0.004,
+        "osd/events": 0.01,
+        "osd/first": 0.059,
+        "osd/other": 0.775,
+        "osd/render": 2.414,
+        "osd/requests": 0.027,
+        "osd/tick": 4.87,
+        "osd/write": 0.642
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.004,
+        "osd/events": 0.01,
+        "osd/first": 0.119,
+        "osd/other": 0.885,
+        "osd/render": 2.238,
+        "osd/requests": 0.02,
+        "osd/tick": 4.322,
+        "osd/write": 0.684
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=193830 cpu_us=68672 render_us=0 write_cpu_us=0 events_us=0 reconcile_us=0 deadlines_us=1 requests_us=0 tick_us=193817 other_us=9 first_paints=0 runnable_wait_us=125159 voluntary_switches=0 forced_switches=2 plugin=\"osd\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=1963 sleep_us=0 short_us=490\ncanary stall n=1 at_ms=0 cpu_us=73646 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=73610 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=72196 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=72895 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=7067 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=72057 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=71492 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=5609 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=10338 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=71708 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=75056 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=69931 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=76020 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=67538 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=69751 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=137692 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=78269 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=65062 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=72413 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=70640 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=72161 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=5830 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=5507 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=68601 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=72448 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=6659 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=67786 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=73146 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=73457 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=5755 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=70960 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=71700 wall_us=0 work_us=490 short=194\ncanary stall n=2 at_ms=0 cpu_us=66994 wall_us=0 work_us=490 short=194\ncanary stall n=3 at_ms=0 cpu_us=72227 wall_us=0 work_us=490 short=194\ncanary stall n=4 at_ms=0 cpu_us=71696 wall_us=0 work_us=490 short=194\ncanary stall n=5 at_ms=0 cpu_us=68524 wall_us=0 work_us=490 short=194\ncanary stall n=6 at_ms=0 cpu_us=66925 wall_us=0 work_us=490 short=194\ncanary bursts n=568 at_ms=0 short=194\n",
+      "timed": 6,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/tick": 4, "osd/write": 4 },
+      "cpu_us": {
+        "osd/deadlines": 3,
+        "osd/events": 3,
+        "osd/first": 54,
+        "osd/other": 1064,
+        "osd/render": 1735,
+        "osd/requests": 39,
+        "osd/tick": 3853,
+        "osd/write": 368
+      },
+      "risk": {
+        "osd/deadlines": 0.004,
+        "osd/events": 0.005,
+        "osd/first": 0.022,
+        "osd/other": 1.234,
+        "osd/render": 2.562,
+        "osd/requests": 0.055,
+        "osd/tick": 5.191,
+        "osd/write": 0.424
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.054,
+        "osd/other": 1.076,
+        "osd/render": 1.755,
+        "osd/requests": 0.04,
+        "osd/tick": 3.895,
+        "osd/write": 0.37
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2070 sleep_us=0 short_us=460\ncanary stall n=1 at_ms=0 cpu_us=74755 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=72804 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=73196 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=71738 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=72453 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=66348 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=69176 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=74007 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=71595 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=74633 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=68838 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=74279 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=64242 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=68375 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=72101 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=71373 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=69403 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=73390 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=73652 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=70826 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=72091 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=74789 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=70275 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=71349 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=73801 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=70173 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=72631 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=72964 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=73308 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=73633 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=73060 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=72733 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=72909 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=71823 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=74625 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=72292 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=70207 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=71893 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=73686 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=73576 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=74202 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=73305 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=6174 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=73696 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=73715 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=72258 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=69848 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=69828 wall_us=0 work_us=460 short=324\ncanary stall n=2 at_ms=0 cpu_us=67550 wall_us=0 work_us=460 short=324\ncanary stall n=3 at_ms=0 cpu_us=70605 wall_us=0 work_us=460 short=324\ncanary stall n=4 at_ms=0 cpu_us=73058 wall_us=0 work_us=460 short=324\ncanary stall n=5 at_ms=0 cpu_us=71828 wall_us=0 work_us=460 short=324\ncanary stall n=6 at_ms=0 cpu_us=71679 wall_us=0 work_us=460 short=324\ncanary stall n=7 at_ms=0 cpu_us=68691 wall_us=0 work_us=460 short=324\ncanary bursts n=864 at_ms=0 short=324\n",
+      "timed": 4,
+      "turns": { "osd/first": 1, "osd/tick": 3, "osd/write": 3 },
+      "cpu_us": {
+        "osd/deadlines": 3,
+        "osd/events": 3,
+        "osd/first": 43,
+        "osd/other": 253,
+        "osd/render": 486,
+        "osd/requests": 12,
+        "osd/tick": 3464,
+        "osd/write": 396
+      },
+      "risk": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.018,
+        "osd/other": 0.339,
+        "osd/render": 0.66,
+        "osd/requests": 0.016,
+        "osd/tick": 4.352,
+        "osd/write": 0.409
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.003,
+        "osd/first": 0.043,
+        "osd/other": 0.251,
+        "osd/render": 0.483,
+        "osd/requests": 0.011,
+        "osd/tick": 3.448,
+        "osd/write": 0.394
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2042 sleep_us=0 short_us=510\ncanary stall n=1 at_ms=0 cpu_us=5801 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=70228 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=70700 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=71415 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=73995 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=75584 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=69016 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=73556 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=74536 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=72609 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=71332 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=73331 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=75035 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=72235 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=71714 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=74451 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=75296 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=70805 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=73132 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=6313 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=7794 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=141678 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=73008 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=5862 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=5858 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=6281 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=69373 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=72024 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=72849 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=5769 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=67399 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=5106 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=71415 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=6359 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=73176 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=72427 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=5698 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=74540 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=73084 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=74498 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=5520 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=76397 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=73965 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=74165 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=69920 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=68322 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=71848 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=72758 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=70490 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=71862 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=5137 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=5919 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=66159 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=7611 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=70374 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=74909 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=5775 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=72081 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=74433 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=72254 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=72818 wall_us=0\ncanary stall n=62 at_ms=0 cpu_us=72629 wall_us=0\ncanary stall n=63 at_ms=0 cpu_us=74258 wall_us=0\ncanary stall n=64 at_ms=0 cpu_us=5324 wall_us=0\ncanary stall n=65 at_ms=0 cpu_us=75629 wall_us=0\ncanary stall n=66 at_ms=0 cpu_us=5257 wall_us=0\ncanary stall n=67 at_ms=0 cpu_us=73524 wall_us=0\ncanary stall n=68 at_ms=0 cpu_us=74717 wall_us=0\ncanary stall n=69 at_ms=0 cpu_us=71176 wall_us=0\ncanary stall n=70 at_ms=0 cpu_us=71539 wall_us=0\ncanary stall n=71 at_ms=0 cpu_us=75849 wall_us=0\ncanary stall n=72 at_ms=0 cpu_us=72050 wall_us=0\ncanary stall n=73 at_ms=0 cpu_us=73425 wall_us=0\ncanary stall n=74 at_ms=0 cpu_us=71405 wall_us=0\ncanary stall n=75 at_ms=0 cpu_us=140245 wall_us=0\ncanary stall n=76 at_ms=0 cpu_us=73838 wall_us=0\ncanary stall n=77 at_ms=0 cpu_us=5187 wall_us=0\ncanary stall n=78 at_ms=0 cpu_us=75403 wall_us=0\ncanary stall n=79 at_ms=0 cpu_us=75268 wall_us=0\ncanary stall n=80 at_ms=0 cpu_us=71764 wall_us=0\ncanary stall n=81 at_ms=0 cpu_us=76143 wall_us=0\ncanary stall n=82 at_ms=0 cpu_us=5224 wall_us=0\ncanary stall n=83 at_ms=0 cpu_us=72533 wall_us=0\ncanary stall n=84 at_ms=0 cpu_us=71442 wall_us=0\ncanary stall n=85 at_ms=0 cpu_us=141306 wall_us=0\ncanary stall n=86 at_ms=0 cpu_us=70276 wall_us=0\ncanary stall n=87 at_ms=0 cpu_us=72746 wall_us=0\ncanary stall n=88 at_ms=0 cpu_us=6540 wall_us=0\ncanary stall n=89 at_ms=0 cpu_us=5267 wall_us=0\ncanary stall n=90 at_ms=0 cpu_us=7721 wall_us=0\ncanary stall n=91 at_ms=0 cpu_us=5224 wall_us=0\ncanary stall n=92 at_ms=0 cpu_us=73507 wall_us=0\ncanary stall n=93 at_ms=0 cpu_us=70154 wall_us=0\ncanary stall n=94 at_ms=0 cpu_us=70378 wall_us=0\ncanary stall n=95 at_ms=0 cpu_us=5913 wall_us=0\ncanary stall n=96 at_ms=0 cpu_us=68849 wall_us=0\ncanary stall n=97 at_ms=0 cpu_us=71141 wall_us=0\ncanary stall n=98 at_ms=0 cpu_us=6191 wall_us=0\ncanary stall n=99 at_ms=0 cpu_us=74400 wall_us=0\ncanary stall n=100 at_ms=0 cpu_us=74235 wall_us=0\ncanary stall n=101 at_ms=0 cpu_us=70049 wall_us=0\ncanary stall n=102 at_ms=0 cpu_us=8177 wall_us=0\ncanary stall n=103 at_ms=0 cpu_us=5304 wall_us=0\ncanary stall n=104 at_ms=0 cpu_us=6897 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=72607 wall_us=0 work_us=510 short=449\ncanary stall n=2 at_ms=0 cpu_us=72225 wall_us=0 work_us=510 short=449\ncanary stall n=3 at_ms=0 cpu_us=71017 wall_us=0 work_us=510 short=449\ncanary stall n=4 at_ms=0 cpu_us=67744 wall_us=0 work_us=510 short=449\ncanary stall n=5 at_ms=0 cpu_us=71214 wall_us=0 work_us=510 short=449\ncanary stall n=6 at_ms=0 cpu_us=63526 wall_us=0 work_us=510 short=449\ncanary stall n=7 at_ms=0 cpu_us=69007 wall_us=0 work_us=510 short=449\ncanary stall n=8 at_ms=0 cpu_us=70506 wall_us=0 work_us=510 short=449\ncanary stall n=9 at_ms=0 cpu_us=73556 wall_us=0 work_us=510 short=449\ncanary stall n=10 at_ms=0 cpu_us=70091 wall_us=0 work_us=510 short=449\ncanary stall n=11 at_ms=0 cpu_us=72202 wall_us=0 work_us=510 short=449\ncanary stall n=12 at_ms=0 cpu_us=68519 wall_us=0 work_us=510 short=449\ncanary stall n=13 at_ms=0 cpu_us=6462 wall_us=0 work_us=510 short=449\ncanary stall n=14 at_ms=0 cpu_us=70492 wall_us=0 work_us=510 short=449\ncanary stall n=15 at_ms=0 cpu_us=72013 wall_us=0 work_us=510 short=449\ncanary stall n=16 at_ms=0 cpu_us=67133 wall_us=0 work_us=510 short=449\ncanary stall n=17 at_ms=0 cpu_us=67869 wall_us=0 work_us=510 short=449\ncanary stall n=18 at_ms=0 cpu_us=11006 wall_us=0 work_us=510 short=449\ncanary bursts n=1121 at_ms=0 short=449\n",
+      "timed": 14,
+      "turns": { "osd/first": 1, "osd/render": 2, "osd/tick": 11, "osd/write": 7 },
+      "cpu_us": {
+        "osd/deadlines": 11,
+        "osd/events": 9,
+        "osd/first": 79,
+        "osd/other": 608,
+        "osd/render": 1919,
+        "osd/requests": 52,
+        "osd/tick": 7972,
+        "osd/write": 544
+      },
+      "risk": {
+        "osd/deadlines": 0.011,
+        "osd/events": 0.009,
+        "osd/first": 0.037,
+        "osd/other": 0.64,
+        "osd/render": 2.247,
+        "osd/requests": 0.058,
+        "osd/tick": 8.51,
+        "osd/write": 0.525
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.011,
+        "osd/events": 0.009,
+        "osd/first": 0.079,
+        "osd/other": 0.615,
+        "osd/render": 1.933,
+        "osd/requests": 0.053,
+        "osd/tick": 8.121,
+        "osd/write": 0.545
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2102 sleep_us=0 short_us=467\ncanary stall n=1 at_ms=0 cpu_us=12265 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=94586 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=8617 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=69809 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=5297 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=70928 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=74243 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=133746 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=5860 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=5119 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=6630 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=72062 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=141859 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=70895 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=74037 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=74082 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=73807 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=61225 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=74473 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=74254 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=66521 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=72184 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=73898 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=5292 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=73306 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=5051 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=6727 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=69454 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=69241 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=72102 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=73055 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=74998 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=73153 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=20219 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=67680 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=66996 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=74073 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=73325 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=73979 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=5383 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=66338 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=74363 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=5008 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=67353 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=5934 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=69278 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=69129 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=68734 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=68762 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=69043 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=8218 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=143047 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=72914 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=5429 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=138056 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=72707 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=70706 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=70519 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=69799 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=132288 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=5104 wall_us=0\ncanary stall n=62 at_ms=0 cpu_us=73509 wall_us=0\ncanary stall n=63 at_ms=0 cpu_us=71474 wall_us=0\ncanary stall n=64 at_ms=0 cpu_us=7380 wall_us=0\ncanary stall n=65 at_ms=0 cpu_us=73651 wall_us=0\ncanary stall n=66 at_ms=0 cpu_us=73508 wall_us=0\ncanary stall n=67 at_ms=0 cpu_us=72910 wall_us=0\ncanary stall n=68 at_ms=0 cpu_us=135980 wall_us=0\ncanary stall n=69 at_ms=0 cpu_us=74796 wall_us=0\ncanary stall n=70 at_ms=0 cpu_us=6644 wall_us=0\ncanary stall n=71 at_ms=0 cpu_us=64282 wall_us=0\ncanary stall n=72 at_ms=0 cpu_us=7727 wall_us=0\ncanary stall n=73 at_ms=0 cpu_us=5878 wall_us=0\ncanary stall n=74 at_ms=0 cpu_us=20881 wall_us=0\ncanary stall n=75 at_ms=0 cpu_us=70830 wall_us=0\ncanary stall n=76 at_ms=0 cpu_us=70891 wall_us=0\ncanary stall n=77 at_ms=0 cpu_us=70390 wall_us=0\ncanary stall n=78 at_ms=0 cpu_us=67458 wall_us=0\ncanary stall n=79 at_ms=0 cpu_us=136778 wall_us=0\ncanary stall n=80 at_ms=0 cpu_us=73124 wall_us=0\ncanary stall n=81 at_ms=0 cpu_us=5435 wall_us=0\ncanary stall n=82 at_ms=0 cpu_us=5006 wall_us=0\ncanary stall n=83 at_ms=0 cpu_us=72476 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=48697 wall_us=0 work_us=467 short=427\ncanary stall n=2 at_ms=0 cpu_us=70855 wall_us=0 work_us=467 short=427\ncanary stall n=3 at_ms=0 cpu_us=72060 wall_us=0 work_us=467 short=427\ncanary stall n=4 at_ms=0 cpu_us=68722 wall_us=0 work_us=467 short=427\ncanary stall n=5 at_ms=0 cpu_us=70875 wall_us=0 work_us=467 short=427\ncanary stall n=6 at_ms=0 cpu_us=71651 wall_us=0 work_us=467 short=427\ncanary stall n=7 at_ms=0 cpu_us=68307 wall_us=0 work_us=467 short=427\ncanary bursts n=1133 at_ms=0 short=427\n",
+      "timed": 35,
+      "turns": { "osd/first": 1, "osd/other": 5, "osd/render": 16, "osd/tick": 13, "osd/write": 27 },
+      "cpu_us": {
+        "osd/deadlines": 26,
+        "osd/events": 34,
+        "osd/first": 61,
+        "osd/other": 7642,
+        "osd/render": 11077,
+        "osd/requests": 209,
+        "osd/tick": 16041,
+        "osd/write": 1920
+      },
+      "risk": {
+        "osd/deadlines": 0.027,
+        "osd/events": 0.034,
+        "osd/first": 0.028,
+        "osd/other": 9.091,
+        "osd/render": 11.937,
+        "osd/requests": 0.284,
+        "osd/tick": 18.947,
+        "osd/write": 1.971
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.026,
+        "osd/events": 0.034,
+        "osd/first": 0.061,
+        "osd/other": 7.42,
+        "osd/render": 11.111,
+        "osd/requests": 0.217,
+        "osd/tick": 16.222,
+        "osd/write": 1.904
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=1976 sleep_us=0 short_us=494\ncanary stall n=1 at_ms=0 cpu_us=69783 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=73103 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=69400 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=68255 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=73950 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=66931 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=71653 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=71952 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=68059 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=72386 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=71341 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=71547 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=72949 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=5913 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=73609 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=5169 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=70780 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=74991 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=140773 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=73669 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=73374 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=71283 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=73670 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=74846 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=71774 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=69295 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=72609 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=72773 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=140079 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=71818 wall_us=0 work_us=494 short=195\ncanary stall n=2 at_ms=0 cpu_us=71672 wall_us=0 work_us=494 short=195\ncanary stall n=3 at_ms=0 cpu_us=69163 wall_us=0 work_us=494 short=195\ncanary stall n=4 at_ms=0 cpu_us=70323 wall_us=0 work_us=494 short=195\ncanary stall n=5 at_ms=0 cpu_us=67150 wall_us=0 work_us=494 short=195\ncanary stall n=6 at_ms=0 cpu_us=69767 wall_us=0 work_us=494 short=195\ncanary stall n=7 at_ms=0 cpu_us=68761 wall_us=0 work_us=494 short=195\ncanary stall n=8 at_ms=0 cpu_us=73282 wall_us=0 work_us=494 short=195\ncanary stall n=9 at_ms=0 cpu_us=68672 wall_us=0 work_us=494 short=195\ncanary bursts n=544 at_ms=0 short=195\n",
+      "timed": 4,
+      "turns": { "osd/first": 1, "osd/render": 1, "osd/tick": 2, "osd/write": 2 },
+      "cpu_us": {
+        "osd/deadlines": 1,
+        "osd/events": 2,
+        "osd/first": 166,
+        "osd/other": 86,
+        "osd/render": 482,
+        "osd/requests": 8,
+        "osd/tick": 2092,
+        "osd/write": 263
+      },
+      "risk": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.002,
+        "osd/first": 0.097,
+        "osd/other": 0.112,
+        "osd/render": 0.66,
+        "osd/requests": 0.011,
+        "osd/tick": 2.507,
+        "osd/write": 0.223
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.002,
+        "osd/first": 0.166,
+        "osd/other": 0.087,
+        "osd/render": 0.491,
+        "osd/requests": 0.008,
+        "osd/tick": 2.116,
+        "osd/write": 0.265
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=172825 cpu_us=72642 render_us=171353 write_cpu_us=180 events_us=1 reconcile_us=0 deadlines_us=1 requests_us=1 tick_us=1202 other_us=87 first_paints=0 runnable_wait_us=100184 voluntary_switches=0 forced_switches=1 plugin=\"osd\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=2088 sleep_us=0 short_us=464\ncanary stall n=1 at_ms=0 cpu_us=68620 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=135504 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=73817 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=70518 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=70704 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=68995 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=69140 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=69369 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=71651 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=70253 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=67383 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=71866 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=144557 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=67939 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=64859 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=5185 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=140587 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=144249 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=72176 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=73053 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=68176 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=72847 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=138403 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=72991 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=143183 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=73272 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=73531 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=73703 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=72546 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=70881 wall_us=0 work_us=464 short=179\ncanary stall n=2 at_ms=0 cpu_us=8078 wall_us=0 work_us=464 short=179\ncanary stall n=3 at_ms=0 cpu_us=71582 wall_us=0 work_us=464 short=179\ncanary bursts n=496 at_ms=0 short=179\n",
+      "timed": 6,
+      "turns": { "osd/first": 1, "osd/render": 2, "osd/tick": 3, "osd/write": 3 },
+      "cpu_us": {
+        "osd/deadlines": 1,
+        "osd/events": 2,
+        "osd/first": 66,
+        "osd/other": 122,
+        "osd/render": 2082,
+        "osd/requests": 10,
+        "osd/tick": 1661,
+        "osd/write": 391
+      },
+      "risk": {
+        "osd/deadlines": 0.002,
+        "osd/events": 0.002,
+        "osd/first": 0.028,
+        "osd/other": 0.128,
+        "osd/render": 3.227,
+        "osd/requests": 0.017,
+        "osd/tick": 1.766,
+        "osd/write": 0.371
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.002,
+        "osd/first": 0.066,
+        "osd/other": 0.122,
+        "osd/render": 2.063,
+        "osd/requests": 0.01,
+        "osd/tick": 1.662,
+        "osd/write": 0.39
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=192177 cpu_us=67371 render_us=0 write_cpu_us=0 events_us=0 reconcile_us=0 deadlines_us=1 requests_us=0 tick_us=192166 other_us=8 first_paints=0 runnable_wait_us=124807 voluntary_switches=0 forced_switches=21 plugin=\"osd\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=1954 sleep_us=0 short_us=533\ncanary stall n=1 at_ms=0 cpu_us=69988 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=72450 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=71939 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=77307 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=71534 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=72954 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=71532 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=69573 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=73483 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=68999 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=74064 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=74146 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=74167 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=71919 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=74454 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=143527 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=71327 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=73763 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=8950 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=5213 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=5288 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=5047 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=5932 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=139722 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=71995 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=75142 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=73849 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=72719 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=62993 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=70538 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=75052 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=5651 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=6714 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=6137 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=70177 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=74574 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=71856 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=73088 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=69728 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=74093 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=74206 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=71726 wall_us=0 work_us=533 short=223\ncanary stall n=2 at_ms=0 cpu_us=70940 wall_us=0 work_us=533 short=223\ncanary stall n=3 at_ms=0 cpu_us=71716 wall_us=0 work_us=533 short=223\ncanary stall n=4 at_ms=0 cpu_us=69369 wall_us=0 work_us=533 short=223\ncanary bursts n=582 at_ms=0 short=223\n",
+      "timed": 4,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/tick": 2, "osd/write": 3 },
+      "cpu_us": {
+        "osd/deadlines": 1,
+        "osd/events": 0,
+        "osd/first": 80,
+        "osd/other": 2270,
+        "osd/render": 37,
+        "osd/requests": 2,
+        "osd/tick": 1902,
+        "osd/write": 367
+      },
+      "risk": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.0,
+        "osd/first": 0.034,
+        "osd/other": 3.292,
+        "osd/render": 0.048,
+        "osd/requests": 0.002,
+        "osd/tick": 2.163,
+        "osd/write": 0.398
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.0,
+        "osd/first": 0.08,
+        "osd/other": 2.176,
+        "osd/render": 0.035,
+        "osd/requests": 0.001,
+        "osd/tick": 1.824,
+        "osd/write": 0.354
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=1943 sleep_us=0 short_us=485\ncanary stall n=1 at_ms=0 cpu_us=69684 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=140690 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=71510 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=76118 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=72237 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=74714 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=73368 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=73220 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=71234 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=5824 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=68647 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=72726 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=74689 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=5197 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=5149 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=77529 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=71542 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=74456 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=72170 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=73020 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=69730 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=70244 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=73689 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=72542 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=72026 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=71749 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=74841 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=5109 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=75989 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=75110 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=5067 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=74397 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=148096 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=74343 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=75007 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=70989 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=71344 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=73232 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=72253 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=72768 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=74419 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=72629 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=73361 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=74707 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=75899 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=70558 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=74062 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=73751 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=74380 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=73492 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=73057 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=5628 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=5255 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=74865 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=76282 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=73257 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=72134 wall_us=0 work_us=485 short=267\ncanary stall n=2 at_ms=0 cpu_us=71241 wall_us=0 work_us=485 short=267\ncanary stall n=3 at_ms=0 cpu_us=71233 wall_us=0 work_us=485 short=267\ncanary stall n=4 at_ms=0 cpu_us=68784 wall_us=0 work_us=485 short=267\ncanary stall n=5 at_ms=0 cpu_us=68984 wall_us=0 work_us=485 short=267\ncanary stall n=6 at_ms=0 cpu_us=70235 wall_us=0 work_us=485 short=267\ncanary stall n=7 at_ms=0 cpu_us=71572 wall_us=0 work_us=485 short=267\ncanary stall n=8 at_ms=0 cpu_us=72325 wall_us=0 work_us=485 short=267\ncanary stall n=9 at_ms=0 cpu_us=71749 wall_us=0 work_us=485 short=267\ncanary stall n=10 at_ms=0 cpu_us=68536 wall_us=0 work_us=485 short=267\ncanary stall n=11 at_ms=0 cpu_us=71709 wall_us=0 work_us=485 short=267\ncanary stall n=12 at_ms=0 cpu_us=67736 wall_us=0 work_us=485 short=267\ncanary bursts n=664 at_ms=0 short=267\n",
+      "timed": 6,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/reconcile": 1, "osd/tick": 3, "osd/write": 4 },
+      "cpu_us": {
+        "osd/deadlines": 0,
+        "osd/events": 1,
+        "osd/first": 59,
+        "osd/other": 1571,
+        "osd/reconcile": 173,
+        "osd/render": 65,
+        "osd/requests": 1,
+        "osd/tick": 1916,
+        "osd/write": 584
+      },
+      "risk": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.002,
+        "osd/first": 0.026,
+        "osd/other": 2.329,
+        "osd/reconcile": 0.136,
+        "osd/render": 0.574,
+        "osd/requests": 0.019,
+        "osd/tick": 3.377,
+        "osd/write": 3.087
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.001,
+        "osd/events": 0.002,
+        "osd/first": 0.059,
+        "osd/other": 1.558,
+        "osd/reconcile": 0.192,
+        "osd/render": 0.349,
+        "osd/requests": 0.012,
+        "osd/tick": 2.654,
+        "osd/write": 2.1
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2019 sleep_us=0 short_us=504\ncanary stall n=1 at_ms=0 cpu_us=71181 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=70434 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=75240 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=73642 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=5464 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=72262 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=5414 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=7186 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=63821 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=73032 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=72753 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=74682 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=69299 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=75477 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=74477 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=74336 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=145706 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=75098 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=5086 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=5122 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=73981 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=68908 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=74082 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=72616 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=144633 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=72189 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=143345 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=76374 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=71408 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=71599 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=74433 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=75753 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=73627 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=73120 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=75039 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=72239 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=144330 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=75295 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=5056 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=71510 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=5709 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=74303 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=73853 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=73895 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=71341 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=5296 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=76139 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=73074 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=71301 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=74554 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=73909 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=74990 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=71397 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=70948 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=71066 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=66452 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=74692 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=73413 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=73220 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=73034 wall_us=0 work_us=504 short=275\ncanary stall n=2 at_ms=0 cpu_us=72114 wall_us=0 work_us=504 short=275\ncanary stall n=3 at_ms=0 cpu_us=5919 wall_us=0 work_us=504 short=275\ncanary stall n=4 at_ms=0 cpu_us=71143 wall_us=0 work_us=504 short=275\ncanary stall n=5 at_ms=0 cpu_us=72950 wall_us=0 work_us=504 short=275\ncanary stall n=6 at_ms=0 cpu_us=71365 wall_us=0 work_us=504 short=275\ncanary stall n=7 at_ms=0 cpu_us=70732 wall_us=0 work_us=504 short=275\ncanary stall n=8 at_ms=0 cpu_us=72806 wall_us=0 work_us=504 short=275\ncanary stall n=9 at_ms=0 cpu_us=70896 wall_us=0 work_us=504 short=275\ncanary bursts n=716 at_ms=0 short=275\n",
+      "timed": 6,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/tick": 4, "osd/write": 4 },
+      "cpu_us": {
+        "osd/deadlines": 3,
+        "osd/events": 2,
+        "osd/first": 41,
+        "osd/other": 1235,
+        "osd/reconcile": 47,
+        "osd/render": 740,
+        "osd/requests": 19,
+        "osd/tick": 4116,
+        "osd/write": 838
+      },
+      "risk": {
+        "osd/deadlines": 0.004,
+        "osd/events": 0.003,
+        "osd/first": 0.017,
+        "osd/other": 1.465,
+        "osd/reconcile": 0.028,
+        "osd/render": 1.197,
+        "osd/requests": 0.031,
+        "osd/tick": 5.159,
+        "osd/write": 0.731
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.002,
+        "osd/first": 0.041,
+        "osd/other": 1.09,
+        "osd/reconcile": 0.034,
+        "osd/render": 0.741,
+        "osd/requests": 0.019,
+        "osd/tick": 3.986,
+        "osd/write": 0.708
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=2071 sleep_us=0 short_us=517\ncanary stall n=1 at_ms=0 cpu_us=73853 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=72228 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=73949 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=72808 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=74717 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=75671 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=74400 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=5639 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=6432 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=6122 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=66410 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=73957 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=74455 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=5002 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=5018 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=75744 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=74516 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=5581 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=5608 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=7187 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=67055 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=66969 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=75325 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=71301 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=70018 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=5365 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=5214 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=73331 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=5645 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=6534 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=74518 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=72349 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=70797 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=74503 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=5372 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=70465 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=73211 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=73471 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=75312 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=69598 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=5691 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=5681 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=5181 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=5057 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=5107 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=70261 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=74013 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=5631 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=5273 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=5518 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=136577 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=140789 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=73408 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=75232 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=5813 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=70815 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=72860 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=75973 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=71099 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=71673 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=75174 wall_us=0\ncanary stall n=62 at_ms=0 cpu_us=142685 wall_us=0\ncanary stall n=63 at_ms=0 cpu_us=5966 wall_us=0\ncanary stall n=64 at_ms=0 cpu_us=6390 wall_us=0\ncanary stall n=65 at_ms=0 cpu_us=5062 wall_us=0\ncanary stall n=66 at_ms=0 cpu_us=75341 wall_us=0\ncanary stall n=67 at_ms=0 cpu_us=67206 wall_us=0\ncanary stall n=68 at_ms=0 cpu_us=5210 wall_us=0\ncanary stall n=69 at_ms=0 cpu_us=71440 wall_us=0\ncanary stall n=70 at_ms=0 cpu_us=71860 wall_us=0\ncanary stall n=71 at_ms=0 cpu_us=141017 wall_us=0\ncanary stall n=72 at_ms=0 cpu_us=75585 wall_us=0\ncanary stall n=73 at_ms=0 cpu_us=74827 wall_us=0\ncanary stall n=74 at_ms=0 cpu_us=7308 wall_us=0\ncanary stall n=75 at_ms=0 cpu_us=73429 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=71494 wall_us=0 work_us=517 short=245\ncanary stall n=2 at_ms=0 cpu_us=72015 wall_us=0 work_us=517 short=245\ncanary stall n=3 at_ms=0 cpu_us=70612 wall_us=0 work_us=517 short=245\ncanary stall n=4 at_ms=0 cpu_us=68175 wall_us=0 work_us=517 short=245\ncanary stall n=5 at_ms=0 cpu_us=72092 wall_us=0 work_us=517 short=245\ncanary stall n=6 at_ms=0 cpu_us=72895 wall_us=0 work_us=517 short=245\ncanary stall n=7 at_ms=0 cpu_us=70799 wall_us=0 work_us=517 short=245\ncanary stall n=8 at_ms=0 cpu_us=72872 wall_us=0 work_us=517 short=245\ncanary stall n=9 at_ms=0 cpu_us=67215 wall_us=0 work_us=517 short=245\ncanary stall n=10 at_ms=0 cpu_us=70808 wall_us=0 work_us=517 short=245\ncanary stall n=11 at_ms=0 cpu_us=67736 wall_us=0 work_us=517 short=245\ncanary stall n=12 at_ms=0 cpu_us=70915 wall_us=0 work_us=517 short=245\ncanary stall n=13 at_ms=0 cpu_us=74833 wall_us=0 work_us=517 short=245\ncanary stall n=14 at_ms=0 cpu_us=71696 wall_us=0 work_us=517 short=245\ncanary bursts n=656 at_ms=0 short=245\n",
+      "timed": 4,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/tick": 2, "osd/write": 3 },
+      "cpu_us": {
+        "osd/deadlines": 1,
+        "osd/events": 1,
+        "osd/first": 65,
+        "osd/other": 81,
+        "osd/reconcile": 77,
+        "osd/render": 489,
+        "osd/requests": 13,
+        "osd/tick": 991,
+        "osd/write": 1177
+      },
+      "risk": {
+        "osd/deadlines": 0.003,
+        "osd/events": 0.004,
+        "osd/first": 0.029,
+        "osd/other": 0.253,
+        "osd/reconcile": 0.172,
+        "osd/render": 1.693,
+        "osd/requests": 0.044,
+        "osd/tick": 2.848,
+        "osd/write": 3.087
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.002,
+        "osd/events": 0.002,
+        "osd/first": 0.065,
+        "osd/other": 0.151,
+        "osd/reconcile": 0.13,
+        "osd/render": 0.948,
+        "osd/requests": 0.025,
+        "osd/tick": 1.8,
+        "osd/write": 2.034
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=490701 cpu_us=72529 render_us=1109 write_cpu_us=213 events_us=2 reconcile_us=0 deadlines_us=1 requests_us=1 tick_us=1020 other_us=488354 first_paints=0 runnable_wait_us=418158 voluntary_switches=0 forced_switches=1 plugin=\"osd\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=2055 sleep_us=0 short_us=513\ncanary stall n=1 at_ms=0 cpu_us=72237 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=73860 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=73201 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=73991 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=75306 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=5508 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=5969 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=70365 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=74448 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=5144 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=75242 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=74428 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=72981 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=5298 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=71551 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=73614 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=74748 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=69661 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=74622 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=72575 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=69119 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=74284 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=69050 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=72239 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=70802 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=75030 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=75021 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=69988 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=74077 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=73676 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=74066 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=72175 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=142490 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=70578 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=74863 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=70214 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=74683 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=74269 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=11200 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=70657 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=75972 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=70537 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=5371 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=74044 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=71383 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=72134 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=73709 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=74952 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=72313 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=72556 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=70667 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=71045 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=70963 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=75073 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=72454 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=74098 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=67585 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=73300 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=74107 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=143307 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=74054 wall_us=0\ncanary stall n=62 at_ms=0 cpu_us=70307 wall_us=0\ncanary stall n=63 at_ms=0 cpu_us=73740 wall_us=0\ncanary stall n=64 at_ms=0 cpu_us=5175 wall_us=0\ncanary stall n=65 at_ms=0 cpu_us=74477 wall_us=0\ncanary stall n=66 at_ms=0 cpu_us=73497 wall_us=0\ncanary stall n=67 at_ms=0 cpu_us=74281 wall_us=0\ncanary stall n=68 at_ms=0 cpu_us=75200 wall_us=0\ncanary stall n=69 at_ms=0 cpu_us=72229 wall_us=0\ncanary stall n=70 at_ms=0 cpu_us=71666 wall_us=0\ncanary stall n=71 at_ms=0 cpu_us=6715 wall_us=0\ncanary stall n=72 at_ms=0 cpu_us=74518 wall_us=0\ncanary stall n=73 at_ms=0 cpu_us=71449 wall_us=0\ncanary stall n=74 at_ms=0 cpu_us=73752 wall_us=0\ncanary stall n=75 at_ms=0 cpu_us=5240 wall_us=0\ncanary stall n=76 at_ms=0 cpu_us=70477 wall_us=0\ncanary stall n=77 at_ms=0 cpu_us=72380 wall_us=0\ncanary stall n=78 at_ms=0 cpu_us=73395 wall_us=0\ncanary stall n=79 at_ms=0 cpu_us=73009 wall_us=0\ncanary stall n=80 at_ms=0 cpu_us=74774 wall_us=0\ncanary stall n=81 at_ms=0 cpu_us=75368 wall_us=0\ncanary stall n=82 at_ms=0 cpu_us=75489 wall_us=0\ncanary stall n=83 at_ms=0 cpu_us=74088 wall_us=0\ncanary stall n=84 at_ms=0 cpu_us=74464 wall_us=0\ncanary stall n=85 at_ms=0 cpu_us=73024 wall_us=0\ncanary stall n=86 at_ms=0 cpu_us=72447 wall_us=0\ncanary stall n=87 at_ms=0 cpu_us=143401 wall_us=0\ncanary stall n=88 at_ms=0 cpu_us=70391 wall_us=0\ncanary stall n=89 at_ms=0 cpu_us=73899 wall_us=0\ncanary stall n=90 at_ms=0 cpu_us=74324 wall_us=0\ncanary stall n=91 at_ms=0 cpu_us=73875 wall_us=0\ncanary stall n=92 at_ms=0 cpu_us=72021 wall_us=0\ncanary stall n=93 at_ms=0 cpu_us=70179 wall_us=0\ncanary stall n=94 at_ms=0 cpu_us=75174 wall_us=0\ncanary stall n=95 at_ms=0 cpu_us=74518 wall_us=0\ncanary stall n=96 at_ms=0 cpu_us=72388 wall_us=0\ncanary stall n=97 at_ms=0 cpu_us=69750 wall_us=0\ncanary stall n=98 at_ms=0 cpu_us=73704 wall_us=0\ncanary stall n=99 at_ms=0 cpu_us=69645 wall_us=0\ncanary stall n=100 at_ms=0 cpu_us=74529 wall_us=0\ncanary stall n=101 at_ms=0 cpu_us=71544 wall_us=0\ncanary stall n=102 at_ms=0 cpu_us=74445 wall_us=0\ncanary stall n=103 at_ms=0 cpu_us=144177 wall_us=0\ncanary stall n=104 at_ms=0 cpu_us=73740 wall_us=0\ncanary stall n=105 at_ms=0 cpu_us=74300 wall_us=0\ncanary stall n=106 at_ms=0 cpu_us=64977 wall_us=0\ncanary stall n=107 at_ms=0 cpu_us=72054 wall_us=0\ncanary stall n=108 at_ms=0 cpu_us=7183 wall_us=0\ncanary stall n=109 at_ms=0 cpu_us=73656 wall_us=0\ncanary stall n=110 at_ms=0 cpu_us=6407 wall_us=0\ncanary stall n=111 at_ms=0 cpu_us=74233 wall_us=0\ncanary stall n=112 at_ms=0 cpu_us=74927 wall_us=0\ncanary stall n=113 at_ms=0 cpu_us=73641 wall_us=0\ncanary stall n=114 at_ms=0 cpu_us=72370 wall_us=0\ncanary stall n=115 at_ms=0 cpu_us=76209 wall_us=0\ncanary stall n=116 at_ms=0 cpu_us=75301 wall_us=0\ncanary stall n=117 at_ms=0 cpu_us=71011 wall_us=0\ncanary stall n=118 at_ms=0 cpu_us=74065 wall_us=0\ncanary stall n=119 at_ms=0 cpu_us=74166 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=72169 wall_us=0 work_us=513 short=579\ncanary stall n=2 at_ms=0 cpu_us=70622 wall_us=0 work_us=513 short=579\ncanary stall n=3 at_ms=0 cpu_us=70646 wall_us=0 work_us=513 short=579\ncanary stall n=4 at_ms=0 cpu_us=70816 wall_us=0 work_us=513 short=579\ncanary stall n=5 at_ms=0 cpu_us=70951 wall_us=0 work_us=513 short=579\ncanary stall n=6 at_ms=0 cpu_us=66714 wall_us=0 work_us=513 short=579\ncanary stall n=7 at_ms=0 cpu_us=70879 wall_us=0 work_us=513 short=579\ncanary stall n=8 at_ms=0 cpu_us=71590 wall_us=0 work_us=513 short=579\ncanary stall n=9 at_ms=0 cpu_us=70995 wall_us=0 work_us=513 short=579\ncanary stall n=10 at_ms=0 cpu_us=70680 wall_us=0 work_us=513 short=579\ncanary stall n=11 at_ms=0 cpu_us=70038 wall_us=0 work_us=513 short=579\ncanary stall n=12 at_ms=0 cpu_us=68522 wall_us=0 work_us=513 short=579\ncanary stall n=13 at_ms=0 cpu_us=72129 wall_us=0 work_us=513 short=579\ncanary stall n=14 at_ms=0 cpu_us=71330 wall_us=0 work_us=513 short=579\ncanary stall n=15 at_ms=0 cpu_us=72934 wall_us=0 work_us=513 short=579\ncanary stall n=16 at_ms=0 cpu_us=71715 wall_us=0 work_us=513 short=579\ncanary stall n=17 at_ms=0 cpu_us=73752 wall_us=0 work_us=513 short=579\ncanary stall n=18 at_ms=0 cpu_us=11988 wall_us=0 work_us=513 short=579\ncanary stall n=19 at_ms=0 cpu_us=71661 wall_us=0 work_us=513 short=579\ncanary bursts n=1480 at_ms=0 short=579\n",
+      "timed": 10,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/render": 2, "osd/tick": 6, "osd/write": 7 },
+      "cpu_us": {
+        "osd/deadlines": 6,
+        "osd/events": 6,
+        "osd/first": 31,
+        "osd/other": 1605,
+        "osd/render": 2046,
+        "osd/requests": 26,
+        "osd/tick": 3480,
+        "osd/write": 540
+      },
+      "risk": {
+        "osd/deadlines": 0.006,
+        "osd/events": 0.006,
+        "osd/first": 0.01,
+        "osd/other": 1.753,
+        "osd/render": 2.148,
+        "osd/requests": 0.034,
+        "osd/tick": 3.615,
+        "osd/write": 0.453
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.006,
+        "osd/events": 0.006,
+        "osd/first": 0.031,
+        "osd/other": 1.598,
+        "osd/render": 2.053,
+        "osd/requests": 0.027,
+        "osd/tick": 3.471,
+        "osd/write": 0.53
+      },
+      "slow": [
+        "WARN   compositor/core         shell: slow turn (budget 5000 us of cpu, writes apart): total_us=104028 cpu_us=73122 render_us=0 write_cpu_us=0 events_us=1 reconcile_us=0 deadlines_us=2 requests_us=0 tick_us=104015 other_us=9 first_paints=0 runnable_wait_us=30907 voluntary_switches=0 forced_switches=2 plugin=\"osd\""
+      ]
+    },
+    {
+      "canary": "canary start work_us=2113 sleep_us=0 short_us=469\ncanary stall n=1 at_ms=0 cpu_us=73930 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=73696 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=70066 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=72569 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=71494 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=74960 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=73203 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=141550 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=70391 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=72449 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=69609 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=73373 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=72877 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=74078 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=73495 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=73953 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=71581 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=72375 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=72734 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=73985 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=73290 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=72851 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=72763 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=143414 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=69264 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=72395 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=141515 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=69880 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=66036 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=74967 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=74180 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=5593 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=73592 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=74360 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=73282 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=74365 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=72259 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=71670 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=71136 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=73890 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=72530 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=143642 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=71704 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=72150 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=5105 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=72084 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=74718 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=69806 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=73899 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=72786 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=71696 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=70032 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=72554 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=72596 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=69375 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=138446 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=144537 wall_us=0\ncanary stall n=58 at_ms=0 cpu_us=74717 wall_us=0\ncanary stall n=59 at_ms=0 cpu_us=72692 wall_us=0\ncanary stall n=60 at_ms=0 cpu_us=68733 wall_us=0\ncanary stall n=61 at_ms=0 cpu_us=72263 wall_us=0\ncanary stall n=62 at_ms=0 cpu_us=5313 wall_us=0\ncanary stall n=63 at_ms=0 cpu_us=137983 wall_us=0\ncanary stall n=64 at_ms=0 cpu_us=74433 wall_us=0\ncanary stall n=65 at_ms=0 cpu_us=73462 wall_us=0\ncanary stall n=66 at_ms=0 cpu_us=69159 wall_us=0\ncanary stall n=67 at_ms=0 cpu_us=71772 wall_us=0\ncanary stall n=68 at_ms=0 cpu_us=69367 wall_us=0\ncanary stall n=69 at_ms=0 cpu_us=68313 wall_us=0\ncanary stall n=70 at_ms=0 cpu_us=6112 wall_us=0\ncanary stall n=71 at_ms=0 cpu_us=69281 wall_us=0\ncanary stall n=72 at_ms=0 cpu_us=73980 wall_us=0\ncanary stall n=73 at_ms=0 cpu_us=69969 wall_us=0\ncanary stall n=74 at_ms=0 cpu_us=72630 wall_us=0\ncanary stall n=75 at_ms=0 cpu_us=71582 wall_us=0\ncanary stall n=76 at_ms=0 cpu_us=69618 wall_us=0\ncanary stall n=77 at_ms=0 cpu_us=70245 wall_us=0\ncanary stall n=78 at_ms=0 cpu_us=74520 wall_us=0\ncanary stall n=79 at_ms=0 cpu_us=69233 wall_us=0\ncanary stall n=80 at_ms=0 cpu_us=72419 wall_us=0\ncanary stall n=81 at_ms=0 cpu_us=70331 wall_us=0\ncanary stall n=82 at_ms=0 cpu_us=73528 wall_us=0\ncanary stall n=83 at_ms=0 cpu_us=73721 wall_us=0\ncanary stall n=84 at_ms=0 cpu_us=74092 wall_us=0\ncanary stall n=85 at_ms=0 cpu_us=70033 wall_us=0\ncanary stall n=86 at_ms=0 cpu_us=76190 wall_us=0\ncanary stall n=87 at_ms=0 cpu_us=74904 wall_us=0\ncanary stall n=88 at_ms=0 cpu_us=68011 wall_us=0\ncanary stall n=89 at_ms=0 cpu_us=73487 wall_us=0\ncanary stall n=90 at_ms=0 cpu_us=139509 wall_us=0\ncanary stall n=91 at_ms=0 cpu_us=72767 wall_us=0\ncanary stall n=92 at_ms=0 cpu_us=71855 wall_us=0\ncanary stall n=93 at_ms=0 cpu_us=73270 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=70591 wall_us=0 work_us=469 short=587\ncanary stall n=2 at_ms=0 cpu_us=70947 wall_us=0 work_us=469 short=587\ncanary stall n=3 at_ms=0 cpu_us=70902 wall_us=0 work_us=469 short=587\ncanary stall n=4 at_ms=0 cpu_us=71116 wall_us=0 work_us=469 short=587\ncanary stall n=5 at_ms=0 cpu_us=70612 wall_us=0 work_us=469 short=587\ncanary stall n=6 at_ms=0 cpu_us=71359 wall_us=0 work_us=469 short=587\ncanary stall n=7 at_ms=0 cpu_us=69399 wall_us=0 work_us=469 short=587\ncanary stall n=8 at_ms=0 cpu_us=71812 wall_us=0 work_us=469 short=587\ncanary stall n=9 at_ms=0 cpu_us=70130 wall_us=0 work_us=469 short=587\ncanary stall n=10 at_ms=0 cpu_us=139314 wall_us=0 work_us=469 short=587\ncanary stall n=11 at_ms=0 cpu_us=70451 wall_us=0 work_us=469 short=587\ncanary stall n=12 at_ms=0 cpu_us=71458 wall_us=0 work_us=469 short=587\ncanary stall n=13 at_ms=0 cpu_us=67676 wall_us=0 work_us=469 short=587\ncanary stall n=14 at_ms=0 cpu_us=70604 wall_us=0 work_us=469 short=587\ncanary stall n=15 at_ms=0 cpu_us=70591 wall_us=0 work_us=469 short=587\ncanary stall n=16 at_ms=0 cpu_us=71110 wall_us=0 work_us=469 short=587\ncanary stall n=17 at_ms=0 cpu_us=67561 wall_us=0 work_us=469 short=587\ncanary stall n=18 at_ms=0 cpu_us=74784 wall_us=0 work_us=469 short=587\ncanary bursts n=1571 at_ms=0 short=587\n",
+      "timed": 10,
+      "turns": { "osd/first": 1, "osd/other": 1, "osd/render": 1, "osd/tick": 7, "osd/write": 7 },
+      "cpu_us": {
+        "osd/deadlines": 7,
+        "osd/events": 6,
+        "osd/first": 153,
+        "osd/other": 1000,
+        "osd/render": 2232,
+        "osd/requests": 76,
+        "osd/tick": 5385,
+        "osd/write": 552
+      },
+      "risk": {
+        "osd/deadlines": 0.007,
+        "osd/events": 0.007,
+        "osd/first": 0.076,
+        "osd/other": 1.083,
+        "osd/render": 2.579,
+        "osd/requests": 0.101,
+        "osd/tick": 6.102,
+        "osd/write": 0.593
+      },
+      "risk_linear": {
+        "osd/deadlines": 0.007,
+        "osd/events": 0.006,
+        "osd/first": 0.153,
+        "osd/other": 0.994,
+        "osd/render": 2.264,
+        "osd/requests": 0.079,
+        "osd/tick": 5.453,
+        "osd/write": 0.558
+      },
+      "slow": []
+    },
+    {
+      "canary": "canary start work_us=1972 sleep_us=0 short_us=493\ncanary stall n=1 at_ms=0 cpu_us=74364 wall_us=0\ncanary stall n=2 at_ms=0 cpu_us=5682 wall_us=0\ncanary stall n=3 at_ms=0 cpu_us=71018 wall_us=0\ncanary stall n=4 at_ms=0 cpu_us=73999 wall_us=0\ncanary stall n=5 at_ms=0 cpu_us=74545 wall_us=0\ncanary stall n=6 at_ms=0 cpu_us=75096 wall_us=0\ncanary stall n=7 at_ms=0 cpu_us=73459 wall_us=0\ncanary stall n=8 at_ms=0 cpu_us=74526 wall_us=0\ncanary stall n=9 at_ms=0 cpu_us=72777 wall_us=0\ncanary stall n=10 at_ms=0 cpu_us=69099 wall_us=0\ncanary stall n=11 at_ms=0 cpu_us=75098 wall_us=0\ncanary stall n=12 at_ms=0 cpu_us=73638 wall_us=0\ncanary stall n=13 at_ms=0 cpu_us=77610 wall_us=0\ncanary stall n=14 at_ms=0 cpu_us=5007 wall_us=0\ncanary stall n=15 at_ms=0 cpu_us=71546 wall_us=0\ncanary stall n=16 at_ms=0 cpu_us=72591 wall_us=0\ncanary stall n=17 at_ms=0 cpu_us=9468 wall_us=0\ncanary stall n=18 at_ms=0 cpu_us=6442 wall_us=0\ncanary stall n=19 at_ms=0 cpu_us=72123 wall_us=0\ncanary stall n=20 at_ms=0 cpu_us=5067 wall_us=0\ncanary stall n=21 at_ms=0 cpu_us=5287 wall_us=0\ncanary stall n=22 at_ms=0 cpu_us=75621 wall_us=0\ncanary stall n=23 at_ms=0 cpu_us=73217 wall_us=0\ncanary stall n=24 at_ms=0 cpu_us=69834 wall_us=0\ncanary stall n=25 at_ms=0 cpu_us=5363 wall_us=0\ncanary stall n=26 at_ms=0 cpu_us=5126 wall_us=0\ncanary stall n=27 at_ms=0 cpu_us=69970 wall_us=0\ncanary stall n=28 at_ms=0 cpu_us=74299 wall_us=0\ncanary stall n=29 at_ms=0 cpu_us=76987 wall_us=0\ncanary stall n=30 at_ms=0 cpu_us=5183 wall_us=0\ncanary stall n=31 at_ms=0 cpu_us=5331 wall_us=0\ncanary stall n=32 at_ms=0 cpu_us=74528 wall_us=0\ncanary stall n=33 at_ms=0 cpu_us=74599 wall_us=0\ncanary stall n=34 at_ms=0 cpu_us=70544 wall_us=0\ncanary stall n=35 at_ms=0 cpu_us=72518 wall_us=0\ncanary stall n=36 at_ms=0 cpu_us=73519 wall_us=0\ncanary stall n=37 at_ms=0 cpu_us=73567 wall_us=0\ncanary stall n=38 at_ms=0 cpu_us=71108 wall_us=0\ncanary stall n=39 at_ms=0 cpu_us=73890 wall_us=0\ncanary stall n=40 at_ms=0 cpu_us=70130 wall_us=0\ncanary stall n=41 at_ms=0 cpu_us=5759 wall_us=0\ncanary stall n=42 at_ms=0 cpu_us=70477 wall_us=0\ncanary stall n=43 at_ms=0 cpu_us=72261 wall_us=0\ncanary stall n=44 at_ms=0 cpu_us=71198 wall_us=0\ncanary stall n=45 at_ms=0 cpu_us=5666 wall_us=0\ncanary stall n=46 at_ms=0 cpu_us=72020 wall_us=0\ncanary stall n=47 at_ms=0 cpu_us=5411 wall_us=0\ncanary stall n=48 at_ms=0 cpu_us=74504 wall_us=0\ncanary stall n=49 at_ms=0 cpu_us=73312 wall_us=0\ncanary stall n=50 at_ms=0 cpu_us=5325 wall_us=0\ncanary stall n=51 at_ms=0 cpu_us=74119 wall_us=0\ncanary stall n=52 at_ms=0 cpu_us=71966 wall_us=0\ncanary stall n=53 at_ms=0 cpu_us=145900 wall_us=0\ncanary stall n=54 at_ms=0 cpu_us=71899 wall_us=0\ncanary stall n=55 at_ms=0 cpu_us=75212 wall_us=0\ncanary stall n=56 at_ms=0 cpu_us=73480 wall_us=0\ncanary stall n=57 at_ms=0 cpu_us=72592 wall_us=0\ncanary stall n=1 at_ms=0 cpu_us=5401 wall_us=0 work_us=493 short=281\ncanary stall n=2 at_ms=0 cpu_us=71978 wall_us=0 work_us=493 short=281\ncanary stall n=3 at_ms=0 cpu_us=69311 wall_us=0 work_us=493 short=281\ncanary stall n=4 at_ms=0 cpu_us=68332 wall_us=0 work_us=493 short=281\ncanary stall n=5 at_ms=0 cpu_us=71239 wall_us=0 work_us=493 short=281\ncanary stall n=6 at_ms=0 cpu_us=69614 wall_us=0 work_us=493 short=281\ncanary stall n=7 at_ms=0 cpu_us=68940 wall_us=0 work_us=493 short=281\ncanary stall n=8 at_ms=0 cpu_us=72004 wall_us=0 work_us=493 short=281\ncanary stall n=9 at_ms=0 cpu_us=71751 wall_us=0 work_us=493 short=281\ncanary stall n=10 at_ms=0 cpu_us=71116 wall_us=0 work_us=493 short=281\ncanary bursts n=672 at_ms=0 short=281\n",
+      "timed": 0,
+      "turns": {},
+      "cpu_us": {},
+      "risk": {},
+      "risk_linear": {},
+      "slow": []
+    }
+  ]
+}

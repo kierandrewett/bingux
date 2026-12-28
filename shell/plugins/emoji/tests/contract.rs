@@ -174,15 +174,9 @@ fn the_card_opens_at_740_215_on_a_1080p_output_and_takes_the_keyboard() {
         Some(card),
         "the card has the keyboard"
     );
-    // The card sits in its popup's frame, which carries the place: the card sits half the frame's band below the frame's top.
-    let frame = s.rig.comp.parent_of(card.0).expect("the card's frame");
-    let place = |key: &str| {
-        let own = |id: u64| match s.rig.comp.value(id, key) {
-            Some(MirrorValue::Double(value)) => value,
-            None => 0.0,
-            other => panic!("{key} of node {id} is {other:?}"),
-        };
-        own(frame) + own(card.0)
+    let place = |key: &str| match s.rig.comp.value(card.0, key) {
+        Some(MirrorValue::Double(value)) => value,
+        other => panic!("{key} of {card:?} is {other:?}"),
     };
     assert_eq!(place("x"), 740.0);
     assert_eq!(place("y"), 215.0);

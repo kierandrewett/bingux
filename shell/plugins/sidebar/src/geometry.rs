@@ -30,8 +30,10 @@ pub const PILL_THICKNESS: f64 = 24.0;
 pub const SENSOR_OPEN: f64 = 24.0;
 pub const SENSOR_FULLSCREEN: f64 = 2.0;
 pub const SENSOR_REST: f64 = GAP;
-/// `Theme.dockExclusiveHeight`: the room the dock takes at the bottom, which the top-edge pill keeps clear of (`:241`).
-pub const DOCK_CLEARANCE: f64 = 104.0;
+/// `Theme.dockExclusiveHeight`: the room the dock takes at the bottom, which the top-edge pill keeps clear of (`:241`). The QML
+/// kept it a constant, whatever the dock's icon size was (it read no `dockTopFromBottom`), so the sidebar does not follow the
+/// dock's published edge: it keeps clear of the dock's room only while the dock is on (`desktop.dock`).
+pub const DOCK_CLEARANCE: f64 = bingux_shell_host::dock_edge::EXCLUSIVE_HEIGHT;
 /// The share of the screen's width or height a sidebar takes when nothing was saved (`widthFraction`, `heightFraction`).
 pub const DEFAULT_WIDTH_FRACTION: f64 = 0.3;
 pub const DEFAULT_HEIGHT_FRACTION: f64 = 0.4;

@@ -1,12 +1,13 @@
 //! Waiting for an activation to end, and saying why it failed in `nmcli`'s
 //! words.
 
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use futures_lite::future::or;
 use zbus::message::Type as MessageType;
-use zbus::{MatchRule, MessageStream};
+use zbus::{MatchRule, MessageStream, block_on};
 
 use super::{NetworkManager, ROOT, SERVICE};
 use crate::{Error, ErrorKind, Result};
@@ -62,14 +63,13 @@ impl NetworkManager {
     pub(crate) fn activation_stream(&self) -> Result<MessageStream> {
         let rule = MatchRule::builder()
             .msg_type(MessageType::Signal)
-            .sender(SERVICE)?
-            .path_namespace(ROOT)?
-            .build();
-        let connection: zbus::Connection = self.bus.connection().clone().into();
-        Ok(async_io::block_on(MessageStream::for_match_rule(
+            .sender(SERVICE)
+            .path_namespace(ROOT)
+            .build()?;
+        Ok(block_on(MessageStream::for_match_rule(
             rule,
-            &connection,
-            Some(4096),
+            self.bus.connection(),
+            NonZeroUsize::new(4096),
         ))?)
     }
 
@@ -93,7 +93,7 @@ impl NetworkManager {
         }
         loop {
             let remaining = timeout.saturating_sub(start.elapsed());
-            let next = async_io::block_on(or(async { Some(stream.next().await) }, async {
+            let next = block_on(or(async { Some(stream.next().await) }, async {
                 async_io::Timer::after(remaining).await;
                 None
             }));

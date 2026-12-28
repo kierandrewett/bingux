@@ -100,7 +100,8 @@ doc bingux-text-editor text-editor.md
 doc bingux-preview preview-app.md
 doc bingux-calendar calendar-app.md
 doc bingux-taxonomy bingux-ui.md
-for package in bingux bingux-settings bingux-files bingux-calendar bingux-preview bingux-text-editor bingux-weather bingux-calculator bingux-taxonomy; do
+doc bingux-media media.md
+for package in bingux bingux-settings bingux-files bingux-calendar bingux-preview bingux-text-editor bingux-weather bingux-calculator bingux-taxonomy bingux-media; do
     install -Dm644 COPYING "$PREFIX_DIR/usr/share/licenses/$package/COPYING"
 done
 # Quickshell is inside the bingux-shell binary; its licence is LGPL.

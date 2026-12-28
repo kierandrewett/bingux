@@ -186,16 +186,16 @@ command}`; the installer fills `@BINDIR@`. Settings keeps a snapshot index in
 ### 2.4 Build and licence notes
 
 - The three GUI apps are built with Freya 0.5 (`freya-skia-bindings`, a fork of
-  rust-skia) on OpenGL. Skia is compiled into the binary. By default the
-  bindings **download a prebuilt Skia archive during the build**; there is no
-  system Skia on Fedora or Arch. Fedora's own build farm forbids that, so the
-  apps cannot enter the main Fedora repository without building Skia from source
-  (`FORCE_SKIA_BUILD`) or a distro Skia package (question 8). A COPR project
+  rust-skia) on OpenGL. Skia is compiled into the binary. bingux-ui turns on
+  `embed-freetype` (Skia's own FreeType, which has `COLRv1`; the prebuilt Skia's does not), and no prebuilt Skia archive
+  exists for that feature set, so **the build compiles Skia from source** (about 3.5 hours with the test build on a
+  loaded 8-vCPU box); there is no system Skia on Fedora or Arch. Fedora's own build farm forbids the network it needs,
+  so the apps cannot enter the main Fedora repository without a distro Skia package (question 8). A COPR project
   with network enabled, and `makepkg`, can build as is.
 - Rust crates come from crates.io (`cargo build --locked`). A build needs
   the network or a populated `CARGO_HOME` (`CARGO_NET_OFFLINE=true`).
-- The programs link `libEGL`, `libGL`, `libfontconfig`, `libfreetype`,
-  `libharfbuzz`, `libX11` and `libxcb` directly. They `dlopen` `libxkbcommon`
+- The programs link `libEGL`, `libGL`, `libfontconfig`,
+  `libharfbuzz`, `libX11` and `libxcb` directly (FreeType is inside Skia). They `dlopen` `libxkbcommon`
   and `libwayland-client`/`-egl`; rpm and makepkg cannot see those, so the
   packages require them by name.
 - Licences: the project is GPL-3.0-or-later. The statically linked crates add
@@ -384,15 +384,17 @@ package to split off.
 
 ### 8. How do Fedora and COPR builds get Rust crates and Skia?
 
-The build downloads crates and Skia binaries (section 2.4).
+The build downloads crates and compiles Skia from source: no prebuilt Skia archive has `embed-freetype`, which a `COLRv1` emoji
+font needs (section 2.4).
 
 - **Network in COPR (default).** Pro: works today. Con: not allowed in Fedora's
   own build farm; builds are not reproducible from the SRPM alone.
 - **Vendored crates in the SRPM** (`cargo vendor` per crate) plus
   `SKIA_BINARIES_URL` pointing at a mirror. Pro: offline, auditable. Con: a
   large SRPM (several hundred MB) and five lock files to vendor.
-- **Build Skia from source** (`FORCE_SKIA_BUILD`). Pro: the only route to Fedora
-  proper. Con: hours of build time, needs `clang`, `ninja`, `python` and `gn`.
+- **Build Skia from source with no network** (`SKIA_SOURCE_DIR`, or a distro Skia package). Pro: the only route to Fedora
+  proper. Con: bingux-ui already compiles Skia; offline it also needs the source tree and its externals in the SRPM, and
+  `clang`, `ninja`, `python` and `gn`.
 
 ### 9. Signing and where releases are published
 

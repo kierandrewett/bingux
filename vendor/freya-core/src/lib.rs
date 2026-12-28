@@ -17,6 +17,7 @@ pub mod guard;
 pub mod helpers;
 pub mod hooks;
 pub mod io;
+pub mod layer_effects;
 pub mod layers;
 pub mod lifecycle;
 pub mod lru_cache;

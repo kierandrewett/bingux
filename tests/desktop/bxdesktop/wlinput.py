@@ -117,6 +117,20 @@ def build_virtual_keyboard(directory: Path) -> Path:
     return program
 
 
+def build_stall_canary(directory: Path) -> Path:
+    """Compile `tests/lib/stall-canary.c` (the program that measures the machine's stalls beside a session: `bxdesktop.logs.Canary`)
+    into `directory` and return the program."""
+    program = directory / "stall-canary"
+    subprocess.run(
+        [
+            "cc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread",
+            str(REPO / "tests" / "lib" / "stall-canary.c"), "-o", str(program),
+        ],
+        check=True,
+    )  # fmt: skip
+    return program
+
+
 def build_image_clipboard(directory: Path) -> Path:
     """Compile `helpers/image-clipboard` (the program that owns the clipboard for a capture's picture) into `directory`, as the
     Makefile's `native` target does, and return the program."""

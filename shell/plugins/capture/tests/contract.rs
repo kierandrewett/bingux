@@ -263,16 +263,9 @@ fn number(rig: &Rig, node: Nid, key: &str) -> f64 {
     }
 }
 
-/// Where the compositor puts a card on one axis. A popup's card sits in a frame that carries its place, and the card sits a
-/// little way into the frame, so the place is the frame's coordinate and the card's own, where one that was never set is 0.
+/// Where the compositor puts a card on one axis: the card's own coordinate.
 fn place(rig: &Rig, node: Nid, key: &str) -> f64 {
-    let own = |id: u64| match rig.comp.value(id, key) {
-        Some(MirrorValue::Double(value)) => value,
-        None => 0.0,
-        other => panic!("{key} of node {id} is {other:?}"),
-    };
-    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
-    own(frame) + own(node.0)
+    number(rig, node, key)
 }
 
 fn rect(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
@@ -979,17 +972,35 @@ fn a_flat_renderer_plays_no_motion() {
     s.rig.turn();
     let toolbar = cards(&s.rig)[1];
     s.core.set_settings(true);
-    s.rig.advance(Duration::from_millis(20));
+    // The card takes its new size with the picture drawn for it, which a turn that has other pictures to draw leaves to the next.
+    assert!(
+        s.rig
+            .until(Duration::from_secs(5), |rig| rect(rig, toolbar).2 == 360.0),
+        "the card reaches its size"
+    );
     assert!(
         timed(&s.rig, toolbar, "opacity")
             .iter()
             .all(|(_, seconds)| *seconds == 0.0),
         "no fade"
     );
-    let (_, _, width, _) = rect(&s.rig, toolbar);
-    assert_eq!(
-        width, 360.0,
-        "the card is at its size in the turn that asked"
+    assert!(
+        s.rig
+            .comp
+            .ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                TxOp::Set {
+                    node,
+                    key,
+                    value: MirrorValue::Double(to),
+                    seconds,
+                    ..
+                } if node == toolbar.0 && key == "width" => Some((to, seconds)),
+                _ => None,
+            })
+            .all(|(to, seconds)| [320.0, 360.0].contains(&to) && seconds.is_none_or(|s| s == 0.0)),
+        "no size between the two, and none animated"
     );
 }
 
@@ -1601,7 +1612,8 @@ fn the_cards_wait_for_the_frozen_picture_and_are_shown_together_once_it_is_in() 
         assert_eq!(
             opacities(&s.rig, *node).first(),
             Some(&0.0),
-            "a card is made invisible before it has a picture to show"
+            "a card is made invisible before it has a picture to show: its opacity was written {:?}",
+            opacities(&s.rig, *node)
         );
     }
     // The pictures are read on a worker, so they land in real time; the veil gives up after 750 ms of the tool's own time, which the
