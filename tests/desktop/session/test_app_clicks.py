@@ -209,10 +209,17 @@ def click_text_and_expect_change(session: Session, client, texts: str | tuple[st
     either, so the check passes at the first control whose click changes the picture and fails when none does.
     """
     texts = (texts,) if isinstance(texts, str) else texts
-    # A program may replace its first window (the bingux-ui apps do): follow the newest window of its application.
-    same = [w for w in session.windows() if w.get("app_id") == client.window.get("app_id")]
-    client.window = max(same, key=lambda w: int(w["id"]))
-    session.wait_focused(client, timeout=60)
+    # A program may replace its first window (the bingux-ui apps do, and the first closes before it maps): follow the newest window of
+    # its application until that one has the focus. Looking once would name a first window that is gone a moment later.
+    app_id = client.window.get("app_id")
+
+    def newest_with_focus():
+        same = [w for w in session.windows() if w.get("app_id") == app_id]
+        newest = max(same, key=lambda w: int(w["id"]), default=None)
+        return newest if newest and newest.get("focused") else None
+
+    client.window = session.wait_until(newest_with_focus, 60, f"the newest window of {client.argv[0]} to take focus")
+    time.sleep(0.6)  # the client learns of the focus a moment after the compositor sets it
 
     def shown():
         # The window is read again each time: a program maps its window, then the compositor sizes it (a maximised window fills the
