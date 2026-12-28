@@ -2657,9 +2657,14 @@ pub static ENTRIES: &[Entry] = &[
         name: "Desktop motion",
         category: Category::Foundations,
         page: "Desktop",
-        api: "DeskMotion::PopupOpen.ms() / .curve() / .duration(&tokens) (0 under reduced motion); Curve::OutCubic.at(t); use_tween_curve(target, ms, curve)",
+        api: "DeskMotion::PopupOpen.ms() / .curve() / .duration(&tokens) (0 under reduced motion); Curve::OutCubic.at(t); use_tween_curve(target, ms, curve); use_tween_in_out_cubic(target, ms)",
         doc: "desktop-components",
-        covers: &["DeskMotion", "Curve", "use_tween_curve"],
+        covers: &[
+            "DeskMotion",
+            "Curve",
+            "use_tween_curve",
+            "use_tween_in_out_cubic",
+        ],
         body: Body::States(desktop::MOTION),
     },
     // ---- Controls: Desktop bar ---------------------------------------------

@@ -17,12 +17,17 @@ use bingux_ui::embed::view::*;
 use bingux_ui::media::{
     ArtworkKind, Seek, TransportAction, artwork, format_time, timeline, transport,
 };
+use bingux_ui::motion::use_tween_in_out_cubic;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG};
-use bingux_ui::style::{DeskPaint, Paint};
+use bingux_ui::style::{DeskMotion, DeskPaint, Paint};
 use gnoblin::services::ObjectsServicesExt;
 use gnoblin::services::media::{Media as MediaService, MediaPlayer, PlaybackState};
 use gnoblin::{Gnoblin, LogLevel};
+
+/// The card's padding, and the art's size when it is not expanded (`MediaControls.qml`, `smallArtSize` of the compact card).
+const PAD: f32 = 12.0;
+const SMALL_ART: f32 = 48.0;
 
 /// How often the players are read again (and the seek bar moves).
 pub const POLL_MS: u32 = 1000;
@@ -38,6 +43,8 @@ pub struct PlayerView {
     pub artist: String,
     /// The cover, when the player names a file for it, or an address that has been fetched ([`crate::covers`]).
     pub art: Option<PathBuf>,
+    /// The player names a cover at all, fetched yet or not (`trackArtUrl.length > 0`): the card opens with the art expanded.
+    pub has_art: bool,
     pub playing: bool,
     pub position: f64,
     pub length: Option<f64>,
@@ -99,14 +106,15 @@ fn view_of(player: &MediaPlayer, covers: &Covers) -> PlayerView {
         .ok()
         .flatten()
         .filter(|length| *length > 0.0);
+    let art = Some(player.art_url().unwrap_or_default()).filter(|url| !url.is_empty());
     PlayerView {
         identity: player.identity().unwrap_or_default(),
         title: player.title().unwrap_or_default(),
         artist: player.artist().unwrap_or_default().join(", "),
-        art: {
-            let url = player.art_url().unwrap_or_default();
-            art_path(&url).or_else(|| covers.file(&url))
-        },
+        art: art
+            .clone()
+            .and_then(|url| art_path(&url).or_else(|| covers.file(&url))),
+        has_art: art.is_some(),
         playing: player.playback().ok() == Some(PlaybackState::Playing),
         position: player.position().unwrap_or(0.0).max(0.0),
         length,
@@ -283,17 +291,44 @@ impl Component for Card {
         let player = &self.player;
         let index = self.index;
         let muted = DeskPaint::Muted.color(&tokens);
-        let art = artwork(player.art.clone(), player.heading())
-            .kind(ArtworkKind::Song)
-            .cross_fade(true)
-            .side(48.0)
-            .label(format!("{} cover", player.heading()));
+        // The art opens expanded to the card's width while the player names a cover, until the tile is pressed
+        // (`SidebarMedia.qml:46` binds `artworkExpanded`; `toggleArtwork` assigns it and ends the binding), and the card follows the
+        // tile over 280 ms along in-out cubic (`MediaControls.qml:109-114`).
+        let mut toggled = use_state(|| None::<bool>);
+        let mut width = use_state(|| 0.0_f32);
+        let expanded = toggled().unwrap_or(player.has_art);
+        let open = use_tween_in_out_cubic(
+            f32::from(u8::from(expanded)),
+            DeskMotion::MediaExpand.duration(&tokens),
+        );
+        let full = (width() - 2.0 * PAD).max(SMALL_ART);
+        let art_side = SMALL_ART + (full - SMALL_ART) * open;
+        let art = rect()
+            .position(Position::new_absolute().left(PAD).top(PAD))
+            .width(Size::px(art_side))
+            .height(Size::px(art_side))
+            .layer(Layer::Relative(2))
+            .on_press(move |_| toggled.set(Some(!expanded)))
+            .child(
+                artwork(player.art.clone(), player.heading())
+                    .kind(ArtworkKind::Song)
+                    .cross_fade(true)
+                    .side(art_side)
+                    .label(if expanded {
+                        "Collapse album artwork".to_owned()
+                    } else {
+                        "Expand album artwork".to_owned()
+                    }),
+            );
         let head = rect()
             .width(Size::fill())
             .direction(Direction::Horizontal)
             .cross_align(Alignment::Center)
-            .spacing(12.0)
-            .child(art)
+            .child(
+                rect()
+                    .width(Size::px((SMALL_ART + 12.0) * (1.0 - open)))
+                    .height(Size::px(SMALL_ART * (1.0 - open))),
+            )
             .child(
                 rect()
                     .width(Size::flex(1.0))
@@ -360,12 +395,14 @@ impl Component for Card {
             .width(Size::fill())
             .direction(Direction::Vertical)
             .spacing(8.0)
-            .padding(12.0)
+            .padding(Gaps::new(PAD + (full + 8.0) * open, PAD, PAD, PAD))
             .corner_radius(12.0)
             .background(Paint::Desk(DeskPaint::Elevated).color(&tokens))
+            .on_sized(move |event: Event<SizedEventData>| width.set_if_modified(event.area.width()))
             .child(head)
             .maybe_child(player.can_seek.then_some(bar))
             .child(times)
+            .child(art)
     }
 }
 

@@ -90,6 +90,11 @@ pub fn use_tween_curve(target: f32, ms: u64, curve: Curve) -> f32 {
     use_tween_with(target, target, ms, curve.function())
 }
 
+/// [`use_tween`] along in-out cubic (`Easing.InOutCubic`), as a card's art expands.
+pub fn use_tween_in_out_cubic(target: f32, ms: u64) -> f32 {
+    use_tween_eased(target, target, ms, Function::Cubic, Ease::InOut)
+}
+
 /// The phase of a cycle that never ends: it runs from 0 up to 1 over `ms`
 /// milliseconds and starts over from 0 as it gets there, for as long as the
 /// caller is mounted. Every looping indicator (the spinner, the sweep and the

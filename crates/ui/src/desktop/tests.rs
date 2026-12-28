@@ -756,6 +756,7 @@ fn the_durations_are_themes() {
         (NotificationGroup, 260),
         (NotificationStack, 320),
         (MediaArt, 220),
+        (MediaExpand, 280),
         (MediaAction, 180),
         (OsdClose, 180),
         (OsdLevel, 120),

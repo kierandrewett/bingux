@@ -268,6 +268,8 @@ pub enum DeskMotion {
     NotificationStack,
     /// Album art cross-fades (`Theme.mediaArtMotion`, 220).
     MediaArt,
+    /// A media card's art expands or folds (`MediaControls.qml:109-114`, 280, in-out cubic).
+    MediaExpand,
     /// A media action changes (`Theme.mediaActionMotion`, 180).
     MediaAction,
     /// The OSD card closes (`Theme.osdCloseMotion`, 180).
@@ -343,7 +345,7 @@ impl DeskMotion {
             DeskMotion::NotificationStack | DeskMotion::SessionFade => 320,
             DeskMotion::MediaArt => 220,
             DeskMotion::CalendarPage | DeskMotion::MenuResize => 240,
-            DeskMotion::SessionProgress => 280,
+            DeskMotion::SessionProgress | DeskMotion::MediaExpand => 280,
             DeskMotion::SearchEntrance => 230,
             DeskMotion::LaunchEffect => 260,
             DeskMotion::SearchOpen => 90,

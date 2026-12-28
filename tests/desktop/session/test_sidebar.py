@@ -719,29 +719,33 @@ def fake_player(session: Session, *arts: str) -> None:
     )
 
 
-def test_a_cover_the_player_names_by_web_address_is_fetched_and_the_next_one_replaces_it(start):
-    """`SidebarMedia.qml` shows the player's `trackArtUrl` whatever its scheme: the card's 48 px tile fills with the cover from the
-    address, and a track with another cover takes its place (`AlbumArtwork.qml` fades the two, 220 ms)."""
+RED, BLUE = (230, 30, 30), (30, 30, 230)
+
+
+def serve_covers(session: Session) -> int:
+    """A loopback server of two 512 px covers, `one.png` red and `two.png` blue; the port it answers on."""
     from PIL import Image
 
-    session = start()
     covers = session.root / "tmp" / "covers"
     covers.mkdir(parents=True, exist_ok=True)
-    red, blue = (230, 30, 30), (30, 30, 230)
-    for name, colour in (("one", red), ("two", blue)):
+    for name, colour in (("one", RED), ("two", BLUE)):
         Image.new("RGB", (512, 512), colour).save(covers / f"{name}.png")
     port = 18431
     session.spawn(
         ["python3", "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", "/tmp/covers"], name="covers"
     )
+    fetch = f"import urllib.request; urllib.request.urlopen('http://127.0.0.1:{port}/one.png')"
     session.wait_until(
-        lambda: (
-            session.run(["curl", "-sf", f"http://127.0.0.1:{port}/one.png", "-o", "/dev/null"], check=False).returncode
-            == 0
-        ),
-        20,
-        "the cover server",
+        lambda: session.run(["python3", "-c", fetch], check=False).returncode == 0, 20, "the cover server"
     )
+    return port
+
+
+def test_a_cover_the_player_names_by_web_address_is_fetched_and_the_next_one_replaces_it(start):
+    """`SidebarMedia.qml` shows the player's `trackArtUrl` whatever its scheme: the card's tile fills with the cover from the
+    address, and a track with another cover takes its place (`AlbumArtwork.qml` fades the two, 220 ms)."""
+    session = start()
+    port = serve_covers(session)
     fake_player(session, f"http://127.0.0.1:{port}/one.png", f"http://127.0.0.1:{port}/two.png")
     show(session, "media")
 
@@ -749,11 +753,11 @@ def test_a_cover_the_player_names_by_web_address_is_fetched_and_the_next_one_rep
         return session.capture().find_colour(colour, tolerance=40, box=VIEW)
 
     try:
-        session.wait_until(lambda: tile(red) is not None, 30, "the first cover on the card")
+        session.wait_until(lambda: tile(RED) is not None, 30, "the first cover on the card")
     except TimeoutError:
         session.screenshot("no-remote-cover")
         raise
-    assert tile(blue) is None
+    assert tile(BLUE) is None
     session.run(
         [
             "busctl",
@@ -766,5 +770,30 @@ def test_a_cover_the_player_names_by_web_address_is_fetched_and_the_next_one_rep
         ]
     )
     session.wait_until(
-        lambda: tile(blue) is not None and tile(red) is None, 30, "the second cover to take the first one's place"
+        lambda: tile(BLUE) is not None and tile(RED) is None, 30, "the second cover to take the first one's place"
     )
+
+
+def test_the_media_card_opens_with_the_art_expanded_and_the_art_tile_folds_and_opens_it(start):
+    """`SidebarMedia.qml:46` and `MediaControls.qml`: a player with a cover opens its card with the art as wide as the card, and a
+    press on the art folds it to its 48 px tile and opens it again."""
+    session = start()
+    port = serve_covers(session)
+    fake_player(session, f"http://127.0.0.1:{port}/one.png")
+    show(session, "media")
+
+    def art():
+        return session.capture().find_colour(RED, tolerance=40, box=VIEW)
+
+    def width():
+        box = art()
+        return 0 if box is None else box[2] - box[0]
+
+    session.wait_until(lambda: width() > 150, 30, "the cover, as wide as the card")
+    left, top, right, bottom = art()
+    assert abs((right - left) - (bottom - top)) <= 2, "the expanded art is square"
+    session.click((left + right) // 2, (top + bottom) // 2, settle=1.0)
+    session.wait_until(lambda: 0 < width() <= 56, 10, "the art to fold to its tile")
+    left, top, right, bottom = art()
+    session.click((left + right) // 2, (top + bottom) // 2, settle=1.0)
+    session.wait_until(lambda: width() > 150, 10, "the art to open again")
