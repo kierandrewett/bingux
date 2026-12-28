@@ -60,6 +60,7 @@ fn value(value: Val) -> MirrorValue {
         Val::Text(value) => MirrorValue::Text(value),
         Val::Node(value) => MirrorValue::Node(value.0),
         Val::List(value) => MirrorValue::List(value),
+        Val::Texts(value) => MirrorValue::Texts(value),
     }
 }
 

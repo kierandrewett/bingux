@@ -28,6 +28,8 @@ pub enum Val {
     Node(Nid),
     /// A list of numbers (`scale`, `rotation`).
     List(Vec<f64>),
+    /// A list of texts (`pin`, `tags`).
+    Texts(Vec<String>),
 }
 
 impl From<bool> for Val {

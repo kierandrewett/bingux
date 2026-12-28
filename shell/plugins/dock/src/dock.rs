@@ -201,6 +201,21 @@ impl Dock {
         &self.grouper.groups
     }
 
+    /// Where the tile of each window's group is, `[x, y, width, height]` in global logical pixels: the rectangle a window
+    /// minimises toward and is restored from. A window whose group has no tile (the dock is empty) is not in the list.
+    pub fn minimise_targets(&self, now: Instant) -> Vec<(WindowId, [f64; 4])> {
+        let mut targets = Vec::new();
+        for group in self.groups() {
+            let Some(place) = self.tile_place(&group.id, now) else {
+                continue;
+            };
+            for window in &group.windows {
+                targets.push((*window, [place.x, place.y, place.width, place.height]));
+            }
+        }
+        targets
+    }
+
     pub fn is_ready(&self) -> bool {
         self.ready
     }

@@ -159,10 +159,17 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
     let pending: Rc<RefCell<Vec<(&'static str, Prop)>>> = Rc::default();
     let mut spec = MountSpec::new("titlebar", Nid(id.0), (window.get_f64("width")?, chrome));
     // The bar is a frame node from the start: it sits above the window's content, never over it. Its top is the model's to write
-    // (`Part::Bar`): the chrome may not be known yet.
+    // (`Part::Bar`): the chrome may not be known yet. It keeps to the window's left and right edges, so the compositor makes it as
+    // wide as the window in every frame, and its picture is laid out for its width, so a window's new size waits for the picture
+    // of that size (`pin`, `repaint_on_resize`).
     spec.set = vec![
         ("placement", StageVal::from("frame")),
-        ("x", StageVal::Num(0.0)),
+        (
+            "pin",
+            StageVal::Texts(vec!["left".to_owned(), "right".to_owned()]),
+        ),
+        ("pin_offset", StageVal::List(vec![0.0; 4])),
+        ("repaint_on_resize", StageVal::Bool(true)),
     ];
     {
         let (node, pending, host) = (Rc::clone(&node), Rc::clone(&pending), host.clone());
@@ -298,6 +305,12 @@ fn apply(
         match (part, value) {
             (Part::Handle(at), Prop::Num(number)) => frame.handle_node(*at).set(key, *number)?,
             (Part::Handle(at), Prop::Bool(flag)) => frame.handle_node(*at).set(key, *flag)?,
+            (Part::Handle(at), Prop::List(list)) => {
+                frame.handle_node(*at).set(key, list.clone())?
+            }
+            (Part::Handle(at), Prop::Texts(texts)) => frame
+                .handle_node(*at)
+                .set(key, Value::Texts(texts.clone()))?,
             (Part::Bar, value) => match frame.node.get() {
                 Some(node) => write(&host.node(NodeId(node.0)), key, value)?,
                 None => frame.pending.borrow_mut().push((key, value.clone())),
@@ -315,6 +328,8 @@ fn write(node: &Node, key: &str, value: &Prop) -> gnoblin::Result<()> {
     match value {
         Prop::Num(number) => node.set(key, *number)?,
         Prop::Bool(flag) => node.set(key, *flag)?,
+        Prop::List(list) => node.set(key, list.clone())?,
+        Prop::Texts(texts) => node.set(key, Value::Texts(texts.clone()))?,
     }
     Ok(())
 }
