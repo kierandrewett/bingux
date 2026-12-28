@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from bxdesktop import Session
+from bxdesktop.imaging import ocr_available
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.metricsfeed import MetricsFeed
 
@@ -553,6 +554,12 @@ def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_i
     session.screenshot("refused")
     assert not black(refused), "the screen stays back"
     assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
+    if ocr_available():
+        # The shell's own words, read from the screen: the user is told, not left with a card that merely looks different.
+        assert confirm.find_text("could not complete", box) is None, "the question does not say it yet"
+        assert refused.find_text("could not complete", box) is not None, (
+            "the card says the request could not be completed"
+        )
     time.sleep(0.2)
     session.log_report().assert_clean()
 
