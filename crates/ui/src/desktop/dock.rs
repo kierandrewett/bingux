@@ -14,6 +14,7 @@ use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 
 use super::accent::icon_accent;
+use super::badge::badge_cut;
 use super::count::animated_count;
 use super::symbolic::symbolic_icon;
 use crate::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG, Desk, ICON_SHADOW};
@@ -435,13 +436,13 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
                 spots
                     .iter()
                     .filter(|(strength, ..)| *strength > 0.0)
-                    .map(|(strength, left, top, width)| CutOut {
-                        x: left - margin - CUT_OUT_MARGIN,
-                        y: top - margin - CUT_OUT_MARGIN,
-                        width: width + CUT_OUT_MARGIN * 2.0,
-                        height: BADGE + CUT_OUT_MARGIN * 2.0,
-                        radius: BADGE / 2.0 + CUT_OUT_MARGIN,
-                        strength: *strength,
+                    .map(|(strength, left, top, width)| {
+                        badge_cut(
+                            (left - margin, top - margin),
+                            (*width, BADGE),
+                            CUT_OUT_MARGIN,
+                            *strength,
+                        )
                     })
                     .collect(),
             );

@@ -28,6 +28,7 @@
 //! [`Tokens::desktop`]: crate::theme::Tokens::desktop
 
 mod accent;
+mod badge;
 mod bar;
 mod capped_scroll;
 mod capture;

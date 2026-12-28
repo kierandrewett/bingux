@@ -58,7 +58,7 @@ when another plugin's panel opens (`bingux_shell_host::panels::listen`; `design/
 - The pictures are live `view` nodes of the windows, not PNG captures requested one at a time: they are current, sharp at the output's scale, and need no cache, so `previewPump`, `warmPreview` and the 30 s cache have no counterpart.
 - The window order is Gnoblin's focus history, not `order.json`: the compositor keeps it for the whole session, so the plugin has nothing to persist.
 - Every key but Tab and the modifiers is taken while the strip is open, as a modal session did; a key whose press was taken has its release taken too.
-- The icon pixels under a badge are cut out when the renderer has effects (`SwitcherCard::effects`, `AppIcon.qml:67-100`); the flat palette has no effects, as the QML's software rendering has none.
+- The icon pixels under a badge are cut out when the renderer has effects (`SwitcherCard::effects`, `AppIcon.qml:67-100`); the flat palette has no effects, as the QML's software rendering has none. The cut under the count is as wide as the count's drawn text (measured with the label's own style, at least the 12 px circle), and the dock's tiles cut their icons with the same `badge_cut` (`desktop/badge.rs`).
 - The application's name and icon come from a lookup by id, then by case and by the last part of the id, then by an entry whose `StartupWMClass` is the id apart from its case (`heuristicLookup`), then by an entry whose id or name matches.
 - A window that reports no size (its first buffer is not there yet) has the application's icon on its card and no `view` node; the plugin lays the strip out again when a window's width or height changes, so the picture comes as soon as the window has a size. The QML's PNG captures had no such wait.
 
