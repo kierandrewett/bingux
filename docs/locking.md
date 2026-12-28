@@ -92,9 +92,9 @@ system monitor pill (the processor and memory readouts of the desktop's bar, wit
 metrics feed is fresh), the keyboard layout selector, the cluster of network, volume and Bluetooth icons, and the notification bell. Only the selector does
 something: its label rolls to the new layout, a resting pointer brings a tooltip with the layout's name and "Super + Space to
 switch", and a press opens a menu (drawn inside the lock surface, because lock surfaces cannot parent popup windows) with the
-layout in use lit. The menu lists the layouts of `bingux-statusd` and runs `gnoblinctl input select`. Super+Space (with Shift,
-backwards) steps to the next layout with the menu up, and letting go of Super closes it. On Gnoblin 0.2 the layouts have no
-source a lock client can read and `gnoblinctl input select` does not exist, so the selector does not appear
+layout in use lit. The menu lists the seat's layouts and switches to the one chosen: the lock asks the `top-bar` plugin for both
+(`top-bar::keyboard` and `top-bar::keyboard-select`, through `gnoblinctl plugin call`), so the selector shows while that plugin
+runs. Super+Space (with Shift, backwards) steps to the next layout with the menu up, and letting go of Super closes it
 (`design/surfaces/session-lock.md`, "The keyboard layout selector"). The monitor pill and everything else are shown and answer
 the pointer with its hover layer.
 Nothing else opens from the lock: applications, search, tray menus, settings and notification content are not reachable.

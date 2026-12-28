@@ -1,6 +1,6 @@
 //! The status daemon's metrics feed on the lock screen (`Metrics.qml`).
 //!
-//! The bar's system monitor pill and its keyboard layout selector read the same stream, `bingux-statusd`'s JSON lines on
+//! The bar's system monitor pill reads `bingux-statusd`'s JSON lines on
 //! `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock`. `bingux-statusd-client` checks and reads it, with nothing of the plugin host in it
 //! (the lock is a program of its own); this module runs its worker on a thread and posts each message to the program.
 

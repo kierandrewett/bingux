@@ -920,7 +920,10 @@ took it: the compositor keeps a session locked when its locker dies, and only th
 that failed halfway would hand the next one a locked session. Ending the session is the one teardown that does not depend on
 what the test did, and the fixture asserts that a scenario starts unlocked. The script also builds `bingux-test-output` (the
 way the other session suites plug a second output into a headless Gnoblin; `gnoblinctl` has no verb for it) and `bingux-statusd`
-(the answerer of Gnoblin's lock requests), which the tests find in the Cargo target.
+(the answerer of Gnoblin's lock requests), which the tests find in the Cargo target. It builds the `top-bar` plugin too: the
+layout tests load it with three `input-sources`, because the lock asks that plugin for the seat's layouts and for a change of
+one (`top-bar::keyboard`, `top-bar::keyboard-select`). They use the session's own `gnoblinctl` and the plugin, and read the
+layout in use from the seat through the plugin's answer after a click on a menu row and after Super+Space on the lock surface.
 
 `session/test_lock.py` starts the program, which takes the lock itself as any `ext-session-lock-v1` locker does (the desktop's
 `bingux-statusd` starts it when the compositor asks for a lock; `gnoblinctl lock` alone covers the outputs with the blank cover
