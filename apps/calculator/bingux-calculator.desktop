@@ -2,11 +2,12 @@
 Type=Application
 Name=Calculator
 Comment=Calculate, convert units and currencies, and work in binary
-Exec=bingux-calculator
+Exec=bingux-calculator %u
 Icon=bingux-calculator
 Terminal=false
 Categories=Utility;Calculator;
 Keywords=Calculate;Calculation;Maths;Math;Sum;Scientific;Programmer;Binary;Hexadecimal;Convert;Currency;Unit;Percent;
+MimeType=x-scheme-handler/bingux-calculator;
 StartupWMClass=bingux-calculator
 StartupNotify=true
 Actions=Basic;Scientific;Programmer;Convert;

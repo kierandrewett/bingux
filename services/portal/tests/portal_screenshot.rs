@@ -19,8 +19,8 @@ use async_io::Timer;
 use futures_util::future::join;
 use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{Connection, Proxy, connection};
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 const BACKEND_NAME: &str = "org.freedesktop.impl.portal.desktop.bingux";
 const BACKEND_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -28,7 +28,6 @@ const SCREENSHOT_IFACE: &str = "org.freedesktop.impl.portal.Screenshot";
 const REQUEST_IFACE: &str = "org.freedesktop.impl.portal.Request";
 const FRONTEND_NAME: &str = "org.freedesktop.portal.Desktop";
 const REQUEST_PREFIX: &str = "/org/freedesktop/portal/desktop/request";
-const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 const RESPONSE_SUCCESS: u32 = 0;
 const RESPONSE_CANCELLED: u32 = 1;
@@ -41,7 +40,7 @@ const CANCELLED: &str = r#"{"id":"x","state":"cancelled"}"#;
 const ERROR: &str = r#"{"id":"x","state":"error","message":"no output"}"#;
 const BUSY: &str = r#"{"ok":false,"error":"busy"}"#;
 
-type Response = (u32, HashMap<String, OwnedValue>);
+type Response = (u32, HashMap<String, OwnedVariant>);
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -120,7 +119,7 @@ fn write_ctl(dir: &Path, log: &Path, script: &Option<Script>) -> PathBuf {
 }
 
 fn connect(address: &str) -> connection::Builder<'static> {
-    connection::Builder::address(address).unwrap()
+    connection::Builder::address(address)
 }
 
 impl Fixture {
@@ -161,12 +160,7 @@ impl Fixture {
             .unwrap();
         drop(_spawn);
 
-        let frontend = connect(&address)
-            .name(FRONTEND_NAME)
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let frontend = connect(&address).name(FRONTEND_NAME).build().await.unwrap();
         let app = connect(&address).build().await.unwrap();
 
         let fixture = Fixture {
@@ -242,7 +236,7 @@ impl Fixture {
         &self,
         handle: &str,
         app_id: &str,
-        options: HashMap<&str, Value<'_>>,
+        options: HashMap<&str, Variant<'_>>,
     ) -> Response {
         call_screenshot(&self.frontend, handle, app_id, options).await
     }
@@ -252,7 +246,7 @@ async fn call_screenshot(
     caller: &Connection,
     handle: &str,
     app_id: &str,
-    options: HashMap<&str, Value<'_>>,
+    options: HashMap<&str, Variant<'_>>,
 ) -> Response {
     let proxy = Proxy::new(caller, BACKEND_NAME, BACKEND_PATH, SCREENSHOT_IFACE)
         .await
@@ -264,11 +258,11 @@ async fn call_screenshot(
         .unwrap()
 }
 
-fn interactive(value: bool) -> HashMap<&'static str, Value<'static>> {
-    HashMap::from([("interactive", Value::from(value))])
+fn interactive(value: bool) -> HashMap<&'static str, Variant<'static>> {
+    HashMap::from([("interactive", Variant::from(value))])
 }
 
-fn no_options() -> HashMap<&'static str, Value<'static>> {
+fn no_options() -> HashMap<&'static str, Variant<'static>> {
     HashMap::new()
 }
 
@@ -284,7 +278,7 @@ const SELECTOR_ARGS: &str = "--interactive --mode screenshot";
 
 #[test]
 fn saved_capture_returns_a_file_uri() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
@@ -308,7 +302,7 @@ fn saved_capture_returns_a_file_uri() {
 
 #[test]
 fn user_cancel_returns_response_one() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: CANCELLED,
@@ -324,7 +318,7 @@ fn user_cancel_returns_response_one() {
 
 #[test]
 fn shell_error_returns_response_two() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: ERROR,
@@ -340,7 +334,7 @@ fn shell_error_returns_response_two() {
 
 #[test]
 fn busy_shell_refuses_at_once() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: BUSY,
             result: PENDING,
@@ -362,7 +356,7 @@ fn busy_shell_refuses_at_once() {
 
 #[test]
 fn missing_shell_refuses_promptly() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(None).await;
         let started = Instant::now();
         let response = f
@@ -379,7 +373,7 @@ fn missing_shell_refuses_promptly() {
 
 #[test]
 fn deny_rule_refuses_without_calling_the_shell() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
@@ -421,7 +415,7 @@ level = "deny"
 
 #[test]
 fn allow_and_ask_rules_choose_the_selector() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
@@ -473,7 +467,7 @@ level = "ask"
 
 #[test]
 fn exe_rule_matches_an_app_without_an_app_id() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
@@ -509,7 +503,7 @@ level = "deny"
 
 #[test]
 fn frontend_close_cancels_the_capture() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: PENDING,
@@ -528,8 +522,11 @@ fn frontend_close_cancels_the_capture() {
                 .unwrap();
             let refused: zbus::Result<()> = request.call("Close", &()).await;
             match refused {
-                Err(zbus::Error::MethodError(name, _, _)) => {
-                    assert_eq!(name.as_str(), ACCESS_DENIED);
+                Err(zbus::Error::FDO(reply)) => {
+                    assert!(
+                        matches!(*reply, zbus::fdo::Error::AccessDenied(_)),
+                        "{reply:?}"
+                    );
                 }
                 other => panic!("non-frontend Close was not refused: {other:?}"),
             }
@@ -555,7 +552,7 @@ fn frontend_close_cancels_the_capture() {
 
 #[test]
 fn caller_that_is_not_the_frontend_is_refused() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
@@ -576,7 +573,7 @@ fn caller_that_is_not_the_frontend_is_refused() {
 
 #[test]
 fn handle_that_names_no_requester_is_refused() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
@@ -594,7 +591,7 @@ fn handle_that_names_no_requester_is_refused() {
 
 #[test]
 fn invalid_store_denies_every_request() {
-    async_io::block_on(async {
+    zbus::block_on(async {
         let f = Fixture::start(Some(Script {
             request: OK,
             result: SAVED,
