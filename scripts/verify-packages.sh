@@ -194,10 +194,11 @@ test ! -e /etc/systemd/system/display-manager.service || fail "installing bingux
 
 log "removal"
 case "$family" in
-    # Only these packages: the dependencies they pulled in stay (a base image protects some of them).
+    # Only these packages and what depends on them (dnf and apt remove dependents; pacman needs -c for it): the
+    # dependencies they pulled in stay (a base image protects some of them).
     rpm) dnf -y remove --setopt=clean_requirements_on_remove=False $ALL ;;
     deb) apt-get remove -y -qq $ALL ;;
-    archlinux) pacman -R --noconfirm $ALL ;;
+    archlinux) pacman -Rc --noconfirm $ALL ;;
 esac
 for path in /usr/bin/bingux-shell /usr/bin/bingux-settings /usr/lib/systemd/user/bingux.target; do
     test ! -e "$path" || fail "$path is left after the removal"
