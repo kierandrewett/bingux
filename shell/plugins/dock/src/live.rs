@@ -88,9 +88,9 @@ pub fn failure_of(code: Option<i32>, stdout: &str, stderr: &str) -> Option<Strin
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_OBJECT: &str = "/org/freedesktop/Notifications";
-/// How long the failure notice keeps its Retry button before the dock closes it (`shell_notify.py` `RETRY_WAIT_SECONDS`: the
-/// helper waited ten minutes for a press, then closed the notice so a dead button is not left on screen).
-const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long the failure notice stays open for a press of Retry, in milliseconds: the ten minutes `shell_notify.py` waited
+/// (`RETRY_WAIT_SECONDS`) before it closed the notice. The service closes it at that time as `expired`.
+const RETRY_WAIT_MS: i32 = 600_000;
 
 /// What the body of a notice needs for the notification server, which reads markup (`html.escape` in `shell_notify.py`).
 fn escaped(text: &str) -> String {
@@ -131,8 +131,7 @@ fn announce(notice: &Notice, poster: Poster) -> Result<(), String> {
             body.as_str(),
             vec!["retry", "Retry"],
             hints,
-            // Never expires: the service would close a notice of the default timeout after 5 s, and the button with it.
-            0_i32,
+            RETRY_WAIT_MS,
         ),
     ))
     .map_err(|error| format!("the server rejected the notice: {error}"))?;
@@ -140,20 +139,6 @@ fn announce(notice: &Notice, poster: Poster) -> Result<(), String> {
         .body()
         .deserialize::<u32>()
         .map_err(|error| error.to_string())?;
-    // Nobody pressed Retry in time: close the notice, which ends the wait below with its `NotificationClosed`.
-    let giving_up = connection.clone();
-    let _ = std::thread::Builder::new()
-        .name("dock-notify-wait".to_owned())
-        .spawn(move || {
-            std::thread::sleep(RETRY_WAIT);
-            let _ = block_on(giving_up.call_method(
-                Some(NOTIFICATIONS),
-                NOTIFICATIONS_OBJECT,
-                Some(NOTIFICATIONS),
-                "CloseNotification",
-                &(id,),
-            ));
-        });
     while let Some(message) = block_on(signals.next()) {
         let Ok(message) = message else {
             break;
