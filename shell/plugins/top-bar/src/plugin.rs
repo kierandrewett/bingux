@@ -25,6 +25,7 @@ use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::view::*;
 use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::services::Val;
+use gnoblin::tree::Value;
 use gnoblin::{Gnoblin, Host, LogLevel};
 
 use crate::clock;
@@ -192,6 +193,83 @@ impl Plugin {
             menus.serial += 1;
             state.set(menus);
             self.hub.wake();
+        }
+    }
+
+    /// Asks the compositor for layout `index` of the seat's list. The selector takes no input while the answer is awaited, a layout
+    /// that was chosen from the menu closes it, and a refusal shows "Could not change keyboard layout" in the menu
+    /// (`InputSourceSelector.qml:88-102,229-239`).
+    fn change_layout(&self, index: usize, from_menu: bool) {
+        let mut state = self.hub.model.keyboard;
+        let mut keyboard = state.peek().clone();
+        if keyboard.busy || index >= keyboard.sources.len() {
+            return;
+        }
+        keyboard.busy = true;
+        keyboard.error = false;
+        state.set(keyboard);
+        self.hub.wake();
+        let me = self.me.clone();
+        let answered = move |worked: bool| {
+            let Some(plugin) = me.upgrade() else {
+                return;
+            };
+            let mut state = plugin.hub.model.keyboard;
+            let mut keyboard = state.peek().clone();
+            keyboard.busy = false;
+            keyboard.error = !worked;
+            state.set(keyboard.clone());
+            plugin.hub.wake();
+            if worked {
+                if from_menu {
+                    plugin.close_menu();
+                }
+            } else if from_menu {
+                plugin.show_menu(
+                    Slot::Keyboard,
+                    Panel::Keyboard,
+                    MenuKind::Keyboard(keyboard),
+                );
+            }
+        };
+        let answered = Rc::new(RefCell::new(Some(answered)));
+        let on_answer = Rc::clone(&answered);
+        let sent = self.host.seat().and_then(|seat| {
+            seat.call_with(
+                "select_input_source",
+                &[Value::from(index as i64)],
+                move |answer| {
+                    let done = on_answer.borrow_mut().take();
+                    if let Some(done) = done {
+                        done(answer.error.is_none());
+                    }
+                },
+            )
+        });
+        if let Err(error) = sent {
+            self.host.say(
+                LogLevel::Warn,
+                &format!("top-bar: keyboard layout {index} could not be asked for: {error}"),
+            );
+            let done = answered.borrow_mut().take();
+            if let Some(done) = done {
+                done(false);
+            }
+        }
+    }
+
+    /// Super+Space (with Shift, backwards): the layout after the one in use, or before it, as the QML's shortcut session did
+    /// (`InputSourceSelector.qml:105-114,121-143`). Answers whether there was a layout to move to, which is whether the chord is
+    /// taken. The QML also held a menu open at the layout reached until Super was let go; a binding has no release to hear,
+    /// and the menu takes the keyboard from the window being typed in, so the label on the bar shows the layout reached.
+    pub fn cycle_keyboard(&self, backward: bool) -> bool {
+        let keyboard = self.hub.model.keyboard.peek().clone();
+        match crate::xkb::cycled(keyboard.current, keyboard.sources.len(), backward) {
+            Some(index) => {
+                self.change_layout(index, false);
+                true
+            }
+            None => false,
         }
     }
 
@@ -560,13 +638,7 @@ impl Actions for Plugin {
     }
 
     fn select_keyboard(&self, index: usize) {
-        // No source lists layouts for the bar (design/surfaces/top-bar.md, "Gnoblin gaps"), so `Keyboard.available` is never set,
-        // the selector is not drawn and the menu that calls this never opens. A call that arrives anyway is a bug: say so rather
-        // than pretend it failed.
-        self.host.say(
-            LogLevel::Warn,
-            &format!("top-bar: keyboard layout {index} chosen, but no source lists layouts"),
-        );
+        self.change_layout(index, true);
     }
 
     fn select_workspace(&self, id: &str) {
@@ -750,6 +822,36 @@ pub fn read_arrangement() -> Result<crate::layout::Arrangement, String> {
     ))
 }
 
+/// Binds the chords that move to the next and the previous keyboard layout on the main seat.
+fn bind_cycle(g: &Gnoblin, plugin: &Rc<Plugin>) {
+    use gnoblin::stdlib::prelude::*;
+    let host = g.host();
+    let seat = match g.input().and_then(|input| input.primary()) {
+        Ok(seat) => seat,
+        Err(error) => {
+            host.say(
+                LogLevel::Warn,
+                &format!("top-bar: the keyboard layouts have no shortcut: {error}"),
+            );
+            return;
+        }
+    };
+    for (chord, backward) in [("Super+space", false), ("Super+Shift+space", true)] {
+        let plugin = Rc::clone(plugin);
+        let bound = seat.bind_with(
+            chord,
+            Some(move |_: &Gnoblin, _event| Ok(plugin.cycle_keyboard(backward))),
+            None,
+        );
+        if let Err(error) = bound {
+            host.say(
+                LogLevel::Warn,
+                &format!("top-bar: {chord} could not be bound: {error}"),
+            );
+        }
+    }
+}
+
 /// Runs the plugin until the compositor stops it.
 ///
 /// # Errors
@@ -811,6 +913,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
+    // Super+Space and Super+Shift+Space cycle the keyboard layouts (`InputSourceSelector.qml:121-143`).
+    bind_cycle(g, &plugin);
     // The recording indicator follows the capture plugin's phases.
     if let Err(error) = crate::recording::start(&host, &hub) {
         host.say(

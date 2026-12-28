@@ -7,8 +7,9 @@ screenshots (the pill behind a hovered or pressed control, the tooltip, a popup 
 
 The controls are found from the reference geometry, the offsets of each control's middle from the output's right edge (the left
 edge for the search button): the bar is 32 px high and the reference's 1920 px bar puts the bell at 25 px, the Control Centre
-cluster at 106 px and the metrics readout at 310 px from the right. This Gnoblin lists no keyboard layouts for a plugin, so the
-reference's selector (190 px) is not drawn and the readout sits 53 px (the selector's 51 and the 2 px gap) nearer the edge.
+cluster at 106 px and the metrics readout at 310 px from the right. A session that configures no `input-sources` lists no keyboard
+layouts, so the reference's selector (190 px) is not drawn and the readout sits 53 px (the selector's 51 and the 2 px gap) nearer
+the edge; the layout tests configure three and find the selector by what the Super+Space cycle changes.
 
 Differences from the QML shell that remain (the parity pairs are kept outside the repository, with an index), each with its
 reason, are listed in `DIFFERENCES` below and checked by nothing: they are what the pairs show.
@@ -63,6 +64,8 @@ class Launcher:
         files: dict[str, bytes | str] | None = None,
         scale: float = 1,
         programs: dict[str, str] | None = None,
+        layouts: tuple[str, ...] = (),
+        metrics: bool = True,
     ) -> Session:
         bar, peer = self.binaries
         session = Session(
@@ -75,8 +78,18 @@ class Launcher:
                 renderer=self.config.getoption("--renderer"),
                 plugins=(
                     Block("safe-areas", switch=True),
-                    native_plugin("top-bar", bar),
+                    native_plugin("top-bar", bar, metrics=metrics),
                     native_plugin("panel-peer", peer),
+                ),
+                blocks=(
+                    (
+                        Block(
+                            "input-sources",
+                            children=tuple(Block("source", (("id", id), ("type", "xkb"))) for id in layouts),
+                        ),
+                    )
+                    if layouts
+                    else ()
                 ),
             ),
             services=(),
@@ -539,8 +552,8 @@ def test_the_overview_scrollbar_is_hidden_at_rest_and_shows_when_the_pointer_is_
 
 
 def test_no_keyboard_layout_selector_is_drawn_while_the_compositor_lists_no_layouts(shared):
-    """The seat lists no input sources to a plugin (design/surfaces/top-bar.md, "Gnoblin gaps"), and the QML hides the selector when
-    the desktop state is not available: the readout takes the selector's place, and its tooltip is the readout's."""
+    """The seat lists no input sources while the configuration names none, and the QML hides the selector when the desktop state is
+    not available: the readout takes the selector's place, and its tooltip is the readout's."""
     session = shared
     before = idle(session)
     x, y = centre(session, "metrics")
@@ -552,6 +565,76 @@ def test_no_keyboard_layout_selector_is_drawn_while_the_compositor_lists_no_layo
     find_on_screen(session, "System monitors", below_bar(session))
     session.move(width_of(session) // 2, session.size[3] // 2)
     time.sleep(0.6)
+    session.log_report().assert_clean()
+
+
+def layout_bar(session: Session):
+    """The bar's right half, which holds the selector, once the pointer is away: with the readout off nothing there changes by itself."""
+    session.move(width_of(session) // 2, session.size[3] // 2)
+    time.sleep(0.6)
+    return session.capture().region(layout_box(session)).astype(int)
+
+
+def layout_box(session: Session) -> tuple[int, int, int, int]:
+    return (width_of(session) // 2 + 150, 2, width_of(session) - 4, BAR_HEIGHT - 2)
+
+
+def layout_differs(session: Session, other) -> bool:
+    return bool((abs(layout_bar(session) - other).max(axis=-1) > 12).any())
+
+
+def selector_middle(before, after, session: Session) -> int:
+    """The x of the middle of what changed between two pictures of the bar's right half: the selector's label."""
+    columns = (abs(after - before).max(axis=-1) > 12).any(axis=0).nonzero()[0]
+    return layout_box(session)[0] + int(columns.min() + columns.max()) // 2
+
+
+def test_super_space_cycles_the_keyboard_layouts_and_the_selector_shows_the_one_in_use(start):
+    """`InputSourceSelector.qml:105-143`: Super+Space moves to the next layout and Super+Shift+Space to the one before, both wrapping;
+    the selector's label is the layout in use."""
+    session = start(layouts=("us", "de", "fr"), metrics=False)
+    first = layout_bar(session)
+    session.key("Super_L", "space")
+    session.wait_until(lambda: layout_differs(session, first), 10, "the label to change after Super+Space")
+    second = layout_bar(session)
+    session.key("Super_L", "space")
+    session.wait_until(lambda: layout_differs(session, second), 10, "the label to change again")
+    third = layout_bar(session)
+    assert layout_differs(session, first), "the third layout is not the first"
+    session.key("Super_L", "space")
+    session.wait_until(lambda: not layout_differs(session, first), 10, "the cycle to wrap round to the first layout")
+    session.key("Super_L", "Shift_L", "space")
+    session.wait_until(lambda: not layout_differs(session, third), 10, "Shift to go back to the last layout")
+    session.screenshot("layout-last")
+    session.log_report().assert_clean()
+
+
+def test_the_selector_names_the_layout_in_its_tooltip_and_a_click_opens_the_menu_of_them(start):
+    """The tooltip says the layout's name and "Super + Space to switch"; a press on the selector opens the menu (a heading and a row for
+    each layout, the one in use ticked), and choosing a row changes the layout."""
+    session = start(layouts=("us", "de", "fr"), metrics=False)
+    first = layout_bar(session)
+    session.key("Super_L", "space")
+    session.wait_until(lambda: layout_differs(session, first), 10, "the label to change after Super+Space")
+    german = layout_bar(session)
+    x = selector_middle(first, german, session)
+    before = idle(session)
+    session.move(x, BAR_HEIGHT // 2)
+    under = (x - 200, BAR_HEIGHT + 2, x + 200, BAR_HEIGHT + 90)
+    session.wait_until(
+        lambda: session.capture().changed_fraction(before, under) > 0.01, 6, "the selector's tooltip", interval=0.2
+    )
+    find_on_screen(session, "German", below_bar(session))
+    find_on_screen(session, "Super + Space to switch", below_bar(session))
+    session.click(x, BAR_HEIGHT // 2, settle=0.8)
+    heading = find_on_screen(session, "Keyboard layout", below_bar(session))
+    assert heading is not None
+    french = find_on_screen(session, "French", below_bar(session))
+    session.click((french[0] + french[2]) // 2, (french[1] + french[3]) // 2, settle=0.8)
+    session.wait_until(lambda: layout_differs(session, german), 10, "the label to change to the chosen layout")
+    session.wait_until(
+        lambda: session.capture().changed_fraction(before, below_bar(session)) < 0.0005, 10, "the menu to close"
+    )
     session.log_report().assert_clean()
 
 
