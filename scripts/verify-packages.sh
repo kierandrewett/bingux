@@ -154,6 +154,11 @@ esac
 # ---- check -------------------------------------------------------------------------------------------------------
 
 log "libraries"
+# The shell's plugins record Gnoblin's libraries as needed. A stand-in `gnoblin` package holds none, so they may be
+# absent then; the packages of the repository must provide them.
+if [ "$GNOBLIN_SOURCE" != repository ]; then
+    export ALLOW_MISSING='libgnoblin-(core|std|services)\.so\.1'
+fi
 "$root/scripts/check-package-libs.sh" $ALL
 
 log "programs"
