@@ -101,17 +101,30 @@ def plugin_state(session: Session) -> str | None:
     return next((row for row in rows if row["name"] == "bingux-window-frames"), {}).get("state")
 
 
-def status(session: Session) -> dict:
-    """What the plugin reads back: every frame's bar and handles as the compositor holds them, and its buttons as the bar's layout has them."""
-    answer = session.gnoblinctl("--json", "plugin", "call", "window-frames::status").strip()
+def plugin_answer(session: Session, export: str) -> dict:
+    """What the plugin's export `export` answers, as the JSON it holds."""
+    answer = session.gnoblinctl("--json", "plugin", "call", export).strip()
     value = json.loads(answer)
     if isinstance(value, dict):
         value = next((inner for inner in value.values() if isinstance(inner, str)), answer)
     return json.loads(value) if isinstance(value, str) else value
 
 
+def status(session: Session) -> dict:
+    """What the plugin reads back: every frame's bar and handles as the compositor holds them, and its buttons as the bar's layout has them."""
+    return plugin_answer(session, "window-frames::status")
+
+
 def frame_of(session: Session, client) -> dict | None:
     return next((frame for frame in status(session)["frames"] if frame["app_id"] == client.window["app_id"]), None)
+
+
+def history_of(session: Session, client) -> list[dict]:
+    """Every state the window of `client` went through as its frame saw it, oldest first: its size, whether it is maximised or
+    minimised, and when (`at`, milliseconds since the Unix epoch). A poll of `status` sees the states it lands on, which a busy
+    machine decides; this list has all of them, so a motion is read from it after it has ended."""
+    frames = plugin_answer(session, "window-frames::history")["frames"]
+    return next((frame["states"] for frame in frames if frame["app_id"] == client.window["app_id"]), [])
 
 
 def placed(frame: dict | None) -> bool:
