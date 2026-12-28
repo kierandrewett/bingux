@@ -164,6 +164,40 @@ jobs:
           if [ "${{ matrix.task }}" = test ]; then
             gnoblin-src/scripts/ci-install-system-libraries.sh
           fi
+      - uses: actions/checkout@v4
+        if: matrix.task == 'test'
+        with:
+          repository: GNOME/adwaita-fonts
+          ref: "49.0"
+          path: adwaita-fonts
+      - name: The fonts the tests are written against
+        # The contract tests compare the pixels of text, and the interface font is Adwaita Sans (`theme::font_family`). Where it is
+        # not installed the interface draws with the fontconfig default sans-serif, a face of other metrics, and the calendar's
+        # empty agenda showed three blocks of ink where it expects two. The runner therefore gets the fonts of the development
+        # environment: the same Debian packages, and Adwaita Sans and Mono 49.0 from the upstream tag, each file checked against
+        # the hash of the file that environment is provisioned with.
+        if: matrix.task == 'test'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            fonts-inter fonts-noto fonts-noto-cjk fonts-noto-cjk-extra fonts-noto-color-emoji fonts-noto-extra \
+            fonts-noto-ui-core fonts-noto-ui-extra fonts-noto-unhinted
+          (
+            cd adwaita-fonts
+            sha256sum --check --strict - <<'EOF'
+          8381c33b9a44f066f2b99dba3d416a2342891e28c956a35dfd8d16ee2987e6d4  sans/AdwaitaSans-Regular.ttf
+          a3dc55af75f746756596dca37f3ff7c0f0b015f2fd2e87f2cf0ef4a69d4f3015  sans/AdwaitaSans-Italic.ttf
+          3c1b7072fe32be57cd7a603513e6caf5af498011bbf12372aee5fc790a3762f5  mono/AdwaitaMono-Regular.ttf
+          0754849ae9c9c2b672ecacd4a00bfe0b1f2597b28ab4b60607848dcd9322c032  mono/AdwaitaMono-Bold.ttf
+          8106aaea42da7be91722f5afba21d0c0718ec8b75b6ceeae9457f39901d61b10  mono/AdwaitaMono-Italic.ttf
+          5f9d1f301623153afa8d4e6ff71ad3bd4eaf47738e9a8fbe4a0039869ac4fc1a  mono/AdwaitaMono-BoldItalic.ttf
+          EOF
+          )
+          sudo install -d /usr/local/share/fonts/adwaita
+          sudo install -m 0644 adwaita-fonts/sans/*.ttf adwaita-fonts/mono/*.ttf /usr/local/share/fonts/adwaita/
+          sudo fc-cache -f
+          fc-match "Adwaita Sans"
+          fc-match "Adwaita Mono"
+          fc-match sans-serif
       - name: The Vivarium crates the shell workspace patches in
         # `shell/Cargo.toml` patches `vivarium` and `vivarium-sys` from the repository next to this one, which is private
         # and no crate of the workspace uses (the lockfile lists both as unused patches). Cargo still reads the path, so
