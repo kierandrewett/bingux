@@ -445,13 +445,8 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
                     })
                     .collect(),
             );
-            if app.faded {
-                face = face.desaturate(1.0);
-            }
         }
-        at(margin, margin, icon, body_height.max(0.0))
-            .opacity(if app.faded { 0.5 } else { 1.0 })
-            .child(face)
+        at(margin, margin, icon, body_height.max(0.0)).child(face)
     });
     let text = app.label.as_ref().map(|words| {
         let height = if app.show_icon { 16.0 } else { icon };
@@ -529,15 +524,23 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
             None,
         )
     });
-    rect()
-        .position(Position::new_absolute().left(0.0).top(0.0))
-        .width(Size::px(item))
-        .height(Size::px(item))
+    // A failed launch fades and greys what `AppIcon.qml` holds: the icon, its label and its notification, audio and Steam badges
+    // (`Dock.qml:2284-2288`: the opacity and the `MultiEffect` are on the `AppIcon` item, which owns them). The failure and pin
+    // badges are `additionalBadges` that the dock itself holds beside the icon (`Dock.qml:2309-2328`), so they keep their colours.
+    // Without effects (the flat palette, the QML's software rendering) the icon is faded and not greyed.
+    let icon_item = at(0.0, 0.0, item, item)
+        .opacity(if app.faded { 0.5 } else { 1.0 })
+        .desaturate((app.faded && app.effects).then_some(1.0))
         .maybe_child(image)
         .maybe_child(text)
         .maybe_child(steam)
         .maybe_child(notification)
-        .maybe_child(audio)
+        .maybe_child(audio);
+    rect()
+        .position(Position::new_absolute().left(0.0).top(0.0))
+        .width(Size::px(item))
+        .height(Size::px(item))
+        .child(icon_item)
         .maybe_child(failure)
         .maybe_child(pin)
 }

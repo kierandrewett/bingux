@@ -6,7 +6,7 @@
 //! in Settings shows the icon the dock shows: the theme the desktop names
 //! ([`crate::platform::appearance::icon_theme`]) and the themes it inherits,
 //! then `hicolor`, then `/usr/share/pixmaps`. A name that is an absolute path
-//! is used as it is, and a name of the bundled symbolic set is drawn from the set,
+//! or a `file://` URI is used as that file, and a name of the bundled symbolic set is drawn from the set,
 //! tinted, before the theme is asked. An icon that cannot be found is drawn as a tile with the
 //! generic application glyph, never as an empty gap.
 
@@ -264,9 +264,15 @@ fn file_in(dir: &Path, name: &str) -> Option<IconFile> {
     None
 }
 
+/// The file an icon name is: an absolute path, or a `file:` URI (a Steam game's cached icon is one, `AppIcon.qml` takes a `file://`
+/// source as a file), which is decoded to its path here, once, for every caller of [`app_icon`].
+fn named_file(name: &str) -> Option<PathBuf> {
+    crate::platform::apps::path_of_file_uri(name)
+        .or_else(|| name.starts_with('/').then(|| PathBuf::from(name)))
+}
+
 fn find(name: &str, size: u32) -> Option<IconFile> {
-    if name.starts_with('/') {
-        let path = PathBuf::from(name);
+    if let Some(path) = named_file(name) {
         // An AppImage icon often has no extension: look at the first bytes.
         let vector = match path.extension() {
             Some(ext) => ext == "svg",
@@ -800,6 +806,23 @@ mod slot_tests {
     fn an_empty_name_is_the_generic_glyph_at_once() {
         assert_eq!(slot_of("", &None), IconSlot::Generic);
         assert_eq!(slot_of("", &Some(Some(file()))), IconSlot::Generic);
+    }
+
+    #[test]
+    fn a_file_uri_names_the_file_it_points_at_as_a_path_does() {
+        let dir = std::env::temp_dir().join(format!("bingux-ui-icon-uri-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory for the icon");
+        let path = dir.join("a game %1.png");
+        std::fs::write(&path, b"not decoded here").expect("the icon is written");
+        let uri = crate::platform::apps::file_uri(&path);
+        assert!(uri.starts_with("file:///") && uri.contains("%20"), "{uri}");
+        let by_path = resolve(path.to_str().expect("a UTF-8 path"), 64).expect("the path is found");
+        let by_uri = resolve(&uri, 64).expect("the URI is found");
+        assert_eq!(by_uri, by_path);
+        assert_eq!(by_uri.path, path);
+        // A file that is not there, and a host that is not this machine, are not found (and do not go to the theme as a name).
+        assert_eq!(resolve("file:///no/such/dir/icon.png", 64), None);
+        assert_eq!(resolve("file://elsewhere/tmp/icon.png", 64), None);
     }
 
     #[test]

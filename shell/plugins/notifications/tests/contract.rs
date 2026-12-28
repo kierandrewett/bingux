@@ -679,7 +679,8 @@ fn dock_at(top: f64, visible: bool) -> Edge {
 #[test]
 fn the_history_list_keeps_clear_of_the_dock_the_dock_reports() {
     let s = setup();
-    // No dock reports: 80 % of the output less 40 is under what the default dock leaves (1080 - 104 - 8 - 40 - 40 = 888).
+    // No dock reports, as in the QML with `desktop.dock` off (`max(104, 96)`): 80 % of the output less 40 is under what is left
+    // (1080 - 104 - 8 - 40 - 40 = 888).
     assert_eq!(s.hub.history_limit(), 824.0);
     // An icon of 80: the dock's edge is at 120, which is over the 104 the default dock keeps; the list still has its 80 %.
     s.hub.follow_dock(&dock_at(120.0, true));
