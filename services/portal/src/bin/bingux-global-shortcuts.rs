@@ -10,7 +10,7 @@ use bingux_portal::identity;
 use bingux_portal::shortcuts::{self, PROVIDER_NAME, PROVIDER_PATH, Provider};
 
 fn main() -> ExitCode {
-    match async_io::block_on(serve()) {
+    match zbus::block_on(serve()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("bingux-global-shortcuts: {error}");
@@ -25,9 +25,9 @@ async fn serve() -> zbus::Result<()> {
         shortcuts::grants_path(),
         identity::current_uid(),
     );
-    let _connection = zbus::connection::Builder::session()?
-        .name(PROVIDER_NAME)?
-        .serve_at(PROVIDER_PATH, provider)?
+    let _connection = zbus::connection::Builder::session()
+        .name(PROVIDER_NAME)
+        .serve_at(PROVIDER_PATH, provider)
         .build()
         .await?;
     // The connection serves requests in the background; keep it alive.

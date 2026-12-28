@@ -2,7 +2,7 @@
 name = "bingux-greeter"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "The bsm login screen and lock screen: a layer-shell client drawn with bingux-ui that talks to the session manager over its control socket."
 publish = false

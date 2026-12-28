@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 use std::{fs, path::Path, time::Duration};
-use zbus::{blocking::Connection, proxy, zvariant::OwnedObjectPath};
+use zbus::{Connection, OwnedObjectPath, block_on, proxy};
 
 const PAM_DIRS: [&str; 2] = ["/etc/pam.d", "/usr/lib/pam.d"];
 const MAX_INCLUDE_DEPTH: usize = 4;
@@ -46,26 +46,21 @@ pub fn probe(user: &str, service: &str) -> Biometrics {
 }
 
 fn fingerprint_enrolled(user: &str) -> bool {
-    let Ok(connection) = Connection::system() else {
-        return false;
-    };
-    let Ok(manager) = ManagerProxyBlocking::new(&connection) else {
-        return false;
-    };
-    let Ok(device_path) = manager.get_default_device() else {
-        return false;
-    };
-    let Ok(device) = DeviceProxyBlocking::builder(&connection)
-        .path(device_path)
-        .and_then(|builder| Ok(builder.cache_properties(zbus::proxy::CacheProperties::No)))
-        .and_then(|builder| builder.build())
-    else {
-        return false;
-    };
     let _ = DBUS_TIMEOUT;
-    device
-        .list_enrolled_fingers(user)
-        .is_ok_and(|fingers| !fingers.is_empty())
+    block_on(async {
+        let connection = Connection::system().await.ok()?;
+        let manager = ManagerProxy::new(&connection).await.ok()?;
+        let device_path = manager.get_default_device().await.ok()?;
+        let device = DeviceProxy::builder(&connection)
+            .path(device_path)
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .ok()?;
+        let fingers = device.list_enrolled_fingers(user).await.ok()?;
+        Some(!fingers.is_empty())
+    })
+    .unwrap_or(false)
 }
 
 /// Reads PAM service files, following `include` and `substack` lines so a

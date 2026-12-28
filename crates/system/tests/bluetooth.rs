@@ -6,7 +6,7 @@ use std::time::Duration;
 use bingux_system::ErrorKind;
 use bingux_system::bluetooth::{Block, Bluetooth};
 use bingux_system::testing::{Fake, PrivateBus, eventually, object_path};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const ADAPTER: &str = "/org/bluez/hci0";
 const MAC: &str = "00:11:22:33:44:55";

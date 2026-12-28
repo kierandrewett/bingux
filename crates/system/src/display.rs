@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 use crate::{Bus, Error, ErrorKind, Result, SignalRule, Watch};
 
@@ -131,9 +131,9 @@ type ModeRow = (
     f64,
     f64,
     Vec<f64>,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
-type MonitorRow = (MonitorSpec, Vec<ModeRow>, HashMap<String, OwnedValue>);
+type MonitorRow = (MonitorSpec, Vec<ModeRow>, HashMap<String, OwnedVariant>);
 type LogicalRow = (
     i32,
     i32,
@@ -141,21 +141,21 @@ type LogicalRow = (
     u32,
     bool,
     Vec<MonitorSpec>,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
 type State = (
     u32,
     Vec<MonitorRow>,
     Vec<LogicalRow>,
-    HashMap<String, OwnedValue>,
+    HashMap<String, OwnedVariant>,
 );
 
 /// One physical monitor of a logical monitor in an `ApplyMonitorsConfig` call: connector, mode id, properties.
-type ApplyMonitor<'a> = (String, String, HashMap<String, Value<'a>>);
+type ApplyMonitor<'a> = (String, String, HashMap<String, Variant<'a>>);
 /// One logical monitor in an `ApplyMonitorsConfig` call: x, y, scale, transform, primary, its physical monitors.
 type ApplyLogical<'a> = (i32, i32, f64, u32, bool, Vec<ApplyMonitor<'a>>);
 
-fn flag(props: &HashMap<String, OwnedValue>, key: &str) -> bool {
+fn flag(props: &HashMap<String, OwnedVariant>, key: &str) -> bool {
     props
         .get(key)
         .and_then(|value| value.downcast_ref::<bool>().ok())
@@ -245,7 +245,7 @@ impl Displays {
             ApplyMethod::Temporary => 1u32,
             ApplyMethod::Persistent => 2u32,
         };
-        let properties: HashMap<String, Value<'_>> = HashMap::new();
+        let properties: HashMap<String, Variant<'_>> = HashMap::new();
         self.bus.call_unit(
             SERVICE,
             OBJECT,
