@@ -18,6 +18,10 @@ scripts/verify-packages.sh   installs the packages in a clean container, checks 
 its own CI; Bingux builds none of Gnoblin and depends on the packages Gnoblin
 publishes.
 
+The shell's plugins record Gnoblin's libraries as needed (`libgnoblin-core.so.1` and its siblings). `make shell-plugins`
+links generated stand-ins that carry those names, so the prefix build needs no Gnoblin install, and the compositor resolves
+the real libraries from the `gnoblin` package at run time. Set `GNOBLIN_PREFIX` to link the libraries of an install instead.
+
 ## The packages
 
 | Package           | What it is                                                                                  |

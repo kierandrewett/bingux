@@ -6809,11 +6809,3 @@ dependencies = [
  "syn 2.0.119",
  "winnow 0.7.15",
 ]
-
-[[patch.unused]]
-name = "vivarium"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "vivarium-sys"
-version = "0.1.0"
