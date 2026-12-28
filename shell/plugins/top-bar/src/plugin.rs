@@ -230,8 +230,10 @@ impl Plugin {
 
     /// Asks the seat for the layout `kind` and `id` of the list the bar holds, for a caller that is not the bar's own menu (the
     /// lock screen, through `top-bar::keyboard-select`). The bar's selection state is left alone: the seat answers with a change of
-    /// `active_input_source`, which the bar follows like any other. The call is sent, not awaited: a caller that needs to know the
-    /// layout changed reads `top-bar::keyboard` again.
+    /// `active_input_source`, which the bar follows like any other. The call is sent, not awaited, because an export answers in the
+    /// turn it runs in (`Host::export` takes `FnMut(&[Val]) -> Result<Val>`) and the seat's change event reaches this thread in a
+    /// later turn: an export that waited for it would block the thread that delivers it. A caller that needs to know the layout
+    /// changed reads `top-bar::keyboard` again within a bound of its own.
     fn select_layout(&self, kind: &str, id: &str) -> Result<(), String> {
         let keyboard = self.hub.model.keyboard.peek().clone();
         let index = keyboard
