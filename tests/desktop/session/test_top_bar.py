@@ -18,6 +18,7 @@ reason, are listed in `DIFFERENCES` below and checked by nothing: they are what 
 
 from __future__ import annotations
 
+import json
 import stat
 import time
 
@@ -613,6 +614,36 @@ def test_super_space_cycles_the_keyboard_layouts_and_the_selector_shows_the_one_
     session.key("Super_L", "Shift_L", "space")
     session.wait_until(lambda: not layout_differs(session, third), 10, "Shift to go back to the last layout")
     session.screenshot("layout-last")
+    session.log_report().assert_clean()
+
+
+def call_export(session: Session, name: str, *arguments: str) -> dict:
+    """What `gnoblinctl plugin call NAME` answers, read as the JSON text the bar's exports give."""
+    answer = session._gnoblin_json("plugin", "call", "--", name, *arguments)["answer"]
+    return json.loads(answer) if isinstance(answer, str) else answer
+
+
+def current_layout(session: Session) -> str:
+    return call_export(session, "top-bar::keyboard")["currentInputSource"]["id"]
+
+
+def test_a_client_outside_the_session_lists_the_layouts_and_selects_one_through_the_bars_exports(start):
+    """`top-bar::keyboard` answers the seat's layouts and the one in use; `top-bar::keyboard-select TYPE ID` makes the seat switch
+    (the lock screen, which is not a plugin, reads and changes the layout this way), and a layout the list lacks is refused."""
+    session = start(layouts=("us", "de", "fr"), metrics=False)
+    listed = call_export(session, "top-bar::keyboard")
+    assert listed["desktopStateAvailable"] is True
+    assert [source["id"] for source in listed["inputSources"]] == ["us", "de", "fr"]
+    assert {source["type"] for source in listed["inputSources"]} == {"xkb"}
+    assert all(source["shortName"] and source["displayName"] for source in listed["inputSources"])
+    assert current_layout(session) == "us"
+    first = layout_bar(session)
+    assert call_export(session, "top-bar::keyboard-select", "xkb", "de") == {"ok": True}
+    session.wait_until(lambda: current_layout(session) == "de", 10, "the seat to switch to the second layout")
+    session.wait_until(lambda: layout_differs(session, first), 10, "the bar's selector to follow the seat")
+    refused = call_export(session, "top-bar::keyboard-select", "xkb", "zz")
+    assert refused["ok"] is False and "zz" in refused["error"], refused
+    assert current_layout(session) == "de", "a refused choice leaves the layout"
     session.log_report().assert_clean()
 
 

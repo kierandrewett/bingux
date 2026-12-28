@@ -228,6 +228,23 @@ impl Plugin {
             .is_some_and(|menu| menu.panel == Panel::Keyboard)
     }
 
+    /// Asks the seat for the layout `kind` and `id` of the list the bar holds, for a caller that is not the bar's own menu (the
+    /// lock screen, through `top-bar::keyboard-select`). The bar's selection state is left alone: the seat answers with a change of
+    /// `active_input_source`, which the bar follows like any other. The call is sent, not awaited: a caller that needs to know the
+    /// layout changed reads `top-bar::keyboard` again.
+    fn select_layout(&self, kind: &str, id: &str) -> Result<(), String> {
+        let keyboard = self.hub.model.keyboard.peek().clone();
+        let index = keyboard
+            .sources
+            .iter()
+            .position(|source| source.kind == kind && source.id == id)
+            .ok_or_else(|| format!("the seat lists no keyboard layout {kind}:{id}"))?;
+        let index = i64::try_from(index).map_err(|error| error.to_string())?;
+        let seat = self.host.seat().map_err(|error| error.to_string())?;
+        seat.select_input_source(index)
+            .map_err(|error| error.to_string())
+    }
+
     /// Chooses layout `index` of the seat's list (`selectSource`, `InputSourceSelector.qml:88-95`). The one asked for last waits
     /// in a single place while a call is awaited, so a press that comes then replaces an earlier one that has not gone out, and
     /// goes out when the call returns. `keep_open` is whether the menu stays up when the call has returned.
@@ -1170,6 +1187,24 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Ok(Val::Text(
                 for_privacy.hub.model.privacy.peek().status().to_string(),
             ))
+        })?;
+    }
+    {
+        let for_list = plugin.clone();
+        host.export("top-bar::keyboard", move |_| {
+            Ok(Val::Text(
+                for_list.hub.model.keyboard.peek().answer().to_string(),
+            ))
+        })?;
+        let for_select = plugin.clone();
+        host.export("top-bar::keyboard-select", move |args| {
+            let kind = bingux_shell_host::args::text_or_empty(args, 0);
+            let id = bingux_shell_host::args::text_or_empty(args, 1);
+            let answer = match for_select.select_layout(&kind, &id) {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => serde_json::json!({ "ok": false, "error": error }),
+            };
+            Ok(Val::Text(answer.to_string()))
         })?;
     }
     let started = bingux_shell_host::start(g, move |shell| {

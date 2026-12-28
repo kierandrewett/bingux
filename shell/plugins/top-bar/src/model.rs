@@ -243,6 +243,28 @@ pub struct Keyboard {
     pub cycling: bool,
 }
 
+impl Keyboard {
+    /// The JSON of `top-bar::keyboard`: `desktopStateAvailable`, `inputSources` (type, id, shortName, displayName) and
+    /// `currentInputSource` (one of them, or null). `bingux_statusd_client::input::layouts_of` reads it, as the lock screen
+    /// does: that program is not a plugin and reaches the seat only through this export. An index the list lacks is no
+    /// layout in use.
+    pub fn answer(&self) -> serde_json::Value {
+        let one = |source: &bingux_statusd_client::input::Source| {
+            serde_json::json!({
+                "type": source.kind,
+                "id": source.id,
+                "shortName": source.short_name,
+                "displayName": source.display_name,
+            })
+        };
+        serde_json::json!({
+            "desktopStateAvailable": self.available,
+            "inputSources": self.sources.iter().map(one).collect::<Vec<_>>(),
+            "currentInputSource": self.current.and_then(|index| self.sources.get(index)).map(one),
+        })
+    }
+}
+
 /// One icon of the tray.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrayItem {
@@ -521,6 +543,63 @@ mod tests {
         assert_eq!(
             status["microphoneApps"],
             serde_json::json!([{ "name": "Recorder", "detail": "Built-in microphone" }])
+        );
+    }
+
+    fn layout(id: &str, short: &str, name: &str) -> bingux_statusd_client::input::Source {
+        bingux_statusd_client::input::Source {
+            kind: "xkb".to_owned(),
+            id: id.to_owned(),
+            short_name: short.to_owned(),
+            display_name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_keyboard_answer_is_what_the_lock_screens_reader_takes_back() {
+        use bingux_statusd_client::input::{Layouts, layouts_of};
+        let keyboard = Keyboard {
+            available: true,
+            sources: vec![
+                layout("gb", "GB", "English (UK)"),
+                layout("de", "DE", "German"),
+            ],
+            current: Some(1),
+            ..Keyboard::default()
+        };
+        let answer = keyboard.answer();
+        assert_eq!(answer["desktopStateAvailable"], true);
+        assert_eq!(answer["inputSources"][0]["displayName"], "English (UK)");
+        assert_eq!(answer["currentInputSource"]["id"], "de");
+        assert_eq!(
+            layouts_of(&answer),
+            Some(Some(Layouts {
+                sources: keyboard.sources.clone(),
+                current: Some(1),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_seat_that_tells_no_layouts_or_cannot_be_read_gives_the_reader_no_layout_in_use() {
+        use bingux_statusd_client::input::{Layouts, layouts_of};
+        let empty = Keyboard {
+            available: true,
+            ..Keyboard::default()
+        };
+        assert_eq!(
+            empty.answer()["currentInputSource"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            layouts_of(&empty.answer()),
+            Some(Some(Layouts::default())),
+            "a seat that lists nothing is a list with no row"
+        );
+        assert_eq!(
+            layouts_of(&Keyboard::default().answer()),
+            Some(None),
+            "a seat that cannot be read has no selector"
         );
     }
 }
