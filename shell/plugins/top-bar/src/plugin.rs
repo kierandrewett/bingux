@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::Say;
@@ -29,7 +29,7 @@ use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::hooks::{InputKind, Verdict};
 use gnoblin::services::Val;
 use gnoblin::tree::Value;
-use gnoblin::{Gnoblin, Host, LogLevel, Subscription};
+use gnoblin::{Gnoblin, Host, LogLevel};
 
 use crate::clock;
 use crate::config::Config;
@@ -74,9 +74,9 @@ pub struct Plugin {
     pending: RefCell<Option<(String, String)>>,
     /// Whether the menu stays up when the call that is out returns (`keepOpenAfterSelection`).
     keep_open: std::cell::Cell<bool>,
-    /// The input filter that hears Super let go, taken only while Super+Space holds the layouts' menu open.
-    release: RefCell<Option<Subscription>>,
-    /// Set by that filter on the compositor's thread when Super goes up; read on the plugin's thread when the wake comes.
+    /// The Super keys that are down, one bit for each of [`SUPER`], kept by the input filter of `follow_super`.
+    held: Arc<AtomicU8>,
+    /// Set by that filter on the compositor's thread when a Super key goes up; read on the plugin's thread when the wake comes.
     released: Arc<AtomicBool>,
     wake: LateWaker,
     tray: crate::tray::Handle,
@@ -126,7 +126,7 @@ impl Plugin {
             gnoblin: RefCell::default(),
             pending: RefCell::default(),
             keep_open: std::cell::Cell::default(),
-            release: RefCell::default(),
+            held: Arc::default(),
             released: Arc::default(),
             wake: wake.clone(),
             tray: crate::tray::start(wake),
@@ -341,35 +341,46 @@ impl Plugin {
         if !up {
             self.show_menu(Slot::Keyboard, Panel::Keyboard, MenuKind::Keyboard(next));
         }
-        self.watch_release();
         self.select_source(index, true);
+        // Super was let go before this turn (a quick tap): the filter saw the release first, so the menu closes now.
+        if self.held.load(Ordering::SeqCst) == 0 {
+            self.finish_cycle();
+        }
         true
     }
 
-    /// Takes the input filter that hears Super let go, if it has not been taken. It is there only while Super+Space holds the
-    /// menu open: a binding hears no release, an input filter hears every key.
-    fn watch_release(&self) {
-        if self.release.borrow().is_some() {
-            return;
-        }
-        self.released.store(false, Ordering::SeqCst);
-        let (flag, wake) = (Arc::clone(&self.released), self.wake.clone());
+    /// Starts the input filter that follows the Super keys for the life of the plugin. A binding hears a press and no release, and
+    /// a filter installed when the binding fires could come after a quick tap's release, so this one is always there: it keeps
+    /// which Super keys are down in `held`, and on a release sets `released` and wakes the plugin thread. It does nothing else and
+    /// passes every event on, and its cost is a keysym compare on each key event.
+    fn follow_super(&self) {
+        let (held, flag, wake) = (
+            Arc::clone(&self.held),
+            Arc::clone(&self.released),
+            self.wake.clone(),
+        );
         let installed = self.host.input_filter(0, move |event, _| {
-            if event.kind == InputKind::Key && !event.pressed() && SUPER.contains(&event.keysym) {
-                flag.store(true, Ordering::SeqCst);
-                wake.wake();
+            if event.kind == InputKind::Key
+                && let Some(bit) = SUPER.iter().position(|keysym| *keysym == event.keysym)
+            {
+                if event.pressed() {
+                    held.fetch_or(1 << bit, Ordering::SeqCst);
+                } else {
+                    held.fetch_and(!(1 << bit), Ordering::SeqCst);
+                    flag.store(true, Ordering::SeqCst);
+                    wake.wake();
+                }
             }
             Verdict::Pass
         });
         match installed {
-            Ok(subscription) => *self.release.borrow_mut() = Some(subscription),
-            Err(error) => {
-                self.host.say(
-                    LogLevel::Warn,
-                    &format!("top-bar: Super let go cannot be heard, so the menu does not wait for it: {error}"),
-                );
-                self.finish_cycle();
+            Ok(subscription) => {
+                let _ = subscription.keep();
             }
+            Err(error) => self.host.say(
+                LogLevel::Warn,
+                &format!("top-bar: Super let go cannot be heard, so the layouts' menu does not wait for it: {error}"),
+            ),
         }
     }
 
@@ -380,12 +391,8 @@ impl Plugin {
         }
     }
 
-    /// Gives the input filter back and closes a menu that Super+Space opened (`finishCycle`).
+    /// Closes a menu that Super+Space opened (`finishCycle`).
     fn finish_cycle(&self) {
-        let held = self.release.borrow_mut().take();
-        if let Some(subscription) = held {
-            let _ = subscription.unsubscribe();
-        }
         let keyboard = self.hub.model.keyboard.peek().clone();
         if keyboard.cycling {
             self.close_menu();
@@ -583,10 +590,6 @@ impl Plugin {
                     return true;
                 }
                 // `openMenu`: the layout in use is lit, and the menu takes the keyboard as any other.
-                let held = self.release.borrow_mut().take();
-                if let Some(subscription) = held {
-                    let _ = subscription.unsubscribe();
-                }
                 let keyboard = Keyboard {
                     error: false,
                     selected: None,
@@ -961,6 +964,7 @@ pub fn read_arrangement() -> Result<crate::layout::Arrangement, String> {
 fn bind_cycle(g: &Gnoblin, plugin: &Rc<Plugin>) {
     use gnoblin::stdlib::prelude::*;
     let host = g.host();
+    plugin.follow_super();
     let seat = match g.input().and_then(|input| input.primary()) {
         Ok(seat) => seat,
         Err(error) => {

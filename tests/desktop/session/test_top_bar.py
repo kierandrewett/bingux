@@ -699,6 +699,26 @@ def test_super_space_holds_the_layout_menu_open_while_super_is_down_and_closes_i
     session.log_report().assert_clean()
 
 
+def test_a_quick_tap_of_super_space_moves_one_layout_and_leaves_no_menu_open(start):
+    """Super let go before the plugin has turned to the press must not leave the menu up: the filter that follows the Super keys is
+    always on, so the release is known when the press is handled. Three quick taps from three layouts are three steps."""
+    session = start(layouts=("us", "de", "fr"), metrics=False)
+    first = layout_bar(session)
+    before = idle(session)
+    for step in range(1, 4):
+        session.key_down("Super_L", settle=0.0)
+        session.key_tap("space", settle=0.0)
+        session.key_up("Super_L", settle=0.0)
+        time.sleep(1.0)
+        back = step == 3
+        assert layout_differs(session, first) != back, (
+            f"after tap {step} the label is {'the first' if back else 'another'} layout"
+        )
+        closed = session.capture().changed_fraction(before, below_bar(session)) < 0.0005
+        assert closed, f"the menu is closed after tap {step}"
+    session.log_report().assert_clean()
+
+
 def test_presses_of_space_that_come_while_a_choice_is_awaited_are_not_lost(start):
     """`InputSourceSelector.qml:88-102`: a layout chosen while a call is out waits in one place, and the press that came last is
     the one sent when the call returns. Three presses sent together from the first of four layouts end on the fourth."""

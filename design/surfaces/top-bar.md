@@ -146,9 +146,11 @@ A row of the Processes or Services table has a tooltip of its own (`ProcessTable
   read from `XKB_CONFIG_ROOT` or `/usr/share/X11/xkb`): "English (US)", "English (UK, Dvorak)"; a layout the registry lacks is
   named by its id. Super+Space and Super+Shift+Space are bindings on the main seat (`bind_cycle`) and work as the QML's shortcut
   session does (`InputSourceSelector.qml:105-143`): each press lights the next row of the menu (the previous one with Shift) and
-  asks for that layout at once, and the menu stays up while Super is down. A binding hears no release, so the plugin takes an
-  input filter (`Host::input_filter`) with the first press and gives it back when the menu closes; the filter sees every key and
-  passes it on, and posts a wake when a Super key goes up, which closes the menu in the plugin's next turn (`finishCycle`). A press
+  asks for that layout at once, and the menu stays up while Super is down. A binding hears no release, so the plugin keeps an
+  input filter (`Host::input_filter`) for its whole life that follows the Super keys: it holds which are down, sets a flag and wakes
+  the plugin thread when one goes up, and passes every event on (its cost is a keysym compare on each key). A filter installed
+  when the binding fires could come after a quick tap's release, so the press checks the held keys when it is handled and closes
+  the menu at once when none is down; otherwise the wake closes it in the plugin's next turn (`finishCycle`). A press
   that comes while a call is out replaces any layout still waiting (`pendingSource`), and the last one goes when the call returns.
 - Screen sharing, recordings by other applications and location need a capture list and a location-in-use property the SDK
   lacks (Gnoblin issue #964). Their indicators and stop actions are not drawn. `Privacy.camera_in_use` also turns on while a screen
