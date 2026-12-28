@@ -2298,7 +2298,7 @@ fn input_paints_only_what_the_content_says_changed() {
 }
 
 #[test]
-fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one() {
+fn two_pictures_written_before_the_compositor_answers_both_go_each_naming_what_it_changed() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
     rig.shell.add_surface(bar_spec(), probe_factory(&seen));
@@ -2307,8 +2307,9 @@ fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one()
     let node = rig.node("bar DP-1");
     let before = rig.stage().picture_writes(node);
 
-    // Two turns before the compositor takes a transaction: it keeps the last write of a property, so the first picture is
-    // never seen, and the second's rows are whole but its damage is only what changed since the first.
+    // Two turns before the compositor takes a transaction. A picture's rows are whole but its damage names only what changed since
+    // the picture before it, so the tree client keeps every picture and the compositor repaints the damage of each: the shell
+    // does not repeat the first picture's damage in the second.
     seen.borrow_mut().damage = Some(vec![[0, 0, 64, 8]]);
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
@@ -2318,18 +2319,15 @@ fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one()
     rig.stage().sync();
     assert_eq!(
         rig.stage().picture_writes(node),
-        before + 1,
-        "the two pictures went as one write"
+        before + 2,
+        "the two pictures went as two writes"
     );
-    let mut damage = picture(&mut rig, node).damage;
-    damage.sort_unstable();
     assert_eq!(
-        damage,
-        [[0, 0, 64, 8], [128, 16, 64, 8]],
-        "the picture the compositor has names what the dropped one changed as well"
+        rig.stage().picture_damage(node)[before..],
+        [vec![[0, 0, 64, 8]], vec![[128, 16, 64, 8]]],
+        "each picture names what it changed, in the order they were written"
     );
 
-    // Once the compositor has answered, a picture names only what it changed.
     rig.turn();
     seen.borrow_mut().damage = Some(vec![[300, 0, 10, 10]]);
     rig.shell.handle().repaint(node);
