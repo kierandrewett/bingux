@@ -5,7 +5,7 @@
 //! read again. Nothing here draws, localises or needs an async runtime; the
 //! callers turn errors and states into words.
 //!
-//! Every backend talks to its service over D-Bus (zbus' blocking API) and
+//! Every backend talks to its service over D-Bus, each call blocking the calling thread, and
 //! takes a [`Bus`], so a test hands it a private bus with a [`testing::Fake`]
 //! in place of NetworkManager, BlueZ, UPower and the others.
 //!

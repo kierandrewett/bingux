@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bingux_system::Bus;
 use bingux_system::testing::{Fake, PrivateBus, array_of, dict_sv, object_path};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 pub const ROOT: &str = "/org/freedesktop/NetworkManager";
 pub const NM: &str = "org.freedesktop.NetworkManager";
@@ -15,14 +15,14 @@ pub const SETTINGS: &str = "/org/freedesktop/NetworkManager/Settings";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
-pub type Sections = HashMap<String, HashMap<String, OwnedValue>>;
+pub type Sections = HashMap<String, HashMap<String, OwnedVariant>>;
 
-pub fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
-    let value: Value<'static> = value.into();
+pub fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
+    let value: Variant<'static> = value.into();
     value.try_to_owned().unwrap()
 }
 
-pub fn section(entries: Vec<(&str, Value<'static>)>) -> HashMap<String, OwnedValue> {
+pub fn section(entries: Vec<(&str, Variant<'static>)>) -> HashMap<String, OwnedVariant> {
     entries
         .into_iter()
         .map(|(key, value)| (key.to_string(), owned(value)))
@@ -33,15 +33,15 @@ pub fn profile(
     id: &str,
     uuid: &str,
     kind: &str,
-    extra: Vec<(&str, Vec<(&str, Value<'static>)>)>,
+    extra: Vec<(&str, Vec<(&str, Variant<'static>)>)>,
 ) -> Sections {
     let mut sections = Sections::new();
     sections.insert(
         "connection".into(),
         section(vec![
-            ("id", Value::from(id.to_string())),
-            ("uuid", Value::from(uuid.to_string())),
-            ("type", Value::from(kind.to_string())),
+            ("id", Variant::from(id.to_string())),
+            ("uuid", Variant::from(uuid.to_string())),
+            ("type", Variant::from(kind.to_string())),
         ]),
     );
     for (name, entries) in extra {
@@ -181,7 +181,7 @@ pub fn start() -> Nm {
     fake.method(
         "org.freedesktop.NetworkManager.Device.Wireless",
         "RequestScan",
-        |_, _, _: (HashMap<String, OwnedValue>,)| Ok(()),
+        |_, _, _: (HashMap<String, OwnedVariant>,)| Ok(()),
     );
     fake.method(
         "org.freedesktop.NetworkManager.Device",
@@ -258,7 +258,7 @@ pub fn start() -> Nm {
                 let mut out = Sections::new();
                 if let Some(section) = profile.sections.get(&name) {
                     // Secrets are the `psk` and `wep-key0` keys.
-                    let secrets: HashMap<String, OwnedValue> = section
+                    let secrets: HashMap<String, OwnedVariant> = section
                         .iter()
                         .filter(|(key, _)| {
                             matches!(key.as_str(), "psk" | "wep-key0" | "private-key")
@@ -450,6 +450,6 @@ pub fn add_saved(nm: &Nm, sections: Sections) -> String {
     add_profile(&nm.fake, &nm.world, sections)
 }
 
-pub fn dict(entries: Vec<(&str, Value<'static>)>) -> Value<'static> {
+pub fn dict(entries: Vec<(&str, Variant<'static>)>) -> Variant<'static> {
     dict_sv(entries)
 }

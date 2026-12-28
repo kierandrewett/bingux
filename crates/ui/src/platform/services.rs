@@ -4,7 +4,7 @@
 //! Nothing needs to ask first: every platform call degrades by itself. This is
 //! for presenting the state, not for guarding a call.
 
-use zbus::blocking::Connection;
+use zbus::{Connection, block_on};
 
 use super::bus;
 
@@ -27,18 +27,21 @@ pub struct Services {
 /// Whether `name` has an owner on the bus `connection` is on, or the bus can
 /// start a service for it.
 fn offered(connection: &Connection, names: &[&'static str]) -> zbus::Result<Vec<bool>> {
-    let proxy = zbus::blocking::fdo::DBusProxy::new(connection)?;
-    let activatable = proxy.list_activatable_names().unwrap_or_default();
-    names
-        .iter()
-        .map(|name| -> zbus::Result<bool> {
+    block_on(async {
+        let proxy = zbus::fdo::DBusProxy::new(connection).await?;
+        let activatable = proxy.list_activatable_names().await.unwrap_or_default();
+        let mut found = Vec::with_capacity(names.len());
+        for name in names {
             let bus_name = zbus::names::BusName::try_from(*name)?;
-            Ok(proxy.name_has_owner(bus_name).unwrap_or(false)
-                || activatable
-                    .iter()
-                    .any(|candidate| candidate.as_str() == *name))
-        })
-        .collect()
+            found.push(
+                proxy.name_has_owner(bus_name).await.unwrap_or(false)
+                    || activatable
+                        .iter()
+                        .any(|candidate| candidate.as_str() == *name),
+            );
+        }
+        Ok(found)
+    })
 }
 
 /// Ask the buses which of the services are there. Blocks for at most a few
@@ -68,7 +71,7 @@ pub fn services() -> Services {
         }
     }
     let system = bus::within(bus::ANSWER_WITHIN, || {
-        let connection = Connection::system().ok()?;
+        let connection = block_on(Connection::system()).ok()?;
         offered(&connection, &["org.freedesktop.login1"]).ok()
     });
     found.logind = system.flatten().is_some_and(|answers| answers[0]);

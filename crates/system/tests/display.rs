@@ -9,12 +9,12 @@ use bingux_system::display::{
     ApplyMethod, Displays, Gsettings, Night, NightLight, kelvin_for_level, kelvin_level,
 };
 use bingux_system::testing::{Fake, PrivateBus};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 const SERVICE: &str = "org.gnome.Mutter.DisplayConfig";
 const OBJECT: &str = "/org/gnome/Mutter/DisplayConfig";
 
-type Props = HashMap<String, OwnedValue>;
+type Props = HashMap<String, OwnedVariant>;
 type Mode = (String, i32, i32, f64, f64, Vec<f64>, Props);
 /// One logical monitor as `ApplyMonitorsConfig` receives it: x, y, scale, transform, primary, (connector, mode, props).
 type Logical = (i32, i32, f64, u32, bool, Vec<(String, String, Props)>);
@@ -22,7 +22,7 @@ type Logical = (i32, i32, f64, u32, bool, Vec<(String, String, Props)>);
 fn flags(entries: &[(&str, bool)]) -> Props {
     entries
         .iter()
-        .map(|(key, on)| (key.to_string(), Value::from(*on).try_to_owned().unwrap()))
+        .map(|(key, on)| (key.to_string(), Variant::from(*on).try_to_owned().unwrap()))
         .collect()
 }
 
@@ -52,7 +52,7 @@ fn mutter(bus: &PrivateBus, serial: u32) -> (Fake, Arc<Mutex<Vec<String>>>) {
         let mut names = Props::new();
         names.insert(
             "display-name".into(),
-            Value::from("Dell U2720Q".to_string())
+            Variant::from("Dell U2720Q".to_string())
                 .try_to_owned()
                 .unwrap(),
         );

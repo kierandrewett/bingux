@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use zbus::blocking::{Connection, MessageIterator};
+use futures_lite::StreamExt;
 use zbus::message::Type as MessageType;
-use zbus::zvariant::{DynamicType, OwnedValue, Type, Value};
+use zbus::{Connection, DynamicType, MessageStream, OwnedVariant, Type, Variant, block_on};
 
 use crate::Bus;
 
@@ -89,10 +89,10 @@ impl Drop for PrivateBus {
     }
 }
 
-type Interfaces = BTreeMap<String, BTreeMap<String, OwnedValue>>;
+type Interfaces = BTreeMap<String, BTreeMap<String, OwnedVariant>>;
 type Handler =
     Arc<dyn Fn(&Fake, &str, &zbus::Message) -> Result<(), (String, String)> + Send + Sync>;
-type SetHook = Arc<dyn Fn(&Fake, &str, &str, &OwnedValue) + Send + Sync>;
+type SetHook = Arc<dyn Fn(&Fake, &str, &str, &OwnedVariant) + Send + Sync>;
 
 struct Inner {
     connection: Connection,
@@ -111,8 +111,8 @@ pub struct Fake {
     inner: Arc<Inner>,
 }
 
-fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
-    let value: Value<'static> = value.into();
+fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
+    let value: Variant<'static> = value.into();
     value
         .try_to_owned()
         .expect("a value without file descriptors")
@@ -133,12 +133,14 @@ impl Fake {
                 calls: Mutex::default(),
             }),
         };
-        // The iterator exists before the name is requested, so a call that
+        // The stream exists before the name is requested, so a call that
         // arrives at once is not lost.
-        let messages = MessageIterator::from(&fake.inner.connection);
+        let mut messages = MessageStream::from(&fake.inner.connection);
         let serving = fake.clone();
         std::thread::spawn(move || {
-            for message in messages {
+            // Each message is awaited on its own: `dispatch` blocks on the
+            // connection too, and a `block_on` cannot nest.
+            while let Some(message) = block_on(messages.next()) {
                 let Ok(message) = message else { continue };
                 if message.message_type() != MessageType::MethodCall {
                     continue;
@@ -147,9 +149,46 @@ impl Fake {
             }
         });
         if let Some(name) = name {
-            connection.request_name(name).expect("own the service name");
+            block_on(connection.request_name(name)).expect("own the service name");
         }
         fake
+    }
+
+    fn reply<B>(&self, call: &zbus::message::Header<'_>, body: &B) -> zbus::Result<()>
+    where
+        B: serde::Serialize + DynamicType,
+    {
+        block_on(self.inner.connection.reply(call, body))
+    }
+
+    fn reply_error<'e, E>(
+        &self,
+        call: &zbus::message::Header<'_>,
+        name: E,
+        text: &str,
+    ) -> zbus::Result<()>
+    where
+        E: TryInto<zbus::names::ErrorName<'e>>,
+        E::Error: Into<zbus::Error>,
+    {
+        block_on(self.inner.connection.reply_error(call, name, &text))
+    }
+
+    fn emit_signal<B>(
+        &self,
+        path: &str,
+        interface: &str,
+        signal: &str,
+        body: &B,
+    ) -> zbus::Result<()>
+    where
+        B: serde::Serialize + DynamicType,
+    {
+        block_on(
+            self.inner
+                .connection
+                .emit_signal(None::<&str>, path, interface, signal, body),
+        )
     }
 
     /// The unique bus name of this service's connection.
@@ -173,7 +212,7 @@ impl Fake {
     }
 
     /// Set a property without a signal. Creates the object and interface.
-    pub fn set(&self, path: &str, interface: &str, name: &str, value: impl Into<Value<'static>>) {
+    pub fn set(&self, path: &str, interface: &str, name: &str, value: impl Into<Variant<'static>>) {
         let mut objects = self.inner.objects.lock().unwrap();
         objects
             .entry(path.to_string())
@@ -199,23 +238,20 @@ impl Fake {
         path: &str,
         interface: &str,
         name: &str,
-        value: impl Into<Value<'static>>,
+        value: impl Into<Variant<'static>>,
     ) {
-        let value: Value<'static> = value.into();
+        let value: Variant<'static> = value.into();
         self.set(path, interface, name, value.clone());
-        let mut changed: HashMap<String, Value<'static>> = HashMap::new();
+        let mut changed: HashMap<String, Variant<'static>> = HashMap::new();
         changed.insert(name.to_string(), value);
         let invalidated: Vec<String> = Vec::new();
-        self.inner
-            .connection
-            .emit_signal(
-                None::<&str>,
-                path,
-                "org.freedesktop.DBus.Properties",
-                "PropertiesChanged",
-                &(interface, changed, invalidated),
-            )
-            .expect("emit PropertiesChanged");
+        self.emit_signal(
+            path,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            &(interface, changed, invalidated),
+        )
+        .expect("emit PropertiesChanged");
     }
 
     /// Remove an object. Under an object manager, emits `InterfacesRemoved`.
@@ -232,17 +268,14 @@ impl Fake {
             .iter()
             .filter(|root| path.starts_with(root.as_str()))
         {
-            let object = zbus::zvariant::ObjectPath::try_from(path).unwrap();
-            self.inner
-                .connection
-                .emit_signal(
-                    None::<&str>,
-                    root.as_str(),
-                    "org.freedesktop.DBus.ObjectManager",
-                    "InterfacesRemoved",
-                    &(object, interfaces.clone()),
-                )
-                .expect("emit InterfacesRemoved");
+            let object = zbus::ObjectPath::try_from(path).unwrap();
+            self.emit_signal(
+                root.as_str(),
+                "org.freedesktop.DBus.ObjectManager",
+                "InterfacesRemoved",
+                &(object, interfaces.clone()),
+            )
+            .expect("emit InterfacesRemoved");
         }
     }
 
@@ -254,9 +287,7 @@ impl Fake {
         signal: &str,
         body: &B,
     ) {
-        self.inner
-            .connection
-            .emit_signal(None::<&str>, path, interface, signal, body)
+        self.emit_signal(path, interface, signal, body)
             .expect("emit a signal");
     }
 
@@ -279,15 +310,12 @@ impl Fake {
                 )
             })?;
             let reply = handler(fake, path, args)?;
-            fake.inner
-                .connection
-                .reply(&message.header(), &reply)
-                .map_err(|error| {
-                    (
-                        "org.freedesktop.DBus.Error.Failed".into(),
-                        error.to_string(),
-                    )
-                })?;
+            fake.reply(&message.header(), &reply).map_err(|error| {
+                (
+                    "org.freedesktop.DBus.Error.Failed".into(),
+                    error.to_string(),
+                )
+            })?;
             Ok(())
         });
         self.inner
@@ -302,7 +330,7 @@ impl Fake {
     pub fn on_set(
         &self,
         interface: &str,
-        hook: impl Fn(&Fake, &str, &str, &OwnedValue) + Send + Sync + 'static,
+        hook: impl Fn(&Fake, &str, &str, &OwnedVariant) + Send + Sync + 'static,
     ) {
         self.inner
             .set_hooks
@@ -312,7 +340,7 @@ impl Fake {
     }
 
     /// The current value of a property.
-    pub fn value(&self, path: &str, interface: &str, name: &str) -> Option<OwnedValue> {
+    pub fn value(&self, path: &str, interface: &str, name: &str) -> Option<OwnedVariant> {
         let objects = self.inner.objects.lock().unwrap();
         objects
             .get(path)?
@@ -324,8 +352,7 @@ impl Fake {
     fn managed(
         &self,
         root: &str,
-    ) -> HashMap<zbus::zvariant::OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>
-    {
+    ) -> HashMap<zbus::OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>> {
         let objects = self.inner.objects.lock().unwrap();
         objects
             .iter()
@@ -342,7 +369,7 @@ impl Fake {
                     })
                     .collect();
                 (
-                    zbus::zvariant::OwnedObjectPath::try_from(path.as_str()).unwrap(),
+                    zbus::OwnedObjectPath::try_from(path.as_str()).unwrap(),
                     interfaces,
                 )
             })
@@ -370,7 +397,7 @@ impl Fake {
             let name = zbus::names::ErrorName::try_from(name.as_str()).unwrap_or_else(|_| {
                 zbus::names::ErrorName::try_from("org.freedesktop.DBus.Error.Failed").unwrap()
             });
-            let _ = self.inner.connection.reply_error(&header, name, &text);
+            let _ = self.reply_error(&header, name, &text);
         }
     }
 
@@ -396,7 +423,7 @@ impl Fake {
                     )
                 })?;
                 let objects = self.inner.objects.lock().unwrap();
-                let props: HashMap<String, OwnedValue> = objects
+                let props: HashMap<String, OwnedVariant> = objects
                     .get(path)
                     .and_then(|object| object.get(&target))
                     .map(|props| {
@@ -412,10 +439,7 @@ impl Fake {
                         )
                     })?;
                 drop(objects);
-                self.inner
-                    .connection
-                    .reply(&message.header(), &props)
-                    .map_err(failed)?;
+                self.reply(&message.header(), &props).map_err(failed)?;
                 Ok(())
             }
             ("org.freedesktop.DBus.Properties", "Get") => {
@@ -432,14 +456,11 @@ impl Fake {
                         name.clone(),
                     )
                 })?;
-                self.inner
-                    .connection
-                    .reply(&message.header(), &value)
-                    .map_err(failed)?;
+                self.reply(&message.header(), &value).map_err(failed)?;
                 Ok(())
             }
             ("org.freedesktop.DBus.Properties", "Set") => {
-                let (target, name, value): (String, String, OwnedValue) =
+                let (target, name, value): (String, String, OwnedVariant) =
                     message.body().deserialize().map_err(|e| {
                         (
                             "org.freedesktop.DBus.Error.InvalidArgs".into(),
@@ -453,11 +474,8 @@ impl Fake {
                         e.to_string(),
                     )
                 })?;
-                self.update(path, &target, &name, Value::from(announced));
-                self.inner
-                    .connection
-                    .reply(&message.header(), &())
-                    .map_err(failed)?;
+                self.update(path, &target, &name, Variant::from(announced));
+                self.reply(&message.header(), &()).map_err(failed)?;
                 if let Some(hook) = hook {
                     hook(self, path, &name, &value);
                 }
@@ -465,10 +483,7 @@ impl Fake {
             }
             ("org.freedesktop.DBus.ObjectManager", "GetManagedObjects") => {
                 let managed = self.managed(path);
-                self.inner
-                    .connection
-                    .reply(&message.header(), &managed)
-                    .map_err(failed)?;
+                self.reply(&message.header(), &managed).map_err(failed)?;
                 Ok(())
             }
             _ => {
@@ -505,27 +520,30 @@ pub fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
 }
 
 /// An `a{sv}` value from `entries`.
-pub fn dict_sv(entries: Vec<(&str, Value<'static>)>) -> Value<'static> {
-    use zbus::zvariant::{Dict, Signature};
+pub fn dict_sv(entries: Vec<(&str, Variant<'static>)>) -> Variant<'static> {
+    use zbus::{Dict, Signature};
     let mut dict = Dict::new(&Signature::Str, &Signature::Variant);
     for (key, value) in entries {
-        dict.append(Value::from(key.to_string()), Value::Value(Box::new(value)))
-            .expect("a dictionary entry");
+        dict.append(
+            Variant::from(key.to_string()),
+            Variant::Variant(Box::new(value)),
+        )
+        .expect("a dictionary entry");
     }
-    Value::Dict(dict)
+    Variant::Dict(dict)
 }
 
 /// An array of `element` signature holding `items`.
-pub fn array_of(element: &str, items: Vec<Value<'static>>) -> Value<'static> {
-    use zbus::zvariant::{Array, Signature};
+pub fn array_of(element: &str, items: Vec<Variant<'static>>) -> Variant<'static> {
+    use zbus::{Array, Signature};
     let mut array = Array::new(&element.parse::<Signature>().expect("an element signature"));
     for item in items {
         array.append(item).expect("an array element");
     }
-    Value::Array(array)
+    Variant::Array(array)
 }
 
 /// An object path value.
-pub fn object_path(path: &str) -> Value<'static> {
-    Value::from(zbus::zvariant::ObjectPath::try_from(path.to_string()).expect("an object path"))
+pub fn object_path(path: &str) -> Variant<'static> {
+    Variant::from(zbus::ObjectPath::try_from(path.to_string()).expect("an object path"))
 }

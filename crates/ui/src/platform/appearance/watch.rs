@@ -15,8 +15,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use zbus::blocking::{Connection, MessageIterator};
-use zbus::zvariant::OwnedValue;
+use futures_util::StreamExt;
+use zbus::{Connection, MessageStream, OwnedVariant, block_on};
 
 use super::{config, portal};
 
@@ -71,7 +71,7 @@ impl Drop for Inner {
             // Closing and reaping wait on the other side, so not on the UI thread.
             std::thread::spawn(move || {
                 if let Some(connection) = connection {
-                    let _ = connection.close();
+                    let _ = block_on(connection.close());
                 }
                 if let Some(mut child) = child {
                     let _ = child.kill();
@@ -144,7 +144,7 @@ fn start(on_change: impl Fn() + Send + Sync + 'static, always_gsettings: bool) -
 /// Listen for the portal's `SettingChanged` until the connection is closed.
 /// `false` when there is no portal to listen to, so the caller falls back.
 fn listen_portal(stop: &AtomicBool, slot: &Mutex<Option<Connection>>, on_change: &Notify) -> bool {
-    let Ok(connection) = Connection::session() else {
+    let Ok(connection) = block_on(Connection::session()) else {
         return false;
     };
     if !portal_exists(&connection) {
@@ -153,23 +153,24 @@ fn listen_portal(stop: &AtomicBool, slot: &Mutex<Option<Connection>>, on_change:
     let Ok(rule) = match_rule() else {
         return false;
     };
-    let Ok(messages) = MessageIterator::for_match_rule(rule, &connection, None) else {
+    let Ok(mut messages) = block_on(MessageStream::for_match_rule(rule, &connection, None)) else {
         return false;
     };
     {
         let mut held = slot.lock().unwrap_or_else(|poison| poison.into_inner());
         if stop.load(Ordering::SeqCst) {
-            let _ = connection.close();
+            let _ = block_on(connection.close());
             return true;
         }
         *held = Some(connection);
     }
-    for message in messages.map_while(Result::ok) {
+    while let Some(Ok(message)) = block_on(messages.next()) {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let Ok((namespace, _key, _value)) =
-            message.body().deserialize::<(String, String, OwnedValue)>()
+        let Ok((namespace, _key, _value)) = message
+            .body()
+            .deserialize::<(String, String, OwnedVariant)>()
         else {
             continue;
         };
@@ -183,27 +184,29 @@ fn listen_portal(stop: &AtomicBool, slot: &Mutex<Option<Connection>>, on_change:
 fn match_rule() -> zbus::Result<zbus::MatchRule<'static>> {
     Ok(zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(portal::SETTINGS.destination)?
-        .interface("org.freedesktop.portal.Settings")?
-        .member("SettingChanged")?
-        .path(portal::SETTINGS.path)?
-        .build())
+        .sender(portal::SETTINGS.destination)
+        .interface("org.freedesktop.portal.Settings")
+        .member("SettingChanged")
+        .path(portal::SETTINGS.path)
+        .build()?)
 }
 
 /// Whether the portal frontend is running or can be started by the bus.
 fn portal_exists(connection: &Connection) -> bool {
-    let Ok(bus) = zbus::blocking::fdo::DBusProxy::new(connection) else {
-        return false;
-    };
     let Ok(name) = zbus::names::BusName::try_from(portal::SETTINGS.destination) else {
         return false;
     };
-    bus.name_has_owner(name).unwrap_or(false)
-        || bus.list_activatable_names().is_ok_and(|names| {
-            names
-                .iter()
-                .any(|activatable| activatable.as_str() == portal::SETTINGS.destination)
-        })
+    block_on(async {
+        let Ok(bus) = zbus::fdo::DBusProxy::new(connection).await else {
+            return false;
+        };
+        bus.name_has_owner(name).await.unwrap_or(false)
+            || bus.list_activatable_names().await.is_ok_and(|names| {
+                names
+                    .iter()
+                    .any(|activatable| activatable.as_str() == portal::SETTINGS.destination)
+            })
+    })
 }
 
 /// Follow `gsettings monitor org.gnome.desktop.interface` until stopped. A

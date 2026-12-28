@@ -38,16 +38,23 @@ PACKAGES = (
     "bingux-preview",
     "bingux-text-editor",
     "bingux-calculator",
+    "bingux-weather",
+    "bingux-calendar",
     "bingux-taxonomy",
+    "bingux-media",
 )
-# Application packages: desktop entry directory and metainfo id.
+# Application packages: desktop entry directory, metainfo id, and whether the app has places of its own that a
+# link of its scheme (`bingux-<app>://...`) opens. An app with one window and no places has no scheme handler.
 APPLICATIONS = {
-    "bingux-settings": ("apps/settings", "dev.drewett.bingux.Settings"),
-    "bingux-files": ("apps/files", "dev.drewett.bingux.Files"),
-    "bingux-calculator": ("apps/calculator", "dev.drewett.bingux.Calculator"),
-    "bingux-text-editor": ("apps/text-editor", "dev.drewett.bingux.TextEditor"),
-    "bingux-preview": ("apps/preview", "dev.drewett.bingux.Preview"),
-    "bingux-taxonomy": ("apps/taxonomy", "dev.drewett.bingux.Taxonomy"),
+    "bingux-settings": ("apps/settings", "dev.drewett.bingux.Settings", True),
+    "bingux-files": ("apps/files", "dev.drewett.bingux.Files", True),
+    "bingux-calculator": ("apps/calculator", "dev.drewett.bingux.Calculator", True),
+    "bingux-weather": ("apps/weather", "dev.drewett.bingux.Weather", False),
+    "bingux-text-editor": ("apps/text-editor", "dev.drewett.bingux.TextEditor", True),
+    "bingux-preview": ("apps/preview", "dev.drewett.bingux.Preview", True),
+    "bingux-calendar": ("apps/calendar", "dev.drewett.bingux.Calendar", True),
+    "bingux-taxonomy": ("apps/taxonomy", "dev.drewett.bingux.Taxonomy", True),
+    "bingux-media": ("apps/media", "dev.drewett.bingux.Media", True),
 }
 # The packages `bingux` replaces: the split of 0.1.0.
 OLD_NAMES = ("bingux-config", "bingux-audio-effects", "bingux-preview-host")
@@ -56,8 +63,11 @@ MAN_PAGES = (
     "bingux-files",
     "bingux-preview",
     "bingux-calculator",
+    "bingux-weather",
+    "bingux-calendar",
     "bingux-text-editor",
     "bingux-taxonomy",
+    "bingux-media",
     "bingux-config",
     "bingux-effects",
 )
@@ -109,7 +119,7 @@ class UnitFilesTest(unittest.TestCase):
 class DesktopFilesTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("desktop-file-validate"), "desktop-file-validate is not installed")
     def test_desktop_entries_validate(self):
-        for package, (directory, _) in APPLICATIONS.items():
+        for package, (directory, _, _) in APPLICATIONS.items():
             result = subprocess.run(
                 ["desktop-file-validate", str(ROOT / directory / f"{package}.desktop")],
                 capture_output=True,
@@ -119,12 +129,17 @@ class DesktopFilesTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_entries_match_window_id_icon_and_scheme(self):
-        for package, (directory, _) in APPLICATIONS.items():
+        for package, (directory, _, has_places) in APPLICATIONS.items():
             entry = (ROOT / directory / f"{package}.desktop").read_text()
             self.assertIn(f"Icon={package}\n", entry)
             # The window's app id is the program name, so the dock groups by it.
             self.assertIn(f"StartupWMClass={package}\n", entry)
-            self.assertIn(f"x-scheme-handler/{package}", entry)
+            if has_places:
+                # A link of the app's scheme opens the place it names: the entry passes the URI to the program.
+                self.assertIn(f"x-scheme-handler/{package}", entry, package)
+                self.assertRegex(re.search(r"^Exec=(.*)$", entry, re.M).group(1), r"%[uU]", package)
+            else:
+                self.assertNotIn("x-scheme-handler/", entry, package)
             self.assertTrue((ROOT / directory / f"{package}.svg").is_file())
         files = (ROOT / "apps/files/bingux-files.desktop").read_text()
         self.assertIn("inode/directory", files)
@@ -132,7 +147,7 @@ class DesktopFilesTest(unittest.TestCase):
 
 class AppStreamTest(unittest.TestCase):
     def test_every_application_has_matching_metainfo(self):
-        for package, (_, component) in APPLICATIONS.items():
+        for package, (_, component, _) in APPLICATIONS.items():
             path = ROOT / "data/metainfo" / f"{component}.metainfo.xml"
             tree = ET.parse(path).getroot()
             self.assertEqual(tree.findtext("id"), component)
@@ -143,7 +158,7 @@ class AppStreamTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("appstreamcli"), "appstreamcli is not installed")
     def test_metainfo_validates(self):
-        for _, component in APPLICATIONS.values():
+        for _, component, _ in APPLICATIONS.values():
             result = subprocess.run(
                 [
                     "appstreamcli",
@@ -240,7 +255,7 @@ def fake_prefix(root):
         "usr/share/licenses/bingux/COPYING",
         "etc/pam.d/bingux-lock",
     ]
-    for name, (_, component) in APPLICATIONS.items():
+    for name, (_, component, _) in APPLICATIONS.items():
         paths += [
             f"usr/bin/{name}",
             f"usr/share/applications/{name}.desktop",

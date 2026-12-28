@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use zbus::zvariant::{OwnedFd, OwnedObjectPath, Value};
+use zbus::{OwnedFd, OwnedObjectPath, Variant};
 
 use super::apps::{self, Arguments, DesktopEntry, Dirs};
 use super::bus::{self, Target};
@@ -218,7 +218,7 @@ fn xdg_open(target: &str) -> Result<Via, OpenError> {
 }
 
 fn portal_open_uri(uri: &str) -> bool {
-    let options: HashMap<String, Value<'static>> = HashMap::new();
+    let options: HashMap<String, Variant<'static>> = HashMap::new();
     bus::call::<_, OwnedObjectPath>(
         bus::ANSWER_WITHIN,
         PORTAL,
@@ -233,7 +233,7 @@ fn portal_open_file(path: &Path) -> bool {
         return false;
     };
     let descriptor = OwnedFd::from(std::os::fd::OwnedFd::from(file));
-    let options: HashMap<String, Value<'static>> = HashMap::new();
+    let options: HashMap<String, Variant<'static>> = HashMap::new();
     bus::call::<_, OwnedObjectPath>(
         bus::ANSWER_WITHIN,
         PORTAL,
