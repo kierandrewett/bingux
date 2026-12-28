@@ -7496,6 +7496,36 @@ fn the_layout_menu_opens_with_the_layout_in_use_lit() {
     shot.show("menu-lit");
 }
 
+/// `InputSourceSelector.qml:328-334`: the selection fill slides to the row the keyboard reaches (`Behavior on y`, 120 ms out
+/// cubic) and does not jump.
+#[test]
+fn the_layout_menus_selection_slides_to_the_row_the_arrow_reaches() {
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let (x, y) = (pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.press(x, y);
+    shot.release(x, y);
+    shot.shot.settle(Duration::from_millis(400));
+    let selection_top = |tree: crate::inspector::snapshot::Snapshot| {
+        area_of(&tree, Some("DeskMenuSelection"), None).min_y()
+    };
+    let start = selection_top(shot.tree());
+    shot.shot.key(Key::Named(NamedKey::ArrowDown));
+    shot.shot.settle(Duration::from_millis(40));
+    let during = selection_top(shot.tree());
+    shot.shot.settle(Duration::from_millis(400));
+    let end = selection_top(shot.tree());
+    assert!(
+        end > start + 20.0,
+        "the fill reached the next row: {start} to {end}"
+    );
+    assert!(
+        during > start + 1.0 && during < end - 1.0,
+        "and was on its way after 40 ms: {start}, {during}, {end}"
+    );
+}
+
 /// `BarTooltip.qml`: a pointer that rests on the selector brings a bubble with the layout's name and "Super + Space to
 /// switch" under it, 8 px below.
 #[test]
