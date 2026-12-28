@@ -935,7 +935,7 @@ struct Slot {
     /// A cover surface's buffer nodes.
     tiles: Vec<Tile>,
     rect: Rect,
-    /// The output's own scale, last seen.
+    /// The scale the output composes at (`OutputInfo::scale`), last seen.
     output_scale: f64,
     /// The output as the content last heard of it ([`Content::output_changed`]).
     output: OutputInfo,
@@ -2008,7 +2008,8 @@ impl<S: Stage> Shell<S> {
         }
     }
 
-    /// The scale a node's picture is made for: the larger of what the compositor published for the node and the output's.
+    /// The scale a node's picture is made for: the larger of what the compositor published for the node (`buffer_scale`) and
+    /// the scale the output composes at (`effective_scale`), which are the same number once the node is placed.
     fn scale_of(&mut self, node: Nid, output_scale: f64) -> f64 {
         let published = self.stage.get_num(node, "buffer_scale").unwrap_or(1.0);
         published.max(output_scale).max(1.0)

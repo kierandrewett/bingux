@@ -99,7 +99,9 @@ impl Fake {
         );
         for (index, (id, name, rect, scale)) in outputs.iter().enumerate() {
             comp.add_screen(*id, name, *rect, index == 0);
+            // No supersampling here: both scales are the one given.
             comp.preset(*id, "output_scale", MirrorValue::Double(*scale));
+            comp.preset(*id, "effective_scale", MirrorValue::Double(*scale));
         }
         comp.preset(
             SEAT,
@@ -358,7 +360,7 @@ impl Stage for Fake {
                 y: num("y", 0.0),
                 width: num("width", 0.0),
                 height: num("height", 0.0),
-                scale: num("output_scale", 1.0),
+                scale: num("effective_scale", 1.0),
                 enabled: !matches!(
                     self.session.get(id, "enabled"),
                     Some(MirrorValue::Bool(false))
