@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::{Caps, Rect, Stage};
 use bingux_shell_notifications::hub::{Backend, Hub, Out};
 use bingux_shell_notifications::model::{Action, Entry, Incoming};
@@ -665,4 +666,30 @@ fn clear_all_slides_the_cards_out_before_it_removes_them() {
     s.hub.advance(due);
     assert_eq!(s.hub.count(), 0);
     assert_eq!(s.backend.dismissed.borrow().len(), 2);
+}
+
+fn dock_at(top: f64, visible: bool) -> Edge {
+    Edge {
+        output: "DP-1".to_owned(),
+        top,
+        visible,
+    }
+}
+
+#[test]
+fn the_history_list_keeps_clear_of_the_dock_the_dock_reports() {
+    let s = setup();
+    // No dock reports: 80 % of the output less 40 is under what the default dock leaves (1080 - 104 - 8 - 40 - 40 = 888).
+    assert_eq!(s.hub.history_limit(), 824.0);
+    // An icon of 80: the dock's edge is at 120, which is over the 104 the default dock keeps; the list still has its 80 %.
+    s.hub.follow_dock(&dock_at(120.0, true));
+    assert_eq!(s.hub.history_limit(), 824.0);
+    // A dock whose edge is 400 up leaves 1080 - 400 - 8 - 40 - 40 = 592.
+    s.hub.follow_dock(&dock_at(400.0, true));
+    assert_eq!(s.hub.history_limit(), 592.0);
+    // A hidden dock still keeps the room its surface had (`max(Theme.dockExclusiveHeight, dockTopFromBottom)`): only search is freed.
+    s.hub.follow_dock(&dock_at(96.0, false));
+    assert_eq!(s.hub.history_limit(), 824.0);
+    s.hub.follow_dock(&Edge::absent());
+    assert_eq!(s.hub.history_limit(), 824.0);
 }

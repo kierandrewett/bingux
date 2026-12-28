@@ -25,6 +25,7 @@ pub mod blur;
 pub mod chores;
 pub mod content;
 pub mod curve;
+pub mod dock_edge;
 #[cfg(feature = "embed")]
 pub mod embed;
 #[cfg(feature = "embed")]
@@ -41,6 +42,7 @@ pub mod outputs;
 pub mod panels;
 pub mod place;
 pub mod placeholder;
+pub mod probe;
 pub mod ready;
 mod run;
 pub mod shell;

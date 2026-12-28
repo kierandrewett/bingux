@@ -12,7 +12,7 @@ const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.bingux";
 const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
 
 fn main() -> ExitCode {
-    match async_io::block_on(serve()) {
+    match zbus::block_on(serve()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("xdg-desktop-portal-bingux: {error}");
@@ -27,9 +27,9 @@ async fn serve() -> zbus::Result<()> {
         store_path: store::default_path(),
         uid: identity::current_uid(),
     });
-    let _connection = zbus::connection::Builder::session()?
-        .name(BUS_NAME)?
-        .serve_at(OBJECT_PATH, Screenshot::new(shared))?
+    let _connection = zbus::connection::Builder::session()
+        .name(BUS_NAME)
+        .serve_at(OBJECT_PATH, Screenshot::new(shared))
         .build()
         .await?;
     // The connection serves requests in the background; keep it alive.

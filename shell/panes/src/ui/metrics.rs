@@ -18,11 +18,11 @@ use bingux_ui::prelude::menu_item;
 use super::overview::Overview;
 use super::process_table::ProcessTable;
 use super::{Actions, Ctx, MetricsCommand};
-use crate::model::Metrics;
-use crate::monitor::Monitor;
 use crate::process_action::Action as ProcessAction;
-use crate::readout;
 use crate::records::{Mode, Record};
+use bingux_statusd_client::metrics::Metrics;
+use bingux_statusd_client::monitor::Monitor;
+use bingux_statusd_client::readout;
 
 /// The width of the performance page and of the customise page.
 pub const WIDTH: f64 = 520.0;

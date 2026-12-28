@@ -303,6 +303,47 @@ fn find(name: &str, size: u32) -> Option<IconFile> {
 type Cache = Mutex<HashMap<(String, u32), Option<IconFile>>>;
 static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
 
+/// The tile an icon the theme lacks is drawn as: `fill` rounded by `radius`, with the generic application glyph, `glyph` px square
+/// and in `ink`, in its middle. The SVG is made once per combination: the key is what the picture is cached under.
+fn generic_tile(size: f32, radius: f32, fill: Color, glyph: f32, ink: Color) -> (String, Bytes) {
+    static TILES: LazyLock<Mutex<HashMap<String, Bytes>>> = LazyLock::new(Default::default);
+    let hex = |colour: Color| format!("#{:02x}{:02x}{:02x}", colour.r(), colour.g(), colour.b());
+    let opacity = |colour: Color| f32::from(colour.a()) / 255.0;
+    let key = format!(
+        "generic-tile:{size}:{radius}:{}:{}:{glyph}:{}:{}",
+        hex(fill),
+        fill.a(),
+        hex(ink),
+        ink.a()
+    );
+    let Ok(mut tiles) = TILES.lock() else {
+        return (key, Bytes::new());
+    };
+    let bytes = tiles
+        .entry(key.clone())
+        .or_insert_with(|| {
+            // The glyph is 16 units square; its own file is a single `svg` element of paths, whose content is placed as it is.
+            let file = String::from_utf8_lossy(Icon::Application.bytes()).into_owned();
+            let inner = file
+                .find('>')
+                .zip(file.rfind("</svg>"))
+                .map_or("", |(open, close)| &file[open + 1..close]);
+            let offset = (size - glyph) / 2.0;
+            Bytes::from(format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\">\
+                 <rect width=\"{size}\" height=\"{size}\" rx=\"{radius}\" ry=\"{radius}\" fill=\"{}\" fill-opacity=\"{}\"/>\
+                 <g transform=\"translate({offset} {offset}) scale({})\" fill=\"{}\" fill-opacity=\"{}\">{inner}</g></svg>",
+                hex(fill),
+                opacity(fill),
+                glyph / 16.0,
+                hex(ink),
+                opacity(ink),
+            ))
+        })
+        .clone();
+    (key, bytes)
+}
+
 /// The cached lookup for icon `name` at `size`, without scanning: `None`
 /// when it has not been looked up yet. Cheap enough for render.
 fn cached(name: &str, size: u32) -> Option<Option<IconFile>> {
@@ -403,6 +444,9 @@ pub fn app_icon(name: impl Into<String>, size: IconSize) -> AppIcon {
         name: name.into(),
         size,
         edge: None,
+        shadow: None,
+        cut_outs: Vec::new(),
+        desaturate: 0.0,
     }
 }
 
@@ -411,6 +455,9 @@ pub struct AppIcon {
     name: String,
     size: IconSize,
     edge: Option<f32>,
+    shadow: Option<SilhouetteShadow>,
+    cut_outs: Vec<CutOut>,
+    desaturate: f32,
 }
 
 impl AppIcon {
@@ -420,10 +467,65 @@ impl AppIcon {
         self.edge = Some(edge);
         self
     }
+
+    /// Cast a soft shadow of the icon's own shape (its transparency, not its square), under it. The icon is cut and greyed first,
+    /// then shadowed, so the shadow follows what is left of it.
+    pub fn silhouette_shadow(mut self, shadow: SilhouetteShadow) -> Self {
+        self.shadow = Some(shadow);
+        self
+    }
+
+    /// Take rounded rectangles out of the icon, in logical pixels from its top left corner: a badge over it leaves a clear ring
+    /// round itself, and what is behind the icon shows through it.
+    pub fn cut_outs(mut self, cut_outs: Vec<CutOut>) -> Self {
+        self.cut_outs = cut_outs;
+        self
+    }
+
+    /// Draw the icon less colourful: `0.0` as it is, `1.0` grey (a launch that failed).
+    pub fn desaturate(mut self, amount: f32) -> Self {
+        self.desaturate = amount;
+        self
+    }
+
+    fn effects(&self) -> bool {
+        self.shadow.is_some() || !self.cut_outs.is_empty() || self.desaturate > 0.0
+    }
 }
 
 impl Component for AppIcon {
     fn render(&self) -> impl IntoElement {
+        let (drawn, has_effects) = self.drawn();
+        if has_effects || !self.effects() {
+            return drawn;
+        }
+        let size = self.edge.unwrap_or_else(|| self.size.px());
+        rect()
+            .width(Size::px(size))
+            .height(Size::px(size))
+            .cut_outs(self.cut_outs.clone())
+            .desaturate((self.desaturate > 0.0).then_some(self.desaturate))
+            .silhouette_shadow(self.shadow)
+            .child(drawn)
+            .into_element()
+    }
+}
+
+impl AppIcon {
+    /// `viewer` with the icon's effects. A picture viewer draws them into its picture on a worker once its raster is in and draws
+    /// that picture from then on, so a docked icon's shadow costs one image draw a frame and not a blur (see
+    /// `freya_components::baked`).
+    fn with_effects<V: EffectExt>(&self, viewer: V) -> V {
+        viewer
+            .cut_outs(self.cut_outs.clone())
+            .desaturate((self.desaturate > 0.0).then_some(self.desaturate))
+            .silhouette_shadow(self.shadow)
+    }
+
+    /// The icon alone, and whether it has its effects already: an icon from a file has them, in its picture, and so has the tile of
+    /// an icon the theme has not got when there are effects to draw (it is one picture of the tile and its glyph). The tile of a
+    /// slot still looking its icon up and a bundled glyph have none yet: [`Component::render`] draws them in a layer of their own.
+    fn drawn(&self) -> (Element, bool) {
         let tokens = use_tokens();
         let size = self.edge.unwrap_or_else(|| self.size.px());
         // A name of the bundled symbolic set (a notification's `dialog-error-symbolic`, a service's own glyph) is drawn from the
@@ -435,9 +537,12 @@ impl Component for AppIcon {
         // Ask for twice the size so the icon stays sharp on a HiDPI output.
         let found = use_resolved(looked_up, (size * 2.0).ceil() as u32);
         if bundled {
-            return crate::desktop::symbolic_icon(self.name.clone())
-                .edge(size)
-                .into_element();
+            return (
+                crate::desktop::symbolic_icon(self.name.clone())
+                    .edge(size)
+                    .into_element(),
+                false,
+            );
         }
         let found = if slot_of(&self.name, &found) == IconSlot::Generic {
             Some(None)
@@ -448,63 +553,105 @@ impl Component for AppIcon {
             Some(Some(IconFile {
                 path,
                 svg: Some(bytes),
-            })) => crate::icons::off_thread(
-                SvgViewer::new((path, bytes))
-                    .width(Size::px(size))
-                    .height(Size::px(size)),
-                Paint::Text.color(&tokens),
-            )
-            // Rasterised on a worker, and keyed on the text colour from
-            // the first draw, so the viewer does not rasterise a second
-            // time when it learns the inherited colour.
-            .into_element(),
-            Some(Some(IconFile { path, svg: None })) => ImageViewer::new(path)
-                .width(Size::px(size))
-                .height(Size::px(size))
+            })) => (
+                self.with_effects(crate::icons::off_thread(
+                    SvgViewer::new((path, bytes))
+                        .width(Size::px(size))
+                        .height(Size::px(size)),
+                    Paint::Text.color(&tokens),
+                ))
+                // Rasterised on a worker, and keyed on the text colour from
+                // the first draw, so the viewer does not rasterise a second
+                // time when it learns the inherited colour.
                 .into_element(),
+                true,
+            ),
+            Some(Some(IconFile { path, svg: None })) => (
+                self.with_effects(
+                    ImageViewer::new(path)
+                        .width(Size::px(size))
+                        .height(Size::px(size)),
+                )
+                .into_element(),
+                true,
+            ),
             // The lookup is still running: an empty tile of the same size, so
             // the row does not jump when the icon arrives.
-            None => rect()
-                .width(Size::px(size))
-                .height(Size::px(size))
-                .tw(
-                    &tokens,
-                    &[
-                        bg(Paint::Control),
-                        rounded(if self.size == IconSize::AppLarge {
-                            Radius::Card
-                        } else {
-                            Radius::Control
-                        }),
-                    ],
+            None => (
+                rect()
+                    .width(Size::px(size))
+                    .height(Size::px(size))
+                    .tw(
+                        &tokens,
+                        &[
+                            bg(Paint::Control),
+                            rounded(if self.size == IconSize::AppLarge {
+                                Radius::Card
+                            } else {
+                                Radius::Control
+                            }),
+                        ],
+                    )
+                    .into_element(),
+                false,
+            ),
+            // No icon in the theme, and effects to draw: the same tile and glyph as one picture, so that its effects are baked
+            // into it on a worker like those of an icon from a file. Drawn live, the shadow is a blur over a layer in every
+            // frame (about 12 ms for a dock icon), and a dock of such tiles is a slow turn of the plugin thread whenever it paints.
+            Some(None) if self.effects() => {
+                let (radius, glyph) = if self.size == IconSize::AppLarge {
+                    (Radius::Card, IconSize::Hero)
+                } else {
+                    (Radius::Control, IconSize::Control)
+                };
+                let ink = Paint::Muted.color(&tokens);
+                let (key, svg) = generic_tile(
+                    size,
+                    radius.px(),
+                    Paint::Control.color(&tokens),
+                    glyph.px(),
+                    ink,
+                );
+                (
+                    self.with_effects(crate::icons::off_thread(
+                        SvgViewer::new((key, svg))
+                            .width(Size::px(size))
+                            .height(Size::px(size)),
+                        ink,
+                    ))
+                    .into_element(),
+                    true,
                 )
-                .into_element(),
+            }
             // No icon in the theme: a plain tile with the generic glyph.
-            Some(None) => rect()
-                .width(Size::px(size))
-                .height(Size::px(size))
-                .tw(
-                    &tokens,
-                    &[
-                        bg(Paint::Control),
-                        rounded(if self.size == IconSize::AppLarge {
-                            Radius::Card
+            Some(None) => (
+                rect()
+                    .width(Size::px(size))
+                    .height(Size::px(size))
+                    .tw(
+                        &tokens,
+                        &[
+                            bg(Paint::Control),
+                            rounded(if self.size == IconSize::AppLarge {
+                                Radius::Card
+                            } else {
+                                Radius::Control
+                            }),
+                            center(),
+                        ],
+                    )
+                    .child(icons::icon(
+                        Icon::Application,
+                        if self.size == IconSize::AppLarge {
+                            IconSize::Hero
                         } else {
-                            Radius::Control
-                        }),
-                        center(),
-                    ],
-                )
-                .child(icons::icon(
-                    Icon::Application,
-                    if self.size == IconSize::AppLarge {
-                        IconSize::Hero
-                    } else {
-                        IconSize::Control
-                    },
-                    Paint::Muted.color(&tokens),
-                ))
-                .into_element(),
+                            IconSize::Control
+                        },
+                        Paint::Muted.color(&tokens),
+                    ))
+                    .into_element(),
+                false,
+            ),
         }
     }
 }
