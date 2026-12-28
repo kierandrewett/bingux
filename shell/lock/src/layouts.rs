@@ -25,8 +25,11 @@ const LABEL_CHARS: usize = 12;
 const LIST: &str = "top-bar::keyboard";
 /// The export that asks the seat for a layout.
 const SELECT: &str = "top-bar::keyboard-select";
-/// How many times a choice is checked against the seat, and the pause between checks: the seat answers a choice a turn or two
-/// later, so the first check may still see the old layout.
+/// The one bounded wait: how many times a choice is checked against the seat, and the pause between checks (2 s in all). An export
+/// answers in the turn it runs in (`Host::export` takes an `FnMut(&[Val]) -> Result<Val>`), and the seat's `active_input_source`
+/// change reaches the plugin in a later turn of the same thread, so `top-bar::keyboard-select` cannot hold its answer until the
+/// seat reports the layout: it would block the thread that must deliver that event. The call says only that it was sent, and
+/// the wait for the seat to show it is made here, in the lock's worker thread, which blocks nothing else.
 const SETTLE_CHECKS: u32 = 50;
 const SETTLE_PAUSE: Duration = Duration::from_millis(40);
 
