@@ -9,7 +9,8 @@ should look at (`session.screenshot`).
 
 A fake `tailscale` is in the session's `PATH` (`/tmp/bin`, first). It prints a fixed `tailscale status --json` document, which is what
 makes the VPN row, the VPN tile and the Tailscale page appear. A session action is a real call of the compositor's session (`reboot`,
-`suspend`...): the sandbox has no login manager behind it, so the compositor refuses it and the card says so. What the plugin asks for
+`suspend`...): a headless session has no power backend (only a hardware session reaches the machine's logind), so the compositor
+refuses every verb `unavailable` and the card says so. What the plugin asks for
 is held by the contract tests (`tests/contract.rs`, `each_session_action_calls_its_method_...`).
 
 Where the QML's card is reached by something other than a control (the Display page has no control that opens it: the QML opens
@@ -523,27 +524,34 @@ def confirm_restart(session: Session):
 
 
 def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_is_refused(start):
-    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`; the sandbox has no login manager (no system
-    bus), so the compositor refuses the verb and the confirmation says the request could not be completed.
+    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`. A headless session has no power backend
+    (Gnoblin gives the machine's logind to a hardware session only, so a test never reaches the host's), so the compositor refuses
+    the verb `unavailable` and the confirmation says the request could not be completed.
 
-    The screen is black only from the end of the fade until the refusal arrives, which in the sandbox is at once: the black frame is
-    over before a screenshot can see it. That the screen goes black, and only then asks, is the contract tests' (`tests/contract.rs`,
-    `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`); this test proves the call reaches the
-    compositor and its refusal comes back to the card."""
+    The compositor logs nothing for that refusal, and the screen is black only from the end of the fade until it arrives, which is
+    at once: the black frame is over before a screenshot can see it. That the screen goes black, and only then asks, is the
+    contract tests' (`tests/contract.rs`, `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`).
+    This test proves the refusal comes back to the card: a request nobody answers leaves the screen black until the plugin gives up
+    after ten seconds, so a screen that is back well before then, showing the failure, was refused."""
     session = start()
     box, confirm = confirm_restart(session)
-    log = session.log_path("gnoblin.log")
+    pressed = time.monotonic()
+    # The fade out and the request take 350 ms and the fade back 180 ms: after a second the screen is back unless the verb was not
+    # answered, which leaves it black until the plugin's ten second deadline, past this wait.
     session.wait_until(
         lambda: (
-            'verb="reboot"' in log.read_text(errors="replace")
-            and "power verb refused" in log.read_text(errors="replace")
+            time.monotonic() - pressed > 1.0
+            and not black(shot := session.capture())
+            and shot.changed_fraction(confirm, box, tolerance=2) > 0.002
         ),
-        20,
-        "the compositor to refuse the reboot verb",
+        8,
+        "the screen to be back with the compositor's refusal",
     )
-    session.wait_until(lambda: not black(session.capture()), 20, "the screen to be back")
+    back = time.monotonic() - pressed
+    assert back < 9.0, f"the screen came back after {back:.1f} s: the plugin gave up, the compositor did not answer"
     refused = session.settled(box)
     session.screenshot("refused")
+    assert not black(refused), "the screen stays back"
     assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
     time.sleep(0.2)
     session.log_report().assert_clean()
