@@ -17,8 +17,8 @@ use bingux_ui::style::{
 use bingux_ui::typography::{Ink, TextStyle};
 
 use super::{Actions, Tip};
-use crate::readout;
 use crate::records::{self, Mode, Record, Sort, Tone};
+use bingux_statusd_client::readout;
 
 /// The menu of the rows a menu was asked for, given their keys.
 pub type MenuFn = Rc<dyn Fn(&[String]) -> Vec<MenuItem>>;

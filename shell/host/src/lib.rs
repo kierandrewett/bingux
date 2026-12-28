@@ -42,12 +42,14 @@ pub mod outputs;
 pub mod panels;
 pub mod place;
 pub mod placeholder;
+pub mod probe;
 pub mod ready;
 mod run;
 pub mod shell;
 pub mod sound;
 pub mod stage;
 pub mod stall;
+pub mod text_input;
 pub mod timing;
 pub mod worker;
 

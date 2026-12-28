@@ -9,7 +9,7 @@
 //! ```
 
 use crate::layout::Arrangement;
-use bingux_shell_panes::monitor::{DEFAULT_MONITORS, Monitor};
+use bingux_statusd_client::monitor::{DEFAULT_MONITORS, Monitor};
 use gnoblin::config::Block;
 
 /// The plugin's settings.

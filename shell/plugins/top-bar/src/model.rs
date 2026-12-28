@@ -229,7 +229,7 @@ impl Privacy {
 pub struct Keyboard {
     /// The compositor lists its sources: the selector is drawn at all.
     pub available: bool,
-    pub sources: Vec<bingux_shell_panes::model::Source>,
+    pub sources: Vec<bingux_statusd_client::input::Source>,
     pub current: Option<usize>,
     /// A selection is under way: the selector takes no input.
     pub busy: bool,

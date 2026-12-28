@@ -1,6 +1,6 @@
 //! The plugin: the core, the events it hears, the exports that open it and the input filter that reads the bare Super tap.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -74,13 +74,23 @@ pub fn open(core: &Rc<RefCell<Core>>, handle: &Handle, hint: Option<&str>) {
 pub struct Search {
     core: Rc<RefCell<Core>>,
     handle: Handle,
+    /// The core's room for the dock, which the plugin can write while the core is borrowed.
+    dock: Rc<Cell<f64>>,
+    /// Asks the shell for a turn, so a card that was borrowed when the dock reported is laid out for it.
+    late: LateWaker,
 }
 
 impl Search {
-    pub fn new(core: Core, handle: Handle) -> Self {
+    pub fn new(core: Core, handle: Handle, late: LateWaker) -> Self {
+        let dock = core.dock_cell();
         let core = Rc::new(RefCell::new(core));
         core.borrow_mut().set_me(Rc::downgrade(&core));
-        Self { core, handle }
+        Self {
+            core,
+            handle,
+            dock,
+            late,
+        }
     }
 
     pub fn core(&self) -> &Rc<RefCell<Core>> {
@@ -120,11 +130,11 @@ impl Search {
         self.close();
     }
 
-    /// The dock's edge changed: the card keeps clear of it from its next opening.
+    /// The dock's edge changed: the card keeps clear of it, an open one too (`searchUsableBottom` is a live binding). The value is
+    /// kept, and the woken turn lays the card out for it with that turn's clock.
     pub fn dock_changed(&self, edge: &Edge) {
-        if let Ok(mut core) = self.core.try_borrow_mut() {
-            core.follow_dock(edge);
-        }
+        self.dock.set(edge.search_inset());
+        self.late.wake();
     }
 }
 
@@ -183,6 +193,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         ACTIVE.with(|active| active.borrow_mut().take());
         browser::retire();
     });
+    let late_for_search = late.clone();
     bingux_shell_host::start(g, move |shell| {
         shell.bind(&late);
         let handle = shell.handle();
@@ -200,7 +211,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             focus,
             held,
         );
-        *slot.borrow_mut() = Some(Rc::new(Search::new(core, handle)));
+        *slot.borrow_mut() = Some(Rc::new(Search::new(core, handle, late_for_search)));
     })?;
     let Some(search) = search.borrow().clone() else {
         return Ok(());
@@ -345,5 +356,5 @@ pub fn install<S: Stage>(
         browser::none(),
         Early::new(late.clone()),
     );
-    Search::new(core, handle)
+    Search::new(core, handle, late.clone())
 }

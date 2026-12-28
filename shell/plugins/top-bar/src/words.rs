@@ -4,8 +4,8 @@ use bingux_ui::desktop::TooltipDetail;
 
 use crate::model::{Capture, Model};
 use crate::ui::Slot;
-use bingux_shell_panes::readout;
 use bingux_shell_panes::ui::Tip;
+use bingux_statusd_client::readout;
 
 /// The tooltip of the control `slot`, or none when the control has no tooltip.
 pub fn tip_for(slot: &Slot, model: &Model) -> Option<Tip> {

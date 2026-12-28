@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
 
 use crate::{Bus, Error, Props, Result, SignalRule, Watch};
 
@@ -14,7 +14,7 @@ const DEVICE: &str = "org.bluez.Device1";
 const BATTERY: &str = "org.bluez.Battery1";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
-type Managed = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+type Managed = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>>;
 
 /// What blocks Bluetooth: a switch on the computer, or a system setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -149,7 +149,7 @@ impl Bluetooth {
             return Ok(empty);
         }
         let managed = self.managed()?;
-        let props = |interfaces: &HashMap<String, HashMap<String, OwnedValue>>, name: &str| {
+        let props = |interfaces: &HashMap<String, HashMap<String, OwnedVariant>>, name: &str| {
             interfaces.get(name).map(|props| {
                 Props(
                     props

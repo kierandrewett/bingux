@@ -14,6 +14,7 @@ compositor refuses `grim` while the session is locked, see `Screen`):
 - what is typed while the session is locked reaches no window behind the lock, and the first keys after the unlock do;
 - every output is covered and has its own field;
 - killing the program leaves the session locked;
+- the bar's system monitor pill shows the readings of the status daemon's records, and its graph after 10 s of history;
 - the keyboard layout selector on the bar lists the layouts of the status daemon's records, opens a menu under it and changes the
   layout through `gnoblinctl input select`;
 - on a renderer with effects the field shows the wallpaper behind it blurred, and on software rendering it does not;
@@ -60,7 +61,8 @@ case "$*" in
 esac
 """
 
-# The status daemon's metrics stream, with the keyboard layouts of one record sent every second to each client.
+# The status daemon's metrics stream, with the readings and the keyboard layouts of one record sent every second to each client:
+# the processor at 42 %, 4 of 8 GiB of memory used, the monitor pill's "CPU 42%" and "RAM 4.0G".
 METRICS_SERVER = r"""
 import json, os, socket, threading, time
 path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "bingux", "metrics-v1.sock")
@@ -69,7 +71,7 @@ if os.path.exists(path):
     os.unlink(path)
 source = lambda id, short, name: {"type": "xkb", "id": id, "shortName": short, "displayName": name}
 record = {
-    "protocolVersion": 1, "type": "metrics", "cpuPercent": 1.0, "memoryTotalBytes": 1000, "memoryUsedBytes": 500,
+    "protocolVersion": 1, "type": "metrics", "cpuPercent": 42.0, "memoryTotalBytes": 8 << 30, "memoryUsedBytes": 4 << 30,
     "networkReceiveBytesPerSecond": None, "networkTransmitBytesPerSecond": None, "desktopStateAvailable": True,
     "inputSources": [source("gb", "en", "English (UK)"), source("de", "de", "German")],
     "currentInputSource": source("gb", "en", "English (UK)"),
@@ -320,6 +322,9 @@ class Rig:
         return int(inside.mean()) > int(outside.mean()) + 6
 
     def type(self, text):
+        # Keys sent before the field is on screen are lost to the password: the lock run of 2026-12-25 typed the right password
+        # on the first frame and the conversation failed with a short one.
+        self.session.wait_until(self.field_drawn, 30, "the field to be drawn before it is typed into")
         self.session.type(text)
 
     def submit(self):
@@ -423,8 +428,19 @@ def test_super_l_starts_the_lock_program_which_takes_the_lock(rig):
         60,
         "the shortcuts plugin to bind Super+L",
     )
-    desktop.key("Super_L", "l", settle=0.5)
-    desktop.wait_until(lambda: rig.state() == "locked", 30, "Super+L to lock the session")
+
+    # The session also reads its configuration again once it is up and applies the whole plugin set a second time, at a moment
+    # that depends on the machine (before or after "session ready"). A key pressed while that is under way reaches no shortcut
+    # (no launcher started, no CPU, no queue wait: the lock run of 2026-12-25 lost Super+L that way), and the apply logs nothing
+    # that says it is done. So the key is pressed again, as a user would, until the lock is taken; a key that worked is never
+    # repeated, because the loop looks at the lock and the program first.
+    def pressed_until_locked():
+        if rig.state() == "locked" or rig.lock_program_running():
+            return True
+        desktop.key("Super_L", "l", settle=0.5)
+        return False
+
+    desktop.wait_until(pressed_until_locked, 90, "Super+L to lock the session", interval=10)
     desktop.wait_until(lambda: bool(desktop.frames()), 30, "the program Super+L started to attach a frame")
     assert rig.lock_program_running(), "the key started the lock program"
     desktop.wait_until(rig.field_drawn, 30, "the lock screen to draw its field")
@@ -597,6 +613,35 @@ def test_the_keyboard_layout_selector_lists_the_layouts_and_changes_one(rig):
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close"
     )
+
+
+def accent_pixels(shot, box):
+    """How many pixels of `box` are the accent's blue: the graph of the processor in the bar's monitor pill is the only thing of that colour in it."""
+    left, top, right, bottom = box
+    region = shot.pixels[top:bottom, left:right].astype(int)
+    return int(((region[:, :, 2] - region[:, :, 0] > 80) & (region[:, :, 2] > 150)).sum())
+
+
+def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig):
+    desktop = rig.session
+    rig.neighbours()
+    rig.layouts()
+    rig.lock()
+    left, top, width, height = desktop.size
+    # The right zone, before the layout selector and the bell: the pill is about 140 px wide, the selector about 50.
+    bar = (left + width - 420, top, left + width - 90, top + 32)
+    desktop.wait_until(
+        lambda: desktop.capture().find_text("42%", box=bar) is not None, 30, "the processor's reading in the bar"
+    )
+    shot = desktop.screenshot("monitor-pill")
+    assert shot.find_text("CPU", box=bar), "the processor's caption"
+    assert shot.find_text("RAM", box=bar), "the memory's caption"
+    assert shot.find_text("4.0G", box=bar), "the memory's reading, 4 of 8 GiB used"
+    assert accent_pixels(shot, bar) == 0, "no graph before there are 10 s of history"
+    # A graph shows once the history spans 10 s (`SystemMetrics.qml`), the processor's in the accent.
+    desktop.wait_until(lambda: accent_pixels(desktop.capture(), bar) > 8, 40, "the processor's graph")
+    desktop.screenshot("monitor-pill-graph")
+    assert rig.state() == "locked", "a pill on the lock screen does not unlock it"
 
 
 def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_up(rig):
@@ -781,6 +826,37 @@ def test_the_states_of_the_parity_pairs_are_captured_at_1920_by_1080(rig):
     time.sleep(4.0)
     shot("09-after-correct-password")
     assert {path.stem for path in out.glob("*.png")} >= set(PARITY_STATES)
+
+
+def test_the_monitor_pill_is_captured_at_1920_by_1080_for_the_parity_pair(rig):
+    """Writes the lock bar with the system monitor pill and its graph to `BINGUX_LOCK_PARITY_DIR`; skipped without it.
+
+    The reference session serves the same records (the processor at 42 %, 4 of 8 GiB of memory) and takes its shot after the
+    graphs have about 28 s of history; this test waits for the graph to show (10 s), and 18 s more.
+    """
+    import os
+
+    from PIL import Image
+
+    target = os.environ.get("BINGUX_LOCK_PARITY_DIR")
+    if not target:
+        pytest.skip("BINGUX_LOCK_PARITY_DIR is not set")
+    out = Path(target)
+    out.mkdir(parents=True, exist_ok=True)
+    desktop = rig.session
+    output = desktop._objects("output")[0]["id"]
+    desktop.gnoblinctl("output", "call", str(output), "apply", "mode=1920x1080@60.000", "scale=1")
+    desktop.relayout()
+    picture = os.environ.get("BINGUX_LOCK_PARITY_WALLPAPER")
+    rig.neighbours(wallpaper=Image.open(picture) if picture else None)
+    desktop.move(1900, 1070)
+    rig.layouts()
+    rig.lock()
+    bar = (1500, 0, 1840, 32)
+    desktop.wait_until(lambda: accent_pixels(desktop.capture(), bar) > 8, 60, "the processor's graph")
+    time.sleep(18.0)
+    path = rig.screenshot("10-monitor-pill").path
+    (out / "10-monitor-pill.png").write_bytes(Path(path).read_bytes())
 
 
 def test_the_field_shows_the_wallpaper_behind_it_blurred_only_with_effects(rig):

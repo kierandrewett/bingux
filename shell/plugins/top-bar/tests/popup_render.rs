@@ -7,7 +7,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bingux_shell_panes::model::{Gpu, Hardware, Metrics, Point, Process, Sample, Volume};
 use bingux_shell_panes::ui::metrics::{MetricsPopup, Page};
 use bingux_shell_panes::ui::{
     Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
@@ -15,6 +14,8 @@ use bingux_shell_panes::ui::{
 use bingux_shell_top_bar::config::Config;
 use bingux_shell_top_bar::model::Model;
 use bingux_shell_top_bar::ui::{Actions, Ctx, Slot, TrayClick};
+use bingux_statusd_client::metrics::Metrics;
+use bingux_statusd_client::sample::{Gpu, Hardware, Point, Process, Sample, Volume};
 use bingux_ui::desktop::{AnchorRect, desktop_scope};
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme};

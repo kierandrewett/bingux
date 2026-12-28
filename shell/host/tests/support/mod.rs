@@ -729,9 +729,14 @@ impl Rig {
         }
     }
 
+    /// Starts the shell and takes the turns that make its surfaces and first pictures (the plugin host's own loop takes them after
+    /// the entry returns).
     pub fn start(&mut self) {
         self.shell.start(self.now);
         self.shell.stage().sync();
+        for _ in 0..4 {
+            self.turn();
+        }
     }
 
     /// Moves the clock by `by`, takes a turn and lets the compositor answer.

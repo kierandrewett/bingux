@@ -162,6 +162,8 @@ pub struct Plugin {
     ready: Option<Ready>,
     /// The dock's top edge as the other plugins read it (`bingux_shell_host::dock_edge`), once the plugin runs.
     edge: RefCell<Option<Publisher>>,
+    /// Whether starting the publisher was refused (a core that predates exports): it is not tried, and not logged, on every change.
+    edge_refused: Cell<bool>,
 }
 
 thread_local! {
@@ -261,6 +263,7 @@ impl Plugin {
             last_turn: Cell::new(Instant::now()),
             ready,
             edge: RefCell::new(None),
+            edge_refused: Cell::new(false),
         })
     }
 
@@ -1029,12 +1032,16 @@ impl Plugin {
         let mut published = self.edge.borrow_mut();
         match published.as_ref() {
             Some(publisher) => publisher.set(edge),
+            None if self.edge_refused.get() => {}
             None => match Publisher::start(&self.host, edge) {
                 Ok(publisher) => *published = Some(publisher),
-                Err(error) => self.host.say(
-                    LogLevel::Warn,
-                    &format!("dock: the edge of the dock cannot be published: {error}"),
-                ),
+                Err(error) => {
+                    self.edge_refused.set(true);
+                    self.host.say(
+                        LogLevel::Warn,
+                        &format!("dock: the edge of the dock cannot be published: {error}"),
+                    );
+                }
             },
         }
     }

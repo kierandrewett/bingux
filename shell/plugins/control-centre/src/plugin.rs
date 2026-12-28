@@ -65,8 +65,8 @@ const RECOVER_AFTER_SUSPEND: Duration = Duration::from_millis(1500);
 pub const OPEN_SCALE: f64 = 0.9;
 
 /// How the card appears and goes: it fades in over 160 ms and out over 120 ms along out cubic (`Theme.popupOpenMotion`,
-/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host scales the
-/// card's frame, whose own middle is that edge, with one track: `PopupSpec::zoom_from`).
+/// `Theme.popupCloseMotion`), and on opening it grows from [`OPEN_SCALE`] about the middle of its top edge (the host sets the card's
+/// pivot to that point and scales the card with one track: `PopupSpec::zoom_from`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
         seconds: 0.16,
@@ -557,9 +557,18 @@ impl Plugin {
             return;
         }
         open.height = content;
+        let moved = (rect.x != open.rect.x, rect.y != open.rect.y);
         open.rect = rect;
         if let Some(handle) = self.handle() {
+            // A card that reaches the dock's clearance moves up as it grows: its place goes out with its size, which the host
+            // writes together with the picture drawn for it.
             handle.resize_popup(open.id, (rect.width, rect.height));
+            if moved.0 {
+                handle.set_popup_number(open.id, "x", rect.x);
+            }
+            if moved.1 {
+                handle.set_popup_number(open.id, "y", rect.y);
+            }
         }
     }
 
