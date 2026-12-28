@@ -17,6 +17,7 @@ use gnoblin::{Client, Gnoblin, Host, Subscription};
 use crate::attach::{self, Attach};
 use crate::bar::Bar;
 use crate::gesture::{Bar as Gesture, Closing};
+use crate::history::{History, Seen, now_ms};
 use crate::input::{self, FrameSink};
 use crate::model::{Facts, FrameModel, Handle, Part, Prop, Update, Write};
 use crate::turns::Turns;
@@ -57,6 +58,8 @@ pub struct WindowFrame {
     pub handles: Vec<Node>,
     pub model: FrameModel,
     pub gesture: Gesture,
+    /// The states the window went through, for `window-frames::history`.
+    pub history: History,
     /// Where the primary button last went down on the bar, in the bar's coordinates.
     pub pressed_at: (f64, f64),
     pub closing: Closing,
@@ -66,6 +69,19 @@ pub struct WindowFrame {
 impl WindowFrame {
     fn handle_node(&self, at: usize) -> &Node {
         &self.handles[at]
+    }
+
+    /// Where the compositor has put `handle` in the window's coordinates: its node's own `x` and `y`, which it works out from the
+    /// size the window shows (`pin`, `pin_offset`).
+    pub fn handle_place(&self, handle: Handle) -> gnoblin::Result<(f64, f64)> {
+        let Some((_, node)) = Handle::ALL
+            .iter()
+            .zip(&self.handles)
+            .find(|(each, _)| **each == handle)
+        else {
+            return Ok((0.0, 0.0));
+        };
+        Ok((node.get_f64("x")?, node.get_f64("y")?))
     }
 }
 
@@ -211,6 +227,7 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
         handles,
         model: FrameModel::new(),
         gesture: Gesture::new(),
+        history: History::default(),
         pressed_at: (0.0, 0.0),
         closing: Closing::default(),
         listening,
@@ -261,6 +278,7 @@ pub fn place(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<(
     let width = window.get_f64("width")?;
     let height = window.get_f64("height")?;
     let (fullscreen, tiled) = (window.is_fullscreen()?, window.is_tiled()?);
+    let minimised = window.is_minimised()?;
     let mut guard = shared.borrow_mut();
     let frames = &mut *guard;
     let Some(frame) = frames.frames.get_mut(&id) else {
@@ -285,6 +303,15 @@ pub fn place(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<(
         reach: frames.reach,
         chrome: f64::from(frame.bar.chrome()),
     };
+    frame.history.note(
+        now_ms(),
+        Seen {
+            width,
+            height,
+            maximised,
+            minimised,
+        },
+    );
     let update = frame.model.update(&facts);
     apply(frame, &frames.host, host, &update)?;
     drop(guard);
@@ -424,4 +451,31 @@ pub fn status(shared: &Shared, host: &Host) -> String {
         "cursor": crate::seat(host).and_then(|seat| seat.get_text("cursor_shape").ok()).unwrap_or_default(),
     })
     .to_string()
+}
+
+/// What each frame's window went through, read back: one row for each framed window with the states its frame saw it in, oldest
+/// first, each with the time it was first seen (`at`, milliseconds since the Unix epoch). The export `window-frames::history`
+/// answers it, so that a session test reads every step of a motion after the motion has ended and not only the states a poll
+/// happened to land on.
+pub fn recorded(shared: &Shared, host: &Host) -> String {
+    let frames = shared.borrow();
+    let mut windows: Vec<_> = frames.frames.iter().collect();
+    windows.sort_by_key(|(id, _)| id.0);
+    let windows: Vec<_> = windows
+        .into_iter()
+        .map(|(id, frame)| {
+            serde_json::json!({
+                "window": id.0,
+                "app_id": host.window(*id).ok().and_then(|window| window.get_text("app_id").ok()),
+                "states": frame.history.states().map(|(at, seen)| serde_json::json!({
+                    "at": at,
+                    "width": seen.width,
+                    "height": seen.height,
+                    "maximised": seen.maximised,
+                    "minimised": seen.minimised,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "frames": windows }).to_string()
 }

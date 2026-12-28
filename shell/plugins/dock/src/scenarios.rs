@@ -341,6 +341,54 @@ fn when_the_keyboard_moves_on_from_a_minimised_window_its_dot_goes_narrow_and_th
 }
 
 #[test]
+fn each_window_is_told_where_its_tile_is_so_it_minimises_toward_it_and_is_restored_from_it() {
+    let mut minimised = window(3, "terminal", false);
+    minimised.minimised = true;
+    let rig = Rig::new(
+        &["files", "terminal"],
+        vec![
+            window(1, "files", true),
+            window(2, "files", false),
+            minimised,
+            window(4, "browser", false),
+        ],
+    );
+    let place = |id: &str| {
+        let tile = rig.dock.tile_place(id, rig.now).expect("a tile");
+        [tile.x, tile.y, tile.width, tile.height]
+    };
+    let targets = rig.dock.minimise_targets(rig.now);
+    let of = |which: u64| {
+        targets
+            .iter()
+            .find(|(id, _)| *id == WindowId(which))
+            .map(|(_, rect)| *rect)
+    };
+    assert_eq!(targets.len(), 4, "every window the dock follows has one");
+    assert_eq!(of(1), Some(place("files")));
+    assert_eq!(
+        of(2),
+        Some(place("files")),
+        "two windows of an app share its tile"
+    );
+    assert_eq!(
+        of(3),
+        Some(place("terminal")),
+        "a minimised window is restored from its tile"
+    );
+    assert_eq!(
+        of(4),
+        Some(place("browser")),
+        "an app that is not pinned has a tile while it has a window"
+    );
+    assert_ne!(
+        place("files"),
+        place("terminal"),
+        "each tile has its own place"
+    );
+}
+
+#[test]
 fn the_middle_button_opens_a_new_window_and_the_plate_follows_the_pointer_and_the_focus() {
     let mut rig = Rig::new(&["files", "terminal"], vec![window(1, "terminal", true)]);
     let view = rig.dock.view(rig.now);

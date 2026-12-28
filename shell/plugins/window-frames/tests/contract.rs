@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::{Button, Caps, Content, Frame, Input};
 use bingux_shell_window_frames::bar::{Bar, Sink};
+use bingux_shell_window_frames::history::{History, MOST, Seen};
 use bingux_shell_window_frames::model::{
     Facts, FrameModel, Handle, HandlePins, Part, Prop, Update, Write,
 };
@@ -723,4 +724,51 @@ fn a_scale_change_draws_the_bar_again_at_the_new_scale() {
         (WIDTH * 2.0) as usize,
         "a scale change draws the bar as an app's header at the new scale",
     );
+}
+
+// ---- the history -----------------------------------------------------------------------------------------------------------
+
+fn seen(width: f64, minimised: bool) -> Seen {
+    Seen {
+        width,
+        height: 320.0,
+        maximised: false,
+        minimised,
+    }
+}
+
+#[test]
+fn the_history_lists_each_state_once_in_the_order_it_was_seen() {
+    let mut history = History::default();
+    history.note(10, seen(500.0, false));
+    history.note(20, seen(500.0, false));
+    history.note(30, seen(640.0, false));
+    history.note(40, seen(640.0, true));
+    history.note(50, seen(500.0, true));
+    let states: Vec<_> = history
+        .states()
+        .map(|(at, state)| (*at, state.width, state.minimised))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (10, 500.0, false),
+            (30, 640.0, false),
+            (40, 640.0, true),
+            (50, 500.0, true)
+        ],
+        "an equal state is not a new one, and a state's time is when it was first seen"
+    );
+}
+
+#[test]
+fn the_history_keeps_the_latest_states_and_drops_the_oldest() {
+    let mut history = History::default();
+    for step in 0..MOST + 10 {
+        history.note(step as u64, seen(step as f64, false));
+    }
+    let widths: Vec<f64> = history.states().map(|(_, state)| state.width).collect();
+    assert_eq!(widths.len(), MOST);
+    assert_eq!(widths.first(), Some(&10.0), "the ten oldest went");
+    assert_eq!(widths.last(), Some(&(MOST as f64 + 9.0)));
 }

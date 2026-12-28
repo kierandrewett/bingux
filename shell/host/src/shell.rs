@@ -4020,11 +4020,13 @@ fn configure(pane: &mut Pane, size: (f64, f64), scale: f64, caps: &Caps) {
 /// The damage to send: inside the picture, no empty rectangle, at most [`MOST_DAMAGE`] of them (more become the one rectangle
 /// that holds them all), and nothing at all when it covers the whole picture, which is what an empty list says.
 fn clean_damage(damage: &Damage, frame: &Frame) -> Vec<[u32; 4]> {
-    let (width, height) = (frame.width(), frame.height());
-    let mut rects: Vec<[u32; 4]> = damage
-        .0
-        .iter()
-        .filter_map(|&[x, y, w, h]| {
+    clean_rects(damage.0.iter().copied(), frame.width(), frame.height())
+}
+
+/// [`clean_damage`] for rectangles that are not a content's [`Damage`].
+fn clean_rects(rects: impl Iterator<Item = [u32; 4]>, width: u32, height: u32) -> Vec<[u32; 4]> {
+    let mut rects: Vec<[u32; 4]> = rects
+        .filter_map(|[x, y, w, h]| {
             let right = x.saturating_add(w).min(width);
             let bottom = y.saturating_add(h).min(height);
             (x < right && y < bottom).then(|| [x, y, right - x, bottom - y])

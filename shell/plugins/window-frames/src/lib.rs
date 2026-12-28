@@ -40,6 +40,7 @@ pub mod bar;
 pub mod config;
 pub mod frame;
 pub mod gesture;
+pub mod history;
 pub mod input;
 pub mod model;
 pub mod turns;
@@ -136,6 +137,14 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
         let reader = host.clone();
         host.export("window-frames::status", move |_| {
             Ok(Val::Text(frame::status(&shared, &reader)))
+        })?;
+    }
+    {
+        // What each window went through, in order: how a session test reads a motion after it has ended.
+        let shared = Rc::clone(&shared);
+        let reader = host.clone();
+        host.export("window-frames::history", move |_| {
+            Ok(Val::Text(frame::recorded(&shared, &reader)))
         })?;
     }
     for window in host.windows()? {

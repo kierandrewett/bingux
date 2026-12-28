@@ -462,9 +462,9 @@ and not again at the later pin. Each entry has a Gnoblin issue. Per-surface gaps
   popups that grow from it; a plugin adds no scope for it (`desktop_scope` and `flat_desktop_scope` are for the palette).
 - A plugin writes `pixels` only when a frame changed: the embed host compares tiles with the last frame and sends
   their damage.
-- A picture's damage is what changed since the picture written before it. Gnoblin's tree client keeps every `pixels` write of a
-  transaction, in order, so two pictures of a node that leave together both arrive and the host names no more than what each
-  changed.
+- A picture's damage is what changed since the picture before it, as the content reports it. Gnoblin's tree client sends every
+  `pixels` write of a transaction in order (a picture is a delta, not a state, so it is never merged with the one before it), and
+  the compositor repaints the damage of each, so two pictures of a node that leave together need nothing of the host.
 - Plugins depend on Gnoblin's SDK crate, `gnoblin`, by git revision.
 - The lock is a client, `shell/lock`, built on `bingux_ui::session_lock`, the general path that draws a bingux-ui root into
   the `ext-session-lock-v1` surface of each output. Gnoblin's own lock model has the plugin that draws the screen hand a typed

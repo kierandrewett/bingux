@@ -81,6 +81,11 @@ and eight handles are (as the compositor holds them), the height of the bar's ch
 them with the label each has for a screen reader (`Minimize`, `Maximize` or `Restore`, `Close`). Under `windows` it has a row for every
 window: its `decoration` and `kind`, whether it is an X11 window (`xwayland`), its parent, and whether the plugin framed it, attached it to a parent, or dimmed it.
 
+`gnoblinctl plugin call window-frames::history` answers one JSON text with, under `frames`, a row for every framed window and the
+states the plugin saw it in, oldest first (up to 256): its `width` and `height`, whether it is `maximised` or `minimised`, and when
+it was first seen in that state (`at`, milliseconds since the Unix epoch). A maximise with motion shows the widths it grew through,
+and a minimise with motion shows the state ending a motion's length after the press.
+
 | Symptom                       | Look at                                                                                                                                                                          |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A window has no titlebar      | `gnoblinctl window list`: `decoration` is `server` for a window the plugin frames, `client` or `none` for others.                                                                |
