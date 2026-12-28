@@ -191,19 +191,32 @@ spec has them), held to the output's height less 64.
 
 ## Motion
 
-| What              | Property           | From       | To                | Duration | Curve    | When                                    | QML                                         |
-| ----------------- | ------------------ | ---------- | ----------------- | -------- | -------- | --------------------------------------- | ------------------------------------------- |
-| Marker, edge line | colour, opacity    | text       | accent            | 100 ms   | OutCubic | the pointer comes on or leaves a handle | `CaptureRegionMarker.qml:14-18`, `:926-931` |
-| Toolbar dim       | card opacity       | 1          | 0.25              | 100 ms   | OutCubic | a press is held on the region           | `:1065-1075`                                |
-| Page swap         | `settingsProgress` | 0          | 1                 | 160 ms   | OutCubic | the settings toggle                     | `:1090-1095`                                |
-| Card growth       | size and place     | 320 by 176 | 360 by H          | 180 ms   | OutCubic | the same                                | `:1096-1107`                                |
-| Settings height   | card height        | now        | the page's height | 180 ms   | OutCubic | a row appears or goes                   | `:1085-1088`                                |
+Every transition of the QML, what starts it, and what the port does. "Frames" says how each is held in a test that reads the frames the
+compositor presented (`tests/desktop/session/test_capture_motion.py`, `bxdesktop/curves.py`), or the turns of the test compositor
+(`shell/plugins/capture/tests/contract.rs`), or the stepped animation clock (`crates/ui/src/desktop/capture_motion_tests.rs`).
+
+| What              | Property           | From       | To                | Duration | Curve    | Starts when                             | QML                                         | Port                                             | Frames                   |
+| ----------------- | ------------------ | ---------- | ----------------- | -------- | -------- | --------------------------------------- | ------------------------------------------- | ------------------------------------------------ | ------------------------ |
+| Marker, edge line | colour, opacity    | text       | accent            | 100 ms   | OutCubic | the pointer comes on or leaves a handle | `CaptureRegionMarker.qml:14-18`, `:926-931` | `use_tween_curve` in the marker, keyed by handle | session: marker colour   |
+| Toolbar dim       | card opacity       | 1          | 0.25              | 100 ms   | OutCubic | a press is held on the region           | `:1065-1075`                                | a compositor-side timed write on both cards      | session: card opacity    |
+| Page swap         | `settingsProgress` | 0          | 1                 | 160 ms   | OutCubic | the settings toggle, Escape, Back       | `:1090-1095`                                | `Tween` in `src/layout.rs`, stepped each frame   | contract: card and pages |
+| Card growth       | size and place     | 320 by 176 | 360 by H          | 180 ms   | OutCubic | the same                                | `:1096-1107`                                | the same, on whole pixels (below)                | session and contract     |
+| Settings height   | card height        | now        | the page's height | 180 ms   | OutCubic | a row appears or goes                   | `:1085-1088`                                | the same                                         | contract                 |
+| Advanced chevron  | rotation           | 0          | 90                | 120 ms   | OutCubic | the Advanced row is pressed             | `ControlRow.qml:186-191`                    | `use_tween_curve`, `DeskMotion::Quick`           | ui: stepped clock        |
+
+The chevron turned at once before: `OptionRow` rotated by the state, and the QML's row turns it over `Theme.motion`.
+
+The card is placed by its edges: each edge is rounded to a whole pixel, and the size is the difference. The host rounds a card's size
+and not its place, so a card at 795.13 with a size of 330 had its bottom edge at 1056.1 in one frame and 1055.6 in the next while it
+grew with the bottom held (the bottom stays 24 px above the output's edge), and its outline and text were resampled between pixels.
+Now the bottom edge is on one row and the middle on one column in every frame.
 
 All are 0 under reduced motion and on a renderer with no `program` effects. The marker's are repainted by the face; the dim is a
 compositor-side timed write on the two cards; the three numbers of the pages are the plugin's (`Tween` in `src/layout.rs`), which resizes
 and moves the card once for each frame and gives the face the pages' progress: the card is a node of the host, so the plugin steps it, as
 `ShellPopup`'s sizes were steps of the QML's `Behavior`. The page that is not shown is laid out where the output has it, so it does not ride the
-card's moving edge (`:1160-1167,1329-1333`).
+card's moving edge (`:1160-1167,1329-1333`). Not animated in the QML either: the toolbar and the selector appear and go at once (the
+`SurfaceFade` on the toolbar only follows the alpha for the blur), and the rows that Advanced shows come in with the card's growth.
 
 ## Tooltips
 
@@ -306,6 +319,9 @@ for. A selector with no frozen picture is not held.
   highlight, the guide, the toolbar's boxes and the settings page's rows).
 - `tests/contract.rs`: the cards against Gnoblin's test compositor: the selector over each output, the toolbar and its close button, the
   page swap and the card's growth, Escape, the keys, a drag of the toolbar and of the region, the exports.
+- `tests/desktop/session/test_capture_motion.py`: the page swap, the dim and the marker read from every presented frame (the
+  curve, the length, the bottom edge held), and reduced motion in one frame; `shell/plugins/capture/tests/contract.rs`: the card, its
+  picture, the tool's idea of it and the close button every 16 ms turn; `crates/ui/src/desktop/capture_motion_tests.rs`: the chevron.
 - `shell/tools/client`: the request and its limits, the crop of a region at any scale, the PNG and JPEG files, the video size and bitrate, the
   pipeline, the file names and folders, the state file, the portal's file URIs, and the notification's buttons.
 - `tests/desktop/session/test_capture.py`: the plugin loaded by a headless Gnoblin with real input and screenshots, with the real worker:
