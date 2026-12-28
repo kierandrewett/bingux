@@ -168,13 +168,23 @@ pub fn keyboard_menu(
         let (line, height) = note(KEYBOARD_ERROR.to_owned(), true);
         rows.push(desk_menu_content(line, height));
     }
-    // The layout in use is lit when the menu opens; the heading is the first row.
+    // The row Super+Space reached is lit, else the layout in use; the heading is the first row. A menu that Super+Space holds open
+    // only shows: the window being typed in keeps the keyboard.
     let menu = desk_menu(rows)
         .compact()
         .fixed_width(KEYBOARD_MENU_WIDTH)
         .name("Keyboard layout");
-    match keyboard.current {
-        Some(current) => menu.choice(current + 1),
+    let menu = if keyboard.cycling {
+        menu.passive()
+    } else {
+        menu
+    };
+    match keyboard
+        .selected
+        .filter(|row| *row < keyboard.sources.len())
+        .or(keyboard.current)
+    {
+        Some(row) => menu.choice(row + 1),
         None => menu,
     }
 }

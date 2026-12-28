@@ -478,7 +478,11 @@ def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
 
 
 def test_the_card_on_an_output_narrower_than_392_is_as_wide_as_the_output_less_32(start):
-    """`OsdCard.qml:66-67`: the free width is the output's less a padding unit of 16 at each side."""
+    """`OsdCard.qml:66-67`: the free width is the output's less a padding unit of 16 at each side.
+
+    A virtual output takes any mode with pixels (`Backend::test_output` of the headless backend refuses only a zero edge or a
+    virtual surface over 8192 px), so 360x300 needs no listed mode. It is 32 px narrower than the card's 392 with its margins, so the
+    card has to narrow."""
     session = start()
     output = session._objects("output")[0]["id"]
     session.gnoblinctl("output", "call", str(output), "apply", "mode=360x300@60.000", "scale=1")

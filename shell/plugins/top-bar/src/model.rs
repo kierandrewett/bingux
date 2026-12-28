@@ -10,9 +10,10 @@ use std::rc::Rc;
 
 use bingux_shell_host::LateWaker;
 use bingux_ui::desktop::AnchorRect;
-use bingux_ui::embed::view::State;
+use bingux_ui::embed::view::{State, WritableUtils};
 
 use crate::config::Config;
+use crate::ui::menus::MenuKind;
 
 /// The date and the time as the bar writes them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -227,7 +228,7 @@ impl Privacy {
 /// The keyboard layouts and the one in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {
-    /// The compositor lists its sources: the selector is drawn at all.
+    /// The compositor has a list of sources to tell (it may be empty): the selector is drawn at all, with `--` for no layout.
     pub available: bool,
     pub sources: Vec<bingux_statusd_client::input::Source>,
     pub current: Option<usize>,
@@ -235,6 +236,11 @@ pub struct Keyboard {
     pub busy: bool,
     /// "Could not change keyboard layout", after a failed selection.
     pub error: bool,
+    /// The row Super+Space reached, lit in the menu until a layout is chosen another way (`selectedIndex` of the QML while the
+    /// selection is explicit); `None` lights the layout in use.
+    pub selected: Option<usize>,
+    /// The menu was opened by Super+Space and stays up until Super is let go; it takes no keyboard (`cycling`).
+    pub cycling: bool,
 }
 
 /// One icon of the tray.
@@ -420,6 +426,45 @@ impl Hub {
     /// Asks the shell for a turn: the roots read what was written.
     pub fn wake(&self) {
         self.panes.wake();
+    }
+
+    /// Writes the keyboard state. The layouts' menu lists the layouts as they are now (`InputSourceSelector.qml` binds its rows
+    /// to them): when it is up and something it shows changed, it is asked for again from the new state, which keeps it where it
+    /// is and moves its lit row; a change of `busy` alone shows nothing. A list that went empty closes it
+    /// (`reconcileSelection`, `InputSourceSelector.qml:55-60`).
+    pub fn set_keyboard(&self, next: Keyboard) {
+        let mut state = self.model.keyboard;
+        let before = state.peek().clone();
+        if before == next {
+            return;
+        }
+        state.set(next.clone());
+        let mut menus = self.model.menus;
+        let mut now = menus.peek().clone();
+        let changed = if let Some(BarMenu {
+            kind: MenuKind::Keyboard(shown),
+            ..
+        }) = now.open.as_mut()
+        {
+            let seen = Keyboard {
+                busy: before.busy,
+                ..next.clone()
+            };
+            *shown = next.clone();
+            seen != before
+        } else {
+            false
+        };
+        if next.sources.is_empty() && changed {
+            now.open = None;
+        }
+        if changed {
+            now.serial += 1;
+        }
+        if changed || now.open != menus.peek().open {
+            menus.set(now);
+        }
+        self.wake();
     }
 }
 

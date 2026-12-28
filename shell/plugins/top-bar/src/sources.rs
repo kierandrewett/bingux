@@ -17,7 +17,7 @@ use gnoblin::services::prelude::*;
 use gnoblin::services::privacy::Privacy;
 
 use crate::model::{
-    Battery, CaptureApp, Charge, Extra, Hub, Indicators, Privacy as PrivacyState, Sound,
+    Battery, CaptureApp, Charge, Extra, Hub, Indicators, Keyboard, Privacy as PrivacyState, Sound,
     WorkspaceRow,
 };
 use crate::xkb::{self, Registry};
@@ -179,8 +179,10 @@ fn follow_workspaces(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<()> {
     Ok(())
 }
 
-/// Reads the seat's layouts and the one in use into the model. A seat that lists none leaves the selector undrawn, as a compositor
-/// with no input state did in the QML (`desktopStateAvailable`); a selection under way and the failure of the last one stay.
+/// Reads the seat's layouts and the one in use into the model. A seat that tells its list has a selector, drawn `--` while the
+/// list is empty and there is nothing to choose (`desktopStateAvailable`, `InputSourceSelector.qml:26-31`); a seat that cannot be
+/// read leaves it undrawn. A selection under way and the failure of the last one stay, and the row Super+Space reached stays
+/// on its layout (`reconcileSelection`, `InputSourceSelector.qml:46-70`).
 fn read_keyboard(host: &gnoblin::Host, hub: &Hub, registry: &Registry) {
     let Ok(seat) = host.seat() else {
         return;
@@ -190,15 +192,22 @@ fn read_keyboard(host: &gnoblin::Host, hub: &Hub, registry: &Registry) {
     };
     let (sources, current) =
         xkb::layouts(&items, seat.active_input_source().unwrap_or(0), registry);
-    let mut state = hub.model.keyboard;
-    let mut next = state.peek().clone();
-    next.available = !sources.is_empty();
-    next.sources = sources;
-    next.current = current;
-    if next != *state.peek() {
-        state.set(next);
-        hub.wake();
-    }
+    let before = hub.model.keyboard.peek().clone();
+    let selected = before
+        .selected
+        .and_then(|row| before.sources.get(row))
+        .and_then(|old| {
+            sources
+                .iter()
+                .position(|source| source.kind == old.kind && source.id == old.id)
+        });
+    hub.set_keyboard(Keyboard {
+        available: true,
+        sources,
+        current,
+        selected,
+        ..before
+    });
 }
 
 /// Follows the main seat's `input_sources` and `active_input_source` (Gnoblin PR 878): the active one moves when a layout is chosen
