@@ -32,6 +32,7 @@ use crate::inset::Insets;
 use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
+use crate::probe;
 use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
 use crate::timing::{self, Over, Painted, Part, Timing};
 
@@ -49,20 +50,9 @@ const DUE_SLACK: Duration = Duration::from_millis(2);
 
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
-/// The tokens of [`Stage::when_answered`] that ask for the answer to a turn's pictures have this bit set; the keyboard's do not.
-const PICTURE_TOKEN: u64 = 1 << 63;
 
 /// How many times one pump lets requests and paints feed each other before it gives up and leaves the rest for the next.
 const MOST_ROUNDS: usize = 4;
-
-/// The height of the band a popup's frame has, in logical pixels. A popup's card sits in a frame, a group `PIVOT_BAND` high
-/// whose top is half the band above the card's top edge: Gnoblin pivots a node's scale about the middle of its rectangle, and
-/// the middle of the band is the card's top edge. Scaling the frame therefore scales the card about the middle of its top edge
-/// with one track, whatever height the card has meanwhile. The band is not empty so that it is an ordinary node of the tree.
-///
-/// The frame exists only because Gnoblin has no origin property for a node's scale. When it has a node pivot, the host sets
-/// it to the middle of the card's top edge, scales the card itself, and the frame and this band go.
-const PIVOT_BAND: f64 = 2.0;
 
 /// A layer of the compositor's stack, from the wallpaper to the overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,10 +282,9 @@ pub struct PopupSpec {
     pub look: Look,
     /// How it appears and goes, if it moves.
     pub motion: Option<PopupMotion>,
-    /// The scale it starts at when it opens, about the middle of its top edge, and grows from to 1 along `motion`'s time and
-    /// curve. The card sits in a frame whose own middle is its top edge (see [`PIVOT_BAND`]), so the host plays one scale
-    /// track on the frame: the card's top edge stays put in every frame, with no second track to keep in step and whatever
-    /// height the card takes while it grows. It needs `motion`.
+    /// The scale it starts at when it opens, and grows from to 1 along `motion`'s time and curve. The card itself is scaled,
+    /// about the point of its own edge it hangs from (its `pivot_x` and `pivot_y`, see [`popup_pivot`]): the edge it opens from
+    /// stays put in every frame, whatever height the card takes while it grows. It needs `motion`.
     pub zoom_from: Option<f64>,
     /// Whether Escape closes it (after its content has heard the key).
     pub close_on_escape: bool,
@@ -373,8 +362,8 @@ pub struct Motion {
     pub curve: Curve,
 }
 
-/// A compositor-side zoom of a node: its scale goes from `from` to `to` about the middle of the node, which is where the
-/// compositor pivots a node's scale.
+/// A compositor-side zoom of a node: its scale goes from `from` to `to` about the node's pivot (`pivot_x` and `pivot_y`, the
+/// middle of the node until they are set).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zoom {
     /// The scale it starts at, written at once.
@@ -879,8 +868,6 @@ struct Pane {
     /// Whether this pane's frame was left to the next turn because the turn had used its slice before drawing it: a pane waits
     /// once, so a content whose every tick is dear still gets its frames.
     rested: bool,
-    /// The newest picture written that the compositor has not answered yet: see [`Unanswered`].
-    unanswered: Option<Unanswered>,
 }
 
 impl Pane {
@@ -890,21 +877,6 @@ impl Pane {
             self.owed = Owed::Frame;
         }
     }
-}
-
-/// A picture the compositor has not answered, and what it and every picture before it that is still unanswered changed.
-///
-/// The compositor keeps one write of a property for each transaction, the last (a plugin may write `x` twice in a tick and only the
-/// final value is its intent). A picture is not like that: the rows of the last one are whole, but its damage names only what changed
-/// since the one before it, and the compositor repaints only the damage. When two pictures of a node leave in one transaction (the
-/// turns of a busy compositor, a write that went again after a refusal) the first is dropped with its damage, and what it changed
-/// stays as the screen had it until something else damages it. So a picture names the damage of every picture before it that is not
-/// answered yet, and the answer to the write ends the debt.
-struct Unanswered {
-    /// The request ([`Stage::when_answered`]) that ends it; `u64::MAX` until the turn has made one.
-    token: u64,
-    /// What it changed, as [`Picture::damage`] says it: no rectangle is the whole picture.
-    damage: Vec<[u32; 4]>,
 }
 
 /// One buffer node of a cover surface: a piece of the output's picture.
@@ -953,10 +925,9 @@ enum Phase {
 
 struct PopupState {
     id: PopupId,
-    /// The card's buffer node: its picture, its input and its fade.
+    /// The card's buffer node: its picture, its input and its fade. The card's place, the slide and the zoom are written on it
+    /// too: there is no group around it.
     node: Nid,
-    /// The group the node sits in, in the layer: it carries the card's place, the slide and the zoom (see [`PIVOT_BAND`]).
-    frame: Nid,
     output: Nid,
     spec: Box<PopupSpec>,
     rect: Rect,
@@ -969,16 +940,19 @@ struct PopupState {
     opening: Option<Opening>,
     /// The nodes of its window views (a holder and its view for each), made after the popup's node.
     views: Vec<Nid>,
+    /// A size [`Handle::resize_popup`] asked for, not yet written to the node: it goes out in the transaction of the first picture
+    /// of that size, so the compositor never stretches the picture of the old size over the new one.
+    size_pending: bool,
+    /// Whether `x` or `y` was asked for while the size waited: they go out with it.
+    place_pending: bool,
 }
 
 /// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
 struct Opening {
     motion: PopupMotion,
-    /// The popup's frame, which the slide and the zoom play on.
-    frame: Nid,
-    /// The scale it grows from, about the middle of its top edge.
+    /// The scale it grows from, about the card's pivot.
     zoom: Option<f64>,
-    /// Where the frame comes to rest, in its layer's coordinates, when it slides into place.
+    /// Where the card comes to rest, in its layer's coordinates, when it slides into place.
     y: Option<f64>,
 }
 
@@ -1080,10 +1054,10 @@ pub struct Shell<S: Stage> {
     timing: Timing,
     /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
     deferred: bool,
-    /// The number of the next request for the answer to the pictures a turn wrote ([`PICTURE_TOKEN`]).
-    picture_tokens: u64,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
+    /// The turns taken so far, in the trace lines that say what was written in which turn.
+    turn: u64,
     on_wake: Option<Box<dyn FnMut()>>,
 }
 
@@ -1122,8 +1096,8 @@ impl<S: Stage> Shell<S> {
             notify: Arc::new(|| {}),
             timing: Timing::default(),
             deferred: false,
-            picture_tokens: 0,
             turn_pixels: 0,
+            turn: 0,
             on_wake: None,
         }
     }
@@ -1270,6 +1244,7 @@ impl<S: Stage> Shell<S> {
             return;
         }
         self.timing.begin();
+        self.turn += 1;
         self.turn_pixels = 0;
         // A panic in a content's turn unwinds out of here (the compositor catches it and delivers the next event). The flag is
         // cleared then too: left set, no request queued afterwards would ask the plugin thread for a turn again.
@@ -1397,7 +1372,6 @@ impl<S: Stage> Shell<S> {
                 }
             }
             Event::NodeGone(node) => self.node_gone(node, now),
-            Event::Answered(token) if token & PICTURE_TOKEN != 0 => self.pictures_answered(token),
             Event::Answered(token) => self.keyboard_answered(token),
             Event::TrackEnded {
                 node,
@@ -1502,7 +1476,7 @@ impl<S: Stage> Shell<S> {
         if let Some(popup) = self
             .popups
             .iter()
-            .find(|p| p.node == node || p.frame == node || p.wrapper == Some(node))
+            .find(|p| p.node == node || p.wrapper == Some(node))
         {
             let (id, name) = (popup.id, popup.spec.name.clone());
             self.log(
@@ -1588,24 +1562,55 @@ impl<S: Stage> Shell<S> {
         let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
             return;
         };
-        popup.rect.width = size.0.round();
-        popup.rect.height = size.1.round();
-        let (node, frame, rect) = (popup.node, popup.frame, popup.rect);
-        for (target, property, value) in [
-            (node, "width", rect.width),
-            (node, "height", rect.height),
-            (frame, "width", rect.width),
-        ] {
-            if let Err(error) = self.stage.set(target, property, Val::Num(value)) {
+        let size = (size.0.round(), size.1.round());
+        if (popup.rect.width, popup.rect.height) == size {
+            return;
+        }
+        popup.rect.width = size.0;
+        popup.rect.height = size.1;
+        let (node, rect) = (popup.node, popup.rect);
+        let Some(pane) = self.panes.get_mut(&node) else {
+            return;
+        };
+        let scale = pane.requested;
+        configure(pane, (rect.width, rect.height), scale, &self.caps);
+        if pane.draws {
+            // The node takes the new size with the picture drawn for it (`paint`): written now, the compositor would show the
+            // picture of the old size stretched over the new one until the new picture came, which is a frame when the turn is
+            // short and several when the content is slow to draw it.
+            popup.size_pending = true;
+        } else {
+            self.write_popup_size(id);
+        }
+    }
+
+    /// Writes a popup's size, as it is now, to its card.
+    fn write_popup_size(&mut self, id: PopupId) {
+        let Some(popup) = self.popups.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        popup.size_pending = false;
+        let (node, rect) = (popup.node, popup.rect);
+        for (property, value) in [("width", rect.width), ("height", rect.height)] {
+            if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
                 self.log(
                     Level::Warn,
                     &format!("shell: a popup could not be resized: {error}"),
                 );
             }
         }
-        if let Some(pane) = self.panes.get_mut(&node) {
-            let scale = pane.requested;
-            configure(pane, (rect.width, rect.height), scale, &self.caps);
+        if self.timing.every() {
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-write turn={} mono_us={} node={} size={}x{}",
+                    self.turn,
+                    timing::mono_us(),
+                    node.0,
+                    rect.width,
+                    rect.height
+                ),
+            );
         }
     }
 
@@ -1928,7 +1933,6 @@ impl<S: Stage> Shell<S> {
             draws: self.surfaces[index].spec.draws,
             logical: (rect.width, rect.height),
             rested: false,
-            unanswered: None,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
@@ -2158,7 +2162,6 @@ impl<S: Stage> Shell<S> {
                 label: String::new(),
                 draws,
                 rested: false,
-                unanswered: None,
             };
             configure(&mut pane, (piece.width, piece.height), scale, &self.caps);
             self.panes.insert(node, pane);
@@ -2224,6 +2227,41 @@ impl<S: Stage> Shell<S> {
     }
 
     // ---- requests ---------------------------------------------------------------------------------------------------
+
+    /// Serves what contents asked for about the size and place of a card that is open, and leaves every other request queued, in its
+    /// order and ahead of what is queued from here on. Returns whether anything was asked, served or not.
+    fn serve_geometry(&mut self) -> bool {
+        let requests = std::mem::take(&mut self.handle.queue.borrow_mut().requests);
+        let open = |id: PopupId| {
+            self.popups
+                .iter()
+                .any(|popup| popup.id == id && popup.is_open())
+        };
+        let (now, later): (Vec<Request>, Vec<Request>) =
+            requests.into_iter().partition(|request| match request {
+                Request::ResizePopup { id, .. } => open(*id),
+                Request::PopupNumber { id, property, .. } => {
+                    matches!(*property, "x" | "y" | "width" | "height") && open(*id)
+                }
+                _ => false,
+            });
+        let any = !now.is_empty() || !later.is_empty();
+        for request in now {
+            match request {
+                Request::ResizePopup { id, size } => self.resize_popup(id, size),
+                Request::PopupNumber {
+                    id,
+                    property,
+                    value,
+                } => self.popup_number(id, property, value),
+                _ => {}
+            }
+        }
+        let mut queue = self.handle.queue.borrow_mut();
+        let added = std::mem::replace(&mut queue.requests, later);
+        queue.requests.extend(added);
+        any
+    }
 
     /// Serves what contents asked for. Returns whether there was anything.
     fn serve_requests(&mut self, now: Instant) -> bool {
@@ -2347,7 +2385,7 @@ impl<S: Stage> Shell<S> {
                     else {
                         continue;
                     };
-                    let (target, shift) = popup_target(popup.frame, popup.node, motion.property);
+                    let target = popup.node;
                     let origin = popup.clip_origin.unwrap_or_else(|| {
                         self.outputs
                             .iter()
@@ -2361,7 +2399,7 @@ impl<S: Stage> Shell<S> {
                         }
                         "y" => {
                             popup.rect.y = motion.to;
-                            motion.to -= origin.1 - shift;
+                            motion.to -= origin.1;
                         }
                         _ => {}
                     }
@@ -2550,10 +2588,7 @@ impl<S: Stage> Shell<S> {
     /// between the request and the turn that serves it) is dropped.
     fn is_ours(&self, node: Nid) -> bool {
         self.panes.contains_key(&node)
-            || self
-                .popups
-                .iter()
-                .any(|popup| popup.node == node || popup.frame == node)
+            || self.popups.iter().any(|popup| popup.node == node)
             || self.surfaces.iter().any(|surface| {
                 surface
                     .slots
@@ -2649,7 +2684,6 @@ impl<S: Stage> Shell<S> {
             draws: true,
             logical: spec.size,
             rested: false,
-            unanswered: None,
         };
         configure(&mut pane, spec.size, scale, &self.caps);
         self.panes.insert(node, pane);
@@ -2727,16 +2761,6 @@ impl<S: Stage> Shell<S> {
             return;
         };
         let name = format!("{}#{}", spec.name, id.0);
-        let frame = match self.stage.create_group(&format!("{name} frame")) {
-            Ok(node) => node,
-            Err(error) => {
-                self.log(
-                    Level::Warn,
-                    &format!("shell: {name} could not be made: {error}"),
-                );
-                return;
-            }
-        };
         let node = match self.stage.create_buffer(&name) {
             Ok(node) => node,
             Err(error) => {
@@ -2744,7 +2768,6 @@ impl<S: Stage> Shell<S> {
                     Level::Warn,
                     &format!("shell: {name} could not be made: {error}"),
                 );
-                let _ = self.stage.destroy(frame);
                 return;
             }
         };
@@ -2757,27 +2780,24 @@ impl<S: Stage> Shell<S> {
         let clip_origin = wrapper.map(|(_, clip)| (clip.x, clip.y));
         let origin = clip_origin.unwrap_or((bounds.x, bounds.y));
         let (local_x, local_y) = (rect.x - origin.0, rect.y - origin.1);
-        // The frame's top is half the band above the card's top edge, the card half the band into the frame.
-        let rest_y = local_y - PIVOT_BAND / 2.0;
         let motion = spec.motion.filter(|motion| motion.seconds > 0.0);
         // With a motion the popup starts invisible and `slide` pixels from its place, toward the side it opened from.
+        let rises = rect.y < spec.anchor.y;
         let (start_y, hidden) = match motion {
-            Some(motion) if rect.y >= spec.anchor.y => (rest_y - motion.slide, true),
-            Some(motion) => (rest_y + motion.slide, true),
-            None => (rest_y, false),
+            Some(motion) if !rises => (local_y - motion.slide, true),
+            Some(motion) => (local_y + motion.slide, true),
+            None => (local_y, false),
         };
         let zoom = motion.and(spec.zoom_from);
+        let (pivot_x, pivot_y) = popup_pivot(spec.side, rises);
         let made = self
             .stage
-            .set(frame, "x", Val::Num(local_x))
-            .and_then(|()| self.stage.set(frame, "y", Val::Num(start_y)))
-            .and_then(|()| self.stage.set(frame, "width", Val::Num(rect.width)))
-            .and_then(|()| self.stage.set(frame, "height", Val::Num(PIVOT_BAND)))
-            // The frame draws nothing and takes no input: a click in its band reaches what is under it.
-            .and_then(|()| self.stage.set(frame, "input", Val::Bool(false)))
-            .and_then(|()| self.stage.set(node, "y", Val::Num(PIVOT_BAND / 2.0)))
+            .set(node, "x", Val::Num(local_x))
+            .and_then(|()| self.stage.set(node, "y", Val::Num(start_y)))
             .and_then(|()| self.stage.set(node, "width", Val::Num(rect.width)))
             .and_then(|()| self.stage.set(node, "height", Val::Num(rect.height)))
+            .and_then(|()| self.stage.set(node, "pivot_x", Val::Num(pivot_x)))
+            .and_then(|()| self.stage.set(node, "pivot_y", Val::Num(pivot_y)))
             .and_then(|()| {
                 if hidden {
                     self.stage.set(node, "opacity", Val::Num(0.0))
@@ -2793,15 +2813,13 @@ impl<S: Stage> Shell<S> {
                 }
             })
             .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps))
-            .and_then(|()| self.stage.insert_into(node, frame))
-            .and_then(|()| self.stage.insert_into(frame, container));
+            .and_then(|()| self.stage.insert_into(node, container));
         if let Err(error) = made {
             self.log(
                 Level::Warn,
                 &format!("shell: {name} could not be set up: {error}"),
             );
             let _ = self.stage.destroy(node);
-            let _ = self.stage.destroy(frame);
             if let Some((group, _)) = wrapper {
                 let _ = self.stage.destroy(group);
             }
@@ -2834,21 +2852,18 @@ impl<S: Stage> Shell<S> {
             draws: true,
             logical: (rect.width, rect.height),
             rested: false,
-            unanswered: None,
         };
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
         let opening = motion.map(|motion| Opening {
             motion,
-            frame,
             zoom,
-            y: (motion.slide != 0.0).then_some(rest_y),
+            y: (motion.slide != 0.0).then_some(local_y),
         });
         let spec_views = spec.views.clone();
         self.popups.push(PopupState {
             id,
             node,
-            frame,
             output: output.id,
             spec,
             rect,
@@ -2857,7 +2872,26 @@ impl<S: Stage> Shell<S> {
             phase: Phase::Open,
             opening,
             views: Vec::new(),
+            size_pending: false,
+            place_pending: false,
         });
+        if self.timing.every() {
+            let seen = self
+                .popups
+                .last()
+                .map(|popup| (popup.spec.name.clone(), popup.rect));
+            let (name, rect) = seen.unwrap_or_default();
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-popup node={} name={} size={}x{}",
+                    node.0,
+                    name.replace(' ', "_"),
+                    rect.width,
+                    rect.height
+                ),
+            );
+        }
         self.sync_catcher(output.id);
         self.apply_views(id, &spec_views);
         self.refocus();
@@ -2870,13 +2904,12 @@ impl<S: Stage> Shell<S> {
         }
     }
 
-    /// Writes a number to a popup, translating a global `x` or `y` to the output's own: a card's place is its frame's, and its
-    /// frame's top is half a [`PIVOT_BAND`] above the card's top edge.
+    /// Writes a number to a popup, translating a global `x` or `y` to the output's own: a card's place is its own.
     fn popup_number(&mut self, id: PopupId, property: &'static str, value: f64) {
         let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
             return;
         };
-        let (node, shift) = popup_target(popup.frame, popup.node, property);
+        let node = popup.node;
         let origin = popup.clip_origin.unwrap_or_else(|| {
             self.outputs
                 .iter()
@@ -2890,10 +2923,15 @@ impl<S: Stage> Shell<S> {
             }
             "y" => {
                 popup.rect.y = value;
-                value - origin.1 + shift
+                value - origin.1
             }
             _ => value,
         };
+        // A card whose new size waits for its picture moves with it: placed first, its old picture would sit at the new place.
+        if popup.size_pending && matches!(property, "x" | "y") {
+            popup.place_pending = true;
+            return;
+        }
         if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
             self.log(
                 Level::Warn,
@@ -2947,7 +2985,7 @@ impl<S: Stage> Shell<S> {
         let (Some(group), Some(old)) = (popup.wrapper, popup.clip_origin) else {
             return;
         };
-        let (frame, rect) = (popup.frame, popup.rect);
+        let (node, rect) = (popup.node, popup.rect);
         popup.clip_origin = Some((clip.x, clip.y));
         let bounds = self
             .outputs
@@ -2964,10 +3002,8 @@ impl<S: Stage> Shell<S> {
             ),
         );
         if old != (clip.x, clip.y) {
-            let _ = self.stage.set(frame, "x", Val::Num(rect.x - clip.x));
-            let _ = self
-                .stage
-                .set(frame, "y", Val::Num(rect.y - clip.y - PIVOT_BAND / 2.0));
+            let _ = self.stage.set(node, "x", Val::Num(rect.x - clip.x));
+            let _ = self.stage.set(node, "y", Val::Num(rect.y - clip.y));
         }
     }
 
@@ -3346,7 +3382,6 @@ impl<S: Stage> Shell<S> {
             let _ = self.stage.destroy(*node);
         }
         self.drop_pane(popup.node);
-        let _ = self.stage.destroy(popup.frame);
         if let Some(group) = popup.wrapper {
             let _ = self.stage.destroy(group);
         }
@@ -3536,48 +3571,6 @@ impl<S: Stage> Shell<S> {
 
     // ---- painting ---------------------------------------------------------------------------------------------------
 
-    /// Asks to be told when the compositor has answered the pictures `sent` this turn, and marks them unanswered until it does.
-    fn await_pictures(&mut self, sent: &[Nid]) {
-        if sent.is_empty() {
-            return;
-        }
-        let token = PICTURE_TOKEN | self.picture_tokens;
-        self.picture_tokens += 1;
-        match self.stage.when_answered(token) {
-            Ok(()) => {
-                for node in sent {
-                    if let Some(unanswered) = self
-                        .panes
-                        .get_mut(node)
-                        .and_then(|pane| pane.unanswered.as_mut())
-                    {
-                        unanswered.token = token;
-                    }
-                }
-            }
-            // The pictures stay unanswered for good, so each next one names the whole picture: nothing is lost, and the cost is
-            // the compositor repainting the picture.
-            Err(error) => self.log(
-                Level::Warn,
-                &format!("shell: the answer to a picture cannot be waited for: {error}"),
-            ),
-        }
-    }
-
-    /// The compositor answered everything written up to the request `token` of [`Shell::await_pictures`]: the pictures it names
-    /// are applied, and a picture written after them owes the compositor nothing of theirs.
-    fn pictures_answered(&mut self, token: u64) {
-        for pane in self.panes.values_mut() {
-            if pane
-                .unanswered
-                .as_ref()
-                .is_some_and(|unanswered| unanswered.token <= token)
-            {
-                pane.unanswered = None;
-            }
-        }
-    }
-
     /// Paints every pane that owes a frame, and, with `scheduled`, every pane whose content says its next frame is due.
     /// Returns whether the turn has more to do: a picture was written, or a node was found to be gone and was settled.
     fn paint(&mut self, now: Instant, scheduled: bool) -> bool {
@@ -3597,8 +3590,22 @@ impl<S: Stage> Shell<S> {
         let mut wrote = false;
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
-        let mut sent = Vec::new();
         self.deferred = false;
+        // Each pane that is to be painted ticks first, and what the ticks ask of the host about the rectangle of a card (another size
+        // or place) is served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and
+        // not in the next, where the card would already be asking for a size a little further on. The rest of what they ask (a card
+        // shown, a popup opened, a motion) waits for the turn's pictures, as it always did: a card shown before the picture a
+        // turn left for the next would be shown empty.
+        for node in &nodes {
+            if let Some(pane) = self.panes.get_mut(node) {
+                let tick_started = Instant::now();
+                pane.content.tick(now);
+                self.timing.part(Part::Tick, tick_started);
+            }
+        }
+        let served_started = Instant::now();
+        let served = self.serve_geometry();
+        self.timing.part(Part::Requests, served_started);
         for node in nodes {
             // A turn paints what fits its slice and leaves the rest owed: other plugins share the thread. The first pane of a turn
             // is always painted, so a picture bigger than the slice still gets made.
@@ -3613,9 +3620,6 @@ impl<S: Stage> Shell<S> {
                 continue;
             };
             let owed = std::mem::replace(&mut pane.owed, Owed::Nothing);
-            let tick_started = Instant::now();
-            pane.content.tick(now);
-            self.timing.part(Part::Tick, tick_started);
             // A root made in this turn, or a tick that took long, has used the slice: its first frame (layout and paint) is the
             // next turn's, so a first root costs two turns of a few milliseconds each and not one of the sum. Once per pane.
             if !pane.rested && self.timing.elapsed() >= timing::SLICE {
@@ -3646,10 +3650,9 @@ impl<S: Stage> Shell<S> {
             } else {
                 clean_damage(&damage, &pane.frame)
             };
-            let rects = match &pane.unanswered {
-                Some(earlier) => with_earlier(rects, &earlier.damage, &pane.frame),
-                None => rects,
-            };
+            if probe::enabled() && pane.draws {
+                probe::stamp(&mut pane.frame);
+            }
             let picture = Picture {
                 width: pane.frame.width(),
                 height: pane.frame.height(),
@@ -3677,6 +3680,67 @@ impl<S: Stage> Shell<S> {
             }
             match written {
                 Ok(()) => {
+                    if self.timing.every() {
+                        self.stage.log(
+                            Level::Info,
+                            &format!(
+                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={}",
+                                self.turn,
+                                timing::mono_us(),
+                                node.0,
+                                picture.width,
+                                picture.height,
+                                pane.scale
+                            ),
+                        );
+                    }
+                    // A size that was asked for goes out with the picture drawn for it, in one transaction.
+                    if let Some(popup) = self
+                        .popups
+                        .iter_mut()
+                        .find(|popup| popup.node == node && popup.size_pending)
+                    {
+                        popup.size_pending = false;
+                        let place = std::mem::take(&mut popup.place_pending);
+                        let rect = popup.rect;
+                        let origin = popup.clip_origin.unwrap_or_else(|| {
+                            self.outputs
+                                .iter()
+                                .find(|o| o.id == popup.output)
+                                .map_or((0.0, 0.0), |o| (o.x, o.y))
+                        });
+                        let writes = [
+                            ("width", rect.width, true),
+                            ("height", rect.height, true),
+                            ("x", rect.x - origin.0, place),
+                            ("y", rect.y - origin.1, place),
+                        ];
+                        for (property, value) in writes
+                            .into_iter()
+                            .filter(|write| write.2)
+                            .map(|(property, value, _)| (property, value))
+                        {
+                            if let Err(error) = self.stage.set(node, property, Val::Num(value)) {
+                                self.stage.log(
+                                    Level::Warn,
+                                    &format!("shell: a popup could not be resized: {error}"),
+                                );
+                            }
+                        }
+                        if self.timing.every() {
+                            self.stage.log(
+                                Level::Info,
+                                &format!(
+                                    "shell-write turn={} mono_us={} node={} size={}x{}",
+                                    self.turn,
+                                    timing::mono_us(),
+                                    node.0,
+                                    rect.width,
+                                    rect.height
+                                ),
+                            );
+                        }
+                    }
                     wrote = true;
                     // A popup's motion starts with the picture it plays on.
                     let waiting = self
@@ -3686,11 +3750,6 @@ impl<S: Stage> Shell<S> {
                     if let Some(opening) = waiting.and_then(|popup| popup.opening.take()) {
                         opened.push((node, opening));
                     }
-                    pane.unanswered = Some(Unanswered {
-                        token: u64::MAX,
-                        damage: rects,
-                    });
-                    sent.push(node);
                 }
                 // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
                 Err(error) if error.is_gone() => lost.push(node),
@@ -3706,21 +3765,19 @@ impl<S: Stage> Shell<S> {
         for (node, opening) in opened {
             self.play_opening(node, &opening);
         }
-        self.await_pictures(&sent);
         let settled = !lost.is_empty();
         for node in lost {
             self.node_gone(node, now);
         }
-        wrote || settled
+        wrote || settled || served
     }
 
-    /// Starts the opening of a popup whose first picture has just been written: the fade on its node, the zoom and the slide
-    /// on its frame.
+    /// Starts the opening of a popup whose first picture has just been written: the fade, the zoom and the slide on its node.
     fn play_opening(&mut self, node: Nid, opening: &Opening) {
         let motion = opening.motion;
         if let Some(from) = opening.zoom {
             self.zoom(
-                opening.frame,
+                node,
                 &Zoom {
                     from,
                     to: 1.0,
@@ -3730,10 +3787,7 @@ impl<S: Stage> Shell<S> {
                 },
             );
         }
-        let tracks = [
-            (node, "opacity", Some(1.0)),
-            (opening.frame, "y", opening.y),
-        ];
+        let tracks = [(node, "opacity", Some(1.0)), (node, "y", opening.y)];
         for (target, property, to) in tracks {
             let Some(to) = to else { continue };
             self.animate(
@@ -3763,14 +3817,17 @@ fn picture_pixels(picture: &Picture<'_>) -> u64 {
     }
 }
 
-/// The node a write to `property` of a popup goes to, and what to add to a value in the layer's coordinates: a card's place is
-/// its frame's, whose top is half a [`PIVOT_BAND`] above the card's top edge; everything else is the card's.
-fn popup_target(frame: Nid, node: Nid, property: &str) -> (Nid, f64) {
-    match property {
-        "x" => (frame, 0.0),
-        "y" => (frame, -PIVOT_BAND / 2.0),
-        _ => (node, 0.0),
-    }
+/// The point of a popup card's own box its scale grows from, as fractions of the box: the edge it hangs from. A card that opens
+/// below its anchor (or beside it) hangs from its top edge and one that rises above its anchor from its bottom edge; a card on
+/// the right of its anchor hangs from its left edge, one on the left from its right edge, and any other from the middle of the
+/// edge. `rises` is the same test the slide uses to pick its direction.
+fn popup_pivot(side: Side, rises: bool) -> (f64, f64) {
+    let x = match side {
+        Side::Right => 0.0,
+        Side::Left => 1.0,
+        Side::Below | Side::Above => 0.5,
+    };
+    (x, if rises { 1.0 } else { 0.0 })
 }
 
 /// The rectangle of the frame that clips a surface on `output`: the output less the margin, or the output itself.
@@ -3817,26 +3874,11 @@ fn configure(pane: &mut Pane, size: (f64, f64), scale: f64, caps: &Caps) {
 /// The damage to send: inside the picture, no empty rectangle, at most [`MOST_DAMAGE`] of them (more become the one rectangle
 /// that holds them all), and nothing at all when it covers the whole picture, which is what an empty list says.
 fn clean_damage(damage: &Damage, frame: &Frame) -> Vec<[u32; 4]> {
-    clean_rects(damage.0.iter().copied(), frame.width(), frame.height())
-}
-
-/// What a picture names as damage when pictures before it are not answered yet: what it changed and what they did. Either side
-/// being the whole picture (no rectangle) makes the whole picture.
-fn with_earlier(rects: Vec<[u32; 4]>, earlier: &[[u32; 4]], frame: &Frame) -> Vec<[u32; 4]> {
-    if rects.is_empty() || earlier.is_empty() {
-        return Vec::new();
-    }
-    clean_rects(
-        rects.into_iter().chain(earlier.iter().copied()),
-        frame.width(),
-        frame.height(),
-    )
-}
-
-/// [`clean_damage`] for rectangles that are not a content's [`Damage`].
-fn clean_rects(rects: impl Iterator<Item = [u32; 4]>, width: u32, height: u32) -> Vec<[u32; 4]> {
-    let mut rects: Vec<[u32; 4]> = rects
-        .filter_map(|[x, y, w, h]| {
+    let (width, height) = (frame.width(), frame.height());
+    let mut rects: Vec<[u32; 4]> = damage
+        .0
+        .iter()
+        .filter_map(|&[x, y, w, h]| {
             let right = x.saturating_add(w).min(width);
             let bottom = y.saturating_add(h).min(height);
             (x < right && y < bottom).then(|| [x, y, right - x, bottom - y])
