@@ -19,7 +19,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freya::prelude::*;
 
@@ -173,6 +173,18 @@ impl PointerDrag {
                 }
             })
     }
+}
+
+/// The animation clock's time now, to be kept as the zero of a gesture's clock (`use_hook(clock_now)`).
+pub(crate) fn clock_now() -> Instant {
+    AnimationClock::get().now()
+}
+
+/// How long the animation clock has run since `epoch`: the time a gesture's pointer events happened at, from which its speed is
+/// taken. It is the system's time in a window and the manual time in a test, so a gesture that a test drives frame by frame has
+/// the speed the frames say. Call it from an event handler or during render.
+pub(crate) fn clock_since(epoch: Instant) -> Duration {
+    clock_now().saturating_duration_since(epoch)
 }
 
 /// A frame clock for what a drag animates. Clone it into each handler.

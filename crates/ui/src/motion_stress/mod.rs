@@ -443,8 +443,10 @@ impl Rig {
         self.frames.last().expect("the rig has a frame")
     }
 
-    /// One 16 ms step of every animation.
+    /// One 16 ms step of every animation. The step also waits a frame of real time: a timer that counts real time (a tooltip's rest
+    /// before it opens, a toast's delay) does not follow the animation clock's manual time.
     pub(crate) fn step(&mut self) -> &Frame {
+        std::thread::sleep(Duration::from_millis(STEP_MS));
         self.shot.advance(Duration::from_millis(STEP_MS));
         // The tick that `poll_n` ended with is taken by the animations on the next poll: run it, so
         // the frame shows every tick so far and an input that follows meets a settled state.

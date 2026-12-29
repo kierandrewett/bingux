@@ -20,7 +20,8 @@ use freya::torin::prelude::Size2D;
 use freya_components::integration::integration;
 use freya_testing::TestingRunner;
 use freya_testing::prelude::{
-    KeyboardEventName, MouseEventName, PlatformEvent, TouchEventName, TouchPhase,
+    KeyboardEventName, MouseEventName, PlatformEvent, TouchEventName, TouchPhase, WheelEventName,
+    WheelSource,
 };
 
 use crate::nav::Location;
@@ -466,6 +467,22 @@ impl Snapshot {
     pub fn scroll(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
         self.input(format!("scroll {x},{y},{dy}"));
         self.runner.scroll((x as f64, y as f64), (0.0, dy as f64));
+        self.runner.sync_and_update();
+        self.capture_frame();
+        self
+    }
+
+    /// One notch of a mouse wheel over a point: a line event of `dy` logical pixels (negative moves the content up).
+    /// A scroll view glides to where a notch sends it, on its spring; [`Snapshot::scroll`] sends the pixel deltas of a touchpad,
+    /// which a scroll view applies at once.
+    pub fn wheel_notch(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
+        self.input(format!("wheel_notch {x},{y},{dy}"));
+        self.runner.send_event(PlatformEvent::Wheel {
+            name: WheelEventName::Wheel,
+            scroll: (0.0, dy as f64).into(),
+            cursor: (x as f64, y as f64).into(),
+            source: WheelSource::Line,
+        });
         self.runner.sync_and_update();
         self.capture_frame();
         self

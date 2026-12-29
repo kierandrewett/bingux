@@ -26,6 +26,7 @@ use crate::surface::use_tokens;
 use crate::theme::Tokens;
 use crate::typography::{BODY, CAPTION, EMPHASIS, Ink};
 use std::rc::Rc;
+use std::time::Instant;
 
 /// Space kept between a floating panel and the window edges.
 pub(crate) const PANEL_EDGE: f32 = S2.fixed_px();
@@ -112,12 +113,10 @@ pub(crate) fn grab_handler(
     }
 }
 
-/// Seconds on the sheet gesture's clock: monotonic, from the first read.
-fn gesture_clock() -> Seconds {
-    thread_local! {
-        static EPOCH: std::time::Instant = std::time::Instant::now();
-    }
-    EPOCH.with(|epoch| epoch.elapsed().as_secs_f64())
+/// Seconds on the sheet gesture's clock: the animation clock's time since `epoch`, so a drag that a test drives on the manual time
+/// has the speed the frames say.
+fn gesture_clock(epoch: Instant) -> Seconds {
+    crate::drag::clock_since(epoch).as_secs_f64()
 }
 
 /// A toast's pull, eased. It follows the pointer exactly while `dragging`, and
@@ -145,6 +144,8 @@ pub(crate) struct SheetDrag {
     /// The pull on screen when this was made, so a finger that catches a
     /// settling sheet takes it from where it is.
     shown: f32,
+    /// The animation clock's time when this drag was made: the zero of its gesture's clock.
+    epoch: Instant,
 }
 
 /// The drag state of the calling sheet. `pull` and `release` are where the
@@ -156,6 +157,7 @@ pub(crate) fn use_sheet_drag(pull: State<f32>, release: State<Release>) -> Sheet
         pull,
         release,
         shown: 0.0,
+        epoch: use_hook(crate::drag::clock_now),
     }
 }
 
@@ -178,13 +180,15 @@ impl SheetDrag {
     /// The pointer went down on the grabber at `y`.
     pub(crate) fn grab(mut self, y: f32) {
         self.catch();
-        self.gesture.write().grab(y, gesture_clock());
+        self.gesture.write().grab(y, gesture_clock(self.epoch));
     }
 
     /// A finger went down in the list at `y`.
     pub(crate) fn press_content(mut self, y: f32) {
         self.catch();
-        self.gesture.write().press_content(y, gesture_clock());
+        self.gesture
+            .write()
+            .press_content(y, gesture_clock(self.epoch));
     }
 
     /// Whether the sheet follows the pointer. Reading it subscribes.
@@ -200,7 +204,7 @@ impl SheetDrag {
         let claim = self
             .gesture
             .write()
-            .move_to(y, gesture_clock(), at_top, metrics);
+            .move_to(y, gesture_clock(self.epoch), at_top, metrics);
         let pull = self.gesture.peek().pull();
         self.pull.set_if_modified(pull);
         claim
@@ -213,7 +217,7 @@ impl SheetDrag {
         if !self.gesture.peek().is_active() {
             return Outcome::None;
         }
-        let now = gesture_clock();
+        let now = gesture_clock(self.epoch);
         let velocity = self.gesture.peek().velocity(now);
         let pull = self.gesture.peek().pull();
         let outcome = self.gesture.write().release(now, metrics);

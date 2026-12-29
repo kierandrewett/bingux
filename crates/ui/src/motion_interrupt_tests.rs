@@ -1,6 +1,7 @@
 //! A motion that is turned round, or sent somewhere else, while it moves goes on from what is on screen: from the value that was
 //! drawn, never from its start or its end. Every retargeting primitive of the design system's motion is asked the same: the
-//! `use_tween*` helpers and `use_presence` (`reveal`, `crossfade` and `slide_pages` have tests of their own beside them).
+//! `use_tween*` helpers, `use_presence` and the scroll spring a mouse wheel's notch drives (`reveal`, `crossfade` and `slide_pages`
+//! have tests of their own beside them).
 //!
 //! The animation clock stands on its manual time, one frame of 60 Hz at a time, so what a test reads is what the motion does and
 //! not what the machine is doing.
@@ -200,6 +201,217 @@ fn every_tween_turned_round_on_the_frame_it_began_does_not_move() {
         assert!(
             seen.iter().all(|value| value.abs() < 0.02),
             "{primitive:?} stays where it began when it is sent back at once: {seen:?}"
+        );
+    }
+}
+
+/// A scroll view with a marker at the top of its content: the marker's place is how far the view has scrolled. A mouse wheel's notch
+/// ([`Snapshot::wheel_notch`]) sends the view gliding on its spring.
+mod scrolling {
+    use super::*;
+
+    const VIEW: f32 = 300.0;
+    const MARKER: f32 = 7.0;
+    /// Where the wheel turns: over the view.
+    const AT: (f32, f32) = (150.0, 150.0);
+    /// What one notch moves the view by.
+    const NOTCH: f32 = 120.0;
+
+    #[derive(PartialEq, Clone, Copy)]
+    struct Scrolled;
+
+    impl Component for Scrolled {
+        fn render(&self) -> impl IntoElement {
+            let _tokens = provide_tokens();
+            rect().expanded().child(
+                ScrollView::new()
+                    .width(Size::fill())
+                    .height(Size::px(VIEW))
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .height(Size::px(6000.0))
+                            .child(rect().width(Size::px(50.0)).height(Size::px(MARKER))),
+                    ),
+            )
+        }
+    }
+
+    /// The marker's top edge now.
+    fn marker(shot: &mut Snapshot) -> f32 {
+        shot.runner()
+            .find_many(|node, _| {
+                let area = node.layout().area;
+                ((area.width() - 50.0).abs() < 0.01 && (area.height() - MARKER).abs() < 0.01)
+                    .then(|| area.min_y())
+            })
+            .first()
+            .copied()
+            .expect("the marker")
+    }
+
+    /// A view at rest on the manual time, and where its marker rests.
+    fn start() -> (Snapshot, f32) {
+        let mut shot = Snapshot::new(|| Scrolled.into(), SIZE);
+        shot.settle(Duration::from_millis(200));
+        shot.use_manual_time();
+        let top = marker(&mut shot);
+        (shot, top)
+    }
+
+    /// How far the view has scrolled down from where it rests at `top`.
+    fn offset(shot: &mut Snapshot, top: f32) -> f32 {
+        top - marker(shot)
+    }
+
+    /// A notch down (`+`) or up (`-`), then the offset after each of `frames` frames, starting with the offset at the notch.
+    fn glide(shot: &mut Snapshot, top: f32, notch: f32, frames: usize) -> Vec<f32> {
+        shot.wheel_notch(AT.0, AT.1, -notch);
+        let mut seen = vec![offset(shot, top)];
+        for _ in 0..frames {
+            shot.frame(FRAME);
+            seen.push(offset(shot, top));
+        }
+        seen
+    }
+
+    fn steps(seen: &[f32]) -> Vec<f32> {
+        seen.windows(2).map(|pair| pair[1] - pair[0]).collect()
+    }
+
+    #[test]
+    fn a_notch_glides_the_view_on_its_spring_not_in_one_jump() {
+        let (mut shot, top) = start();
+        let seen = glide(&mut shot, top, NOTCH, 40);
+        assert!(
+            seen[0].abs() < 0.01,
+            "the view has not moved when the notch lands: {seen:?}"
+        );
+        assert!(
+            seen[1] > 1.0 && seen[1] < NOTCH * 0.5,
+            "it starts to glide in the first frame, not all at once: {seen:?}"
+        );
+        assert!(
+            steps(&seen).iter().all(|step| *step >= 0.0),
+            "and only goes down, with no overshoot: {seen:?}"
+        );
+        assert!(
+            (seen.last().unwrap() - NOTCH).abs() < 1.0,
+            "and lands on the notch's distance: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_notch_the_same_way_while_the_view_glides_goes_on_from_its_place_and_speed() {
+        let (mut shot, top) = start();
+        let first = glide(&mut shot, top, NOTCH, 6);
+        let before = *first.last().unwrap();
+        let last_step = *steps(&first).last().unwrap();
+        assert!(
+            before > 1.0 && before < NOTCH,
+            "the view is on its way: {first:?}"
+        );
+        assert!(last_step > 0.5, "and moving: {first:?}");
+        // The second notch lands on a view that is on its way.
+        let after = glide(&mut shot, top, NOTCH, 8);
+        assert!(
+            (after[0] - before).abs() < 1.0,
+            "the view jumped from {before} to {} as the next notch came",
+            after[0]
+        );
+        let steps = steps(&after);
+        assert!(
+            steps.iter().all(|step| *step > 0.0),
+            "the view keeps moving the same way, never stopping or turning: {after:?}"
+        );
+        assert!(
+            steps[0] >= last_step * 0.7,
+            "the first step after the notch ({}) goes on at the speed it had ({last_step}): {after:?}",
+            steps[0]
+        );
+        // It settles after both notches, and stays there.
+        for _ in 0..120 {
+            shot.frame(FRAME);
+        }
+        let settled = offset(&mut shot, top);
+        assert!(
+            (settled - 2.0 * NOTCH).abs() < 1.0,
+            "both notches count: {settled}"
+        );
+        shot.frame(FRAME);
+        assert!(
+            (offset(&mut shot, top) - settled).abs() < 0.01,
+            "and it stays there"
+        );
+    }
+
+    #[test]
+    fn a_notch_the_other_way_while_the_view_glides_turns_it_from_where_it_is() {
+        let (mut shot, top) = start();
+        let first = glide(&mut shot, top, NOTCH, 6);
+        let before = *first.last().unwrap();
+        assert!(before > 1.0 && before < NOTCH, "on its way: {first:?}");
+        let back = glide(&mut shot, top, -NOTCH, 40);
+        assert!(
+            (back[0] - before).abs() < 1.0,
+            "the view jumped from {before} to {} as the wheel turned round",
+            back[0]
+        );
+        assert!(
+            steps(&back).iter().all(|step| *step < 0.5),
+            "it turns at once and goes back up, not on down first: {back:?}"
+        );
+        assert!(
+            back.iter().all(|offset| *offset <= before + 1.0),
+            "never further down than where it was turned: {back:?}"
+        );
+        assert!(
+            back.last().unwrap().abs() < 1.0,
+            "and ends where it began, the pending travel dropped: {back:?}"
+        );
+    }
+
+    #[test]
+    fn a_wheel_that_turns_every_frame_moves_the_view_on_without_a_jump() {
+        let (mut shot, top) = start();
+        let mut shown = 0.0;
+        for notch in 0..30 {
+            shot.wheel_notch(AT.0, AT.1, -NOTCH / 2.0);
+            let at_the_notch = offset(&mut shot, top);
+            assert!(
+                (at_the_notch - shown).abs() < 1.0,
+                "notch {notch}: the view jumped from {shown} to {at_the_notch}"
+            );
+            shot.frame(FRAME);
+            let next = offset(&mut shot, top);
+            assert!(
+                next >= at_the_notch,
+                "notch {notch}: the view went back from {at_the_notch} to {next} while the wheel kept going down"
+            );
+            shown = next;
+        }
+        assert!(
+            shown > 10.0 * NOTCH / 2.0,
+            "the view travels with the wheel: {shown}"
+        );
+    }
+
+    #[test]
+    fn a_long_frame_moves_the_spring_as_far_as_the_time_it_took() {
+        // One frame of 200 ms moves a spring as far as twelve frames of 16.7 ms: the spring follows the clock, not the frames.
+        let travel = |frames: &[Duration]| {
+            let (mut shot, top) = start();
+            shot.wheel_notch(AT.0, AT.1, -NOTCH);
+            for by in frames {
+                shot.frame(*by);
+            }
+            offset(&mut shot, top)
+        };
+        let steady = travel(&[FRAME; 13]);
+        let slow = travel(&[FRAME, Duration::from_micros(16_667 * 12)]);
+        assert!(
+            (steady - slow).abs() < 0.05 * NOTCH + 1.0,
+            "thirteen frames of 60 Hz take the view to {steady}, one frame of the same time to {slow}"
         );
     }
 }

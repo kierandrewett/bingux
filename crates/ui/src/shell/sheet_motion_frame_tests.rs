@@ -645,12 +645,12 @@ fn closing_a_sheet_half_way_up_turns_round_where_it_is() {
         before <= fastest_up + 0.01,
         "{before} at the turn, {fastest_up} on the way up"
     );
-    // It retraces the same path down: the open's mirror, at the same speed.
-    let mirror = if path[turn + 1] == path[turn] {
-        turn + 1
-    } else {
-        turn
-    };
+    // It retraces the same path down: the open's mirror, at the same speed. The close starts as the open did, with the frames its
+    // first tick counts for nothing and the tick that comes a step late: the sheet holds where it turned for as many frames.
+    let mut mirror = turn;
+    while path[mirror + 1] == path[turn] {
+        mirror += 1;
+    }
     for j in 1..=6 {
         let (down, up) = (path[mirror + j], path[turn - j]);
         assert!(

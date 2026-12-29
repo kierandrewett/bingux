@@ -210,7 +210,9 @@ you can see. The rule for an application: **nothing on the UI thread waits.**
   which a test puts on a manual time (`use_manual_time`, `advance`; `Snapshot::use_manual_time` and `Snapshot::frame` for a
   headless window, `EmbedRoot::animation_clock` for a root): a frame of motion is then exactly the time the test gives it,
   whatever the machine is doing. Physics that is stepped (a drag's settle, `drag::Frames`) is given a long frame as several steps
-  of at most 16 ms, so it keeps up with the clock and stays stable; the scroll spring is solved exactly for any step.
+  of at most 16 ms, so it keeps up with the clock and stays stable; the scroll spring is solved exactly for any step. A test sends a
+  mouse wheel's notch with `Snapshot::wheel_notch` (a line event, which a scroll view glides to on that spring) and a touchpad's
+  delta with `Snapshot::scroll` (a pixel event, which a scroll view applies at once): only the notch goes through the spring.
 - A shell plugin's frames are painted at the start of the compositor's refreshes, not on a timer of their own
   (`design/shell.md`, "Frame pacing").
 - An element's opacity fades what is inside it as one picture: the renderer opens one layer for the element and composes it once
