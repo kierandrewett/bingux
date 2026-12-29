@@ -5054,7 +5054,7 @@ the capture tool's `capture-*.svg` glyphs and the search engine logo, which belo
 and search surfaces.
 
 The tokens, by file: `style/desktop.rs` holds `DeskPaint`, `DeskMotion`, `Curve`, `Desk` (the
-fixed numbers), `POPUP_SHADOW`, `CONTENT_SHADOW`, the desktop spaces and the type styles;
+fixed numbers), `POPUP_SHADOW`, `NOTIFICATION_SHADOW`, `CONTENT_SHADOW`, the desktop spaces and the type styles;
 `style/tokens.rs` holds the new `Radius`, `Dim`, `TextSize` and `IconSize` steps. The taxonomy
 (`Foundations`, "Desktop"; `Controls`, "Desktop bar" and "Desktop controls"; `Containers`, "Desktop
 surfaces") shows each as glass and flat, and the accent in each GNOME colour scheme.
