@@ -1330,6 +1330,9 @@ impl<S: Stage> Shell<S> {
                 pane.ask();
             }
         }
+        // What a content that animates is told of the refresh (`pace::thread_refresh`), so that it asks for a frame once a refresh
+        // and not once a 60th.
+        crate::pace::set_thread_refresh(self.stage.pace().and_then(|pace| pace.refresh()));
         for round in 0..MOST_ROUNDS {
             let began = Instant::now();
             let events = self.stage.take_events();
@@ -1395,8 +1398,15 @@ impl<S: Stage> Shell<S> {
         for (at, _) in &self.deadlines {
             sooner(Some(*at));
         }
+        // A frame the host paints by its own timer is moved to the start of a refresh, so it is shown by the next one and not
+        // by whichever the timer fell in.
+        let pace = self.stage.pace();
+        let now = Instant::now();
         for pane in self.panes.values() {
-            sooner(pane.content.next_frame_due());
+            sooner(match (pane.content.next_frame_due(), &pace) {
+                (Some(due), Some(pace)) => Some(pace.align(due, now)),
+                (due, _) => due,
+            });
         }
         wake
     }
@@ -3830,13 +3840,15 @@ impl<S: Stage> Shell<S> {
                         self.stage.log(
                             Level::Info,
                             &format!(
-                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={}",
+                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={} render_us={} damage_px={}",
                                 self.turn,
                                 timing::mono_us(),
                                 node.0,
                                 picture.width,
                                 picture.height,
-                                pane.scale
+                                pane.scale,
+                                parts.render.as_micros(),
+                                parts.pixels
                             ),
                         );
                     }

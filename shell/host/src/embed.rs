@@ -479,6 +479,9 @@ impl Content for EmbedContent {
 
     fn tick(&mut self, now: Instant) {
         self.take_appearance();
+        // A frame a refresh after the last, a little less so that one that began late in its refresh still gets the next.
+        self.root
+            .set_frame_interval(crate::pace::thread_refresh().map(|refresh| refresh * 3 / 4));
         self.root.tick(now);
         if let Some(popups) = &self.popups {
             popups.inner.prune(now);

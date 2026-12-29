@@ -1063,6 +1063,7 @@ pub static ENTRIES: &[Entry] = &[
             "crossfade",
             "SlidePages",
             "slide_pages",
+            "log_effect",
             "slide_layers",
             "SLIDE_MS",
             "SLIDE_DIM",

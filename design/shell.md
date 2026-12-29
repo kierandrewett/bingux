@@ -30,6 +30,15 @@ the QML for a surface is removed once its plugin passes the parity checks below.
   the content. A content that counts the popups it opened (`EmbedPopups::open_count_of`) is woken when one goes (`Hooks::on_close`
   and `EmbedPopups::set_waker`), and one that must act at a time (a menu's opener root leaving after its fade) names that time
   in `next_frame_due`; a wake that is always "a moment from now" never comes.
+- Frame pacing: a frame the host paints by its own timer (an animation) is painted at the start of one of the compositor's
+  refreshes. The stage's frame hook (`GnoblinStage`) stores when each presented frame reached the screen and the refresh period
+  in a `pace::Pace`. `Shell::next_wake` moves the time of every content's next frame to the first slot after it, a slot being an
+  eighth of a refresh after a presentation and every whole refresh after that (`Pace::align`). An embedded root asks for a frame
+  three quarters of a refresh after the start of its last (`EmbedRoot::set_frame_interval`, told by the shell through
+  `pace::thread_refresh`), so each refresh gets one new picture, painted in the refresh before it is shown. The hook runs only
+  for frames the compositor draws and stores two numbers. With no frame heard in the last two seconds, or on an output whose
+  mode states no refresh (a headless session), nothing is moved and a frame is due 16.7 ms after the start of the last. The
+  timer is rounded up to whole milliseconds.
 - A popup cannot outlive the root that opened it. A popup's root reads the opener's tokens and state, which go with the opener's
   root, so the embed layer (not each plugin) keeps the rule in whatever order roots and cards are dropped: a panel closes its
   popup when its root is dropped, a popup root whose opener is gone takes no input and draws nothing while its card fades out in

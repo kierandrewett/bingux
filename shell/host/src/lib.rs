@@ -38,6 +38,7 @@ pub mod log;
 mod look;
 pub mod notifications;
 pub mod outputs;
+pub mod pace;
 pub mod panels;
 pub mod place;
 pub mod placeholder;
