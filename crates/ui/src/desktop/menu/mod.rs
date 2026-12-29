@@ -44,7 +44,7 @@ use freya::prelude::*;
 
 use super::{AnchorRect, Reveal};
 use crate::controls::path_label::text_width;
-use crate::popup_windows::place::{Adjust, Edge, Insets, PopupRequest};
+use crate::popup_windows::place::{Adjust, Edge, Insets, PopupRequest, PopupReveal};
 use crate::shell::panel::PanelRect;
 use crate::style::desktop::DESK_TEXT;
 use crate::style::{Curve, Desk, DeskMotion};
@@ -433,6 +433,7 @@ impl DeskMenuAt {
             adjust,
             size,
             keep_clear,
+            reveal: None,
         }
     }
 }
@@ -479,6 +480,19 @@ impl MenuMotion {
         Reveal {
             scale: 1.0,
             opacity: 1.0 - progress,
+        }
+    }
+
+    /// How a host that draws the card as a node of its own reveals it: about `origin` (as fractions of `size`), from
+    /// [`from_scale`](Self::from_scale), over [`open_ms`](Self::open_ms).
+    pub fn reveal(&self, size: (f32, f32)) -> PopupReveal {
+        PopupReveal {
+            origin: (
+                self.origin.0 / size.0.max(1.0),
+                self.origin.1 / size.1.max(1.0),
+            ),
+            from_scale: self.from_scale,
+            open_ms: self.open_ms,
         }
     }
 

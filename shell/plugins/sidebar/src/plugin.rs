@@ -254,6 +254,8 @@ impl Cards for MenuCards {
         spec.rect = Some(Rect::new(x.round(), y.round(), width, height));
         spec.look = content.look(&caps);
         spec.motion = menu_motion(&Appearance::default(), &caps);
+        // `ShellPopup` grows the card from 0.9 about the middle of its top edge.
+        spec.zoom_from = Some(f64::from(bingux_ui::style::Desk::POPUP_INITIAL_SCALE));
         let (core, open) = (self.core.clone(), Rc::clone(&self.open));
         let (core_close, open_close) = (self.core.clone(), Rc::clone(&self.open));
         spec.hooks = Hooks {
@@ -282,7 +284,8 @@ fn panel_look(_appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Look 
     }
 }
 
-/// How the content menu moves: it fades in over 160 ms and out over 120 ms, and not at all when motion is off.
+/// How the content menu moves: it fades in over 160 ms (growing from 0.9, see `spec.zoom_from`) and out over 120 ms, and not at all
+/// when motion is off.
 fn menu_motion(appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Option<PopupMotion> {
     let chrome = bingux_ui::desktop::PopupChrome::of(&menu_tokens(appearance, caps));
     (chrome.open_ms > 0 || chrome.close_ms > 0).then(|| PopupMotion {
