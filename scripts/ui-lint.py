@@ -703,6 +703,13 @@ LOOP = re.compile(r"\bOnFinish::(?:[Rr]estart|[Rr]everse)")
 LOOP_HOME = ROOT / "crates/ui/src/motion.rs"
 
 
+# `use_animation_transition` eases from the value a state had before, not from the value on screen, so a change that comes while it
+# moves jumps back to the old target first. Every value that eases to a target is `motion::use_tween*`, which continues from what is
+# drawn. The page navigation uses the hook only as a clock for motion it keeps the start of itself.
+TRANSITION = re.compile(r"\buse_animation_transition\b")
+TRANSITION_HOMES = (LOOP_HOME, ROOT / "crates/ui/src/shell/navigation.rs")
+
+
 def loop_problems() -> list[str]:
     found = []
     for source in SOURCES:
@@ -714,6 +721,14 @@ def loop_problems() -> list[str]:
                 found.append(
                     f"{path.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}: a looping animation "
                     'of its own; loop on motion::use_cycle(ms) (docs/bingux-ui.md, "Progress bars and spinners")'
+                )
+            if path in TRANSITION_HOMES:
+                continue
+            for match in TRANSITION.finditer(text):
+                found.append(
+                    f"{path.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}: a value eased with "
+                    "use_animation_transition jumps back to its old target when its target changes while it moves; "
+                    "use motion::use_tween_with, which continues from what is drawn"
                 )
     return found
 

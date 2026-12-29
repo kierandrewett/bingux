@@ -15,7 +15,7 @@ use super::sheet_motion::{
 use crate::component::ComponentName;
 use crate::controls::direction::{Direction, use_direction};
 use crate::focus::{FocusCore, claim_press, release_press, use_focus_core};
-use crate::motion::{PRESENCE_SCALE, use_presence};
+use crate::motion::{PRESENCE_SCALE, use_presence, use_tween_with};
 use crate::nav::ModalKind;
 use crate::nav::router::use_modal;
 use crate::popup_windows::backend::{Parent, PopupBackend};
@@ -124,15 +124,14 @@ fn gesture_clock() -> Seconds {
 /// eases to its new value otherwise. (A sheet's pull is
 /// [`use_sheet_spring`](super::sheet_motion::use_sheet_spring).)
 pub(crate) fn use_sheet_pull(pull: State<f32>, dragging: bool, motion: u64) -> f32 {
-    use_animation_transition(*pull.read(), move |from: f32, to: f32| {
-        let time = if dragging { 0 } else { motion };
-        AnimNum::new(from, to)
-            .time(time)
-            .function(Function::Quad)
-            .ease(Ease::Out)
-    })
-    .get()
-    .value()
+    let pull = *pull.read();
+    // A pull that changes while it eases goes on from where it is drawn.
+    use_tween_with(
+        pull,
+        pull,
+        if dragging { 0 } else { motion },
+        Function::Quad,
+    )
 }
 
 /// One sheet's drag: the pure gesture ([`SheetGesture`]), the pull target the
