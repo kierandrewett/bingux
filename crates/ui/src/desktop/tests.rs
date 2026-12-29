@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
+use freya_testing::prelude::{PlatformEvent, WheelEventName};
 
 use super::Tile;
 use super::*;
@@ -2108,7 +2109,13 @@ fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     let top = |shot: &mut Shot| area_of(&shot.tree(), None, Some("Download finished")).min_y();
     let start = top(&mut shot);
     let at = (M + 100.0) * shot.scale;
-    shot.shot.scroll(at, at, -100.0);
+    // A notched wheel (`Line`) glides; the harness's own `scroll` is a touchpad's pixel delta, which jumps.
+    shot.shot.platform_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: CursorPoint::new(0.0, -100.0),
+        cursor: CursorPoint::new(f64::from(at), f64::from(at)),
+        source: WheelSource::Line,
+    });
     let (mut hi, mut moved) = (0.0_f32, Vec::new());
     for _ in 0..8 {
         let began = std::time::Instant::now();
