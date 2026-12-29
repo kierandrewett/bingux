@@ -459,8 +459,10 @@ def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
     bottom, left = height - BOTTOM_GAP, (width - CARD[0]) // 2
     # A bar's track is 8 px tall and sits 16 px (the card's padding) above the bottom edge, so it covers the rows `bottom - 24` to
     # `bottom - 16`: this row is its middle. It runs from 16 px inside the card's left edge to 16 px inside its right edge, so a
-    # row from 4 px in crosses the padding, the track and the padding again: on a card with a bar it is not one colour.
-    probe = (bottom - 20, slice(left + 4, left + 356), slice(0, 3))
+    # row from 4 px in crosses the padding, the track and the padding again: on a card with a bar it is not one colour. A status card
+    # is 80 tall, so this row also crosses its icon tile (16 to 64 px in, drawn in the tile colour, which differs from the card's by
+    # a few levels): the probe starts past the tile, 72 px in, and still crosses the track of a card with a bar.
+    probe = (bottom - 20, slice(left + 72, left + 356), slice(0, 3))
     track = shot.pixels[probe].astype(int)
     assert np.abs(track - track[0]).max() <= 4, "no track on a status card"
     time.sleep(2.0)
