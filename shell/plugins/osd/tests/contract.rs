@@ -41,8 +41,11 @@ fn setup(rig: &mut Rig) -> Osd {
     osd
 }
 
-/// Shows `reading` on `targets` and takes turns, in real time, until the cards on `outputs` are up. A card waits for its icon, which a
-/// worker rasterises, before it fades in, so the turn that shows it is not the turn that plays its entrance.
+/// Shows `reading` on `targets` and takes turns, in real time, until the cards on `outputs` are up: each has played its entrance and
+/// the shell has written its picture. A card waits for its icon, which a worker rasterises, before it fades in, so the turn that
+/// shows it is not the turn that plays its entrance. A turn that has used its CPU slice leaves the next card's picture to the
+/// following turn (`timing::SLICE`): on a quick machine the picture follows the entrance in the same turn, on a slower one a turn
+/// later.
 fn show_and_wait(
     rig: &mut Rig,
     osd: &Osd,
@@ -58,9 +61,14 @@ fn show_and_wait(
     let end = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         rig.turn();
-        if nodes.iter().all(|node| {
+        let playing = nodes.iter().all(|node| {
             rig.comp.number(node.0, "opacity") == 1.0 || !timed(rig, *node, "opacity").is_empty()
-        }) {
+        });
+        if playing
+            && nodes
+                .iter()
+                .all(|node| rig.stage().picture_writes(*node) >= 1)
+        {
             return;
         }
         assert!(

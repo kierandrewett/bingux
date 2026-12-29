@@ -306,7 +306,10 @@ SHOTS = "/tmp/shots"
 
 def configure(session: Session, **changes) -> dict:
     answer = session.gnoblinctl("--json", "plugin", "call", "capture::configure", json.dumps(changes)).strip()
-    assert "error" not in answer.lower() or 'error":null' in answer, answer
+    # The reply's own `error` field, not the word anywhere in it: a status message may say "(os error 2)".
+    reply = json.loads(answer)
+    body = json.loads(reply["answer"]) if isinstance(reply.get("answer"), str) else reply
+    assert not reply.get("error") and not body.get("error"), answer
     return status(session)
 
 
