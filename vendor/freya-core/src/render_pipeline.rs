@@ -1,6 +1,6 @@
 use freya_engine::prelude::{
     Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, SaveLayerRec, Shader,
-    SkColor4f, SkMatrix, SkPoint, TileMode, blur, shaders,
+    SkColor4f, SkMatrix, SkPoint, SkRect, TileMode, blur, shaders,
 };
 use rustc_hash::FxHashMap;
 use torin::prelude::Area;
@@ -14,6 +14,13 @@ use crate::{
     style::shadow::ShadowPosition,
     tree::Tree,
 };
+
+/// Whether what is inside an element with an opacity is drawn as one group (`BINGUX_UI_GROUP_OPACITY=0` draws each node into a layer of
+/// its own, as before).
+fn group_opacity() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BINGUX_UI_GROUP_OPACITY").map_or(true, |value| value != "0"))
+}
 
 /// How many steps of the smoothstep each end of an [`EdgeFade`] is drawn in.
 const FADE_STEPS: usize = 8;
@@ -93,9 +100,13 @@ impl RenderPipeline<'_> {
         // Clip areas are deterministic no matter what node inherits them
         let mut clip_areas: FxHashMap<NodeId, Area> = FxHashMap::default();
 
+        let grouped = group_opacity();
+
         // TODO: Use incremental rendering
         for i16 in itertools::sorted(self.tree.layers.keys()) {
             let nodes = self.tree.layers.get(i16).unwrap();
+            // The elements whose opacity group is open, and the canvas's save count before each one's layer.
+            let mut open: Vec<(NodeId, usize)> = Vec::new();
             'rendering: for node_id in nodes {
                 let layout_node = self.tree.layout.get(node_id).unwrap();
 
@@ -123,6 +134,41 @@ impl RenderPipeline<'_> {
 
                         if !visible_area.intersects(&clip_area) {
                             continue 'rendering;
+                        }
+                    }
+                }
+
+                // Bingux patch: group opacity. What is inside an element with an opacity is drawn into one layer of that element's, which
+                // is composed once, and not each node into a layer of its own with the product of the opacities above it: a card
+                // sliding with 600 nodes inside it took 600 layers a frame, each a bitmap to clear and compose. The groups that
+                // the node is inside are kept open from one node to the next, in the order the nodes are drawn: the layers that the
+                // next node shares with the last stay, the others are composed and the new ones opened.
+                // A node with a backdrop blur takes its opacity by itself: the blur samples what is under it, which a group's layer
+                // does not hold yet.
+                let per_node = !grouped || effect_state.is_some_and(|state| state.blur.is_some());
+                {
+                    let owners: &[NodeId] = match effect_state {
+                        Some(state) if !per_node => &state.opacity_owners,
+                        _ => &[],
+                    };
+                    let keep = open
+                        .iter()
+                        .zip(owners)
+                        .take_while(|((open, _), owner)| open == *owner)
+                        .count();
+                    while open.len() > keep {
+                        if let Some((_, count)) = open.pop() {
+                            self.canvas.restore_to_count(count);
+                        }
+                    }
+                    if let Some(state) = effect_state {
+                        for (owner, opacity) in owners.iter().zip(state.opacities.iter()).skip(keep)
+                        {
+                            let count = self.canvas.save();
+                            open.push((*owner, count));
+                            if *opacity < 1. {
+                                self.canvas.save_layer_alpha_f(None::<SkRect>, *opacity);
+                            }
                         }
                     }
                 }
@@ -245,10 +291,16 @@ impl RenderPipeline<'_> {
                         }
                     }
 
-                    let opacity = effect_state
-                        .opacities
-                        .iter()
-                        .fold(1., |acc, opacity| acc * opacity);
+                    // Inside a group the opacity was applied once for the whole of what is inside its element, above; a node that
+                    // is not in one takes the product of the opacities above it.
+                    let opacity = if per_node {
+                        effect_state
+                            .opacities
+                            .iter()
+                            .fold(1., |acc, opacity| acc * opacity)
+                    } else {
+                        1.
+                    };
                     if opacity < 1. {
                         self.canvas.save_layer_alpha_f(layer_bounds, opacity);
                     }
@@ -343,6 +395,9 @@ impl RenderPipeline<'_> {
                 }
 
                 self.canvas.restore_to_count(layer);
+            }
+            while let Some((_, count)) = open.pop() {
+                self.canvas.restore_to_count(count);
             }
         }
     }

@@ -556,3 +556,72 @@ mod crossfades {
         );
     }
 }
+
+/// What is inside an element with an opacity is faded as one picture: where two children overlap, the one over the other shows
+/// the other through the fade only once.
+mod group_opacity {
+    use super::*;
+    use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
+
+    #[derive(PartialEq, Clone, Copy)]
+    struct Cards;
+
+    impl Component for Cards {
+        fn render(&self) -> impl IntoElement {
+            let _tokens = provide_tokens();
+            rect().expanded().background(Color::WHITE).child(
+                rect()
+                    .width(Size::px(100.0))
+                    .height(Size::px(100.0))
+                    .opacity(0.5)
+                    .child(
+                        rect()
+                            .width(Size::px(100.0))
+                            .height(Size::px(100.0))
+                            .background(Color::from_rgb(255, 0, 0)),
+                    )
+                    .child(
+                        rect()
+                            .position(Position::new_absolute().top(25.0).left(25.0))
+                            .width(Size::px(50.0))
+                            .height(Size::px(50.0))
+                            .background(Color::from_rgb(0, 0, 255)),
+                    ),
+            )
+        }
+    }
+
+    fn pixel(png: &[u8], x: usize, y: usize) -> [u8; 3] {
+        let image = SkImage::from_encoded(SkData::new_copy(png)).expect("the frame decodes");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        surface.canvas().draw_image(&image, (0, 0), None);
+        let info = surface.canvas().image_info();
+        let row = info.min_row_bytes();
+        let mut bytes = vec![0u8; info.compute_byte_size(row)];
+        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
+        let at = y * row + x * 4;
+        [bytes[at + 2], bytes[at + 1], bytes[at]]
+    }
+
+    #[test]
+    fn a_child_over_another_in_a_faded_card_is_faded_once() {
+        let mut shot = Snapshot::new(|| Cards.into(), (200.0, 200.0));
+        shot.settle(Duration::from_millis(100));
+        let png = shot.runner().render();
+        let near =
+            |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 3);
+        assert!(
+            near(pixel(&png, 10, 10), [255, 127, 127]),
+            "red at half: {:?}",
+            pixel(&png, 10, 10)
+        );
+        // Blue over red, the whole card at half over white: half blue and half white. Faded one by one, the blue would show a
+        // quarter of the red through it.
+        assert!(
+            near(pixel(&png, 50, 50), [127, 127, 255]),
+            "blue at half: {:?}",
+            pixel(&png, 50, 50)
+        );
+    }
+}
