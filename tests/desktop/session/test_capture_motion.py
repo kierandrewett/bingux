@@ -17,6 +17,10 @@ behind the card is the desktop's own black), and the test holds each frame's wid
 bracket (`bxdesktop/curves.py`). The motion starts some time after the click, so the curve is held for the one delay at which all frames
 fit: its shape and its length are tested, not how soon a loaded machine begins.
 
+The motions are read on `--renderer gles`, the glass look. The software renderer is the flat look, which has no `program` effects, and
+the toolbar's motions take 0 ms on it (`design/surfaces/capture.md`, "Motion"): there is no part of the way to see, so the tests of a
+curve skip on it (`glass`), and the swap in one frame is held there instead (`flat`).
+
 The Advanced row's chevron (`ControlRow.qml:186-191`, 120 ms) is read in `crates/ui/src/desktop/capture_motion_tests.rs`, where the
 animation clock is stepped by hand: the settings page shows a chevron only on a recording's page, and a recording starts a worker.
 """
@@ -35,15 +39,32 @@ from test_capture import capture_binary, configure, start, status, tools  # noqa
 
 pytestmark = pytest.mark.needs_gnoblin
 
+
+@pytest.fixture
+def glass(request) -> None:
+    """Skips a test on the software renderer, the flat look, whose motions take no time."""
+    if request.config.getoption("--renderer") == "software":
+        pytest.skip("the flat look (the software renderer) has no motions; the glass look is tested on --renderer gles")
+
+
+@pytest.fixture
+def flat(request) -> None:
+    """Skips a test on a renderer that draws the glass look."""
+    if request.config.getoption("--renderer") != "software":
+        pytest.skip("the glass look animates; the flat look is tested on --renderer software")
+
+
 OUTPUT = (1920, 1080)
 COMPACT = (320, 176)
 EXPANDED_WIDTH = 360
 BOTTOM = 1080 - 24
 SETTINGS_TOGGLE = (1086, 1016)
-# The part of the output the card moves in, and how many pixels of a row or a column must differ for it to be the card's: the close
-# button on the card's corner is 32 pixels across, the card is at least 176 high.
+# The part of the output the card moves in, and how many pixels of a row or a column must differ for it to be the card's. Beside the card
+# there are the close button on its corner (32 pixels across, with its shadow) and, while the pointer is on the settings toggle, the
+# tooltip's bubble over its right edge (about 40 pixels high, 32 of them outside): on any row or column outside the card they add up to
+# under 80, and the card is at least 176 high and 320 wide.
 SEARCH = (700, 400, 1240, 1068)
-EDGE = 40
+EDGE = 100
 # What a pixel may differ from the empty desktop and still be the empty desktop.
 DIFFERENT = 12
 # What a progress read from pixels may be out by: the card's outline and the rounding of its size.
@@ -193,7 +214,7 @@ def keep(session: Session, name: str, frames: Frames, asked: float) -> None:
         )
 
 
-def test_the_settings_page_grows_the_card_over_180_ms_on_out_cubic_with_its_bottom_edge_held(start):  # noqa: F811
+def test_the_settings_page_grows_the_card_over_180_ms_on_out_cubic_with_its_bottom_edge_held(start, glass):  # noqa: F811
     session = started(start)
     height = float(at_rest(session, COMPACT[0])["height"])
     assert height == COMPACT[1]
@@ -213,7 +234,7 @@ def test_the_settings_page_grows_the_card_over_180_ms_on_out_cubic_with_its_bott
     seen_in_time("opening the settings page", attempt, reset)
 
 
-def test_escape_and_the_back_button_shrink_the_card_the_same_way(start):  # noqa: F811
+def test_escape_and_the_back_button_shrink_the_card_the_same_way(start, glass):  # noqa: F811
     session = started(start)
     session.move(*SETTINGS_TOGGLE)
     session.click(settle=0.3)
@@ -237,7 +258,17 @@ def test_with_reduced_motion_the_pages_swap_in_one_frame(start):  # noqa: F811
     assert all(width in (COMPACT[0], EXPANDED_WIDTH) for width in widths), f"the card was part of the way: {widths}"
 
 
-def test_the_toolbar_dims_to_a_quarter_over_100_ms_while_a_press_is_held_on_the_region(start):  # noqa: F811
+def test_on_the_software_renderer_the_pages_swap_in_one_frame(start, flat):  # noqa: F811
+    session = started(start)
+    for opening in (True, False):
+        frames, asked = sampled(session, (lambda: toggle_settings(session)) if opening else (lambda: escape(session)))
+        widths = [card.width for frame in frames if frame.end >= asked - 0.02 and (card := card_in(frame)) is not None]
+        assert widths and widths[-1] == (EXPANDED_WIDTH if opening else COMPACT[0]), widths
+        assert all(width in (COMPACT[0], EXPANDED_WIDTH) for width in widths), f"the card was part of the way: {widths}"
+        at_rest(session, EXPANDED_WIDTH if opening else COMPACT[0])
+
+
+def test_the_toolbar_dims_to_a_quarter_over_100_ms_while_a_press_is_held_on_the_region(start, glass):  # noqa: F811
     session = started(start)
     configure(session, target="region")
     time.sleep(0.6)
@@ -280,7 +311,7 @@ def test_the_toolbar_dims_to_a_quarter_over_100_ms_while_a_press_is_held_on_the_
     seen_in_time("the toolbar comes back", lambda: (session.press(settle=0.5), attempt(False))[1], lambda: None)
 
 
-def test_a_corner_marker_turns_to_the_accent_over_100_ms_when_the_pointer_comes_on_it(start):  # noqa: F811
+def test_a_corner_marker_turns_to_the_accent_over_100_ms_when_the_pointer_comes_on_it(start, glass):  # noqa: F811
     session = started(start)
     configure(session, target="region")
     time.sleep(0.6)
