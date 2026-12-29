@@ -444,10 +444,11 @@ impl Core {
             }
             return;
         };
-        let Some(output) = self.target() else {
+        let caret = self.caret();
+        let Some(output) = self.target(caret) else {
             return;
         };
-        let card = place(&output);
+        let card = place(&output, caret);
         let anchor = AnchorRect {
             x: tip.anchor.x + (card.x - output.x) as f32,
             y: tip.anchor.y + (card.y - output.y) as f32,
