@@ -511,11 +511,13 @@ def test_the_keys_bring_the_choice_into_view(start):
 
 def row_card_mask(scale: int = 1) -> np.ndarray:
     """The part of the tone row that is its card: the padding all round and the 2 px gaps, without the six tone buttons (their fills
-    fade in and out with the pointer and the keyboard, which is not the row appearing or going)."""
+    fade in and out with the pointer and the keyboard, which is not the row appearing or going) and without the grid's scroll bar,
+    whose thumb shows at the row's bottom right corner while the bar is up and is gone a moment later, row or no row."""
     mask = np.ones((ROW[1] * scale, ROW[0] * scale), dtype=bool)
     for index in range(6):
         left = (6 + index * 38) * scale
         mask[6 * scale : 44 * scale, left : left + 36 * scale] = False
+    mask[44 * scale :, 228 * scale :] = False
     return mask
 
 
@@ -548,22 +550,24 @@ def test_the_tone_row_is_a_card_with_a_background_of_its_own(start, scale):
     assert coloured == 0, f"{coloured} coloured pixels in the row's padding: what is behind the row shows through"
 
 
-def test_a_press_on_the_tone_button_that_is_open_never_draws_the_row_away(start):
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_press_on_the_tone_button_that_is_open_never_draws_the_row_away(start, scale):
     """The press that opens the row and the press that finds it open: no frame of the recording has the row gone and back."""
-    session, _ = start()
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
     open_card(session)
     card = card_at(session)
     button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
     session.click(*button, settle=0.8)
-    opened = tone_row_pixels(session.capture(), card).astype(np.int16)
+    opened = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
     recorder = session.frame_recorder()
     recorder.start()
     session.click(*button, settle=0.8)
     frames = recorder.stop()
     assert len(frames) >= 1
-    mask = row_card_mask()
+    mask = row_card_mask(scale)
     for index, frame in enumerate(frames):
-        pixels = tone_row_pixels(frame.shot, card).astype(np.int16)
+        pixels = tone_row_pixels(frame.shot, card, scale).astype(np.int16)
         worst = int(np.abs(pixels - opened)[mask].max())
         if worst >= 40:
             keep(session, "row-opened", opened)
@@ -571,7 +575,7 @@ def test_a_press_on_the_tone_button_that_is_open_never_draws_the_row_away(start)
         assert worst < 40, f"frame {index} of {len(frames)} of the second press drew the row away: {worst}"
     # A press on the grid closes it.
     session.click(card[0] + CARD[0] // 2, card[1] + GRID_TOP + 120, settle=0.8)
-    closed = tone_row_pixels(session.capture(), card).astype(np.int16)
+    closed = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
     assert np.abs(closed - opened).max() > 40, "a press outside closes the row"
 
 
@@ -601,21 +605,31 @@ def grid_shift(frame: np.ndarray, before: np.ndarray, most: int) -> int:
     return int(np.argmin(errors))
 
 
-def frames_of_the_grid(session: Session, box: tuple[int, int, int, int], act) -> list[tuple[float, np.ndarray]]:
+def grid_pixels(shot, box: tuple[int, int, int, int], scale: int = 1) -> np.ndarray:
+    """The grid's pixels of `shot`, one in `scale` each way: the shifts are measured in logical pixels, and a search over the
+    physical pixels at 2x would be four times the work for no more to say."""
+    return region(shot, box, scale)[::scale, ::scale].astype(np.int16)
+
+
+def frames_of_the_grid(
+    session: Session, box: tuple[int, int, int, int], act, scale: int = 1
+) -> list[tuple[float, np.ndarray]]:
     """What the grid shows in each frame the compositor presents while `act()` runs, with the time the frame was presented."""
     recorder = session.frame_recorder()
     recorder.start()
     act()
     time.sleep(0.5)
-    return [(frame.end, region(frame.shot, box).astype(np.int16)) for frame in recorder.stop()]
+    return [(frame.end, grid_pixels(frame.shot, box, scale)) for frame in recorder.stop()]
 
 
-def test_a_key_glides_the_grid_over_140_ms(request, start):
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_key_glides_the_grid_over_140_ms(request, start, scale):
     """`EmojiPicker.qml:309-333`: the row the choice moved to comes into view over 140 ms, out cubic: some frame has the grid part of the
     way, no frame moves it back, and it is at rest within the 140 ms (a few frames' grace) of the first frame that moved. The software
     renderer is reduced motion (the flat palette): there the row is in view at once, and no frame has it part of the way."""
     jumps = request.config.getoption("--renderer") == "software"
-    session, _ = start()
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
@@ -626,10 +640,10 @@ def test_a_key_glides_the_grid_over_140_ms(request, start):
     seen = None
     for attempt in range(4):
         before_shot = session.screenshot(f"glide-before-{attempt}")
-        before = region(before_shot, box).astype(np.int16)
-        frames = frames_of_the_grid(session, box, lambda: session.key("Down", settle=0.1))
+        before = grid_pixels(before_shot, box, scale)
+        frames = frames_of_the_grid(session, box, lambda: session.key("Down", settle=0.1), scale)
         after_shot = session.screenshot(f"glide-after-{attempt}")
-        after = region(after_shot, box).astype(np.int16)
+        after = grid_pixels(after_shot, box, scale)
         total = grid_shift(after, before, 60)
         assert total >= 8, (
             f"the grid moved only {total} px: row 5 was not brought into view ({status(session)['selected']})"
@@ -660,17 +674,19 @@ def test_a_key_glides_the_grid_over_140_ms(request, start):
     assert done - moving[0] < 0.14 + 0.25, f"the grid took {done - moving[0]:.3f} s to arrive"
 
 
-def test_keys_pressed_in_a_run_carry_the_grid_on_from_the_screen(start):
+@pytest.mark.parametrize("scale", [1, 2])
+def test_keys_pressed_in_a_run_carry_the_grid_on_from_the_screen(start, scale):
     """Down four more times within a fifth of a second, from the fifth row: each key starts its glide where the grid is drawn, so no
     frame moves it back or by more than two rows, and the grid ends with the eighth row on show."""
-    session, _ = start()
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
     for _ in range(4):
         session.key("Down", settle=0.3)
-    before = region(session.capture(), box).astype(np.int16)
-    frames = frames_of_the_grid(session, box, lambda: [session.key("Down", settle=0.03) for _ in range(4)])
+    before = grid_pixels(session.capture(), box, scale)
+    frames = frames_of_the_grid(session, box, lambda: [session.key("Down", settle=0.03) for _ in range(4)], scale)
     # Rows 5 to 8 come in: the grid moves 169 px in all (row 8's bottom, 432 px, less the 263 of the grid).
     steps = [grid_shift(frame, before, 400) for _, frame in frames]
     assert max(steps) > 120, f"four rows down moved the grid only {max(steps)} px: {steps}"
@@ -679,14 +695,16 @@ def test_keys_pressed_in_a_run_carry_the_grid_on_from_the_screen(start):
     assert status(session)["selected"], "the choice is made"
 
 
-def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start):
-    session, _ = start()
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start, scale):
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
     # The pointer stands over the first column of cells: it chooses the tile there, and the keys move the choice down that column.
     session.move(box[0] + 20, (box[1] + box[3]) // 2, settle=0.3)
-    before = region(session.capture(), box).astype(np.int16)
+    before = grid_pixels(session.capture(), box, scale)
 
     def act() -> None:
         # The pointer chose row 2; six keys take the choice to row 8, which is 169 px of scroll.
@@ -694,7 +712,7 @@ def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start
             session.key("Down", settle=0.03)
         session.scroll(-2, settle=0.05)
 
-    frames = frames_of_the_grid(session, box, act)
+    frames = frames_of_the_grid(session, box, act, scale)
     steps = [grid_shift(frame, before, 400) for _, frame in frames]
     assert max(steps) > 60, f"the grid never moved: {steps}"
     # The wheel's turn up takes the grid from where the glide had it: once it has turned back it goes up and stays up, and it ends
@@ -708,11 +726,12 @@ def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start
     assert min(after) >= after[-1] - 8, f"the grid went past where the wheel left it: {steps}"
 
 
-def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(start):
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(start, scale):
     """Open, press outside, open, press outside, within a few frames each: every frame has the row drawn whole or not at all, and the
-    last press says where it ends. At 1x only: the frame recorder's buffer breaks at the 2x output (`invalid wl_shm_pool size`)."""
-    session, _ = start()
-    scale = 1
+    last press says where it ends."""
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
     open_card(session)
     card = card_at(session)
     button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
@@ -744,7 +763,7 @@ def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(sta
             f"frame {index} of {len(frames)} has the row half drawn: {from_open} from open, {from_closed} from closed"
         )
     final = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
-    assert np.abs(final - opened)[row_card_mask(scale)].max() < 40, "the last press opened the row"
+    assert np.abs(final - opened)[mask].max() < 40, "the last press opened the row"
 
 
 def test_a_tone_chosen_with_the_pointer_is_the_one_typed(start, tools):
