@@ -86,7 +86,8 @@ All numbers are logical pixels.
   (`BADGE_LAYER` in `crates/ui/src/desktop/dock.rs`, pinned by `the_notification_badge_is_a_24_px_circle_...`).
 - **Window dots** (`DockWindowIndicators.qml`): at most four 6 px dots, the focused one a 16 px accent pill; with more windows
   the strip scrolls (240 ms out quart) and marks the hidden side. While a launch waits it is a 16 x 6 pill with a bar that
-  sweeps (750 ms); when the window comes the pill fills and the dots grow in (240 ms out back).
+  sweeps (750 ms); when the window comes the pill fills and the dots grow in (240 ms out back). A minimised window keeps its
+  dot, and the dot is the narrow muted one: see "A minimised window".
 - **Folder tile**: a rounded tile in the folder's colour (28 % over the popup surface, 38 % while its card is open) with a
   1 px edge, a 2 x 2 grid of its apps' icons (3 x 3 from five apps on an icon of 44 or more; the last cell "+N"), the focused
   app's plate, and a badge at the corner for a focused app the grid does not show. It pulses 1, 0.68, 1 (170 ms legs) under a
@@ -216,6 +217,41 @@ that were turned down; the code is `bingux_shell_host::sound`, shared with the s
   session. The meter as a child makes that a dead child, which the worker starts again three seconds later.
 - Dropping the owner's `Sound` kills the child (the worker's wake-up), joins the thread, gives up the export and tells the
   readers, so a reload leaves no meter behind and a reader takes it over (`sound.rs`).
+
+## A minimised window
+
+What the QML does with one (`DockWindowIndicators.qml`, `Dock.qml`): nothing of its own. A tile has one dot per window, minimised or
+not (`windows: dockButton.currentGroup.windows`, `Dock.qml:2334`; `onMinimizedChanged` only refreshes the groups, `:403-406`). A dot is
+the 16 px accent pill when its window is `activated`, a 6 px muted dot otherwise (width and colour animate over 220 ms out cubic and
+180 ms in-out sine; the strip is `windowCount * 8` wide, plus 10 when a window is in front). So for an app whose windows are all
+minimised the QML shows narrow muted dots, but only because the compositor takes the keyboard from a window it minimises; the dock never
+reads `minimized` for a dot, and the tile's plate (`Dock.qml:2141-2147`) and `folderAppState` (`:132-137`) use `activated` alone.
+
+What the plugin did: the same, from the window's `focused` flag. The dock minimised a window by writing its `minimised` flag
+(`Client::set_minimised`), which hides the window and leaves the keyboard with it, so a minimised window went on being `focused` and its
+dot stayed the accent pill, the plate stayed lit, and nothing animated. A button on the title bar and the minimise key go through
+Gnoblin's window state (`window_state.minimise`), which hands the keyboard to the topmost window still showing, or to nobody, so a
+minimise from there changed the dot and the dock's own did not: two ways to ask for one change, and only one of them complete.
+
+What it does now, and why:
+
+- **One way to ask.** The dock minimises, restores, maximises and makes a window fullscreen through the window state (`Live::state`),
+  the call every other caller makes (a title bar button, a key, the window menu). The keyboard moves on when the window that had it is
+  minimised, a maximise keeps its restore rectangle and plays its motion. No dot or plate comes from what the dock last asked.
+- **One place to read.** The dock never remembers what it asked. A window is **in front** when the compositor says it has the keyboard
+  and is not minimised (`Window::in_front`, read from the tree's `focused` and `minimised`, and again on each change of either). The
+  dot's pill, the tile's plate and a folder's app state use that, not `focused` alone, so a window that is hidden is never shown as the
+  one in front, however a change of it arrived and whatever the keyboard still says for a turn.
+- The dots are the same in every other respect: a minimised window keeps its dot, in its place in the strip, narrow and muted (6 px, the
+  muted colour), and the strip is 18 px wide for one window with none in front (28 px with one in front). An app whose windows are
+  all minimised has narrow muted dots, an app with some minimised has the pill on the one in front, and a window brought back and
+  focused takes the pill again; each change animates as the dots always do (220 ms out cubic for the width, 180 ms in-out sine for the
+  colour; none under reduced motion).
+
+Tests: `scenarios.rs` (`a_minimised_window_is_never_the_one_in_front_even_while_it_still_has_the_keyboard`, and the one that has the
+keyboard move on); `test_window_state.py` clicks the real tile and the real title bar button of the same window and reads the dot's
+columns and colour from the pixels each time; `test_dock.py::test_the_dot_of_a_minimised_window_is_a_narrow_muted_one_and_the_restored_window_has_the_accent_pill_again`
+does the tile alone, on both renderers.
 
 ## Differences from the QML shell
 
