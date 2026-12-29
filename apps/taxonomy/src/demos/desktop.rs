@@ -227,6 +227,7 @@ pub const MOTION: &[Spec] = &[Spec::forced("Durations and curves", || {
         DeskMotion::SwitchTravel,
         DeskMotion::SwitchWidth,
         DeskMotion::Roll,
+        DeskMotion::GridScroll,
         DeskMotion::CaptureMarker,
         DeskMotion::CapturePage,
         DeskMotion::CaptureResize,

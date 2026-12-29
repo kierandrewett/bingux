@@ -775,6 +775,7 @@ fn the_durations_are_themes() {
         (SwitchTravel, 100),
         (SwitchWidth, 80),
         (Roll, 140),
+        (GridScroll, 140),
         (CaptureMarker, 100),
         (CapturePage, 160),
         (CaptureResize, 180),
