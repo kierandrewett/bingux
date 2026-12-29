@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use bingux_system::Bus;
 use bingux_system::testing::{Fake, array_of, dict_sv, object_path};
-use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
+use zbus::wire::StructureBuilder;
+use zbus::{OwnedVariant, Variant};
 
 const NAME: &str = "org.example.FakeTray";
 const ITEM: &str = "/StatusNotifierItem";
@@ -26,10 +27,10 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 /// The pixmap's side in pixels.
 const SIDE: i32 = 22;
 
-type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
-    let value: Value<'static> = value.into();
+fn owned(value: impl Into<Variant<'static>>) -> OwnedVariant {
+    let value: Variant<'static> = value.into();
     value
         .try_to_owned()
         .expect("a value without file descriptors")
@@ -38,14 +39,14 @@ fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
 /// A menu entry as it sits among its parent's children: a variant holding the `(ia{sv}av)` structure.
 fn entry(
     id: i32,
-    properties: Vec<(&str, Value<'static>)>,
-    children: Vec<OwnedValue>,
-) -> OwnedValue {
+    properties: Vec<(&str, Variant<'static>)>,
+    children: Vec<OwnedVariant>,
+) -> OwnedVariant {
     let children = array_of(
         "v",
         children
             .into_iter()
-            .map(|child| Value::Value(Box::new(Value::from(child))))
+            .map(|child| Variant::Variant(Box::new(Variant::from(child))))
             .collect(),
     );
     let structure = StructureBuilder::new()
@@ -54,11 +55,11 @@ fn entry(
         .append_field(children)
         .build()
         .expect("a menu entry");
-    owned(Value::Structure(structure))
+    owned(Variant::Structure(structure))
 }
 
-fn text(value: &str) -> Value<'static> {
-    Value::from(value.to_owned())
+fn text(value: &str) -> Variant<'static> {
+    Variant::from(value.to_owned())
 }
 
 /// The layout the menu answers `GetLayout` with.
@@ -72,7 +73,7 @@ fn layout() -> Layout {
             vec![
                 ("label", text("Mute all")),
                 ("toggle-type", text("checkmark")),
-                ("toggle-state", Value::from(1i32)),
+                ("toggle-state", Variant::from(1i32)),
             ],
             vec![],
         ),
@@ -124,7 +125,7 @@ fn main() -> ExitCode {
     let pixels: Vec<u8> = (0..SIDE * SIDE)
         .flat_map(|_| [0xff, 0xff, 0x7a, 0x00])
         .collect();
-    let pixmap = Value::Structure(
+    let pixmap = Variant::Structure(
         StructureBuilder::new()
             .add_field(SIDE)
             .add_field(SIDE)
@@ -170,7 +171,7 @@ fn main() -> ExitCode {
     fake.method(
         MENU_IFACE,
         "Event",
-        move |_, _, (id, kind, _data, _time): (i32, String, OwnedValue, u32)| {
+        move |_, _, (id, kind, _data, _time): (i32, String, OwnedVariant, u32)| {
             note(format!("Event {id} {kind}"));
             Ok(())
         },

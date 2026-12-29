@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use zbus::blocking::{Connection, MessageIterator};
-use zbus::zvariant::Value;
+use futures_lite::StreamExt;
+use zbus::{Connection, MessageStream, Variant, block_on};
 use zbus::{MatchRule, message::Type};
 
 use crate::clipboard;
@@ -65,37 +65,35 @@ impl Capture {
     }
 
     fn notify(&mut self, summary: &str, body: &str) -> Result<(), String> {
-        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-        hints.insert("resident", Value::from(true));
-        hints.insert("category", Value::from("transfer.complete"));
+        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        hints.insert("resident", Variant::from(true));
+        hints.insert("category", Variant::from("transfer.complete"));
         if self.kind == Kind::Screenshot
             && let Some(uri) = thumbnail(&self.path)
         {
-            hints.insert("image-path", Value::from(uri));
+            hints.insert("image-path", Variant::from(uri));
         }
         let icon = match self.kind {
             Kind::Recording => "media-record-symbolic",
             Kind::Screenshot => "camera-photo-symbolic",
         };
-        let reply = self
-            .conn
-            .call_method(
-                Some(NOTIFICATIONS),
-                OBJECT,
-                Some(NOTIFICATIONS),
-                "Notify",
-                &(
-                    "Capture",
-                    self.identifier,
-                    icon,
-                    summary,
-                    body,
-                    actions(self.kind),
-                    hints,
-                    -1_i32,
-                ),
-            )
-            .map_err(|error| format!("The notification could not be sent: {error}"))?;
+        let reply = block_on(self.conn.call_method(
+            Some(NOTIFICATIONS),
+            OBJECT,
+            Some(NOTIFICATIONS),
+            "Notify",
+            &(
+                "Capture",
+                self.identifier,
+                icon,
+                summary,
+                body,
+                actions(self.kind),
+                hints,
+                -1_i32,
+            ),
+        ))
+        .map_err(|error| format!("The notification could not be sent: {error}"))?;
         self.identifier = reply
             .body()
             .deserialize::<u32>()
@@ -104,13 +102,13 @@ impl Capture {
     }
 
     fn close(&self) {
-        let _ = self.conn.call_method(
+        let _ = block_on(self.conn.call_method(
             Some(NOTIFICATIONS),
             OBJECT,
             Some(NOTIFICATIONS),
             "CloseNotification",
             &(self.identifier,),
-        );
+        ));
     }
 
     fn name(&self) -> String {
@@ -187,16 +185,16 @@ impl Capture {
 /// The resident process: sends the notification, then answers its buttons until it is closed, discarded or old.
 pub fn run(path: &Path, kind: Kind, clipboard: Option<PathBuf>) -> Result<(), String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
-    let conn = Connection::session().map_err(|error| format!("No session bus: {error}"))?;
+    let conn =
+        block_on(Connection::session()).map_err(|error| format!("No session bus: {error}"))?;
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .interface(NOTIFICATIONS)
-        .map_err(|error| error.to_string())?
         .path(OBJECT)
-        .map_err(|error| error.to_string())?
-        .build();
-    let signals =
-        MessageIterator::for_match_rule(rule, &conn, None).map_err(|error| error.to_string())?;
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut signals = block_on(MessageStream::for_match_rule(rule, &conn, None))
+        .map_err(|error| error.to_string())?;
     let mut capture = Capture {
         identity: Capture::fingerprint(&path)?,
         conn,
@@ -213,7 +211,7 @@ pub fn run(path: &Path, kind: Kind, clipboard: Option<PathBuf>) -> Result<(), St
         std::thread::sleep(LIFETIME);
         std::process::exit(0);
     });
-    for message in signals {
+    while let Some(message) = block_on(signals.next()) {
         let Ok(message) = message else {
             break;
         };
@@ -301,14 +299,15 @@ fn thumbnail(path: &Path) -> Option<String> {
 
 /// A message of the shell's own, as the QML's `ShellNotifications.send` sent it: the app is "Bingux", the category an error's.
 pub fn message(title: &str, body: &str) -> Result<(), String> {
-    let conn = Connection::session().map_err(|error| format!("No session bus: {error}"))?;
-    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-    hints.insert("category", Value::from("device.error"));
+    let conn =
+        block_on(Connection::session()).map_err(|error| format!("No session bus: {error}"))?;
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    hints.insert("category", Variant::from("device.error"));
     let escaped = body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    conn.call_method(
+    block_on(conn.call_method(
         Some(NOTIFICATIONS),
         OBJECT,
         Some(NOTIFICATIONS),
@@ -323,7 +322,7 @@ pub fn message(title: &str, body: &str) -> Result<(), String> {
             hints,
             -1_i32,
         ),
-    )
+    ))
     .map(|_| ())
     .map_err(|error| format!("The notification server rejected the message: {error}"))
 }

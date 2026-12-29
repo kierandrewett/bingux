@@ -51,6 +51,31 @@ def wait_gone(token: str, timeout: float = 10.0) -> list[int]:
     return left
 
 
+def wait_until_running(token: str, command: list[str], count: int, timeout: float = 10.0) -> list[int]:
+    """The marked processes whose command line is `command`, once there are `count` of them (or what there is at the timeout).
+
+    `sh -c "setpriv --pdeathsig KILL sleep 600"` forks first and sets the death signal only when `setpriv` runs. A child
+    whose parent dies before that has nobody to signal it, so a program started through `DIE_WITH_PARENT_PREFIX` is guarded
+    once its command line is its own. On a cold machine that takes long enough to lose the race against an immediate kill.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        running = []
+        for pid in marked(token):
+            try:
+                argv = (Path("/proc") / str(pid) / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            except OSError:
+                continue
+            if [
+                os.path.basename(argv[0].decode(errors="replace")),
+                *(a.decode(errors="replace") for a in argv[1:]),
+            ] == command:
+                running.append(pid)
+        if len(running) >= count or time.monotonic() >= deadline:
+            return running
+        time.sleep(0.05)
+
+
 def kill_marked(token: str) -> None:
     """Never leave a failed case's processes behind: only what carries this case's own mark."""
     for pid in marked(token):
@@ -107,6 +132,9 @@ def test_the_processes_of_a_killed_test_process_die_with_it(token):
     parent = stand_in(spin_and_sleep(), token)
     try:
         assert len(marked(token)) >= 4, "the stand-in, its three children and the child of the shell"
+        assert len(wait_until_running(token, ["sleep", "600"], 2)) == 2, (
+            "both `sleep 600` run, one of them under `setpriv`"
+        )
         parent.send_signal(signal.SIGKILL)
         parent.wait(10)
         assert wait_gone(token) == []

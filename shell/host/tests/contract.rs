@@ -205,16 +205,9 @@ fn rect_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
     (n("x"), n("y"), n("width"), n("height"))
 }
 
-/// The group a popup's node sits in: it carries the card's place, the slide and the zoom.
-fn frame_of(rig: &Rig, node: Nid) -> Nid {
-    Nid(rig.comp.parent_of(node.0).expect("a popup's frame"))
-}
-
-/// A popup card's rectangle in its layer's coordinates: its frame's place plus its own offset inside the frame.
+/// A popup card's rectangle in its layer's coordinates: the card's own place, with no group around it.
 fn card_of(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
-    let (fx, fy, _, _) = rect_of(rig, frame_of(rig, node));
-    let (x, y, width, height) = rect_of(rig, node);
-    (fx + x, fy + y, width, height)
+    rect_of(rig, node)
 }
 
 fn picture(rig: &mut Rig, node: Nid) -> support::Written {
@@ -1498,23 +1491,16 @@ fn a_popup_is_a_node_over_an_outside_click_catcher_at_the_overlay_band() {
         .expect("the catcher"));
     assert_eq!(rig.comp.parent_of(catcher.0), Some(layer.0));
     assert_eq!(rect_of(rig, catcher), (0.0, 0.0, 1920.0, 1080.0));
-    let frame = frame_of(rig, node);
     assert_eq!(
-        rig.comp.parent_of(frame.0),
+        rig.comp.parent_of(node.0),
         Some(layer.0),
-        "the popup's frame is a child of the layer, over the catcher"
+        "the popup's card is a child of the layer, over the catcher"
     );
     let children = rig.comp.children(layer.0);
-    assert_eq!(children, [catcher.0, frame.0], "stacked after the catcher");
-    assert_eq!(
-        rig.comp.children(frame.0),
-        [node.0],
-        "and the card is in its frame"
-    );
-    assert_eq!(
-        rig.comp.flag(frame.0, "input"),
-        Some(false),
-        "the frame takes no input"
+    assert_eq!(children, [catcher.0, node.0], "stacked after the catcher");
+    assert!(
+        rig.comp.children(node.0).is_empty(),
+        "and nothing wraps it: its place, slide and zoom are its own"
     );
     assert_eq!(
         card_of(rig, node),
@@ -1590,7 +1576,7 @@ fn the_layer_of_free_cards_takes_no_pointer_so_the_pointer_reaches_what_is_under
             "the layer takes no pointer: {:?}",
             rig.comp.value(layer, "input")
         );
-        assert_eq!(rig.comp.parent_of(frame_of(rig, node).0), Some(layer));
+        assert_eq!(rig.comp.parent_of(node.0), Some(layer));
         assert!(
             rig.comp.named("bingux-popups-catcher DP-1").is_none(),
             "no catcher: a click beside a card goes through"
@@ -1709,7 +1695,7 @@ fn focus_is_not_taken_back_from_a_window_the_user_chose_meanwhile() {
 }
 
 #[test]
-fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_its_frame() {
+fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_the_card() {
     let motion = PopupMotion {
         seconds: 0.16,
         curve: Curve::OutCubic,
@@ -1724,7 +1710,6 @@ fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_its_fram
     popups.rig.comp.clear_sent();
     let (_, node) = popups.open();
     let rig = &mut popups.rig;
-    let frame = frame_of(rig, node);
     let ops = rig.comp.ops();
     let scale_sets = |target: Nid, timed: bool| -> Vec<(Vec<f64>, Option<f64>)> {
         ops.iter()
@@ -1743,30 +1728,25 @@ fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_its_fram
             .collect()
     };
     assert_eq!(
-        scale_sets(frame, false),
+        scale_sets(node, false),
         [(vec![0.9, 0.9, 1.0], None)],
-        "the frame starts at 0.9 of its size"
+        "the card starts at 0.9 of its size"
     );
     assert_eq!(
-        scale_sets(frame, true),
+        scale_sets(node, true),
         [(vec![1.0, 1.0, 1.0], Some(0.16))],
         "and grows to full size over the motion's time: one track"
     );
-    assert!(
-        scale_sets(node, false).is_empty() && scale_sets(node, true).is_empty(),
-        "the card itself is not scaled"
-    );
-    // Gnoblin pivots a scale about the middle of a node's rectangle: the middle of the frame is the card's top edge (y 32).
-    let (_, frame_y, _, frame_height) = rect_of(rig, frame);
-    assert_eq!(frame_y + frame_height / 2.0, 32.0, "the pivot");
+    // Gnoblin scales about the node's pivot: a pivot_y of 0 is the card's top edge (y 32), a pivot_x of 0.5 the middle of it.
+    assert_eq!(rig.comp.number(node.0, "pivot_y"), 0.0, "the top edge");
+    assert_eq!(rig.comp.number(node.0, "pivot_x"), 0.5, "the middle of it");
     let (_, card_y, _, _) = rect_of(rig, node);
-    assert_eq!(frame_y + card_y, 32.0, "and the card's top edge is there");
+    assert_eq!(card_y, 32.0, "and the card's top edge is there");
     // No second track plays on the zoom's behalf: no lift, no slide.
-    assert!(timed_sets(rig, frame, "y").is_empty(), "no lift");
-    assert!(timed_sets(rig, node, "y").is_empty(), "no slide");
+    assert!(timed_sets(rig, node, "y").is_empty(), "no lift or slide");
     let moved = ops.iter().any(|op| {
         matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), .. }
-            if (n == &node.0 || n == &frame.0) && key == "y" && *v != frame_y && *v != card_y)
+            if n == &node.0 && key == "y" && *v != card_y)
     });
     assert!(
         !moved,
@@ -1777,6 +1757,42 @@ fn a_popup_that_zooms_scales_about_its_top_edge_with_one_scale_track_on_its_fram
         1,
         "the fade is on the card"
     );
+}
+
+#[test]
+fn a_popup_grows_from_the_edge_it_hangs_from() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: None,
+    };
+    // A card above its anchor (a dock card) rises from its bottom edge; one beside it hangs from the edge that touches it.
+    for (side, anchor, pivot) in [
+        (Side::Below, Rect::new(100.0, 4.0, 80.0, 24.0), (0.5, 0.0)),
+        (Side::Above, Rect::new(100.0, 900.0, 80.0, 24.0), (0.5, 1.0)),
+        (Side::Right, Rect::new(100.0, 4.0, 80.0, 24.0), (0.0, 0.0)),
+        (Side::Left, Rect::new(400.0, 4.0, 80.0, 24.0), (1.0, 0.0)),
+    ] {
+        let mut popups = with_popup(move || {
+            let mut spec = PopupSpec::new("menu", anchor, (300.0, 200.0));
+            spec.gap = 4.0;
+            spec.side = side;
+            spec.motion = Some(motion);
+            spec.zoom_from = Some(0.9);
+            spec
+        });
+        let (_, node) = popups.open();
+        let rig = &popups.rig;
+        assert_eq!(
+            (
+                rig.comp.number(node.0, "pivot_x"),
+                rig.comp.number(node.0, "pivot_y")
+            ),
+            pivot,
+            "{side:?}"
+        );
+    }
 }
 
 #[test]
@@ -1843,13 +1859,9 @@ fn a_popup_closed_before_its_first_picture_never_plays_its_opening() {
         1,
         "only the fade out"
     );
-    assert!(
-        timed_sets(rig, frame_of(rig, node), "y").is_empty(),
-        "no slide into place"
-    );
-    let frame = frame_of(rig, node).0;
+    assert!(timed_sets(rig, node, "y").is_empty(), "no slide into place");
     let zoomed = rig.comp.ops().into_iter().any(|op| {
-        matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if n == frame && key == "scale")
+        matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if n == node.0 && key == "scale")
     });
     assert!(!zoomed, "and no zoom");
 }
@@ -1880,12 +1892,9 @@ fn a_popup_with_motion_fades_in_and_out_and_is_removed_when_the_compositor_says_
     let fade = timed_sets(rig, node, "opacity");
     assert_eq!(fade.len(), 1);
     assert_eq!((fade[0].0, fade[0].1), (1.0, 0.18));
-    let slide = timed_sets(rig, frame_of(rig, node), "y");
+    let slide = timed_sets(rig, node, "y");
     assert_eq!(slide.len(), 1, "and slides into place");
-    assert_eq!(
-        slide[0].0, 31.0,
-        "the frame's top is half its band above the card"
-    );
+    assert_eq!(slide[0].0, 32.0, "to the card's place");
 
     rig.comp.clear_sent();
     rig.shell.handle().close_popup(id);
@@ -2298,17 +2307,17 @@ fn input_paints_only_what_the_content_says_changed() {
 }
 
 #[test]
-fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one() {
+fn two_pictures_that_leave_in_one_transaction_each_reach_the_compositor_with_their_own_damage() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
     rig.shell.add_surface(bar_spec(), probe_factory(&seen));
     rig.start();
     rig.turn();
     let node = rig.node("bar DP-1");
-    let before = rig.stage().picture_writes(node);
+    let before = rig.stage().picture_damage(node).len();
 
-    // Two turns before the compositor takes a transaction: it keeps the last write of a property, so the first picture is
-    // never seen, and the second's rows are whole but its damage is only what changed since the first.
+    // Two turns before the compositor takes a transaction: a picture's rows are whole but its damage is only what changed since
+    // the picture before it, so the compositor must see both writes, in order.
     seen.borrow_mut().damage = Some(vec![[0, 0, 64, 8]]);
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
@@ -2316,25 +2325,12 @@ fn a_picture_the_compositor_has_not_answered_leaves_its_damage_to_the_next_one()
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
     rig.stage().sync();
+    let damage = rig.stage().picture_damage(node);
     assert_eq!(
-        rig.stage().picture_writes(node),
-        before + 1,
-        "the two pictures went as one write"
+        damage[before..],
+        [vec![[0, 0, 64, 8]], vec![[128, 16, 64, 8]]],
+        "both pictures went, each naming only what it changed"
     );
-    let mut damage = picture(&mut rig, node).damage;
-    damage.sort_unstable();
-    assert_eq!(
-        damage,
-        [[0, 0, 64, 8], [128, 16, 64, 8]],
-        "the picture the compositor has names what the dropped one changed as well"
-    );
-
-    // Once the compositor has answered, a picture names only what it changed.
-    rig.turn();
-    seen.borrow_mut().damage = Some(vec![[300, 0, 10, 10]]);
-    rig.shell.handle().repaint(node);
-    rig.turn();
-    assert_eq!(picture(&mut rig, node).damage, [[300, 0, 10, 10]]);
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
 
@@ -2681,12 +2677,11 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
         (500.0, 100.0, 260.0, 180.0),
         "the card follows"
     );
-    let frame = frame_of(&backed.rig, node);
-    let (frame_x, frame_y, frame_width, frame_height) = rect_of(&backed.rig, frame);
+    let (x, y, width, _) = rect_of(&backed.rig, node);
     assert_eq!(
-        (frame_x, frame_y + frame_height / 2.0, frame_width),
+        (x, y, width),
         (500.0, 100.0, 260.0),
-        "and so does its frame: as wide as the card, its middle still the card's top edge"
+        "and stays where it was"
     );
     let seen = backed.popup_seen.borrow();
     let last = seen.resizes.last().expect("the content was told");
@@ -2694,6 +2689,173 @@ fn a_popup_can_be_given_a_new_size_while_it_is_open() {
     drop(seen);
     let written = picture(&mut backed.rig, node);
     assert_eq!((written.width, written.height), (260, 180));
+}
+
+#[test]
+fn a_popup_gets_its_size_and_place_in_the_transaction_of_the_picture_drawn_for_them() {
+    let mut popups = with_popup(plain_popup);
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    let handle = rig.shell.handle();
+    handle.resize_popup(id, (260.0, 180.0));
+    handle.set_popup_number(id, "y", 50.0);
+    rig.comp.clear_sent();
+    rig.turn();
+    let written = picture(rig, node);
+    assert_eq!((written.width, written.height), (260, 180));
+    assert_eq!(
+        rect_of(rig, node),
+        (rig.comp.number(node.0, "x"), 50.0, 260.0, 180.0),
+        "the size and the place are the picture's"
+    );
+    let ops = rig.comp.ops();
+    let at = |key: &str| {
+        ops.iter().position(
+            |op| matches!(op, TxOp::Set { node: n, key: k, .. } if n == &node.0 && k == key),
+        )
+    };
+    assert!(
+        at("width").is_some() && at("pixels").is_some(),
+        "the size and the picture are both written: {ops:?}"
+    );
+}
+
+#[test]
+fn a_popup_keeps_the_size_its_picture_was_drawn_for_while_its_new_picture_waits_for_a_turn() {
+    let mut popups = with_popup(plain_popup);
+    // A card whose picture is as big as a turn writes: the card behind it is left owed its picture for a turn.
+    let mut big = PopupSpec::new("big", Rect::new(0.0, 100.0, 10.0, 10.0), (1800.0, 1300.0));
+    big.rect = Some(Rect::new(0.0, 100.0, 1800.0, 1300.0));
+    big.free = true;
+    big.keyboard = false;
+    big.close_on_escape = false;
+    let seen = Rc::clone(&popups.seen);
+    let big_id = popups
+        .rig
+        .shell
+        .handle()
+        .open_popup(big, Box::new(Probe::new(&seen)));
+    popups.rig.turn();
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    let before = rect_of(rig, node);
+    let handle = rig.shell.handle();
+    handle.resize_popup(big_id, (1801.0, 1300.0));
+    handle.resize_popup(id, (260.0, 180.0));
+    handle.set_popup_number(id, "y", before.1 + 40.0);
+    rig.shell.stage().sync();
+    rig.shell.pump(rig.now);
+    rig.shell.stage().sync();
+    let owed = picture(rig, node);
+    assert_eq!(
+        (owed.width, owed.height, rect_of(rig, node)),
+        (300, 200, before),
+        "the turn went to the big picture: the card has its old picture and its old size and place"
+    );
+    // The new picture comes within a few turns (a turn that has used its slice leaves a card to the next), and at no turn on the way
+    // is the card half changed: it has the old picture with the old size and place, or the new with the new.
+    let after = (260, 180, (before.0, before.1 + 40.0, 260.0, 180.0));
+    let mut seen_states = Vec::new();
+    for _ in 0..6 {
+        rig.shell.stage().sync();
+        rig.shell.pump(rig.now);
+        rig.shell.stage().sync();
+        let written = picture(rig, node);
+        let state = (written.width, written.height, rect_of(rig, node));
+        seen_states.push(state);
+        if state == after {
+            break;
+        }
+    }
+    assert_eq!(
+        seen_states.last(),
+        Some(&after),
+        "the new picture, size and place arrive together"
+    );
+    assert!(
+        seen_states
+            .iter()
+            .all(|state| *state == after || *state == (300, 200, before)),
+        "no turn shows the new picture with the old size or place, or the reverse: {seen_states:?}"
+    );
+}
+
+#[test]
+fn a_popup_given_the_size_it_has_is_not_drawn_again() {
+    let mut popups = with_popup(plain_popup);
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    let handle = rig.shell.handle();
+    handle.resize_popup(id, (300.0, 200.0));
+    rig.comp.clear_sent();
+    rig.turn();
+    let ops = rig.comp.ops();
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, TxOp::Set { node: n, .. } if n == &node.0)),
+        "nothing is written for a card whose size did not change: {ops:?}"
+    );
+}
+
+/// A content that asks for another size of its card from its tick, as a card that grows to follow its rows does.
+struct Asker {
+    handle: Handle,
+    id: Rc<std::cell::Cell<Option<bingux_shell_host::PopupId>>>,
+    asked: bool,
+}
+
+impl Content for Asker {
+    fn resize(&mut self, _: f64, _: f64, _: f64, _: &Caps) {}
+    fn input(&mut self, _: &Input) {}
+    fn tick(&mut self, _: Instant) {
+        if let (false, Some(id)) = (self.asked, self.id.get()) {
+            self.asked = true;
+            self.handle.resize_popup(id, (260.0, 180.0));
+        }
+    }
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+    fn render(&mut self, frame: &mut Frame) -> Damage {
+        for pixel in frame.rows_mut().as_chunks_mut::<4>().0 {
+            *pixel = [40, 40, 40, 255];
+        }
+        Damage::full(frame)
+    }
+}
+
+#[test]
+fn a_size_a_content_asks_for_in_its_tick_is_drawn_and_written_in_the_same_turn() {
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    let handle = rig.shell.handle();
+    let id = Rc::new(std::cell::Cell::new(None));
+    let asker = Asker {
+        handle: handle.clone(),
+        id: Rc::clone(&id),
+        asked: false,
+    };
+    let mut spec = plain_popup();
+    spec.rect = Some(Rect::new(500.0, 100.0, 300.0, 200.0));
+    spec.keyboard = false;
+    let opened = handle.open_popup(spec, Box::new(asker));
+    id.set(Some(opened));
+    // Opened, drawn at its first size, and asked for another in that first tick: all in one turn.
+    rig.shell.stage().sync();
+    rig.shell.pump(rig.now);
+    rig.shell.stage().sync();
+    let node = rig.shell.popup_node(opened).expect("the popup's node");
+    let written = picture(rig, node);
+    assert_eq!(
+        (
+            written.width,
+            written.height,
+            rect_of(rig, node).2,
+            rect_of(rig, node).3
+        ),
+        (260, 180, 260.0, 180.0),
+        "the picture and the size are the ones the tick asked for, after one turn"
+    );
 }
 
 fn free_card() -> PopupSpec {

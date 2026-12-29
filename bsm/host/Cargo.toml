@@ -2,7 +2,7 @@
 name = "bsm-host"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "Bridge between bsm (the Bingux Session Manager) and one hosted Gnoblin session"
 
@@ -39,7 +39,7 @@ serde_json = "1"
 wayland-backend = "0.3"
 wayland-client = "0.31"
 wayland-scanner = "0.31"
-zbus = "5"
+zbus = "6.9"
 
 [dev-dependencies]
 png = "0.18"
