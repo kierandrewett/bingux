@@ -379,6 +379,7 @@ impl Component for NotificationCard {
         let mut toggling_down = use_state(|| false);
         let mut swiping = use_state(|| false);
         let mut origin = use_state(|| 0.0_f32);
+        let mut origin_applied = use_state(|| 0.0_f32);
         let press = use_press();
         let a11y_id = use_a11y();
         let data = &self.data;
@@ -789,6 +790,7 @@ impl Component for NotificationCard {
                 pressing.set(true);
                 swiping.set(false);
                 origin.set(event.element_location().x as f32);
+                origin_applied.set(applied);
                 press.begin(&event, None);
                 if let Some(handler) = &swipe_down {
                     handler.call(Swipe::Pressed);
@@ -802,13 +804,20 @@ impl Component for NotificationCard {
                 let Some(handler) = &swipe_move else {
                     return;
                 };
-                // The pointer is measured in the card's own frame, which moves with the card: the offset
-                // already applied is added back.
+                // The pointer is measured in the card's own frame, which moves with the card: the offset applied since the
+                // origin is added back. Pressing a card that is sliding makes the host stop it where the host thinks it is
+                // drawn, which can move the frame under the pointer, so until the swipe starts a changed offset takes the
+                // origin over: the swipe goes on from where the card is held, as the QML's does from its activation point.
                 let local = event.element_location().x as f32;
-                let moved = local - origin() + applied;
-                if swiping() || moved.abs() >= SWIPE_THRESHOLD && moved > 0.0 {
+                if !swiping() && (applied - origin_applied()).abs() >= 0.5 {
+                    origin.set(local);
+                    origin_applied.set(applied);
+                    return;
+                }
+                let travel = local - origin() + applied - origin_applied();
+                if swiping() || travel.abs() >= SWIPE_THRESHOLD {
                     swiping.set(true);
-                    handler.call(Swipe::Moved(moved.max(0.0)));
+                    handler.call(Swipe::Moved((origin_applied() + travel).max(0.0)));
                 }
             })
             .on_global_pointer_up(move |_| {
