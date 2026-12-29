@@ -217,8 +217,11 @@ you can see. The rule for an application: **nothing on the UI thread waits.**
   (`design/shell.md`, "Frame pacing").
 - An element's opacity fades what is inside it as one picture: the renderer opens one layer for the element and composes it once
   (`render_pipeline.rs`, group opacity), where it used to draw every node inside into a layer of its own. A card with 600 nodes
-  that slides and fades took 600 layers a frame on the CPU. A node with a backdrop blur still takes its opacity itself, as the
-  blur samples what is under it. `BINGUX_UI_GROUP_OPACITY=0` goes back to a layer for each node, to compare.
+  that slides and fades took 600 layers a frame on the CPU. The layer is bounded to what is inside the element (the nodes' areas
+  and their shadows' outsets): a layer of the whole picture for each faded element cleared and composed a bitmap of the picture
+  each, and the calendar has dozens of dimmed cells inside a page that fades (a month-switch frame cost 85-92 ms at scale 1 that
+  way, 5-10 ms bounded). An element with a rotation inside it takes the whole canvas. A node with a backdrop blur still takes its
+  opacity itself, as the blur samples what is under it. `BINGUX_UI_GROUP_OPACITY=0` goes back to a layer for each node, to compare.
 - **Every motion can be interrupted, from what is on screen.** A new target that comes while a value moves sends it on from
   where it is drawn: `use_tween*` and `use_presence` retarget from the drawn value, `slide_pages` and `crossfade` take every page
   or child on screen on from its place and opacity, the tab strip keeps each tab's width as the base of its next motion, and a

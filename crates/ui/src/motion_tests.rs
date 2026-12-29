@@ -582,6 +582,39 @@ mod group_opacity {
         }
     }
 
+    /// A card that fades with a shadow around what is inside it, which reaches out past the card.
+    #[derive(PartialEq, Clone, Copy)]
+    struct Shadowed;
+
+    impl Component for Shadowed {
+        fn render(&self) -> impl IntoElement {
+            let _tokens = provide_tokens();
+            rect()
+                .expanded()
+                .background(Color::WHITE)
+                .padding(60.0)
+                .child(
+                    rect()
+                        .width(Size::px(40.0))
+                        .height(Size::px(40.0))
+                        .opacity(0.5)
+                        .child(
+                            rect()
+                                .width(Size::px(40.0))
+                                .height(Size::px(40.0))
+                                .background(Color::BLACK)
+                                .shadow(
+                                    Shadow::new()
+                                        .position(ShadowPosition::Normal)
+                                        .blur(0.0)
+                                        .spread(20.0)
+                                        .color(Color::BLACK),
+                                ),
+                        ),
+                )
+        }
+    }
+
     fn pixel(png: &[u8], x: usize, y: usize) -> [u8; 3] {
         let image = SkImage::from_encoded(SkData::new_copy(png)).expect("the frame decodes");
         let mut surface =
@@ -613,6 +646,31 @@ mod group_opacity {
             near(pixel(&png, 50, 50), [127, 127, 255]),
             "blue at half: {:?}",
             pixel(&png, 50, 50)
+        );
+    }
+
+    #[test]
+    fn a_shadow_that_reaches_past_a_faded_card_is_in_the_group() {
+        let mut shot = Snapshot::new(|| Shadowed.into(), (200.0, 200.0));
+        shot.settle(Duration::from_millis(100));
+        let png = shot.runner().render();
+        let near =
+            |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 3);
+        // The card is (60, 60) to (100, 100); the shadow goes 20 px past it. Ten pixels outside the card is shadow at half.
+        assert!(
+            near(pixel(&png, 50, 80), [127, 127, 127]),
+            "shadow outside the card, at half: {:?}",
+            pixel(&png, 50, 80)
+        );
+        assert!(
+            near(pixel(&png, 80, 80), [127, 127, 127]),
+            "inside the card, at half: {:?}",
+            pixel(&png, 80, 80)
+        );
+        assert!(
+            near(pixel(&png, 30, 80), [255, 255, 255]),
+            "past the shadow: {:?}",
+            pixel(&png, 30, 80)
         );
     }
 }

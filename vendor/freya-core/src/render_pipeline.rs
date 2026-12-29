@@ -93,6 +93,49 @@ impl RenderPipeline<'_> {
         area
     }
 
+    /// The rectangle an opacity group is drawn in, in device pixels: what the nodes from `from` on that are inside the element `owner` (in
+    /// the order they are drawn, as far as the group stays open) cover, with the outsets of their shadows, as each node's own layer was
+    /// bounded. `None` when a node turns the canvas (the rectangle would not be the device's): the group then takes the whole canvas.
+    fn group_bounds(&self, nodes: &[NodeId], from: usize, owner: NodeId) -> Option<SkRect> {
+        let scale_factor = self.scale_factor as f32;
+        let mut bounds: Option<(f32, f32, f32, f32)> = None;
+        for node_id in &nodes[from..] {
+            let Some(effect_state) = self.tree.effect_state.get(node_id) else {
+                break;
+            };
+            if !effect_state.opacity_owners.contains(&owner) || effect_state.blur.is_some() {
+                break;
+            }
+            let layout_node = self.tree.layout.get(node_id)?;
+            if layout_node.hidden {
+                continue;
+            }
+            if !effect_state.rotations.is_empty() {
+                return None;
+            }
+            let area = self.scale_transformed_area(layout_node.visible_area(), &effect_state.scales);
+            let (mut left, mut top, mut right, mut bottom) =
+                (area.min_x(), area.min_y(), area.max_x(), area.max_y());
+            if let Some(element) = self.tree.elements.get(node_id) {
+                for shadow in element.style().shadows.iter() {
+                    if shadow.position == ShadowPosition::Normal {
+                        let outset = (shadow.x.abs().max(shadow.y.abs()) + shadow.spread + shadow.blur)
+                            * scale_factor;
+                        left -= outset;
+                        top -= outset;
+                        right += outset;
+                        bottom += outset;
+                    }
+                }
+            }
+            bounds = Some(match bounds {
+                None => (left, top, right, bottom),
+                Some((l, t, r, b)) => (l.min(left), t.min(top), r.max(right), b.max(bottom)),
+            });
+        }
+        bounds.map(|(left, top, right, bottom)| SkRect::new(left, top, right, bottom))
+    }
+
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn render(self) {
         self.canvas.clear(self.background);
@@ -107,7 +150,7 @@ impl RenderPipeline<'_> {
             let nodes = self.tree.layers.get(i16).unwrap();
             // The elements whose opacity group is open, and the canvas's save count before each one's layer.
             let mut open: Vec<(NodeId, usize)> = Vec::new();
-            'rendering: for node_id in nodes {
+            'rendering: for (index, node_id) in nodes.iter().enumerate() {
                 let layout_node = self.tree.layout.get(node_id).unwrap();
 
                 if layout_node.hidden {
@@ -167,7 +210,10 @@ impl RenderPipeline<'_> {
                             let count = self.canvas.save();
                             open.push((*owner, count));
                             if *opacity < 1. {
-                                self.canvas.save_layer_alpha_f(None::<SkRect>, *opacity);
+                                // Bounded to what is inside, as each node's own layer was: a layer of the whole canvas is a bitmap of
+                                // the picture to clear and compose for each faded element, and a calendar has dozens of them.
+                                let bounds = self.group_bounds(nodes, index, *owner);
+                                self.canvas.save_layer_alpha_f(bounds, *opacity);
                             }
                         }
                     }
