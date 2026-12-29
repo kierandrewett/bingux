@@ -323,24 +323,53 @@ def presses_picked(session: Session, offset: int) -> list[int | None]:
     return [int(match.group(1)) if match.group(1) else None for match in map(PICK.search, text.splitlines()) if match]
 
 
-def settled_row(session: Session, window: dict) -> dict:
+def window_rect(row: dict) -> tuple[int, int, int, int]:
+    return tuple(int(row[key]) for key in ("x", "y", "width", "height"))
+
+
+def settled_row(
+    session: Session, window: dict, rest: tuple[int, int, int, int] | None = None, *, wide: bool = False
+) -> dict:
     """The compositor's row for the window once its rectangle has stopped changing for 1.5 s: a plugin that starts or stops gives the
-    window a new work area (the dock's room), and the window follows over a motion."""
+    window a new work area (the dock's room), and the window follows over a motion.
+
+    A rectangle that holds still is not yet the rectangle the desktop leaves: a plugin that has just started reserves its room a moment
+    after it reports `running` (the dock reserves 104 px at the bottom), and until then the window keeps the taller rectangle. Presses
+    placed by that rectangle land on the plugin's own surface once it has reserved: a press on the dock's entry for the window
+    minimises it, and every press after goes to the desktop under the minimised window. With `rest`, the rectangle the window has with
+    every plugin running, the row is returned only once the window is there. With `wide`, only a rectangle as wide as the output counts:
+    a maximised window reaches it as its motion ends, so the rectangle that holds still part way through the motion is not taken."""
     seen: list[tuple] = []
 
     def still():
         row = next(row for row in session.windows() if row["id"] == window["id"])
-        seen.append(tuple(row.get(key) for key in ("x", "y", "width", "height")))
-        return row if len(seen) >= 4 and len(set(seen[-4:])) == 1 else None
+        seen.append(window_rect(row))
+        held = len(seen) >= 4 and len(set(seen[-4:])) == 1
+        return row if held and (rest is None or seen[-1] == rest) and (not wide or seen[-1][2] == WIDTH) else None
 
-    return session.wait_until(still, 60, "the window to stop moving", interval=0.5)
+    what = "the window to stop moving" if rest is None else f"the window to rest at {rest}"
+    try:
+        return session.wait_until(still, 60, what, interval=0.5)
+    except TimeoutError as error:
+        raise TimeoutError(f"{error}; it was at {seen[-1] if seen else None}") from error
 
 
-def clicks_reach_the_window(session: Session, window: dict) -> str | None:
+def minimised_by_the_compositor(session: Session, window: dict) -> bool | None:
+    """Whether the compositor last configured the window minimised (its log line for a plugin's state of the window), or None when it
+    never logged one. The window rows do not carry the state."""
+    text = session.log_path("gnoblin.log").read_text(errors="replace")
+    states = re.findall(rf"window=WindowId\({window['id']}\) maximised=\w+ fullscreen=\w+ minimised=(true|false)", text)
+    return states[-1] == "true" if states else None
+
+
+def clicks_reach_the_window(
+    session: Session, window: dict, rest: tuple[int, int, int, int] | None = None
+) -> str | None:
     """Clicks five points of a window (under the header, the middle, both sides, above the bottom edge) and checks that the compositor
-    gave each press to that window. Returns what went wrong, or None."""
-    row = settled_row(session, window)
-    x, y, width, height = (int(row[key]) for key in ("x", "y", "width", "height"))
+    gave each press to that window. Returns what went wrong, or None. `rest` is the rectangle the window has once every plugin runs
+    ([`settled_row`])."""
+    row = settled_row(session, window, rest)
+    x, y, width, height = window_rect(row)
     points = [
         (x + width // 2, y + 60),
         (x + width // 2, y + height // 2),
@@ -354,13 +383,18 @@ def clicks_reach_the_window(session: Session, window: dict) -> str | None:
         session.click(*point, settle=0.3)
     picked = presses_picked(session, offset)
     if picked != [int(row["id"])] * len(points):
-        return f"presses at {points} went to windows {picked}, not to window {row['id']}: {holds(session, window)}"
+        minimised = minimised_by_the_compositor(session, window)
+        return (
+            f"presses at {points} went to windows {picked}, not to window {row['id']} "
+            f"(the compositor last configured it minimised: {minimised}): {holds(session, window)}"
+        )
     return None
 
 
 def open_maximised_terminal(session: Session, name: str):
-    """A terminal that opens maximised, as GNOME Calendar does: the work area is the window's, and the motion of a maximise plays."""
-    client = session.launch(["foot", "-T", name, "-a", name, "--maximized", "sleep", "600"], title=name, timeout=60)
+    """A terminal that opens maximised, as GNOME Calendar does: the work area is the window's, and the motion of a maximise plays. Its
+    program sleeps for an hour: the window of a long sweep outlives any shorter sleep, and closes on its own when the program ends."""
+    client = session.launch(["foot", "-T", name, "-a", name, "--maximized", "sleep", "3600"], title=name, timeout=60)
     session.wait_focused(client, timeout=60)
     session.wait_until(
         lambda: next(w for w in session.windows() if w["id"] == client.window["id"])["height"] > HEIGHT // 2,
@@ -379,6 +413,8 @@ def test_no_plugin_leaves_a_node_over_a_window(start_desktop, how):
     either window would be named there, by the press that landed on it."""
     session = start_desktop(2.0)
     first = open_maximised_terminal(session, "first")
+    # What the window measures with every plugin running: after a plugin starts again, the presses wait for the window to be back here.
+    rest = window_rect(settled_row(session, first.window, wide=True))
     failed = {}
     for name in PLUGINS:
         if how == "rebuilt":
@@ -386,11 +422,11 @@ def test_no_plugin_leaves_a_node_over_a_window(start_desktop, how):
         else:
             switch_off_and_on(session, name)
         # One window at a time: a press goes to the window on top.
-        problem = clicks_reach_the_window(session, first.window)
+        problem = clicks_reach_the_window(session, first.window, rest)
         if problem:
             failed[f"{name}, the window that was open"] = problem
         second = open_maximised_terminal(session, f"after-{name}")
-        problem = clicks_reach_the_window(session, second.window)
+        problem = clicks_reach_the_window(session, second.window, rest)
         if problem:
             failed[f"{name}, the window opened after"] = problem
         wait_gone(session, second)
