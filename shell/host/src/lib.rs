@@ -42,6 +42,7 @@ pub mod outputs;
 pub mod panels;
 pub mod place;
 pub mod placeholder;
+pub mod probe;
 pub mod ready;
 mod run;
 pub mod shell;

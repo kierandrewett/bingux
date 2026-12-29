@@ -13,8 +13,8 @@ use crate::wire::{self, Outbox};
 use std::time::Duration;
 
 use bingux_system::Bus;
-use zbus::blocking::MessageIterator;
-use zbus::zvariant::OwnedValue;
+use futures_lite::StreamExt;
+use zbus::{MessageStream, OwnedVariant, block_on};
 
 const SERVICE: &str = "org.gnome.Shell.CalendarServer";
 const PATH: &str = "/org/gnome/Shell/CalendarServer";
@@ -38,7 +38,7 @@ pub struct Store {
     events: HashMap<String, Event>,
 }
 
-type Appointment = (String, String, i64, i64, HashMap<String, OwnedValue>);
+type Appointment = (String, String, i64, i64, HashMap<String, OwnedVariant>);
 
 impl Store {
     /// Events added or changed. An event of a recurring series replaces what its parent held (`EventStore.update`).
@@ -141,13 +141,13 @@ pub fn start(wake: &LateWaker) -> Handle {
                 .spawn(move || read_signals(&reader, &signals));
             let _ = sender.send(Message::Available(has_calendars(&bus)));
             for (since, until) in request_queue {
-                let reply = bus.connection().call_method(
+                let reply = block_on(bus.connection().call_method(
                     Some(SERVICE),
                     PATH,
                     Some(SERVICE),
                     "SetTimeRange",
                     &(since, until, true),
-                );
+                ));
                 let message = if reply.is_ok() {
                     Message::Loaded
                 } else {
@@ -175,16 +175,20 @@ fn read_signals(bus: &Bus, sender: &Outbox<Message>) {
     let Ok(rule) = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(SERVICE)
-        .and_then(|b| b.interface(SERVICE))
-        .and_then(|b| b.path(PATH))
-        .map(|b| b.build())
+        .interface(SERVICE)
+        .path(PATH)
+        .build()
     else {
         return;
     };
-    let Ok(messages) = MessageIterator::for_match_rule(rule, bus.connection(), None) else {
+    let Ok(mut messages) = block_on(MessageStream::for_match_rule(rule, bus.connection(), None))
+    else {
         return;
     };
-    for message in messages.flatten() {
+    while let Some(message) = block_on(messages.next()) {
+        let Ok(message) = message else {
+            continue;
+        };
         let header = message.header();
         let Some(member) = header.member() else {
             continue;

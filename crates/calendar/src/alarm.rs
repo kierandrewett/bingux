@@ -192,12 +192,12 @@ pub fn notify(summary: &str, body: &str) -> Delivery {
 }
 
 fn notify_service(summary: &str, body: &str) -> Result<(), zbus::Error> {
-    use zbus::zvariant::Value;
-    let connection = zbus::blocking::Connection::session()?;
-    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-    hints.insert("desktop-entry", Value::from("bingux-calendar"));
-    hints.insert("category", Value::from("reminder"));
-    connection.call_method(
+    use zbus::Variant;
+    let connection = zbus::block_on(zbus::Connection::session())?;
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    hints.insert("desktop-entry", Variant::from("bingux-calendar"));
+    hints.insert("category", Variant::from("reminder"));
+    zbus::block_on(connection.call_method(
         Some("org.freedesktop.Notifications"),
         "/org/freedesktop/Notifications",
         Some("org.freedesktop.Notifications"),
@@ -212,7 +212,7 @@ fn notify_service(summary: &str, body: &str) -> Result<(), zbus::Error> {
             hints,
             -1i32,
         ),
-    )?;
+    ))?;
     Ok(())
 }
 

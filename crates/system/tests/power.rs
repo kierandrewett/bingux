@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bingux_system::ErrorKind;
 use bingux_system::power::{BatteryState, Power, duration_text};
 use bingux_system::testing::{Fake, PrivateBus, array_of, dict_sv};
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
@@ -53,7 +53,7 @@ fn upower(bus: &PrivateBus) -> Fake {
 }
 
 fn profiles(fake: &Fake, service: &str, path: &str) {
-    let profile = |name: &str| dict_sv(vec![("Profile", Value::from(name.to_string()))]);
+    let profile = |name: &str| dict_sv(vec![("Profile", Variant::from(name.to_string()))]);
     fake.set(path, service, "ActiveProfile", "balanced".to_string());
     fake.set(
         path,
