@@ -294,11 +294,45 @@ impl Hub {
 
     /// The host is up: cards can be opened.
     pub fn install(&self, handle: Handle, waker: Waker, caps: &Caps) {
-        let mut core = self.core.borrow_mut();
-        core.handle = Some(handle);
-        core.waker = Some(waker);
-        core.look.flat = !caps.program;
-        core.look.reduced |= caps.reduced_motion || !caps.program;
+        {
+            let mut core = self.core.borrow_mut();
+            core.handle = Some(handle);
+            core.waker = Some(waker);
+            core.look.flat = !caps.program;
+            core.look.reduced |= caps.reduced_motion || !caps.program;
+        }
+        self.show_missing(Instant::now());
+    }
+
+    /// An output came, went or changed: the toasts that had no output when they arrived are made now, and the ones on screen
+    /// follow the output's right edge.
+    pub fn outputs_changed(&self, now: Instant) {
+        self.show_missing(now);
+        self.insets_changed();
+    }
+
+    /// Makes the popups of the toasts the model holds that have none yet, oldest first so that the newest ends on top.
+    fn show_missing(&self, now: Instant) {
+        let keys: Vec<String> = {
+            let core = self.core.borrow();
+            if core.handle.is_none() || core.backend.output().is_none() {
+                return;
+            }
+            core.model
+                .toasts()
+                .iter()
+                .filter(|e| !core.toasts.iter().any(|t| t.key == e.key))
+                .map(|e| e.key.clone())
+                .collect()
+        };
+        if keys.is_empty() {
+            return;
+        }
+        for key in keys.iter().rev() {
+            self.show_toast(key, now);
+        }
+        self.relayout();
+        self.schedule(now);
     }
 
     pub fn restore(&self, text: &str) {
@@ -583,7 +617,9 @@ impl Hub {
             }
             return;
         }
-        let Some(handle) = core.handle.clone() else {
+        // A toast that arrives when there is no output to put it on (the session is still starting, or the output is being made
+        // again) is made when one comes: `outputs_changed`.
+        let (Some(handle), Some(_)) = (core.handle.clone(), core.backend.output()) else {
             return;
         };
         let view = Shared::new(Self::toast_view(&core, &entry, 0.0, now));

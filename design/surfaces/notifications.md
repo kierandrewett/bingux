@@ -79,6 +79,10 @@ history opening) is archived at once and the others move up as it slides out. A 
 back to its place from where it was held. The QML stops the fade at full opacity when a card is pressed or dismissed; here the
 fade goes on from where it is, so that nothing jumps.
 
+A notification that arrives while the primary output is not known (the session is still starting, or the output is being made
+again) is a toast in the model all the same, and its card is made when an output comes (`Hub::outputs_changed`, also the place
+where the toasts already on screen follow a changed right edge). Before, such a notification was only ever in the history.
+
 Under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's setting, or a renderer with no programs) there is no motion
 and the flat palette is used.
 

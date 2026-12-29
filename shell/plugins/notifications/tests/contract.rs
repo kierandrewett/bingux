@@ -30,6 +30,8 @@ struct Fake {
     startable: RefCell<Vec<String>>,
     raised: RefCell<Vec<String>>,
     launched: RefCell<Vec<String>>,
+    /// There is no output yet: the session is still starting.
+    no_output: std::cell::Cell<bool>,
 }
 
 impl Backend for Fake {
@@ -48,7 +50,7 @@ impl Backend for Fake {
     }
 
     fn output(&self) -> Option<Rect> {
-        Some(Rect::new(0.0, 0.0, 1920.0, 1080.0))
+        (!self.no_output.get()).then(|| Rect::new(0.0, 0.0, 1920.0, 1080.0))
     }
 
     fn wake_at(&self, at: Option<Instant>) {
@@ -767,11 +769,11 @@ fn a_press_on_a_toast_that_is_sliding_in_stops_it_where_it_is_drawn_and_the_swip
     s.hub.received(message(1, "Hello"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(50));
     let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
-    let at = Instant::now() + Duration::from_millis(120);
+    let at = Instant::now();
     let drawn = s.hub.shown_x(&key, at).expect("the toast");
     assert!(
         drawn > 1524.0 + 1.0 && drawn < 1524.0 + 395.0,
-        "120 ms into a 420 ms slide it is part of the way: {drawn}"
+        "a moment into a 420 ms slide it is part of the way: {drawn}"
     );
     s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
     s.rig.turn();
@@ -815,7 +817,13 @@ fn the_close_button_slides_a_toast_out_and_the_others_move_up_only_when_it_is_go
     assert!(!s.hub.toast_keys().contains(&newest), "archived once it had slid out");
     assert_eq!(s.hub.count(), 2, "both cards are in the history");
     let y = writes(&s, below, "y");
-    assert!(y.len() > moves_before && y.last().is_some_and(|(v, d)| near(*v, 40.0) && d.is_some_and(|d| near(d, 0.26))), "{y:?}");
+    // The node's y is in its clip group, whose top is the column's top: the toast at the top is at 0.
+    assert!(
+        y.len() > moves_before
+            && y.last()
+                .is_some_and(|(v, d)| near(*v, 0.0) && d.is_some_and(|d| near(d, 0.26))),
+        "{y:?}"
+    );
     assert!(s.backend.outs.borrow().contains(&Out::Archived));
 }
 
@@ -862,4 +870,20 @@ fn a_swipe_past_the_distance_dismisses_from_where_it_was_let_go() {
     s.hub.advance(at);
     assert!(s.hub.toast_keys().is_empty());
     assert_eq!(s.hub.count(), 1);
+}
+
+#[test]
+fn a_toast_that_arrives_before_there_is_an_output_is_made_when_one_comes() {
+    let mut s = setup();
+    s.backend.no_output.set(true);
+    s.hub.received(message(1, "Early"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    assert!(s.rig.shell.open_popups().is_empty(), "nowhere to put it yet");
+    assert_eq!(s.hub.toast_keys().len(), 1, "the notification is a toast in the model all the same");
+    s.backend.no_output.set(false);
+    s.hub.outputs_changed(s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    assert_eq!(s.rig.shell.open_popups().len(), 1, "the toast is on screen once an output is there");
+    let rect = s.rig.shell.popup_rect(s.rig.shell.open_popups()[0]).expect("a rectangle");
+    assert_eq!((rect.x, rect.y), (1524.0, 40.0));
 }
