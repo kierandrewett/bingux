@@ -253,29 +253,34 @@ struct TipSource {
 impl Component for TipSource {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut size = use_state(|| (0.0_f32, 0.0_f32));
+        // The control's box in the picker's pixels, as it last laid out.
+        let mut area = use_state(|| (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32));
         let (enter, leave) = (self.on_tip.clone(), self.on_tip.clone());
         let (key, text) = (self.key.clone(), self.text.clone());
         let host = rect()
             .on_sized(move |event: Event<SizedEventData>| {
-                size.set_if_modified((event.area.width(), event.area.height()));
+                area.set_if_modified((
+                    event.area.min_x(),
+                    event.area.min_y(),
+                    event.area.width(),
+                    event.area.height(),
+                ));
             })
-            .on_pointer_enter(move |event: Event<PointerEventData>| {
-                // The control's own corner: where the pointer is in the picker less where it is in the control.
-                let (card, within) = (event.global_location(), event.element_location());
-                let (width, height) = *size.peek();
+            // Over and out, as the tooltip of the other controls: they also fire for the control's own children.
+            .on_pointer_over(move |_: Event<PointerEventData>| {
+                let (x, y, width, height) = *area.peek();
                 enter.call(Some(EmojiTip {
                     key: key.clone(),
                     text: text.clone(),
                     anchor: AnchorRect {
-                        x: (card.x - within.x) as f32,
-                        y: (card.y - within.y) as f32,
+                        x,
+                        y,
                         width,
                         height,
                     },
                 }));
             })
-            .on_pointer_leave(move |_| leave.call(None));
+            .on_pointer_out(move |_: Event<PointerEventData>| leave.call(None));
         let host = if self.fill {
             host.tw(&tokens, &[w_full()])
         } else {

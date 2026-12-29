@@ -930,6 +930,7 @@ fn the_emoji_tone_button_asks_for_a_tip_over_itself_and_not_while_the_row_is_ope
     shot.settle(Duration::from_millis(300));
     let _ = tips_heard();
     shot.hover(TONE_BUTTON.0, TONE_BUTTON.1);
+    shot.settle(Duration::from_millis(100));
     let asked = tips_heard();
     assert_eq!(asked.len(), 1, "one request on entering: {asked:?}");
     let tip = asked[0].clone().expect("a request, not a withdrawal");
@@ -947,6 +948,7 @@ fn the_emoji_tone_button_asks_for_a_tip_over_itself_and_not_while_the_row_is_ope
         "the button is 40 px square: {anchor:?}"
     );
     shot.hover(200.0, 300.0);
+    shot.settle(Duration::from_millis(100));
     assert_eq!(tips_heard(), vec![None], "leaving takes the request back");
 
     let mut open = Snapshot::new(
@@ -956,6 +958,7 @@ fn the_emoji_tone_button_asks_for_a_tip_over_itself_and_not_while_the_row_is_ope
     open.settle(Duration::from_millis(300));
     let _ = tips_heard();
     open.hover(TONE_BUTTON.0, TONE_BUTTON.1);
+    open.settle(Duration::from_millis(100));
     assert_eq!(
         tips_heard(),
         Vec::<Option<crate::desktop::EmojiTip>>::new(),
