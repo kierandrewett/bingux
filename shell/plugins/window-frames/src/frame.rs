@@ -16,7 +16,7 @@ use gnoblin::{Client, Gnoblin, Host, Subscription};
 
 use crate::attach::{self, Attach};
 use crate::bar::Bar;
-use crate::gesture::{Bar as Gesture, Closing};
+use crate::gesture::Bar as Gesture;
 use crate::history::{History, Seen, now_ms};
 use crate::input::{self, FrameSink};
 use crate::model::{Facts, FrameModel, Handle, Part, Prop, Update, Write};
@@ -62,7 +62,6 @@ pub struct WindowFrame {
     pub history: History,
     /// Where the primary button last went down on the bar, in the bar's coordinates.
     pub pressed_at: (f64, f64),
-    pub closing: Closing,
     pub listening: Vec<Subscription>,
 }
 
@@ -229,7 +228,6 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
         gesture: Gesture::new(),
         history: History::default(),
         pressed_at: (0.0, 0.0),
-        closing: Closing::default(),
         listening,
     })
 }
@@ -409,7 +407,6 @@ pub fn status(shared: &Shared, host: &Host) -> String {
                     "label": button.label,
                 })).collect::<Vec<_>>(),
                 "handles": frame.handles.iter().map(place).collect::<Vec<_>>(),
-                "closing": frame.closing == Closing::Fading,
             })
         })
         .collect();
