@@ -847,16 +847,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                         state.set(arrangement);
                     }
                 }
-                Some(Err(error)) => {
-                    if said.borrow().as_deref() != Some(error.as_str()) {
-                        host.say(
-                            LogLevel::Warn,
-                            &format!("top-bar: the layout in bingux.toml is not used: {error}"),
-                        );
-                        *said.borrow_mut() = Some(error);
-                    }
+                Some(Err(error)) if said.borrow().as_deref() != Some(error.as_str()) => {
+                    host.say(
+                        LogLevel::Warn,
+                        &format!("top-bar: the layout in bingux.toml is not used: {error}"),
+                    );
+                    *said.borrow_mut() = Some(error);
                 }
-                None => {}
+                Some(Err(_)) | None => {}
             }
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);
