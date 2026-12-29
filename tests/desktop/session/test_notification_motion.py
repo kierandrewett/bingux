@@ -169,11 +169,12 @@ def clear_toasts(session: Session, base) -> None:
     wait_cards(session, base, 0, timeout=30, name="toasts")
 
 
-def test_a_toast_is_seen_and_slides_in_on_the_qml_curve(start):
+def test_a_toast_is_seen_and_slides_in_on_the_qml_curve(request, start):
     """With motion on, a real `Notify` shows a toast, and the frames show it slide in from the right along 420 ms OutCubic from
     396 px and from 0.65 opacity. Frames are the compositor's own, so on a loaded machine a few are missed: the test tries again
     (up to four times) until a recording holds a frame in the middle of the motion, and every frame of every recording must be on
     the curve."""
+    skip_on_flat_look(request)
     session = start(scale=int(os.environ.get("NF5_SCALE", "1")))
     left, top, right, bottom = session.size
     width = right - left
@@ -410,7 +411,9 @@ def attempt_interrupt(session: Session, width: int, base, mode: str, delay: floa
     first = left_edge(session, width, base)
     time.sleep(0.8)
     second = left_edge(session, width, base)
-    held.move(point[0] + 14, point[1])  # a swipe, not a click: a click on a card is not what is tried here
+    # A swipe back, not a click and not on past the dismiss distance: a card held far out and pulled further is dismissed, as
+    # `NotificationStack.qml` does, and one pulled back goes back to its place.
+    held.move(point[0] - 14, point[1])
     time.sleep(0.2)
     let_go = held.release()
     time.sleep(2.5)
@@ -427,13 +430,20 @@ def hit(rest: int, stills) -> bool:
     return first is not None and second is not None and abs(first - second) <= 2 and rest + 6 < first < rest + SLIDE - 6
 
 
+def skip_on_flat_look(request) -> None:
+    """The flat look (`--renderer software`) has no motion (`Theme.reducedMotion`): a card is at its place in its first frame."""
+    if request.config.getoption("--renderer") == "software":
+        pytest.skip("the flat look has no motion; the glass look is tested on --renderer gles")
+
+
 def release_pointer(session: Session, width: int) -> None:
     session.move(width // 2, session.size[3] - 20)
 
 
-def test_a_press_on_a_card_that_is_sliding_in_stops_it_where_it_is_drawn(start):
+def test_a_press_on_a_card_that_is_sliding_in_stops_it_where_it_is_drawn(request, start):
     """The press lands while the toast arrives (the motion is 420 ms, so the test presses 0 to 270 ms after the request, one try each, until one does): the card
     stays where it was drawn for as long as the button is down, and slides back to its place when it is let go."""
+    skip_on_flat_look(request)
     session = start()
     width = session.size[2] - session.size[0]
     base = logical(session.settled(), width)
@@ -455,9 +465,10 @@ def test_a_press_on_a_card_that_is_sliding_in_stops_it_where_it_is_drawn(start):
     pytest.fail(f"ten presses missed the 420 ms of the arrival (what the stills showed: {outcomes})")
 
 
-def test_a_press_on_a_card_that_is_sliding_out_takes_the_dismissal_back(start):
+def test_a_press_on_a_card_that_is_sliding_out_takes_the_dismissal_back(request, start):
     """The close button is pressed, and a second press lands on the card while it leaves (0 to 270 ms after the click, one try each): the card stops where it
     is drawn and, let go, slides back to its place and stays."""
+    skip_on_flat_look(request)
     session = start()
     width = session.size[2] - session.size[0]
     base = logical(session.settled(), width)

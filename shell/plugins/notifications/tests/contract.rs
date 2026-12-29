@@ -764,6 +764,10 @@ fn a_toast_is_made_past_the_right_edge_and_slides_in_with_its_first_picture() {
     let slides: Vec<_> = x.iter().filter(|(_, seconds)| seconds.is_some()).collect();
     assert_eq!(slides.len(), 1, "one slide: {x:?}");
     assert!(
+        x.last().is_some_and(|(_, seconds)| seconds.is_some()),
+        "no write of the place ends the slide when the card is measured: {x:?}"
+    );
+    assert!(
         near(slides[0].0, 0.0) && near(slides[0].1.unwrap_or(0.0), 0.42),
         "{x:?}"
     );
