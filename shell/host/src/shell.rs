@@ -565,7 +565,6 @@ impl Request {
             Self::PopupNumber { .. } => "PopupNumber",
             Self::PopupAnimate { .. } => "PopupAnimate",
             Self::PopupClip { .. } => "PopupClip",
-            Self::PopupZoom { .. } => "PopupZoom",
         }
     }
 }
@@ -2458,7 +2457,9 @@ impl<S: Stage> Shell<S> {
             }
             Request::ResizePopup { id, size } => self.resize_popup(id, size),
             Request::PopupViews { id, views } => self.apply_views(id, &views),
-            Request::Animate { node, motion } => self.animate(node, &motion),
+            Request::Animate { node, motion } => {
+                self.animate(node, &motion);
+            }
             Request::SetLook { node, look } => {
                 if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
                     self.log(
@@ -2542,16 +2543,6 @@ impl<S: Stage> Shell<S> {
                 value,
             } => self.popup_number(id, property, value),
             Request::PopupClip { id, rect } => self.popup_clip(id, rect),
-            Request::PopupZoom { id, zoom } => {
-                let node = self
-                    .popups
-                    .iter()
-                    .find(|p| p.id == id && p.is_open())
-                    .map(|p| p.node);
-                if let Some(node) = node {
-                    self.zoom(node, &zoom);
-                }
-            }
             Request::PopupAnimate { id, mut motion } => {
                 let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open()) else {
                     return;
@@ -2595,7 +2586,9 @@ impl<S: Stage> Shell<S> {
                     );
                 }
             }
-            Request::Zoom { node, zoom } => self.zoom(node, &zoom),
+            Request::Zoom { node, zoom } => {
+                self.zoom(node, &zoom);
+            }
             Request::Raise(node) => {
                 if let Err(error) = self.stage.insert_top(node) {
                     self.log(
