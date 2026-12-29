@@ -12,6 +12,9 @@ use super::*;
 const CARD: (f32, f32) = (EMOJI_CARD_WIDTH, EMOJI_CARD_HEIGHT);
 const STAGE: (f32, f32) = (CARD.0 + 2.0 * M, CARD.1 + 2.0 * M);
 
+/// How many rows a page key moves the choice.
+const PAGE: usize = 5;
+
 /// How many emoji the catalogue's rows stand for here: more than the grid shows at once, by far.
 const COUNT: usize = 400;
 
@@ -88,6 +91,11 @@ impl Component for Host {
                     selected.set(selected().saturating_sub(EMOJI_COLUMNS));
                     reveal.set(reveal() + 1);
                 }
+                // A longer move than a row, for a glide long enough to read the curve off.
+                Key::Named(NamedKey::PageDown) => {
+                    selected.set((selected() + PAGE * EMOJI_COLUMNS).min(COUNT - 1));
+                    reveal.set(reveal() + 1);
+                }
                 _ => {}
             })
             .child(
@@ -112,14 +120,40 @@ fn grid_of(shot: &mut Shot) -> freya::torin::prelude::Area {
     area_of(&shot.tree(), Some("EmojiGrid"), None)
 }
 
-/// The top edge of the tile that shows `glyph`, `None` when no tile does (it is scrolled out of the rendered rows).
-fn tile_top(shot: &mut Shot, glyph: &str) -> Option<f32> {
+/// The tile of emoji number `index`: the button, 46 px high, at the top of its 48 px cell. `None` when its row is scrolled out of
+/// the rendered rows.
+fn tile(shot: &mut Shot, index: usize) -> Option<freya::torin::prelude::Area> {
+    let name = format!("emoji {index}");
     shot.tree()
         .nodes
         .iter()
-        .find(|node| node.text.as_deref() == Some(glyph))
+        .find(|node| {
+            node.a11y.component.as_deref() == Some("EmojiTile")
+                && node.a11y.name.as_deref() == Some(name.as_str())
+        })
         .and_then(|node| node.area)
-        .map(|area| area.min_y())
+}
+
+/// How far the content is drawn up from where it rests at the top, in logical pixels. Read off any tile that is drawn, so it exists
+/// at every position.
+fn drawn_scroll(shot: &mut Shot) -> f32 {
+    let grid = grid_of(shot);
+    shot.tree()
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("EmojiTile"))
+        .find_map(|node| {
+            let index: usize = node
+                .a11y
+                .name
+                .as_deref()?
+                .strip_prefix("emoji ")?
+                .parse()
+                .ok()?;
+            let area = node.area?;
+            Some(grid.min_y() + (index / EMOJI_COLUMNS) as f32 * EMOJI_CELL_HEIGHT - area.min_y())
+        })
+        .expect("a tile is drawn")
 }
 
 fn turn(shot: &mut Shot, at: (f32, f32), dy: f64, times: usize) {
@@ -156,6 +190,11 @@ fn centre(area: freya::torin::prelude::Area) -> (f32, f32) {
 /// What an owner's tone button press does: the pointer goes over the button and presses it.
 fn press_tone_button(shot: &mut Shot) {
     let at = centre(area_of(&shot.tree(), Some("EmojiToneButton"), None));
+    click(shot, at);
+}
+
+/// A press and release at a logical point, whatever the scale.
+fn click(shot: &mut Shot, at: (f32, f32)) {
     shot.shot.click(at.0 * shot.scale, at.1 * shot.scale);
     shot.shot.settle(Duration::from_millis(400));
 }
@@ -165,13 +204,16 @@ fn press_tone_button(shot: &mut Shot) {
 fn the_wheel_scrolls_the_grid_and_stops_at_both_ends() {
     for (scheme, flat, scale) in LOOKS {
         let mut shot = picker(scale, scheme, flat);
-        let first = glyph(0);
-        let top = tile_top(&mut shot, &first).expect("the first emoji is on show");
         let grid = grid_of(&mut shot);
         let over = centre(grid);
+        let rest = drawn_scroll(&mut shot);
+        assert!(
+            rest.abs() < 1.0,
+            "the grid starts at the top ({scale}x): {rest}"
+        );
         turn(&mut shot, over, -50.0, 3);
         shot.show("scrolled");
-        let moved = top - tile_top(&mut shot, &first).unwrap_or(f32::NEG_INFINITY);
+        let moved = drawn_scroll(&mut shot) - rest;
         assert!(
             moved > 40.0,
             "the grid moved up under the wheel ({scale}x): {moved} px"
@@ -179,16 +221,15 @@ fn the_wheel_scrolls_the_grid_and_stops_at_both_ends() {
         // As far as it goes: 400 emoji are 50 rows.
         let content = (COUNT.div_ceil(EMOJI_COLUMNS)) as f32 * EMOJI_CELL_HEIGHT;
         run_out(&mut shot, over, -50.0);
-        let last = glyph(COUNT - 1);
-        let bottom = tile_top(&mut shot, &last).expect("the last emoji is on show at the end");
+        let last = tile(&mut shot, COUNT - 1).expect("the last emoji is on show at the end");
         assert!(
-            (bottom + EMOJI_CELL_HEIGHT - (grid.min_y() + grid.height())).abs() < 2.0,
-            "the last row ends at the grid's bottom edge ({scale}x): {bottom}, content {content}"
+            (last.min_y() + EMOJI_CELL_HEIGHT - grid.max_y()).abs() < 2.0,
+            "the last row ends at the grid's bottom edge ({scale}x): {last:?}, content {content}"
         );
         shot.show("end");
         run_out(&mut shot, over, 50.0);
-        let back = tile_top(&mut shot, &first).expect("the first emoji is back");
-        assert!((back - top).abs() < 1.0, "it stops at the top: {back}");
+        let back = drawn_scroll(&mut shot);
+        assert!(back.abs() < 1.0, "it stops at the top: {back}");
     }
 }
 
@@ -197,18 +238,16 @@ fn the_wheel_scrolls_the_grid_and_stops_at_both_ends() {
 #[test]
 fn the_wheel_keeps_scrolling_while_the_pointer_chooses_tiles_under_it() {
     let mut shot = picker(1.0, Scheme::PreferDark, false);
-    let first = glyph(0);
-    let top = tile_top(&mut shot, &first).expect("the first emoji is on show");
     let grid = grid_of(&mut shot);
     let over = centre(grid);
-    let mut last = top;
+    let mut last = drawn_scroll(&mut shot);
     for step in 0..6 {
         let at = (over.0 + (step % 2) as f32 * 30.0, over.1);
-        shot.shot.hover(at.0, at.1);
+        shot.hover(at.0, at.1);
         turn(&mut shot, at, -50.0, 1);
-        let now = tile_top(&mut shot, &first).unwrap_or(f32::NEG_INFINITY);
+        let now = drawn_scroll(&mut shot);
         assert!(
-            now < last,
+            now > last + 1.0,
             "step {step}: the grid moved on, {last} to {now}"
         );
         last = now;
@@ -225,19 +264,140 @@ fn the_keys_bring_the_chosen_row_into_view() {
         shot.shot.settle(Duration::from_millis(250));
     }
     shot.show("keys");
-    let chosen = glyph(12 * EMOJI_COLUMNS);
-    let top = tile_top(&mut shot, &chosen).expect("the chosen row is rendered");
+    let chosen = tile(&mut shot, 12 * EMOJI_COLUMNS).expect("the chosen row is rendered");
     assert!(
-        top >= grid.min_y() - 1.0 && top + EMOJI_CELL_HEIGHT <= grid.min_y() + grid.height() + 1.0,
-        "the chosen row is inside the grid: {top} in {grid:?}"
+        chosen.min_y() >= grid.min_y() - 1.0
+            && chosen.min_y() + EMOJI_CELL_HEIGHT <= grid.max_y() + 1.0,
+        "the chosen row is inside the grid: {chosen:?} in {grid:?}"
     );
     // The wheel still moves the grid after the keys have.
-    let before = tile_top(&mut shot, &chosen).unwrap();
+    let before = drawn_scroll(&mut shot);
     turn(&mut shot, centre(grid), 50.0, 2);
-    let after = tile_top(&mut shot, &chosen).unwrap_or(f32::INFINITY);
+    let after = drawn_scroll(&mut shot);
     assert!(
-        after > before + 40.0,
+        after < before - 40.0,
         "the wheel moved it after the keys: {before} to {after}"
+    );
+}
+
+const FRAME: Duration = Duration::from_millis(16);
+
+fn out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    t * t * t + 1.0
+}
+
+/// A picker on manual time, the choice on the first row, nothing scrolled.
+fn on_manual_time() -> Shot {
+    let mut shot = picker(1.0, Scheme::PreferDark, false);
+    shot.shot.use_manual_time();
+    shot
+}
+
+/// Draws `frames` frames of 16 ms each and gives how far the content is drawn up after each.
+fn frames_of_scroll(shot: &mut Shot, frames: usize) -> Vec<f32> {
+    (0..frames)
+        .map(|_| {
+            shot.shot.frame(FRAME);
+            drawn_scroll(shot)
+        })
+        .collect()
+}
+
+/// `EmojiPicker.qml:309-333`: the row comes into view over 140 ms along out cubic, from where the content is drawn.
+#[test]
+fn a_key_brings_the_row_into_view_over_140_ms_along_out_cubic() {
+    let mut shot = on_manual_time();
+    let from = drawn_scroll(&mut shot);
+    shot.shot.key(Key::Named(NamedKey::PageDown));
+    let frames = frames_of_scroll(&mut shot, 14);
+    let to = *frames.last().expect("frames");
+    let distance = to - from;
+    assert!(
+        distance > 150.0,
+        "a page of rows is a long way: {from} to {to}: {frames:?}"
+    );
+    // The first frame after the key starts the motion: frame `n` is `n` steps of 16 ms in, or one fewer on a frame that ran early.
+    let tolerance = 0.04 * distance + 1.0;
+    for (index, got) in frames.iter().enumerate() {
+        let at = |frame: f32| from + distance * out_cubic(frame * 16.0 / 140.0);
+        let (lag, want) = (at(index as f32), at(index as f32 + 1.0));
+        assert!(
+            *got >= lag - tolerance && *got <= want + tolerance,
+            "frame {index}: {got:.1}, the curve has {lag:.1} to {want:.1}: {frames:?}"
+        );
+    }
+    assert!(
+        frames.windows(2).all(|pair| pair[1] >= pair[0] - 0.5),
+        "it never turns back: {frames:?}"
+    );
+    // 128 ms in, out cubic has less than 1 % to go; the adaptive spring the scroll view gives a key has nearly 4 %.
+    assert!(
+        to - frames[7] < 0.02 * distance,
+        "at 128 ms it is all but there: {:.1} of {distance:.1} to go: {frames:?}",
+        to - frames[7]
+    );
+}
+
+/// F3: the motion is cancellable from what is on the screen. A wheel turned mid-glide takes the content over where it is drawn.
+#[test]
+fn a_wheel_turned_mid_glide_takes_over_from_the_screen() {
+    let mut shot = on_manual_time();
+    let over = centre(grid_of(&mut shot));
+    let from = drawn_scroll(&mut shot);
+    shot.shot.key(Key::Named(NamedKey::PageDown));
+    let before = *frames_of_scroll(&mut shot, 3).last().unwrap();
+    assert!(before - from > 60.0, "the glide is under way: {before}");
+    shot.shot.scroll(over.0, over.1, 50.0);
+    let after = frames_of_scroll(&mut shot, 6);
+    for (index, pair) in std::iter::once(&before)
+        .chain(after.iter())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .enumerate()
+    {
+        assert!(
+            (pair[1] - pair[0]).abs() < 45.0,
+            "frame {index} after the wheel: {} to {} is a jump, not the content carried on: {after:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+/// F3: a key mid-glide starts the next glide from where the content is drawn, and the last choice ends up on show.
+#[test]
+fn a_key_pressed_mid_glide_carries_on_from_the_screen() {
+    let mut shot = on_manual_time();
+    let grid = grid_of(&mut shot);
+    shot.shot.key(Key::Named(NamedKey::PageDown));
+    let before = *frames_of_scroll(&mut shot, 3).last().unwrap();
+    shot.shot.key(Key::Named(NamedKey::PageDown));
+    let after = frames_of_scroll(&mut shot, 14);
+    assert!(
+        (after[0] - before).abs() < 60.0,
+        "the second glide starts from the screen, not from either end: {before} to {}: {after:?}",
+        after[0]
+    );
+    let chosen = tile(&mut shot, 2 * PAGE * EMOJI_COLUMNS).expect("the chosen row is drawn");
+    assert!(
+        chosen.min_y() >= grid.min_y() - 1.0
+            && chosen.min_y() + EMOJI_CELL_HEIGHT <= grid.max_y() + 1.0,
+        "the last choice is on show: {chosen:?} in {grid:?}"
+    );
+}
+
+/// Under reduced motion (the flat palette, which the QML pairs with software rendering) the row comes into view at once.
+#[test]
+fn a_key_jumps_under_reduced_motion() {
+    let mut shot = picker(1.0, Scheme::PreferDark, true);
+    shot.shot.use_manual_time();
+    let from = drawn_scroll(&mut shot);
+    shot.shot.key(Key::Named(NamedKey::PageDown));
+    let frames = frames_of_scroll(&mut shot, 2);
+    assert!(
+        frames[0] - from > 150.0 && (frames[1] - frames[0]).abs() < 1.0,
+        "the first frame is already there: {from}, {frames:?}"
     );
 }
 
@@ -334,8 +494,7 @@ fn the_tone_row_opens_stays_and_closes() {
     press_tone_button(&mut shot);
     assert_eq!(rows(&mut shot), 6, "the button leaves it open");
     let grid = centre(grid_of(&mut shot));
-    shot.shot.click(grid.0, grid.1);
-    shot.shot.settle(Duration::from_millis(300));
+    click(&mut shot, grid);
     assert_eq!(rows(&mut shot), 0, "a press outside closes it");
     press_tone_button(&mut shot);
     let tone = area_of(&shot.tree(), Some("EmojiToneOption"), None);
@@ -350,7 +509,6 @@ fn the_tone_row_opens_stays_and_closes() {
         .unwrap();
     assert!(second.min_x() > tone.min_x(), "the tones go left to right");
     let at = centre(second);
-    shot.shot.click(at.0, at.1);
-    shot.shot.settle(Duration::from_millis(300));
+    click(&mut shot, at);
     assert_eq!(rows(&mut shot), 0, "a tone closes the row");
 }
