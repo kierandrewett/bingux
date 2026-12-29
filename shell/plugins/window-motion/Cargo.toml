@@ -1,0 +1,21 @@
+[package]
+name = "bingux-shell-window-motion"
+description = "The open and close motion of the windows of the Bingux shell, as a native Gnoblin plugin: a scale and a fade on curves of their own, from whatever is on screen."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "bingux_shell_window_motion"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bingux-shell-host = { path = "../../host" }
+gnoblin.workspace = true
+rustix = { version = "1", default-features = false, features = ["time"] }
+
+[lints]
+workspace = true

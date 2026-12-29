@@ -156,7 +156,10 @@ impl Live {
                 app_id: window.get_text("app_id").unwrap_or_default(),
                 title: window.get_text("title").unwrap_or_default(),
                 focused: window.get_bool("focused").unwrap_or(false),
-                minimised: window.get_bool("minimised").unwrap_or(false),
+                // A window on its way into the dock counts as minimised from the moment it starts: a click on its tile then
+                // brings it back, turning the motion round, instead of asking again for the minimise that is playing.
+                minimised: window.get_bool("minimised").unwrap_or(false)
+                    || window.get_bool("minimising").unwrap_or(false),
                 child: window.get_node("parent_window").ok().flatten().is_some(),
             })
             .collect()

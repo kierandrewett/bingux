@@ -52,6 +52,7 @@ SHELL_PLUGINS = (
     "top-bar",
     "wallpaper",
     "window-frames",
+    "window-motion",
     "window-tools",
 )
 

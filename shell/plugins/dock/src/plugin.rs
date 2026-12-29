@@ -1748,7 +1748,7 @@ fn watch_windows(host: &Host, live: &Rc<Live>) {
             ),
         }
     }
-    for property in ["focused", "minimised", "parent_window"] {
+    for property in ["focused", "minimised", "minimising", "parent_window"] {
         let again = again.clone();
         match host.on_window_property_changed(property, move |_, _, _| again()) {
             Ok(subscription) => std::mem::forget(subscription),
