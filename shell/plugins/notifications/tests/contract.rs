@@ -137,6 +137,7 @@ fn a_second_toast_goes_above_the_first_and_the_first_moves_down() {
     s.rig.advance(Duration::from_millis(10));
     s.hub.received(message(2, "Second"), 1, s.rig.now);
     s.rig.advance(Duration::from_millis(10));
+    wait_drawn(&mut s, 2);
     assert_eq!(s.hub.toast_keys(), ["test:2", "test:1"]);
     let tops: Vec<f64> = s
         .rig
@@ -517,6 +518,7 @@ fn a_column_taller_than_the_output_scrolls_a_notch_at_a_time_and_stops_at_its_en
             .received(message(id, &format!("Message {id}")), 0, s.rig.now);
         s.rig.advance(Duration::from_millis(10));
     }
+    wait_drawn(&mut s, 14);
     let before = toast_rects(&s);
     assert_eq!(before.len(), 14);
     assert_eq!(before[0].y, 40.0, "the newest is at the top");
@@ -731,6 +733,24 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-3
 }
 
+/// Takes turns until `count` toasts have had their first picture written. The hub starts an entrance and measures a card with that
+/// picture, which a root paces on the machine's clock: on a busy machine the rig's few milliseconds are not enough for it.
+fn wait_drawn(s: &mut Setup, count: usize) {
+    let drawn = s.rig.until(Duration::from_secs(10), |rig| {
+        rig.comp
+            .ops()
+            .iter()
+            .filter_map(|op| match op {
+                TxOp::Set { node, key, .. } if key == "pixels" => Some(*node),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            >= count
+    });
+    assert!(drawn, "{count} toasts were drawn");
+}
+
 #[test]
 fn a_toast_is_made_past_the_right_edge_and_slides_in_with_its_first_picture() {
     let mut s = setup();
@@ -926,6 +946,7 @@ fn a_press_on_a_toast_that_is_sliding_out_takes_the_dismissal_back() {
     let mut s = setup();
     s.hub.received(message(1, "Hello"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(500));
+    wait_drawn(&mut s, 1);
     let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
     // The hub starts a card's entrance when its first picture is painted, on the machine's clock, which the rig's is not: a moment
     // a second ahead of that clock is after the entrance, whatever the machine was doing.
@@ -964,6 +985,7 @@ fn a_swipe_past_the_distance_dismisses_from_where_it_was_let_go() {
     let mut s = setup();
     s.hub.received(message(1, "Hello"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(500));
+    wait_drawn(&mut s, 1);
     let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
     let t0 = Instant::now() + Duration::from_secs(1);
     s.hub
