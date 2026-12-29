@@ -4,6 +4,13 @@
 //
 //   frame-recorder MAX_FRAMES
 //
+// MAX_FRAMES is a ceiling: the frames are kept in at most MEMORY_LIMIT bytes, so an output of many
+// pixels (a 2x scale) keeps fewer than MAX_FRAMES (a note on standard error says so), and they are
+// shared with the compositor in pools of at most POOL_LIMIT bytes
+// (`wl_shm.create_pool` takes its size as a signed 32-bit number, so one pool for all the frames
+// fails on a large output with `invalid wl_shm_pool size`; the buffer's own size is the one the
+// compositor asked for, in physical pixels).
+//
 // The frames are kept in memory while recording and go nowhere near a disk (a busy disk stalls the
 // compositor's plugins). Commands come on standard input, one per line:
 //
@@ -55,6 +62,12 @@ static uint32_t width, height, format;
 static bool have_format, session_done, session_stopped;
 
 static int max_frames;
+// Both limits are bytes. A pool's size is an int32 for the compositor, and a buffer's offset in it
+// too.
+#define POOL_LIMIT ((size_t)1 << 30)
+#define MEMORY_LIMIT ((size_t)2 << 30)
+static uint8_t** chunks;
+static size_t frames_per_chunk, frame_bytes;
 static struct wl_buffer** buffers;
 static struct frame {
     uint64_t id;
@@ -284,20 +297,45 @@ int main(int argc, char** argv) {
         die("the output's buffer format is not 32-bit RGB");
 
     uint32_t stride = width * 4;
-    size_t one = (size_t)stride * height;
-    size_t total = one * (size_t)max_frames;
-    int fd = memfd_create("frames", 0);
-    if (fd < 0 || ftruncate(fd, (off_t)total) != 0)
-        die("cannot make memory for the frames");
-    uint8_t* memory = mmap(NULL, total, PROT_READ, MAP_SHARED, fd, 0);
-    if (memory == MAP_FAILED)
-        die("cannot map the frames");
-    struct wl_shm_pool* pool = wl_shm_create_pool(shm, fd, (int32_t)total);
+    frame_bytes = (size_t)stride * height;
+    frames_per_chunk = POOL_LIMIT / frame_bytes;
+    if (frames_per_chunk == 0)
+        die("one frame of the output is larger than a shared-memory pool can be");
+    size_t most = MEMORY_LIMIT / frame_bytes;
+    if (most == 0)
+        most = 1;
+    if ((size_t)max_frames > most) {
+        fprintf(stderr,
+                "frame-recorder: the output's frames are %zu bytes each: keeping at most %zu of "
+                "the %d asked for\n",
+                frame_bytes, most, max_frames);
+        max_frames = (int)most;
+    }
     buffers = calloc((size_t)max_frames, sizeof *buffers);
     kept = calloc((size_t)max_frames, sizeof *kept);
-    for (int i = 0; i < max_frames; i++)
-        buffers[i] = wl_shm_pool_create_buffer(pool, (int32_t)(one * (size_t)i), (int32_t)width,
-                                               (int32_t)height, (int32_t)stride, format);
+    size_t chunk_count = ((size_t)max_frames + frames_per_chunk - 1) / frames_per_chunk;
+    chunks = calloc(chunk_count, sizeof *chunks);
+    for (size_t chunk = 0; chunk < chunk_count; chunk++) {
+        size_t first = chunk * frames_per_chunk;
+        size_t here = (size_t)max_frames - first;
+        if (here > frames_per_chunk)
+            here = frames_per_chunk;
+        size_t bytes = frame_bytes * here;
+        int fd = memfd_create("frames", 0);
+        if (fd < 0 || ftruncate(fd, (off_t)bytes) != 0)
+            die("cannot make memory for the frames");
+        chunks[chunk] = mmap(NULL, bytes, PROT_READ, MAP_SHARED, fd, 0);
+        if (chunks[chunk] == MAP_FAILED)
+            die("cannot map the frames");
+        struct wl_shm_pool* pool = wl_shm_create_pool(shm, fd, (int32_t)bytes);
+        for (size_t i = 0; i < here; i++)
+            buffers[first + i] =
+                wl_shm_pool_create_buffer(pool, (int32_t)(frame_bytes * i), (int32_t)width,
+                                          (int32_t)height, (int32_t)stride, format);
+        // The buffers keep the pool alive; the descriptor is not needed again.
+        wl_shm_pool_destroy(pool);
+        close(fd);
+    }
     wl_display_roundtrip(display);
 
     char line[64];
@@ -338,8 +376,12 @@ int main(int argc, char** argv) {
                                (unsigned long long)kept[i].from_ns,
                                (unsigned long long)kept[i].to_ns);
                     printf("done %u %u %u %u %d\n", width, height, stride, format, count);
-                    if (fwrite(memory, one, (size_t)count, stdout) != (size_t)count)
-                        die("cannot write the frames");
+                    for (int i = 0; i < count; i++) {
+                        const uint8_t* frame_memory = chunks[(size_t)i / frames_per_chunk] +
+                                                      frame_bytes * ((size_t)i % frames_per_chunk);
+                        if (fwrite(frame_memory, frame_bytes, 1, stdout) != 1)
+                            die("cannot write the frames");
+                    }
                     fflush(stdout);
                 } else {
                     if (strcmp(line, "start") != 0) {
