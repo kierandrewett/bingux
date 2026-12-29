@@ -783,6 +783,16 @@ dock hover scenarios, writes the numbers to `smoothness-<scenario>.json` in the 
 where a card's size and picture disagree. Run it with both variables set, `--renderer software|gles`, and
 `BINGUX_SMOOTHNESS_SCALE` for the output's scale.
 
+`session/test_surface_motion.py` holds a card's reveal to `ShellPopup.qml`'s curve (160 ms in, 120 ms out, out cubic, scale from 0.9;
+`design/motion.md`). `bxdesktop/motion.py` reads the card's opacity and width out of each recorded frame and plays the popup's rules for
+the requests the test made (a request in the middle of a motion goes on from the value reached). A frame agrees with the curve when some
+moment of its bracket does, with the delay from the request to the first moment of motion fitted for each request: the compositor
+starts a card's motion with the card's first picture, which comes tenths of a second after the request on a loaded machine. The
+interruption tests (a close in the middle of an open, an open in the middle of a close) search for the wait that puts the second request
+in the middle of the first motion, by halving, and say so when no attempt got there. The bar's cards are asked for through
+`top-bar::panel` and the desktop menu through the virtual pointer and keyboard written to directly, because `Session.click` and `key`
+wait after the event for longer than a motion lasts.
+
 How the numbers are read:
 
 - A frame agrees when the picture's own rectangle, as its stamp places it, lies inside the card's rectangle with the same margin on

@@ -83,7 +83,7 @@ pub use crate::platform::appearance::{
 };
 pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
 pub use crate::popup_windows::place::{
-    Adjust, Edge, Insets, PopupRequest, resolve as resolve_popup,
+    Adjust, Edge, Insets, PopupRequest, PopupReveal, resolve as resolve_popup,
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;

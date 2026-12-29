@@ -699,6 +699,23 @@ impl Core {
         match (wanted.is_some(), self.pane_popup) {
             (true, None) => self.open_pane(),
             (false, Some(id)) => {
+                // Beside the card it slides back the way it came while it fades (`SearchOverlay.qml:1551-1564`: the x and the
+                // opacity both follow `reveal`).
+                if let Some(start) = self
+                    .pane_shown
+                    .filter(|_| self.model.area().preview_beside())
+                {
+                    self.handle.animate_popup(
+                        id,
+                        Motion {
+                            property: "x",
+                            to: start.x,
+                            seconds: PREVIEW_OUT,
+                            delay: 0.0,
+                            curve: Curve::OutCubic,
+                        },
+                    );
+                }
                 self.handle.close_popup(id);
                 self.pane_popup = None;
                 self.pane_shown = None;

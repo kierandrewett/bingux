@@ -51,6 +51,11 @@ pub struct Fake {
     tells_gone: bool,
     /// The tokens of `when_answered` that the compositor has not answered yet.
     awaiting: Vec<u64>,
+    /// How many of the next pictures the compositor refuses, not counting a click catcher's single pixel (a test of a card whose
+    /// picture is owed).
+    pub refuse_pixels: usize,
+    /// Whether the compositor refuses every timed write (a test of a motion that cannot be played).
+    pub refuse_timed: bool,
 }
 
 fn value(value: Val) -> MirrorValue {
@@ -122,6 +127,8 @@ impl Fake {
             made: BTreeSet::new(),
             tells_gone: true,
             awaiting: Vec::new(),
+            refuse_pixels: 0,
+            refuse_timed: false,
         }
     }
 
@@ -466,6 +473,9 @@ impl Stage for Fake {
     }
 
     fn set_timed(&mut self, node: Nid, property: &str, to: f64, timing: &Timed) -> Result<()> {
+        if self.refuse_timed {
+            return Err(refused(property, "a timed write the test refuses"));
+        }
         let animation = TxAnimation {
             seconds: Some(timing.seconds),
             delay: Some(timing.delay),
@@ -486,6 +496,9 @@ impl Stage for Fake {
         to: &[f64],
         timing: &Timed,
     ) -> Result<()> {
+        if self.refuse_timed {
+            return Err(refused(property, "a timed write the test refuses"));
+        }
         let animation = TxAnimation {
             seconds: Some(timing.seconds),
             delay: Some(timing.delay),
@@ -514,6 +527,10 @@ impl Stage for Fake {
     }
 
     fn set_pixels(&mut self, node: Nid, picture: &Picture<'_>) -> Result<()> {
+        if self.refuse_pixels > 0 && picture.width > 1 {
+            self.refuse_pixels -= 1;
+            return Err(refused("pixels", "a picture the test refuses"));
+        }
         let mut bytes = Vec::with_capacity(16 + picture.damage.len() * 16 + picture.rows.len());
         let header = [
             MAGIC,

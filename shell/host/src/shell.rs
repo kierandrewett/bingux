@@ -47,6 +47,9 @@ const CLOSE_GRACE: Duration = Duration::from_millis(250);
 /// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
 /// 0 until the pointer moved). A frame 2 ms early is not seen; a frame that never comes is.
 const DUE_SLACK: Duration = Duration::from_millis(2);
+/// How long after a refused picture the first try again is, and the longest wait between tries (it doubles).
+const RETRY_FIRST: Duration = Duration::from_millis(50);
+const RETRY_LAST: Duration = Duration::from_secs(1);
 
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
@@ -300,6 +303,10 @@ pub struct PopupSpec {
     /// about the point of its own edge it hangs from (its `pivot_x` and `pivot_y`, see [`popup_pivot`]): the edge it opens from
     /// stays put in every frame, whatever height the card takes while it grows. It needs `motion`.
     pub zoom_from: Option<f64>,
+    /// The point of the card the scale is about, as fractions of its size (`ShellPopup.revealOriginX` and `revealOriginY`): `(0.5, 0.0)`
+    /// is the middle of its top edge, `(0.0, 0.0)` its top left corner, `(0.5, 1.0)` the middle of its bottom edge. `None` takes the
+    /// edge it hangs from ([`popup_pivot`]). Only used with `zoom_from`.
+    pub zoom_origin: Option<(f64, f64)>,
     /// Whether Escape closes it (after its content has heard the key).
     pub close_on_escape: bool,
     /// Whether it takes the keyboard.
@@ -348,6 +355,7 @@ impl PopupSpec {
             look: Look::default(),
             motion: None,
             zoom_from: None,
+            zoom_origin: None,
             close_on_escape: true,
             keyboard: true,
             grab: false,
@@ -517,10 +525,6 @@ enum Request {
     PopupClip {
         id: PopupId,
         rect: Rect,
-    },
-    PopupZoom {
-        id: PopupId,
-        zoom: Zoom,
     },
 }
 
@@ -841,12 +845,6 @@ impl Handle {
         self.push(Request::PopupAnimate { id, motion });
     }
 
-    /// Plays a [`Zoom`] on a popup's node: its scale about the middle of the card, along the curve (a card that opens from
-    /// 0.9, as `ShellPopup.qml` has it). Does nothing for a popup that is gone.
-    pub fn zoom_popup(&self, id: PopupId, zoom: Zoom) {
-        self.push(Request::PopupZoom { id, zoom });
-    }
-
     /// Moves and resizes the clip of a free card (see [`PopupSpec::clip`]). When only its size changes the card does not
     /// move; when its origin changes the card is written again at its place, which ends a motion that is playing on it.
     pub fn set_popup_clip(&self, id: PopupId, rect: Rect) {
@@ -1073,6 +1071,10 @@ pub struct Shell<S: Stage> {
     timing: Timing,
     /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
     deferred: bool,
+    /// When to try again to write a picture the compositor refused, and how long the last wait was: a card whose picture is owed
+    /// must not wait for something else to wake the shell.
+    retry_at: Option<Instant>,
+    retry_wait: Duration,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
     /// The turns taken so far, in the trace lines that say what was written in which turn.
@@ -1115,6 +1117,8 @@ impl<S: Stage> Shell<S> {
             notify: Arc::new(|| {}),
             timing: Timing::default(),
             deferred: false,
+            retry_at: None,
+            retry_wait: Duration::ZERO,
             turn_pixels: 0,
             turn: 0,
             on_wake: None,
@@ -1301,6 +1305,9 @@ impl<S: Stage> Shell<S> {
                 pane.ask();
             }
         }
+        if self.retry_at.is_some_and(|at| at <= now) {
+            self.retry_at = None;
+        }
         for round in 0..MOST_ROUNDS {
             let began = Instant::now();
             let events = self.stage.take_events();
@@ -1351,6 +1358,9 @@ impl<S: Stage> Shell<S> {
         let mut wake = self.settle;
         if self.deferred {
             wake = Some(Instant::now());
+        }
+        if let Some(at) = self.retry_at {
+            wake = Some(wake.map_or(at, |current| current.min(at)));
         }
         let mut sooner = |at: Option<Instant>| {
             if let Some(at) = at {
@@ -2305,7 +2315,9 @@ impl<S: Stage> Shell<S> {
                 }
                 Request::ResizePopup { id, size } => self.resize_popup(id, size),
                 Request::PopupViews { id, views } => self.apply_views(id, &views),
-                Request::Animate { node, motion } => self.animate(node, &motion),
+                Request::Animate { node, motion } => {
+                    self.animate(node, &motion);
+                }
                 Request::SetLook { node, look } => {
                     if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
                         self.log(
@@ -2389,16 +2401,6 @@ impl<S: Stage> Shell<S> {
                     value,
                 } => self.popup_number(id, property, value),
                 Request::PopupClip { id, rect } => self.popup_clip(id, rect),
-                Request::PopupZoom { id, zoom } => {
-                    let node = self
-                        .popups
-                        .iter()
-                        .find(|p| p.id == id && p.is_open())
-                        .map(|p| p.node);
-                    if let Some(node) = node {
-                        self.zoom(node, &zoom);
-                    }
-                }
                 Request::PopupAnimate { id, mut motion } => {
                     let Some(popup) = self.popups.iter_mut().find(|p| p.id == id && p.is_open())
                     else {
@@ -2441,7 +2443,9 @@ impl<S: Stage> Shell<S> {
                         );
                     }
                 }
-                Request::Zoom { node, zoom } => self.zoom(node, &zoom),
+                Request::Zoom { node, zoom } => {
+                    self.zoom(node, &zoom);
+                }
                 Request::Raise(node) => {
                     if let Err(error) = self.stage.insert_top(node) {
                         self.log(
@@ -2616,8 +2620,8 @@ impl<S: Stage> Shell<S> {
             })
     }
 
-    /// Plays `motion` on `node`.
-    pub fn animate(&mut self, node: Nid, motion: &Motion) {
+    /// Plays `motion` on `node`. `false` when the compositor refused the write: the property keeps the value it has.
+    pub fn animate(&mut self, node: Nid, motion: &Motion) -> bool {
         let timing = Timed {
             seconds: motion.seconds,
             delay: motion.delay,
@@ -2631,18 +2635,21 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: {} could not be animated: {error}", motion.property),
             );
+            return false;
         }
+        true
     }
 
-    /// Plays `zoom` on `node`: the scale is set to where it starts, then played to where it ends.
-    pub fn zoom(&mut self, node: Nid, zoom: &Zoom) {
+    /// Plays `zoom` on `node`: the scale is set to where it starts, then played to where it ends. `false` when a write was
+    /// refused: the scale is then wherever the writes left it.
+    pub fn zoom(&mut self, node: Nid, zoom: &Zoom) -> bool {
         let list = |scale: f64| vec![scale, scale, 1.0];
         if let Err(error) = self.stage.set(node, "scale", Val::List(list(zoom.from))) {
             self.log(
                 Level::Warn,
                 &format!("shell: a scale could not be written: {error}"),
             );
-            return;
+            return false;
         }
         let timing = Timed {
             seconds: zoom.seconds,
@@ -2657,7 +2664,9 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: a scale could not be animated: {error}"),
             );
+            return false;
         }
+        true
     }
 
     // ---- mounted contents -------------------------------------------------------------------------------------------
@@ -2771,6 +2780,10 @@ impl<S: Stage> Shell<S> {
                 bounds,
             )
         });
+        if let Some(at) = self.revivable(&spec, output.id, rect) {
+            self.revive_popup(at, id, spec, content, &output, rect);
+            return;
+        }
         let layer = if spec.free {
             self.ensure_cards(&output)
         } else {
@@ -2811,7 +2824,9 @@ impl<S: Stage> Shell<S> {
             None => (local_y, false),
         };
         let zoom = motion.and(spec.zoom_from);
-        let (pivot_x, pivot_y) = popup_pivot(spec.side, rises);
+        let (pivot_x, pivot_y) = spec
+            .zoom_origin
+            .unwrap_or_else(|| popup_pivot(spec.side, rises));
         let made = self
             .stage
             .set(
@@ -2945,6 +2960,165 @@ impl<S: Stage> Shell<S> {
             .and_then(|p| p.spec.hooks.on_open.clone())
         {
             on_open();
+        }
+    }
+
+    /// The popup, fading out, that a popup opened as `spec` at `rect` on `output` takes over: the same card asked for again before it
+    /// has gone (a control pressed again while the card closes). `ShellPopup.qml` keeps its card when it is shown again, and runs
+    /// the reveal from the opacity and scale the card has (`:121-129`), so a card opened again mid-fade neither starts over from
+    /// nothing nor leaves the old one fading beside the new one.
+    fn revivable(&self, spec: &PopupSpec, output: Nid, rect: Rect) -> Option<usize> {
+        const NEAR: f64 = 0.5;
+        if spec.free || spec.motion.is_none_or(|m| m.seconds <= 0.0) {
+            return None;
+        }
+        self.popups.iter().position(|popup| {
+            popup.phase == Phase::Closing
+                && popup.output == output
+                && popup.wrapper.is_none()
+                && !popup.spec.free
+                && popup.spec.parent == spec.parent
+                && popup.spec.name == spec.name
+                && popup.spec.motion.is_some()
+                && (popup.rect.x - rect.x).abs() < NEAR
+                && (popup.rect.width - rect.width).abs() < NEAR
+                // A card that hangs from the top edge of its place keeps its top; one over its anchor keeps its bottom.
+                && ((popup.rect.y - rect.y).abs() < NEAR
+                    || (popup.rect.y + popup.rect.height - rect.y - rect.height).abs() < NEAR)
+        })
+    }
+
+    /// Opens the popup `id` on the node of the closing popup at `at`: the node keeps the opacity, scale and place the compositor has
+    /// it at, and plays on to its end from there, along the whole motion. The content, the spec and the id are the new popup's.
+    fn revive_popup(
+        &mut self,
+        at: usize,
+        id: PopupId,
+        spec: Box<PopupSpec>,
+        content: Box<dyn Content>,
+        output: &OutputInfo,
+        rect: Rect,
+    ) {
+        let (node, old_rect, old_id, old_close) = {
+            let popup = &self.popups[at];
+            (
+                popup.node,
+                popup.rect,
+                popup.id,
+                popup.spec.hooks.on_close.clone(),
+            )
+        };
+        self.deadlines
+            .retain(|(_, Deadline::Remove(other))| *other != old_id);
+        let origin = (output.x, output.y);
+        let (local_x, local_y) = (rect.x - origin.0, rect.y - origin.1);
+        let rises = rect.y < spec.anchor.y;
+        let (pivot_x, pivot_y) = spec
+            .zoom_origin
+            .unwrap_or_else(|| popup_pivot(spec.side, rises));
+        let mut made = Ok(());
+        for (property, value, wanted) in [
+            ("x", local_x, (old_rect.x - rect.x).abs() > f64::EPSILON),
+            ("y", local_y, (old_rect.y - rect.y).abs() > f64::EPSILON),
+            ("width", rect.width, old_rect.width != rect.width),
+            ("height", rect.height, old_rect.height != rect.height),
+            ("pivot_x", pivot_x, true),
+            ("pivot_y", pivot_y, true),
+        ] {
+            if wanted {
+                made = made.and_then(|()| self.stage.set(node, property, Val::Num(value)));
+            }
+        }
+        let made = made
+            .and_then(|()| self.stage.set(node, "input", Val::Bool(spec.input)))
+            .and_then(|()| spec.look.apply(&mut self.stage, node, &self.caps));
+        if let Err(error) = made {
+            self.log(
+                Level::Warn,
+                &format!("shell: {} could not be opened again: {error}", spec.name),
+            );
+        }
+        let scale = self.scale_of(node, output.scale);
+        let mut content = content;
+        content.attached(&Attach {
+            node,
+            stack: node,
+            output: output.clone(),
+            origin: (rect.x, rect.y),
+            tile: Rect::new(
+                rect.x - output.x,
+                rect.y - output.y,
+                rect.width,
+                rect.height,
+            ),
+            handle: self.handle.clone(),
+        });
+        content.set_waker(self.waker());
+        let mut pane = Pane {
+            content,
+            requested: scale,
+            scale,
+            frame: Frame::new(1, 1),
+            owed: Owed::Whole,
+            label: String::new(),
+            draws: true,
+            logical: (rect.width, rect.height),
+            rested: false,
+        };
+        configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
+        self.panes.insert(node, pane);
+        let motion = spec.motion.filter(|motion| motion.seconds > 0.0);
+        let views = spec.views.clone();
+        let on_open = spec.hooks.on_open.clone();
+        let output_id = output.id;
+        {
+            let popup = &mut self.popups[at];
+            popup.id = id;
+            popup.spec = spec;
+            popup.rect = rect;
+            popup.phase = Phase::Open;
+            popup.opening = None;
+            popup.size_pending = false;
+            popup.place_pending = false;
+        }
+        if let Some(motion) = motion {
+            // From what is on screen: a timed write starts at the node's current value, so neither the fade nor the scale
+            // is written first.
+            self.animate(
+                node,
+                &Motion {
+                    property: "opacity",
+                    to: 1.0,
+                    seconds: motion.seconds,
+                    delay: 0.0,
+                    curve: motion.curve,
+                },
+            );
+            if self.popups[at].spec.zoom_from.is_some() {
+                let timing = Timed {
+                    seconds: motion.seconds,
+                    delay: 0.0,
+                    samples: motion.curve.sample_for(motion.seconds),
+                };
+                if let Err(error) =
+                    self.stage
+                        .set_timed_list(node, "scale", &[1.0, 1.0, 1.0], &timing)
+                {
+                    self.log(
+                        Level::Warn,
+                        &format!("shell: a scale could not be animated: {error}"),
+                    );
+                }
+            }
+        }
+        self.sync_catcher(output_id);
+        self.apply_views(id, &views);
+        self.refocus();
+        if let Some(on_open) = on_open {
+            on_open();
+        }
+        if let Some(on_close) = old_close {
+            on_close();
         }
     }
 
@@ -3634,6 +3808,7 @@ impl<S: Stage> Shell<S> {
         let mut wrote = false;
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
+        let mut refused = false;
         self.deferred = false;
         // Each pane that is to be painted ticks first, and what the ticks ask of the host about the rectangle of a card (another size
         // or place) is served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and
@@ -3798,13 +3973,27 @@ impl<S: Stage> Shell<S> {
                 // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
                 Err(error) if error.is_gone() => lost.push(node),
                 Err(error) => {
+                    // The first refusal of a run is a warning; the tries after it, a second apart at most, are only noted.
+                    let level = if self.retry_wait.is_zero() {
+                        Level::Warn
+                    } else {
+                        Level::Info
+                    };
                     self.stage.log(
-                        Level::Warn,
+                        level,
                         &format!("shell: a picture could not be written: {error}"),
                     );
                     pane.owed = Owed::Whole;
+                    refused = true;
                 }
             }
+        }
+        // A picture that was refused is owed still, and nothing else may be coming to wake the shell for it.
+        if refused {
+            self.retry_wait = (self.retry_wait * 2).clamp(RETRY_FIRST, RETRY_LAST);
+            self.retry_at = Some(now + self.retry_wait);
+        } else if wrote {
+            self.retry_wait = Duration::ZERO;
         }
         for (node, opening) in opened {
             self.play_opening(node, &opening);
@@ -3817,10 +4006,14 @@ impl<S: Stage> Shell<S> {
     }
 
     /// Starts the opening of a popup whose first picture has just been written: the fade, the zoom and the slide on its node.
+    ///
+    /// The card was made invisible, at the start of its motion, to wait for this. A write the compositor refuses must not leave it
+    /// so: each track that cannot be played lands its end value at once, so the card is shown whole, without its motion, and never
+    /// stays at its start while its opener thinks it is up.
     fn play_opening(&mut self, node: Nid, opening: &Opening) {
         let motion = opening.motion;
         if let Some(from) = opening.zoom {
-            self.zoom(
+            let played = self.zoom(
                 node,
                 &Zoom {
                     from,
@@ -3830,11 +4023,16 @@ impl<S: Stage> Shell<S> {
                     curve: motion.curve,
                 },
             );
+            if !played {
+                let _ = self
+                    .stage
+                    .set(node, "scale", Val::List(vec![1.0, 1.0, 1.0]));
+            }
         }
         let tracks = [(node, "opacity", Some(1.0)), (node, "y", opening.y)];
         for (target, property, to) in tracks {
             let Some(to) = to else { continue };
-            self.animate(
+            let played = self.animate(
                 target,
                 &Motion {
                     property,
@@ -3844,6 +4042,9 @@ impl<S: Stage> Shell<S> {
                     curve: motion.curve,
                 },
             );
+            if !played {
+                let _ = self.stage.set(target, property, Val::Num(to));
+            }
         }
         if let Some((entrance, to)) = opening.entrance {
             self.animate(

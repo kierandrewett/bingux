@@ -132,6 +132,32 @@ pub struct PopupRequest {
     /// The room the popup keeps clear of the output's edges when it slides ([`Insets::NONE`] for a
     /// popup that may reach them).
     pub keep_clear: Insets,
+    /// How the card reveals itself when a host that draws popups as nodes of its own plays the open
+    /// (`None`: a fade in place, as a dropdown list does).
+    pub reveal: Option<PopupReveal>,
+}
+
+/// How a popup card grows into view: a host scales the card about `origin` from `from_scale` to 1
+/// along out cubic over `open_ms`, fading it in at the same time (`ShellPopup.qml:141-157`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PopupReveal {
+    /// The point the card scales about, as fractions of its size: `(0.5, 0.0)` is the middle of
+    /// its top edge, `(0.0, 0.0)` its top left corner.
+    pub origin: (f32, f32),
+    /// The scale the card starts at.
+    pub from_scale: f32,
+    /// How long the open takes, in milliseconds; 0 under reduced motion.
+    pub open_ms: u64,
+}
+
+impl PopupRequest {
+    /// The same request for a card that opens as `reveal` says.
+    pub fn revealed(self, reveal: PopupReveal) -> Self {
+        Self {
+            reveal: Some(reveal),
+            ..self
+        }
+    }
 }
 
 impl PopupRequest {
@@ -178,6 +204,7 @@ pub(crate) fn request(
             adjust: Adjust::ALL,
             size,
             keep_clear: Insets::NONE,
+            reveal: None,
         },
         PanelTrigger::Row(_, side) => {
             let rect = PanelRect {
@@ -201,6 +228,7 @@ pub(crate) fn request(
                 },
                 size,
                 keep_clear: Insets::NONE,
+                reveal: None,
             }
         }
         PanelTrigger::Control(_) | PanelTrigger::Keyboard(_) | PanelTrigger::Text { .. } => {
@@ -226,6 +254,7 @@ pub(crate) fn request(
                 },
                 size,
                 keep_clear: Insets::NONE,
+                reveal: None,
             }
         }
     }
