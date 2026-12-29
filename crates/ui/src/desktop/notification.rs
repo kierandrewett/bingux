@@ -20,7 +20,7 @@ use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 use crate::controls::path_label::{text_height, text_width};
 use crate::controls::press::use_press;
-use crate::style::desktop::{outlined_frame, space};
+use crate::style::desktop::{notification_frame, space};
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
 
@@ -111,12 +111,14 @@ pub struct GroupToggle {
     pub roll: f32,
 }
 
-/// What a swipe reports.
+/// What the pointer does to a card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Swipe {
+    /// The pointer went down on the card: whatever motion plays on it stops where the card is.
+    Pressed,
     /// The card should be `offset` px to the right of its place, following the pointer.
     Moved(f32),
-    /// The pointer was released after a swipe.
+    /// The pointer was released after a press: whether it was a swipe is for whoever heard `Moved`.
     Released,
 }
 
@@ -788,7 +790,9 @@ impl Component for NotificationCard {
                 swiping.set(false);
                 origin.set(event.element_location().x as f32);
                 press.begin(&event, None);
-                let _ = &swipe_down;
+                if let Some(handler) = &swipe_down {
+                    handler.call(Swipe::Pressed);
+                }
             })
             .on_global_pointer_move(move |event: Event<PointerEventData>| {
                 press.moved(&event);
@@ -809,13 +813,12 @@ impl Component for NotificationCard {
             })
             .on_global_pointer_up(move |_| {
                 press.release();
-                if swiping() {
-                    swiping.set(false);
-                    if let Some(handler) = &swipe_up {
-                        handler.call(Swipe::Released);
-                    }
-                }
+                let pressed = pressing();
+                swiping.set_if_modified(false);
                 pressing.set_if_modified(false);
+                if pressed && let Some(handler) = &swipe_up {
+                    handler.call(Swipe::Released);
+                }
             })
             .on_press(move |event: Event<PressEventData>| {
                 if press.tap(&event)
@@ -838,17 +841,12 @@ impl Component for NotificationCard {
                 .into_element();
         }
         match self.draw {
-            ChromeDraw::Tree => outlined_frame(
-                frame,
-                Desk::NOTIFICATION_RADIUS,
-                DeskPaint::Outline.color(&tokens),
-                Some(DeskPaint::OuterOutline.color(&tokens)),
-            )
-            .child(layer.tw(
-                &tokens,
-                &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())],
-            ))
-            .into_element(),
+            ChromeDraw::Tree => notification_frame(frame, &tokens)
+                .child(layer.tw(
+                    &tokens,
+                    &[rounded_by(Radius::Overlay, -space::EDGE.fixed_px())],
+                ))
+                .into_element(),
             ChromeDraw::Host => frame.child(layer).into_element(),
         }
     }
