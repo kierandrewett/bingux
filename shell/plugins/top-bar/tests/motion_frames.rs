@@ -25,8 +25,7 @@ fn scale() -> f64 {
 #[ignore = "a measurement"]
 fn the_frames_of_a_month_switch_cost_and_come() {
     let mut calendar = Calendar::at_scale(scale());
-    // A frame as a session paints it: without the second, whole paint that a test build makes to compare.
-    calendar.root.set_paint_check(false);
+    // This tree paints every frame whole and compares it with the last for the damage, as a session does.
     let (width, height) = calendar.root.pixel_size();
     eprintln!("MOTIONFRAME picture={width}x{height} scale={}", scale());
     let mut view = calendar.model.calendar;
