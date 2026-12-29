@@ -620,6 +620,8 @@ pub(crate) struct Core {
     events_sender: UnboundedSender<EventsChunk>,
     platform: PlatformWindow,
     ticker: RenderingTickerSender,
+    /// The clock every animation of this root reads.
+    pub(crate) animation_clock: AnimationClock,
     fonts: Fonts,
     /// The text engine was empty when the root was mounted, because the process's warm-up was still running: the root has built
     /// nothing and draws nothing until [`Core::fonts_ready`] finds the warm-up over, which wakes the host.
@@ -702,7 +704,7 @@ impl Core {
         runner.provide_root_context(ScreenReader::new);
         let (ticker, rendering_ticker) = RenderingTicker::new();
         runner.provide_root_context(|| rendering_ticker);
-        runner.provide_root_context(AnimationClock::new);
+        let animation_clock = runner.provide_root_context(AnimationClock::new);
         runner.provide_root_context(AssetCacher::create);
         runner.provide_root_context(TargetPlatform::detect);
 
@@ -757,6 +759,7 @@ impl Core {
             events_sender,
             platform,
             ticker,
+            animation_clock,
             fonts,
             pending,
             held: Vec::new(),

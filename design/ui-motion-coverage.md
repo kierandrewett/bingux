@@ -106,10 +106,10 @@ Each was found by a test that failed on the old code. Before and after evidence 
 
 - **Input to motion takes three frames (48 ms).** Every tween (switch, slider knob, reveal,
   checkbox) starts the frame after its state changes, and the vendored animation hook counts the
-  first tick for nothing (`vendor/freya-animation/src/hook.rs`, `MAX_TICK` and `first_tick`): a
+  first tick for nothing (`vendor/freya-animation/src/hook.rs`, `first_tick`): a
   switch's 100 ms travel stands still for its first 48 ms with the track already recoloured. The
-  tests hold it to five frames (`LATENCY`); lowering it is a decision about the hitch the patch
-  was made for.
+  tests hold it to five frames (`LATENCY`); lowering it is a decision about the hitch the first
+  tick is skipped for (the frame that mounts what moves is the heaviest).
 - **White thumb contrast on the dark scheme.** The white knob on the dark scheme's accent fills is
   2.33:1 (yellow) to 2.76:1 (green); the matrix's 3:1 target for marks cannot be met by any thumb
   that looks like the off thumb, because the accent is already as light as the layers allow

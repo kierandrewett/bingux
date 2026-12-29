@@ -6,9 +6,6 @@ use std::{
 
 use freya_core::prelude::*;
 
-/// Bingux patch: the most one tick may add to an animation's clock, two frames at 60 Hz.
-const MAX_TICK: Duration = Duration::from_millis(34);
-
 /// Bingux patch: one step of an animation's clock, as a probe sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct Tick {
@@ -16,7 +13,7 @@ pub struct Tick {
     pub run: usize,
     /// The time since the animation's last step (since it was run, for the first step, which counts for nothing).
     pub wall: Duration,
-    /// What the step added to the animation's clock: `wall`, at most [`MAX_TICK`], scaled by the animation clock's speed.
+    /// What the step added to the animation's clock: `wall` (nothing for the first step), scaled by the animation clock's speed.
     pub counted: Duration,
     /// The animation's clock after the step, in milliseconds.
     pub index: u128,
@@ -303,18 +300,19 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 // Wait for the event loop to tick
                 ticker.tick().await;
 
-                // Bingux patch: time between ticks is capped, and the first
-                // tick counts for nothing. The first tick comes after the frame
-                // that started the animation, which is often the heaviest (a
-                // page mounting), and an uncapped delta let one slow frame eat
-                // most of a 320 ms slide: the page jumped to its end. A hitch
-                // now delays the animation by a frame or two instead.
-                let wall = animation_clock.now().saturating_duration_since(prev_frame);
+                // Bingux patch: the animation follows the animation clock, not the frames. Every step adds the time that went by
+                // since the last one, however long the frame took, so a frame that took 170 ms lands the motion where its curve is
+                // 170 ms later instead of one tick further. The first tick counts for nothing: it comes after the frame that
+                // started the animation, which is often the heaviest (a page mounting), and the motion starts from the first
+                // frame that shows it.
+                let tick_at = animation_clock.now();
+                let wall = tick_at.saturating_duration_since(prev_frame);
+                prev_frame = tick_at;
                 let measured = if first_tick {
                     first_tick = false;
                     Duration::ZERO
                 } else {
-                    wall.min(MAX_TICK)
+                    wall
                 };
                 let elapsed = animation_clock.correct_elapsed_duration(measured);
 
@@ -361,6 +359,8 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                     }
 
                     elapsed_us = 0;
+                    // A delay before the next run is not time of the motion.
+                    prev_frame = animation_clock.now();
 
                     // Restart/reverse the animation
                     animated_value.write().prepare(direction);
@@ -368,8 +368,6 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
 
                 // Request another redraw to move the animation forward
                 platform.send(UserEvent::RequestRedraw);
-
-                prev_frame = animation_clock.now();
             }
 
             is_running.set(false);

@@ -56,6 +56,7 @@ pub use animated_number::{AnimatedNumber, NumberFormat, animated_number};
 pub use dwell::{Dwell, DwellGate, use_dwell};
 pub(crate) use icon_morph::MorphGlyph;
 pub use icon_morph::{MORPH_SMALLEST, MORPH_TURN, MorphLayer, icon_morph, morph_layers};
+pub use probe::log_effect;
 pub use slide::{SLIDE_DIM, SLIDE_MS, SlidePages, slide_layers, slide_pages};
 
 /// Starts the log of every animation step when `BINGUX_ANIM_LOG` names a file (see `probe`). Every window and every embed root
@@ -1108,3 +1109,7 @@ impl Component for FocusRing {
 #[cfg(all(test, feature = "testing"))]
 #[path = "motion_tests.rs"]
 mod reveal_frames;
+
+#[cfg(all(test, feature = "testing"))]
+#[path = "motion_interrupt_tests.rs"]
+mod interruptions;

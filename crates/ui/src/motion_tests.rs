@@ -1,7 +1,8 @@
 //! Reveal, frame by frame: the height of a revealed block through an open, a
-//! close and a close that is turned around half way. Each test steps the
-//! headless app one frame of 16 ms of motion at a time and reads where the box
-//! below the reveal sits.
+//! close and a close that is turned around half way. Each test drives the
+//! headless app on the animation clock's manual time, one frame of motion at a
+//! time, and reads where the box below the reveal sits. The machine's load
+//! decides nothing: a frame is as long as the test says.
 
 use std::time::Duration;
 
@@ -11,14 +12,8 @@ use super::*;
 use crate::snapshot::Snapshot;
 use crate::theme::provide_tokens;
 
-const FRAME: Duration = Duration::from_millis(16);
-/// What one step of the animation clock moves every animation by, in milliseconds: the animation
-/// counts whole milliseconds, so this is the 34 ms tick cap at [`SPEED`], 16.5 ms, cut to 16.
-const SPEED: f32 = 0.4853;
-/// The wall time of a frame: longer than the 34 ms tick cap, so the cap decides how far an
-/// animation moves, not the load of the machine (a frame that took 50 ms moves it as far as one
-/// that took 40).
-const WALL: Duration = Duration::from_millis(40);
+/// A frame at 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
 const SIZE: (f32, f32) = (400.0, 500.0);
 /// The header that toggles the reveal.
 const HEADER: f32 = 40.0;
@@ -65,7 +60,7 @@ impl Component for Scene {
 fn shot(start_open: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || Scene { start_open }.into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
@@ -85,19 +80,15 @@ fn click_header(shot: &mut Snapshot) {
     shot.click(50.0, HEADER / 2.0);
 }
 
-/// The marker's top edge after each of `frames` frames of 16 ms of motion, whatever the load of
-/// the machine.
+/// One frame that took `by` on the manual clock. Returns the marker's top edge.
+fn frame(shot: &mut Snapshot, by: Duration) -> f32 {
+    shot.frame(by);
+    marker_top(shot)
+}
+
+/// The marker's top edge after each of `frames` frames of 60 Hz motion.
 fn run(shot: &mut Snapshot, frames: usize) -> Vec<f32> {
-    (0..frames)
-        .map(|_| {
-            shot.runner().poll_n(WALL, 1);
-            // The tick that `poll_n` ended with is taken by the animations on the next poll: run
-            // it, so the frame shows every tick so far.
-            shot.runner().handle_events_immediately();
-            shot.runner().sync_and_update();
-            marker_top(shot)
-        })
-        .collect()
+    (0..frames).map(|_| frame(shot, FRAME)).collect()
 }
 
 #[test]
@@ -257,7 +248,7 @@ impl Component for ExpanderScene {
 fn expander(start_open: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || ExpanderScene { start_open }.into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
@@ -622,6 +613,107 @@ mod group_opacity {
             near(pixel(&png, 50, 50), [127, 127, 255]),
             "blue at half: {:?}",
             pixel(&png, 50, 50)
+        );
+    }
+}
+
+/// The motion runs on time, not on frames: a frame that takes longer than the others lands where the curve is at the time it
+/// ends, and a motion lasts its time on the clock however many frames it is drawn in.
+mod time_true {
+    use super::*;
+
+    /// How long the reveal takes (`MOVE_MS`, before reduced motion).
+    const MOTION_MS: f32 = MOVE_MS as f32;
+
+    /// The share of the reveal's height at `elapsed` of its motion: the quad out curve.
+    fn share(elapsed: Duration) -> f32 {
+        let done = (elapsed.as_secs_f32() * 1000.0 / MOTION_MS).min(1.0);
+        1.0 - (1.0 - done) * (1.0 - done)
+    }
+
+    /// Presses the header of a closed reveal and draws frames until it has moved: the frame the motion counts from is the one
+    /// before, so the motion has gone on for one frame now. Returns what it has gone on for.
+    fn begin(shot: &mut Snapshot) -> Duration {
+        click_header(shot);
+        for _ in 0..8 {
+            if frame(shot, FRAME) > HEADER + 0.01 {
+                return FRAME;
+            }
+        }
+        panic!("the reveal did not start to open");
+    }
+
+    fn assert_near(top: f32, elapsed: Duration, what: &str) {
+        let want = HEADER + BODY * share(elapsed);
+        assert!(
+            (top - want).abs() < 1.5,
+            "{what}: the edge is at {top}, the curve says {want} at {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_of_60_hz_lands_on_the_curve() {
+        let mut shot = shot(false);
+        let mut elapsed = begin(&mut shot);
+        for number in 0..4 {
+            elapsed += FRAME;
+            assert_near(frame(&mut shot, FRAME), elapsed, &format!("frame {number}"));
+        }
+    }
+
+    #[test]
+    fn a_slow_frame_skips_ahead_to_the_curve_at_the_time_it_ends() {
+        let mut shot = shot(false);
+        let mut elapsed = begin(&mut shot);
+        // 60 ms is longer than any one tick may count in a capped clock: the edge must still be where 60 ms more puts it.
+        elapsed += Duration::from_millis(60);
+        assert_near(
+            frame(&mut shot, Duration::from_millis(60)),
+            elapsed,
+            "a frame of 60 ms",
+        );
+        elapsed += Duration::from_millis(30);
+        assert_near(
+            frame(&mut shot, Duration::from_millis(30)),
+            elapsed,
+            "a frame of 30 ms",
+        );
+    }
+
+    #[test]
+    fn a_frame_of_170_ms_ends_the_motion() {
+        let mut shot = shot(false);
+        begin(&mut shot);
+        let top = frame(&mut shot, Duration::from_millis(170));
+        assert_eq!(top, HEADER + BODY, "170 ms is longer than the motion");
+    }
+
+    #[test]
+    fn a_motion_lasts_its_time_on_the_clock_whatever_the_frames() {
+        // 50 ms frames: the motion is 160 ms long and has counted one frame of 60 Hz already, so three more end it.
+        let mut shot = shot(false);
+        begin(&mut shot);
+        let tops: Vec<f32> = (0..3)
+            .map(|_| frame(&mut shot, Duration::from_millis(50)))
+            .collect();
+        assert_eq!(
+            *tops.last().unwrap(),
+            HEADER + BODY,
+            "three frames of 50 ms end a motion of 160 ms: {tops:?}"
+        );
+    }
+
+    #[test]
+    fn the_speed_of_the_clock_scales_the_time_and_skipping_ahead_keeps_it_true() {
+        // A clock at half speed: a frame of 60 ms is 30 ms of motion, and is not cut to the frame of a fast clock.
+        let mut shot = shot(false);
+        let mut elapsed = begin(&mut shot);
+        shot.runner().animation_clock().set_speed(0.5);
+        elapsed += Duration::from_millis(30);
+        assert_near(
+            frame(&mut shot, Duration::from_millis(60)),
+            elapsed,
+            "a frame of 60 ms at half speed",
         );
     }
 }

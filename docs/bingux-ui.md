@@ -202,10 +202,15 @@ you can see. The rule for an application: **nothing on the UI thread waits.**
   moment the data lands. Put any element that contains a hook (a focus stop, a
   card, a swatch) in a `Component` of its own, not in a plain function called
   from a page's `render`.
-- Animations are paced by frames: a tick adds what the frame took, at most 34 ms, to an animation's clock (the vendored
-  `freya-animation`), so a slow frame delays a slide by a frame instead of skipping it. The clock is kept in microseconds
-  (a 16.7 ms frame counts 16.7 ms, not 16) and every animation reads its frame times from `AnimationClock::now`, which a test
-  puts on a manual time (`use_manual_time`, `advance`): a frame of motion is then exactly a frame, whatever the machine is doing.
+- Animations follow the clock, not the frames: every tick adds the time that went by since the last one, however long the frame
+  took (the vendored `freya-animation`), so a frame that took 170 ms lands a motion where its curve is 170 ms later and a motion
+  lasts its time on a loaded machine as on an idle one. The first tick of a run counts for nothing (it follows the frame that
+  mounted the thing that moves, often the heaviest), so a motion is timed from the first frame that shows it. The clock is kept in
+  microseconds (a 16.7 ms frame counts 16.7 ms, not 16) and every animation reads its frame times from `AnimationClock::now`,
+  which a test puts on a manual time (`use_manual_time`, `advance`; `Snapshot::use_manual_time` and `Snapshot::frame` for a
+  headless window, `EmbedRoot::animation_clock` for a root): a frame of motion is then exactly the time the test gives it,
+  whatever the machine is doing. Physics that is stepped (a drag's settle, `drag::Frames`) is given a long frame as several steps
+  of at most 16 ms, so it keeps up with the clock and stays stable; the scroll spring is solved exactly for any step.
 - A shell plugin's frames are painted at the start of the compositor's refreshes, not on a timer of their own
   (`design/shell.md`, "Frame pacing").
 - An element's opacity fades what is inside it as one picture: the renderer opens one layer for the element and composes it once
@@ -5223,8 +5228,8 @@ probes that watch a running app move (`motion-check`, `stability-check`, `focus-
 `tooltip-check.py`). `design/ui-motion-coverage.md` has the control-by-control matrix: what is held
 on every frame today, what is not, and the findings the suite made.
 
-**The rig** (`motion_stress/mod.rs`). A headless window steps the animation clock at a fixed speed
-with a wall wait longer than the animation's 34 ms tick cap, so every step moves every animation by
+**The rig** (`motion_stress/mod.rs`). A headless window puts the animation clock on its manual time and
+steps it one frame of 16 ms at a time, so every step moves every animation by
 exactly 16 ms whatever the load of the machine. Every frame is kept as the inspector's tree (boxes,
 fills, text, opacity) and the checks run over the whole run, not over the end: a failing test lists
 every frame that broke an invariant, in every condition. Each test runs at scale 1 and 2, in the

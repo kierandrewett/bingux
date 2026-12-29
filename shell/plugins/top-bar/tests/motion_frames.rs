@@ -28,6 +28,7 @@ fn the_frames_of_a_month_switch_cost_and_come() {
     // This tree paints every frame whole and compares it with the last for the damage, as a session does.
     let (width, height) = calendar.root.pixel_size();
     eprintln!("MOTIONFRAME picture={width}x{height} scale={}", scale());
+    bingux_ui::embed::time_frame_stages();
     let mut view = calendar.model.calendar;
     for (round, step) in [1, 1, -1, 1, -1, -1].into_iter().enumerate() {
         view.write().shift_month(step);
@@ -38,22 +39,33 @@ fn the_frames_of_a_month_switch_cost_and_come() {
             let cpu = thread_cpu();
             calendar.root.tick(now);
             let ticked = thread_cpu();
+            let components: String = bingux_ui::embed::take_component_times()
+                .iter()
+                .take(3)
+                .map(|(name, ms, count)| format!("{name}:{ms:.1}x{count}"))
+                .collect::<Vec<_>>()
+                .join(",");
             let due = calendar.root.next_frame_due();
             if due.is_some_and(|due| due <= now + Duration::from_millis(2)) {
                 let damage = calendar.root.render(&mut calendar.pixels);
                 let painted = thread_cpu();
+                let stages = bingux_ui::embed::take_frame_stages();
+                let sum = |list: &[f64]| list.iter().sum::<f64>();
                 let pixels: u64 = damage
                     .rects()
                     .iter()
                     .map(|rect| u64::from(rect[2]) * u64::from(rect[3]))
                     .sum();
                 eprintln!(
-                    "MOTIONFRAME round={round} mono_us={} t_ms={:.1} gap_ms={:.1} tick_us={} paint_us={} damage_px={pixels} rects={}",
+                    "MOTIONFRAME round={round} mono_us={} t_ms={:.1} gap_ms={:.1} tick_us={} paint_us={} layout_ms={:.2} render_ms={:.2} compare_ms={:.2} components={components} damage_px={pixels} rects={}",
                     mono_us(),
                     began.elapsed().as_secs_f64() * 1000.0,
                     last.elapsed().as_secs_f64() * 1000.0,
                     (ticked - cpu).as_micros(),
                     (painted - ticked).as_micros(),
+                    sum(&stages.layout_ms),
+                    sum(&stages.paint_ms),
+                    sum(&stages.compare_ms),
                     damage.rects().len(),
                 );
                 last = Instant::now();

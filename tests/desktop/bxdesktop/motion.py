@@ -9,6 +9,9 @@ Three lines are read:
   (`BINGUX_FRAME_PROBE=1`): a frame that reached the screen.
 - `anim mono_us=T pid=P tid=T run=N wall_us=W counted_us=C index_ms=I finished=F`, from every process that runs bingux-ui
   (`BINGUX_ANIM_PROBE=1`): one step of an animation's clock.
+- `effect mono_us=T pid=P node=N property=NAME ms=D`, from the shell host (`BINGUX_ANIM_PROBE=1`): a motion the compositor plays
+  (a timed write: a panel sliding, a toast coming in), which steps no animation clock of its own. `anim-probe mono_us=T pid=P tid=T`
+  says that a root installed the probe, so a log with no steps tells a plugin that heard none from one that was not listening.
 
 `summarise` says, for a window of time, how evenly each came and whether the animation's clock followed the wall clock.
 """
@@ -26,6 +29,8 @@ FRAME = re.compile(r"frame-probe output=(\d+) seq=(\d+) presented_us=(\d+) inter
 ANIM = re.compile(
     r"anim mono_us=(\d+) pid=(\d+) tid=(\d+) run=(\d+) wall_us=(\d+) counted_us=(\d+) index_ms=(\d+) finished=(\d)"
 )
+EFFECT = re.compile(r"effect mono_us=(\d+) pid=(\d+) node=(\d+) property=(\S+) ms=(\d+)")
+PROBE = re.compile(r"anim-probe mono_us=(\d+) pid=(\d+) tid=(\d+)")
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,28 @@ def steps(lines: list[str]) -> list[Step]:
     return found
 
 
+@dataclass(frozen=True)
+class Effect:
+    at: float  # seconds
+    node: int
+    property: str
+    ms: int
+
+
+def effects(lines: list[str]) -> list[Effect]:
+    found = []
+    for line in lines:
+        if match := EFFECT.search(line):
+            at, _pid, node, name, ms = match.groups()
+            found.append(Effect(int(at) / 1e6, int(node), name, int(ms)))
+    return found
+
+
+def probes(lines: list[str]) -> int:
+    """How many roots installed the animation probe."""
+    return sum(1 for line in lines if PROBE.search(line))
+
+
 def spread(values: list[float]) -> dict:
     """Count, median, 90th percentile and largest of `values`."""
     if not values:
@@ -119,6 +146,7 @@ def summarise(
     presented: list[Frame],
     stepped: list[Step],
     node: int | None = None,
+    played: list[Effect] | None = None,
 ) -> dict:
     """What happened in `window` (seconds of CLOCK_MONOTONIC).
 
@@ -127,6 +155,8 @@ def summarise(
     - `presented`: the frames the compositor presented, their gaps and how many missed a refresh.
     - `ticks`: the animation clock's steps, the time between them (`wall_ms`), what they counted (`counted_ms`), and `rate`, the
       clock's advance over the wall time from the first step that counted to the last (1.0 is a clock that keeps time).
+    - `effects`: the motions the compositor played that were asked for in the window (a panel sliding, a toast coming in), which
+      step no clock: how many, by property, and for how long each was asked.
     """
     start, end = window
     mine = [w for w in written if start <= w.at <= end and (node is None or w.node == node)]
@@ -165,4 +195,9 @@ def summarise(
             if wall > 0:
                 rates.append(clock / wall)
     result["ticks"]["rate"] = spread(rates)
+    asked = [e for e in (played or []) if start <= e.at <= end]
+    by_property: dict[str, int] = {}
+    for effect in asked:
+        by_property[effect.property] = by_property.get(effect.property, 0) + 1
+    result["effects"] = {"count": len(asked), "by_property": by_property, "ms": spread([float(e.ms) for e in asked])}
     return result

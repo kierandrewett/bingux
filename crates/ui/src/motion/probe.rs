@@ -7,8 +7,18 @@
 //! ```
 //!
 //! `mono_us` is `CLOCK_MONOTONIC`, the clock the compositor stamps the frames it presents with, so a line can be set beside
-//! them. `wall_us` is the time since the animation's last step and `counted_us` what the step added to its clock: the two differ
-//! where a slow frame was held to the clock's most a step may add. Off (no variable), a step costs one load.
+//! them. `wall_us` is the time since the animation's last step and `counted_us` what the step added to its clock (the same, at
+//! the clock's normal speed). Off (no variable), a step costs one load.
+//!
+//! A motion that the compositor plays (a timed write of a node's property: a panel sliding, a toast coming in) never steps an
+//! animation clock of its own, so the host logs the request that starts it with [`log_effect`]:
+//!
+//! ```text
+//! effect mono_us=123456789 pid=4242 node=7 property=offset_y ms=240
+//! ```
+//!
+//! and each root logs `anim-probe pid=4242 tid=4243` once as it installs the probe, so a log with no steps says whether the
+//! probe was there to hear them.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -41,6 +51,33 @@ pub(crate) fn mono_us() -> u64 {
 pub(crate) fn install() {
     if LOG.is_some() {
         set_probe(record);
+        write_line(&format!(
+            "anim-probe mono_us={} pid={} tid={}\n",
+            mono_us(),
+            std::process::id(),
+            // SAFETY: `gettid` takes no arguments and cannot fail.
+            unsafe { libc::gettid() }
+        ));
+    }
+}
+
+fn write_line(line: &str) {
+    if let Some(log) = LOG.as_ref()
+        && let Ok(mut file) = log.lock()
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// Logs that the compositor was asked to play a motion of `seconds` on `property` of node `node`, when `BINGUX_ANIM_LOG` is set.
+pub fn log_effect(node: u64, property: &str, seconds: f64) {
+    if LOG.is_some() {
+        write_line(&format!(
+            "effect mono_us={} pid={} node={node} property={property} ms={:.0}\n",
+            mono_us(),
+            std::process::id(),
+            seconds * 1000.0,
+        ));
     }
 }
 

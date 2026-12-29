@@ -446,6 +446,8 @@ impl Stage for GnoblinStage {
     }
 
     fn set_timed(&mut self, node: Nid, property: &str, value: f64, timing: &Timed) -> Result<()> {
+        #[cfg(feature = "embed")]
+        bingux_ui::motion::log_effect(node.0, property, timing.seconds);
         timed(|| {
             let timing = Timing {
                 seconds: timing.seconds,
@@ -468,6 +470,8 @@ impl Stage for GnoblinStage {
         value: &[f64],
         timing: &Timed,
     ) -> Result<()> {
+        #[cfg(feature = "embed")]
+        bingux_ui::motion::log_effect(node.0, property, timing.seconds);
         timed(|| {
             let timing = Timing {
                 seconds: timing.seconds,

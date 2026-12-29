@@ -74,10 +74,15 @@ def report(session: Session, name: str, moments: list[float], extra: dict | None
     """Reads the logs once the scenario is over: one summary for each moment, and one for all of them together."""
     lines = log_lines(session)
     written, presented, stepped = motion.writes(lines), motion.frames(lines), motion.steps(lines)
+    played = motion.effects(lines)
     result: dict = {"scenario": name, "scale": SCALE, "renderer": session.config.renderer, "moments": len(moments)}
-    result["each"] = [motion.summarise((at - 0.05, at + FOLLOW_S), written, presented, stepped) for at in moments]
+    # A log with no steps and no probe lines is a process that never heard the probe: the environment did not reach it.
+    result["probe_roots"] = motion.probes(lines)
+    result["each"] = [
+        motion.summarise((at - 0.05, at + FOLLOW_S), written, presented, stepped, played=played) for at in moments
+    ]
     first, last = moments[0], moments[-1]
-    result["all"] = motion.summarise((first - 0.05, last + FOLLOW_S), written, presented, stepped)
+    result["all"] = motion.summarise((first - 0.05, last + FOLLOW_S), written, presented, stepped, played=played)
     result.update(extra or {})
     (session.artefacts / f"motion-{name}.json").write_text(json.dumps(result, indent=1))
     print(json.dumps({key: value for key, value in result.items() if key != "each"}, indent=1))
@@ -101,11 +106,13 @@ def test_the_calendar_month_switch(top_bar_start):  # noqa: F811
         session.key("Prior", settle=0.09)
     time.sleep(1.0)
     result = report(session, "calendar-month-switch", moments, {"burst": burst})
+    lines = log_lines(session)
     result["burst"] = motion.summarise(
         (burst[0] - 0.05, burst[-1] + FOLLOW_S),
-        motion.writes(log_lines(session)),
-        motion.frames(log_lines(session)),
-        motion.steps(log_lines(session)),
+        motion.writes(lines),
+        motion.frames(lines),
+        motion.steps(lines),
+        played=motion.effects(lines),
     )
     (session.artefacts / "motion-calendar-month-switch.json").write_text(json.dumps(result, indent=1))
     session.key("Escape")

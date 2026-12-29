@@ -1,17 +1,9 @@
 use std::{
     sync::{
-        Arc,
-        OnceLock,
-        atomic::{
-            AtomicU32,
-            AtomicU64,
-            Ordering,
-        },
+        Arc, OnceLock,
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
-    time::{
-        Duration,
-        Instant,
-    },
+    time::{Duration, Instant},
 };
 
 use tracing::info;
@@ -93,9 +85,19 @@ impl AnimationClock {
         }
     }
 
-    /// Bingux patch: stops reading the system's time. From now on [`now`](Self::now) is where [`advance`](Self::advance) put it.
+    /// Bingux patch: stops reading the system's time. From now on [`now`](Self::now) is where [`advance`](Self::advance) puts it;
+    /// it starts at the system's time of this call, so an animation already running sees no jump.
     pub fn use_manual_time(&self) {
-        self.0.manual.store(0, Ordering::Relaxed);
+        let now = Instant::now().saturating_duration_since(epoch());
+        let nanoseconds = u64::try_from(now.as_nanos()).unwrap_or(u64::MAX - 1);
+        self.0
+            .manual
+            .store(nanoseconds.min(REAL - 1), Ordering::Relaxed);
+    }
+
+    /// Bingux patch: whether the clock stands still until [`advance`](Self::advance) moves it.
+    pub fn is_manual(&self) -> bool {
+        self.0.manual.load(Ordering::Relaxed) != REAL
     }
 
     /// Bingux patch: moves the manual clock on by `by`. Nothing happens on a clock that reads the system's time.

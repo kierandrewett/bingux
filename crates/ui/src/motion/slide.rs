@@ -260,8 +260,9 @@ mod frames {
     const FRAME: Duration = Duration::from_micros(16_667);
     const PAGE: f32 = 200.0;
     const HEADER: f32 = 40.0;
-    /// The most a page moves in one frame: the out cubic is at its fastest, three times the average speed, at its start.
-    const MOST_PER_FRAME: f32 = PAGE * 3.0 * 16.667 / SLIDE_MS as f32 + 1.0;
+    /// The most a page moves in one frame: the out cubic is at its fastest, three times the average speed, at its start, and a
+    /// page that was arriving and is turned round to leave travels up to two page widths over the slide.
+    const MOST_PER_FRAME: f32 = 2.0 * PAGE * 3.0 * 16.667 / SLIDE_MS as f32 + 1.0;
 
     /// A header that changes the page's key when pressed, and the page box under it. Page `k` holds a marker `10 + k` px high.
     #[derive(PartialEq, Clone, Copy)]
@@ -298,16 +299,13 @@ mod frames {
     fn scene() -> Snapshot {
         let mut shot = Snapshot::new(|| Scene.into(), (400.0, 200.0));
         shot.settle(Duration::from_millis(100));
-        shot.runner().animation_clock().use_manual_time();
+        shot.use_manual_time();
         shot
     }
 
-    /// One frame of motion: time moves on, the tick that ended the last frame is taken, and the tree is drawn again.
+    /// One frame of motion at 60 Hz: time moves on, the tick that ended the last frame is taken, and the tree is drawn again.
     fn frame(shot: &mut Snapshot) {
-        shot.runner().animation_clock().advance(FRAME);
-        shot.runner().poll_n(Duration::ZERO, 1);
-        shot.runner().handle_events_immediately();
-        shot.runner().sync_and_update();
+        shot.frame(FRAME);
     }
 
     fn press(shot: &mut Snapshot) {
@@ -332,31 +330,70 @@ mod frames {
         1.0 - left * left * left
     }
 
+    /// Presses and draws frames until the new page has started to move. The frame that mounted it counts for nothing, so the
+    /// page's motion has gone on for one frame when it first moves. Returns what it has gone on for.
+    fn begin(shot: &mut Snapshot) -> Duration {
+        press(shot);
+        for _ in 0..8 {
+            frame(shot);
+            if pages(shot).get(&1).is_some_and(|x| *x < PAGE - 0.01) {
+                return FRAME;
+            }
+        }
+        panic!("the new page did not start to move");
+    }
+
+    /// The page that arrives and the page that leaves are where the curve puts them at `elapsed`.
+    fn assert_on_the_curve(shot: &mut Snapshot, elapsed: Duration, what: &str) {
+        let share = out_cubic(elapsed);
+        let at = pages(shot);
+        let arriving = at.get(&1).copied().expect("the new page is drawn");
+        assert!(
+            (arriving - PAGE * (1.0 - share)).abs() < 3.0,
+            "{what}: the new page is at {arriving}, the curve says {} at {elapsed:?}",
+            PAGE * (1.0 - share)
+        );
+        if share < 1.0 {
+            let leaving = at.get(&0).copied().expect("the old page is still drawn");
+            assert!(
+                (leaving + PAGE * share).abs() < 3.0,
+                "{what}: the old page is at {leaving}, the curve says {} at {elapsed:?}",
+                -PAGE * share
+            );
+        }
+    }
+
     #[test]
     fn a_slide_follows_the_out_cubic_frame_by_frame() {
         let mut shot = scene();
-        press(&mut shot);
+        let mut elapsed = begin(&mut shot);
+        assert_on_the_curve(&mut shot, elapsed, "the first frame");
         for number in 1..=20_u32 {
             frame(&mut shot);
-            // The first step after the press counts for nothing: the frame that mounted the new page is not the animation's.
-            let elapsed = FRAME * (number - 1);
-            let share = out_cubic(elapsed);
-            let at = pages(&mut shot);
-            let arriving = at.get(&1).copied().expect("the new page is drawn");
-            assert!(
-                (arriving - PAGE * (1.0 - share)).abs() < 3.0,
-                "frame {number}: the new page is at {arriving}, the curve says {}",
-                PAGE * (1.0 - share)
-            );
-            if share < 1.0 {
-                let leaving = at.get(&0).copied().expect("the old page is still drawn");
-                assert!(
-                    (leaving + PAGE * share).abs() < 3.0,
-                    "frame {number}: the old page is at {leaving}, the curve says {}",
-                    -PAGE * share
-                );
-            }
+            elapsed += FRAME;
+            assert_on_the_curve(&mut shot, elapsed, &format!("frame {number}"));
         }
+        assert_eq!(pages(&mut shot), BTreeMap::from([(1, 0.0)]));
+    }
+
+    #[test]
+    fn a_frame_of_170_ms_lands_where_the_curve_is_170_ms_later() {
+        let mut shot = scene();
+        let elapsed = begin(&mut shot) + Duration::from_millis(170);
+        shot.frame(Duration::from_millis(170));
+        assert_on_the_curve(&mut shot, elapsed, "a frame of 170 ms");
+    }
+
+    #[test]
+    fn frames_of_100_ms_take_a_slide_as_long_as_its_time() {
+        let mut shot = scene();
+        let mut elapsed = begin(&mut shot);
+        for number in 1..=3 {
+            shot.frame(Duration::from_millis(100));
+            elapsed += Duration::from_millis(100);
+            assert_on_the_curve(&mut shot, elapsed, &format!("slow frame {number}"));
+        }
+        // 240 ms is over: 16 ms and three frames of 100 ms.
         assert_eq!(pages(&mut shot), BTreeMap::from([(1, 0.0)]));
     }
 

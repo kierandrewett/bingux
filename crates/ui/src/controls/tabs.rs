@@ -192,6 +192,26 @@ const MARKER_LAYER: i16 = HELD_LAYER + 1;
 /// How faint a held tab is drawn once going on would tear it off the strip.
 const ARMED_OPACITY: f32 = 0.7;
 
+/// The time on the animation clock since a strip mounted, which the rapid-closure widths are held and grown back by. It reads the
+/// same clock as every motion, so a slowed or manual clock moves it with them.
+#[derive(Clone)]
+struct Since {
+    clock: AnimationClock,
+    at: Instant,
+}
+
+impl Since {
+    fn new() -> Self {
+        let clock = AnimationClock::get();
+        let at = clock.now();
+        Self { clock, at }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.clock.now().saturating_duration_since(self.at)
+    }
+}
+
 /// What a tab is doing, shown on the tab itself. A tab has at most one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabStatus {
@@ -1311,7 +1331,7 @@ impl Component for TabStrip {
         // strip reads (the machine reads none), and the animation that
         // redraws the strip while they grow back.
         let rapid = use_hook(|| Rc::new(RefCell::new(RapidClose::default())));
-        let started = use_hook(Instant::now);
+        let started = use_hook(Since::new);
         // The tab the host was last told the pointer is on, and what the
         // scroll-into-view last did, so each change is reported once.
         let told = use_hook(|| Rc::new(Cell::new(None::<u64>)));
@@ -1430,12 +1450,11 @@ impl Component for TabStrip {
         memory.borrow_mut().drawn = progress;
         // The entries settle when the motion of their epoch has ended: the
         // leaving tabs go and the arriving ones are live. The end of the motion
-        // decides, not a timer: every frame moves the motion by at most one
-        // capped tick (freya-animation's MAX_TICK), so on a starved machine the
-        // motion takes longer than its time on the wall clock, and a timer of
-        // that time took a leaving tab away while it still had width, which
-        // made the tabs after it jump. A finished clock stands at exactly 1:
-        // it stops only when its value is its destination.
+        // decides, not a timer: a slowed animation clock takes a motion longer
+        // than its time on the wall clock, and a timer of that time took a
+        // leaving tab away while it still had width, which made the tabs
+        // after it jump. A finished clock stands at exactly 1: it stops only
+        // when its value is its destination.
         let settled = seen() == epoch && !clock.is_running()() && progress >= 1.0;
         {
             let memory = memory.clone();
@@ -2177,6 +2196,7 @@ impl Component for TabStrip {
         };
         let enter = {
             let rapid = rapid.clone();
+            let started = started.clone();
             move |_: Event<PointerEventData>| {
                 rapid.borrow_mut().pointer_in_strip(true, started.elapsed())
             }
@@ -2184,6 +2204,7 @@ impl Component for TabStrip {
         let leave = {
             let rapid = rapid.clone();
             let env = env.clone();
+            let started = started.clone();
             let mut growing = growing;
             let mut tick = tick;
             move |_: Event<PointerEventData>| {
@@ -2196,8 +2217,17 @@ impl Component for TabStrip {
                 if rapid.borrow().is_growing(now, reaction) {
                     growing.start();
                     let rapid = rapid.clone();
+                    let started = started.clone();
+                    let ticker = RenderingTicker::get();
+                    let window = Platform::get().current_window();
                     spawn(async move {
-                        timer(reaction + Duration::from_millis(40)).await;
+                        // The widths are grown back `reaction` after the pointer left, on the animation clock: a frame comes
+                        // until then, and one more to draw them settled.
+                        let until = now + reaction;
+                        while started.elapsed() < until {
+                            window.request_redraw();
+                            ticker.tick().await;
+                        }
                         if rapid.borrow_mut().settle(started.elapsed(), reaction) {
                             let next = tick.peek().wrapping_add(1);
                             tick.set(next);

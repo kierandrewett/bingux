@@ -9,10 +9,8 @@
 //! uninterrupted run settles on. See `design/ui-motion-coverage.md` for the
 //! control-by-control matrix and `docs/bingux-ui.md`, "In-motion tests".
 //!
-//! The rig steps a headless window with the animation clock at a fixed speed
-//! and a wall-clock wait longer than the animation's 34 ms tick cap, so each
-//! step moves every animation by exactly 16 ms whatever the load of the machine
-//! (the same trick as `shell/page_motion_tests.rs`). The first tick of an
+//! The rig steps a headless window on the animation clock's manual time, one frame of 16 ms at a time, so each step moves every
+//! animation by exactly 16 ms whatever the load of the machine (the same way as `shell/page_motion_tests.rs`). The first tick of an
 //! animation counts for nothing, so a motion of `ms` is over on step
 //! `ms.div_ceil(16) + 1` after the input that started it.
 //!
@@ -49,13 +47,8 @@ use crate::window::WindowHost;
 pub(crate) use frames::*;
 pub(crate) use series::*;
 
-/// What one step of the animation clock moves every animation by, in milliseconds. The animation
-/// counts whole milliseconds: the 34 ms tick cap at [`SPEED`] is 16.5 ms, cut to 16.
+/// What one step of the animation clock moves every animation by, in milliseconds: a frame at 60 Hz on the manual time.
 pub(crate) const STEP_MS: u64 = 16;
-/// The clock's speed that turns the capped 34 ms tick into one [`STEP_MS`] step.
-const SPEED: f32 = 0.4853;
-/// The wall time of a step: longer than the tick cap, so the cap always decides.
-const WALL: Duration = Duration::from_millis(40);
 
 /// One rendering condition: the display scale, the colour scheme, and reduced motion.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -426,7 +419,7 @@ impl Rig {
             window,
             env.scale,
         );
-        shot.runner().animation_clock().set_speed(SPEED);
+        shot.use_manual_time();
         let mut rig = Rig {
             shot,
             env,
@@ -452,7 +445,7 @@ impl Rig {
 
     /// One 16 ms step of every animation.
     pub(crate) fn step(&mut self) -> &Frame {
-        self.shot.runner().poll_n(WALL, 1);
+        self.shot.advance(Duration::from_millis(STEP_MS));
         // The tick that `poll_n` ended with is taken by the animations on the next poll: run it, so
         // the frame shows every tick so far and an input that follows meets a settled state.
         self.shot.runner().handle_events_immediately();
