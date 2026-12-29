@@ -321,19 +321,20 @@ def test_the_hover_pick_follows_the_stacking_order_of_overlapping_windows(start)
         session.click(*outside, settle=0.6)
         session.wait_until(lambda: window_named(session, window["title"]).get("focused"), 10, "the click to focus it")
 
-    def picked_after_raising(window: dict, outside: tuple[int, int]) -> int | None:
+    def picked_after_raising(window: dict, outside: tuple[int, int]) -> str | None:
         raise_window(window, outside)
         open_tool(session)
         session.click(1059, 936)
         time.sleep(0.5)
         assert status(session)["target"] == "window"
         session.move(*overlap, settle=0.5)
-        picked = status(session)["window"]
+        # The tool names a window by its node's number, which is not the id `gnoblinctl window list` gives: the app id tells them apart.
+        picked = status(session)["windowApp"]
         session.key("Escape", settle=0.5)
         return picked
 
-    assert picked_after_raising(one, (250, 250)) == one["id"], "the window raised last is the one picked"
-    assert picked_after_raising(two, (1050, 650)) == two["id"], "and so is the other once it is raised"
+    assert picked_after_raising(one, (250, 250)) == "stack-a", "the window raised last is the one picked"
+    assert picked_after_raising(two, (1050, 650)) == "stack-b", "and so is the other once it is raised"
 
 
 # -- Captures -------------------------------------------------------------------------------------------------------------------
