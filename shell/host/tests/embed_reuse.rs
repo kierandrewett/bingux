@@ -77,11 +77,19 @@ fn spec() -> PopupSpec {
     spec
 }
 
-/// The alpha of the middle pixel of the last picture written to `node`: 0 for a buffer nobody drew in.
+/// The alpha of the middle pixel of the last picture written to `node` that carries pixels (a write of the header alone keeps the
+/// buffer as it is): 0 for a buffer nobody drew in.
 fn middle_alpha(rig: &Rig, node: Nid) -> u8 {
-    let Some(gnoblin_tree_client::tree_mirror::MirrorValue::Bytes(bytes)) =
-        rig.comp.value(node.0, "pixels")
-    else {
+    let last = rig.comp.ops().into_iter().rev().find_map(|op| match op {
+        gnoblin_tree_client::tree_mirror::TxOp::Set {
+            node: n,
+            key,
+            value: gnoblin_tree_client::tree_mirror::MirrorValue::Bytes(bytes),
+            ..
+        } if n == node.0 && key == "pixels" && bytes.len() > 16 => Some(bytes),
+        _ => None,
+    });
+    let Some(bytes) = last else {
         return 0;
     };
     let word = |at: usize| {

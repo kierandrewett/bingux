@@ -98,6 +98,8 @@ pub struct Switcher {
     owner: Rc<Cell<u64>>,
     /// The window the switcher last focused, and when, until the compositor's history shows it first and focused.
     switched: Cell<Option<(u64, std::time::Instant)>>,
+    /// How many strips have been shown and are not gone yet (the open one and those fading out).
+    strips_up: Cell<u32>,
 }
 
 /// How long a switch is trusted before the compositor's history shows it.
@@ -232,6 +234,7 @@ impl Switcher {
             generation: Cell::new(0),
             owner: Rc::new(Cell::new(0)),
             switched: Cell::new(None),
+            strips_up: Cell::new(0),
         })
     }
 
@@ -446,11 +449,26 @@ impl Switcher {
         });
         spec.keyboard = false;
         spec.close_on_escape = false;
+        // The compositor draws a window in one view at a time: while an older strip still fades with its pictures, this one
+        // comes without them and takes them when the older one is gone (`on_close` below).
+        let views = if self.strips_up.get() > 0 {
+            Vec::new()
+        } else {
+            views
+        };
+        self.strips_up.set(self.strips_up.get() + 1);
         let placed = (views.clone(), rect);
         spec.views = views;
         let this = Rc::clone(self);
+        let gone = Rc::clone(self);
         spec.hooks = Hooks {
             on_dismiss: Some(Rc::new(move || this.dismissed())),
+            on_close: Some(Rc::new(move || {
+                gone.strips_up.set(gone.strips_up.get().saturating_sub(1));
+                if gone.strips_up.get() == 1 {
+                    gone.refresh();
+                }
+            })),
             ..Hooks::default()
         };
         let id = self.wiring.handle.open_popup(spec, self.strip_content());
@@ -663,9 +681,10 @@ mod tests {
     fn two_strips() -> (Shared, Shared) {
         let root = Rc::new(RefCell::new(EmbedContent::new(
             || {
-                bingux_ui::embed::view::rect()
+                use bingux_ui::embed::view::*;
+                rect()
                     .expanded()
-                    .background(bingux_ui::embed::view::Color::from_rgb(200, 40, 40))
+                    .background(Color::from_rgb(200, 40, 40))
                     .into_element()
             },
             (64.0, 32.0),
