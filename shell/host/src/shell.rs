@@ -550,6 +550,8 @@ impl Request {
             Self::PopupNumber { .. } => "PopupNumber",
             Self::PopupAnimate { .. } => "PopupAnimate",
             Self::PopupClip { .. } => "PopupClip",
+            Self::PopupVisible { .. } => "PopupVisible",
+            Self::FocusPopup(_) => "FocusPopup",
             Self::PopupZoom { .. } => "PopupZoom",
         }
     }
