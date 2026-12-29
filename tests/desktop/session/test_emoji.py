@@ -389,3 +389,173 @@ def test_a_choice_is_typed_into_foot(start):
     time.sleep(0.5)
     session.key("Return", settle=0.5)
     session.wait_until(lambda: line.exists() and line.read_text() == "\U0001f600", 15, "the line the terminal read")
+
+
+# What the card is made of, in the card's own pixels: 16 px of padding, the field and the tone button (40), 8 px, the categories
+# (32), 8 px, the grid (to the footer's line), the footer (`design/surfaces/emoji.md`, "Card").
+PAD = 16
+GRID_TOP = PAD + 40 + 8 + 32 + 8
+GRID_BOTTOM = CARD[1] - PAD - 8 - 16
+ROW_LEFT = CARD[0] - PAD - 224
+ROW_TOP = PAD + 40 + 4
+ROW = (224, 50)
+TONE_BUTTON = (CARD[0] - PAD - 20, PAD + 20)
+
+
+def apply_scale(session: Session, scale: int) -> None:
+    """The output at `scale`: 2 is 2560 by 1440 physical, the 1280 by 720 of logical pixels a 4K screen at 2x gives the card room."""
+    if scale == 1:
+        return
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", "mode=2560x1440@60.000", f"scale={scale}")
+    session.relayout()
+    time.sleep(1.0)
+
+
+def card_at(session: Session) -> tuple[int, int]:
+    state = status(session)
+    return int(state["x"]), int(state["y"])
+
+
+def region(shot, box: tuple[int, int, int, int], scale: int = 1) -> np.ndarray:
+    left, top, right, bottom = (value * scale for value in box)
+    return shot.pixels[top:bottom, left:right, :3]
+
+
+def grid_box(card: tuple[int, int]) -> tuple[int, int, int, int]:
+    return card[0] + PAD, card[1] + GRID_TOP, card[0] + CARD[0] - PAD, card[1] + GRID_BOTTOM
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_wheel_scrolls_the_grid(start, scale):
+    """The pointer over the grid and the wheel turned: the grid moves, and turned back it is where it was."""
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
+    open_card(session)
+    card = card_at(session)
+    box = grid_box(card)
+    centre = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+    session.move(*centre, settle=0.3)
+    rest = session.screenshot("grid-rest")
+    before = region(rest, box, scale).astype(np.int16)
+    session.scroll(3, settle=0.8)
+    scrolled = session.screenshot("grid-scrolled")
+    after = region(scrolled, box, scale).astype(np.int16)
+    moved = float((np.abs(before - after).max(axis=-1) > 24).mean())
+    assert moved > 0.1, f"the wheel moved only {moved:.1%} of the grid: it does not scroll"
+    # The footer and the field are not what scrolls.
+    head = (card[0], card[1], card[0] + CARD[0], card[1] + GRID_TOP - 8)
+    assert (
+        np.abs(region(rest, head, scale).astype(np.int16) - region(scrolled, head, scale).astype(np.int16)).max() < 40
+    )
+    session.scroll(-3, settle=0.8)
+    back = region(session.screenshot("grid-back"), box, scale).astype(np.int16)
+    assert float((np.abs(before - back).max(axis=-1) > 24).mean()) < 0.02, "the grid returns to the top"
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_wheel_runs_the_grid_down_to_its_last_row_and_stops(start, scale):
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
+    open_card(session)
+    card = card_at(session)
+    box = grid_box(card)
+    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    rest = region(session.capture(), box, scale).astype(np.int16)
+    # 1,914 emoji in rows of 8 are 240 rows of 48 px: the wheel gets to the end in a few dozen runs of 60 notches, and there the
+    # grid stops moving.
+    previous = None
+    for _ in range(40):
+        session.scroll(60, settle=0.5)
+        now = region(session.capture(), box, scale).astype(np.int16)
+        if previous is not None and np.abs(now - previous).max() < 6:
+            break
+        previous = now
+    else:
+        pytest.fail("the grid never came to rest at its end")
+    session.screenshot("grid-end")
+    assert float((np.abs(now - rest).max(axis=-1) > 24).mean()) > 0.1, "the grid is no longer at its top"
+    session.scroll(60, settle=0.6)
+    last = region(session.capture(), box, scale).astype(np.int16)
+    assert np.abs(last - now).max() < 6, "the end does not move on"
+    for _ in range(40):
+        session.scroll(-60, settle=0.4)
+    top = region(session.capture(), box, scale).astype(np.int16)
+    assert float((np.abs(top - rest).max(axis=-1) > 24).mean()) < 0.02, "the wheel brings it back to the top"
+
+
+def test_the_keys_bring_the_choice_into_view(start):
+    """Down from the field moves the choice a row at a time; past the last visible row the grid scrolls to it."""
+    session, _ = start()
+    open_card(session)
+    card = card_at(session)
+    box = grid_box(card)
+    rest = region(session.screenshot("keys-rest"), box).astype(np.int16)
+    for _ in range(9):
+        session.key("Down", settle=0.25)
+    time.sleep(0.5)
+    after = region(session.screenshot("keys-after"), box).astype(np.int16)
+    assert float((np.abs(rest - after).max(axis=-1) > 24).mean()) > 0.1, "nine rows down, and the grid did not scroll"
+    assert status(session)["selected"] == 72
+
+
+def tone_row_pixels(shot, card: tuple[int, int], scale: int = 1) -> np.ndarray:
+    return region(
+        shot, (card[0] + ROW_LEFT, card[1] + ROW_TOP, card[0] + ROW_LEFT + ROW[0], card[1] + ROW_TOP + ROW[1]), scale
+    )
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_tone_row_is_a_card_with_a_background_of_its_own(start, scale):
+    """Open with the pointer: the row's padding and the gaps between the tones show no glyph of what is under the row."""
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
+    open_card(session)
+    card = card_at(session)
+    session.click(card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1], settle=0.8)
+    shot = session.screenshot("tone-row")
+    row = tone_row_pixels(shot, card, scale).astype(np.int16)
+    spread = row.max(axis=-1) - row.min(axis=-1)
+    # Everything of the row that is not a tone: 6 px of padding all round and the 2 px gaps.
+    mask = np.ones(spread.shape, dtype=bool)
+    for index in range(6):
+        left = (6 + index * 38) * scale
+        mask[6 * scale : 44 * scale, left : left + 36 * scale] = False
+    coloured = int(((spread > 48) & mask).sum())
+    assert coloured == 0, f"{coloured} coloured pixels in the row's padding: what is behind the row shows through"
+
+
+def test_a_press_on_the_tone_button_that_is_open_leaves_the_row_up_with_no_frame_without_it(start):
+    """The press that opens the row and the press that finds it open: no frame of the recording has the row gone and back."""
+    session, _ = start()
+    open_card(session)
+    card = card_at(session)
+    button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
+    session.click(*button, settle=0.8)
+    opened = tone_row_pixels(session.capture(), card).astype(np.int16)
+    recorder = session.frame_recorder()
+    recorder.start()
+    session.click(*button, settle=0.8)
+    frames = recorder.stop()
+    assert len(frames) >= 1
+    for frame in frames:
+        pixels = tone_row_pixels(frame.shot, card).astype(np.int16)
+        assert np.abs(pixels - opened).max() < 40, "a frame of the second press drew the row away"
+    # A press on the grid closes it.
+    session.click(card[0] + CARD[0] // 2, card[1] + GRID_TOP + 120, settle=0.8)
+    closed = tone_row_pixels(session.capture(), card).astype(np.int16)
+    assert np.abs(closed - opened).max() > 40, "a press outside closes the row"
+
+
+def test_the_tone_row_is_reached_and_left_with_the_keys(start):
+    session, state_dir = start()
+    open_card(session)
+    card = card_at(session)
+    session.key("Tab", settle=0.3)
+    session.key("Return", settle=0.5)
+    opened = tone_row_pixels(session.screenshot("tone-keys"), card).astype(np.int16)
+    session.key("Right", settle=0.3)
+    session.key("Escape", settle=0.6)
+    assert status(session)["visible"], "Escape closes the row and not the card"
+    closed = tone_row_pixels(session.capture(), card).astype(np.int16)
+    assert np.abs(closed - opened).max() > 40, "the row is gone"
