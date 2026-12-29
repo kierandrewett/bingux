@@ -57,18 +57,18 @@ drawn when something else is asked of it (a timed write starts from the node's c
 moving stops it there. The hub keeps where it asked the compositor to put a card (`motion::Shown`), since the compositor holds
 the target as the node's value; that is where a press starts the swipe from.
 
-| What                                | Property       | From → to                                  | Duration | Curve               | QML                                  |
-| ----------------------------------- | -------------- | ------------------------------------------ | -------- | ------------------- | ------------------------------------ |
-| Toast slides in                     | node `x`       | place + 396 → its place                    | 420 ms   | OutCubic            | `NotificationStack.qml` entrance     |
-| Toast fades in                      | node `opacity` | 0.65 → 1                                   | 420 ms   | OutCubic            | the same                             |
-| Toast leaves (expiry, archive)      | node `x`       | where it is drawn → place + swipe + 396    | 420 ms   | OutCubic            | `dismissAnimated`                    |
-| Dismissed (close button, swipe)     | node `x`       | where it is drawn → place + swipe + 396    | 420 ms   | OutCubic            | `dismissAnimated`, `completeDismissal` |
-| The others re-flow                  | node `y`       | old → new                                  | 260 ms   | OutCubic            | `groupMotion`                        |
-| A press on a card that moves        | node `x`       | stops where it is drawn                    | at once  |                     | `interruptMotion`                    |
-| A swipe that is not far enough      | node `x`       | where it is held → its place               | 420 ms   | OutCubic            | `snapBack`                           |
-| History opens                       | node `x`       | + 396 → its place                          | 300 ms   | InOutCubic          | `NotificationHistoryPopup.qml:29-36` |
-| History fades in                    | node `opacity` | 0 → 1                                      | 160 ms   | OutCubic            | `ShellPopup.qml:141-157`             |
-| History closes                      | `x`, `opacity` | → + 396, → 0                               | 300 ms   | InOutCubic, InCubic | `:24-28`                             |
+| What                            | Property       | From → to                               | Duration | Curve               | QML                                    |
+| ------------------------------- | -------------- | --------------------------------------- | -------- | ------------------- | -------------------------------------- |
+| Toast slides in                 | node `x`       | place + 396 → its place                 | 420 ms   | OutCubic            | `NotificationStack.qml` entrance       |
+| Toast fades in                  | node `opacity` | 0.65 → 1                                | 420 ms   | OutCubic            | the same                               |
+| Toast leaves (expiry, archive)  | node `x`       | where it is drawn → place + swipe + 396 | 420 ms   | OutCubic            | `dismissAnimated`                      |
+| Dismissed (close button, swipe) | node `x`       | where it is drawn → place + swipe + 396 | 420 ms   | OutCubic            | `dismissAnimated`, `completeDismissal` |
+| The others re-flow              | node `y`       | old → new                               | 260 ms   | OutCubic            | `groupMotion`                          |
+| A press on a card that moves    | node `x`       | stops where it is drawn                 | at once  |                     | `interruptMotion`                      |
+| A swipe that is not far enough  | node `x`       | where it is held → its place            | 420 ms   | OutCubic            | `snapBack`                             |
+| History opens                   | node `x`       | + 396 → its place                       | 300 ms   | InOutCubic          | `NotificationHistoryPopup.qml:29-36`   |
+| History fades in                | node `opacity` | 0 → 1                                   | 160 ms   | OutCubic            | `ShellPopup.qml:141-157`               |
+| History closes                  | `x`, `opacity` | → + 396, → 0                            | 300 ms   | InOutCubic, InCubic | `:24-28`                               |
 
 The entrance starts with the card's first picture (`PopupSpec::entrance`, played by the host as it plays a popup's motion): the
 card is made 396 px right of its place, wholly outside its clip, and part transparent, so a card that takes a while to draw

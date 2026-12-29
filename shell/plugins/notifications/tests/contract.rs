@@ -742,29 +742,43 @@ fn a_toast_is_made_past_the_right_edge_and_slides_in_with_its_first_picture() {
     assert_eq!(x.first(), Some(&(396.0, None)), "{x:?}");
     let slides: Vec<_> = x.iter().filter(|(_, seconds)| seconds.is_some()).collect();
     assert_eq!(slides.len(), 1, "one slide: {x:?}");
-    assert!(near(slides[0].0, 0.0) && near(slides[0].1.unwrap_or(0.0), 0.42), "{x:?}");
-    let opacity = writes(&s, node, "opacity");
-    assert!(near(opacity[0].0, 0.65) && opacity[0].1.is_none(), "{opacity:?}");
     assert!(
-        opacity.iter().any(|(v, seconds)| near(*v, 1.0) && seconds.is_some_and(|d| near(d, 0.42))),
+        near(slides[0].0, 0.0) && near(slides[0].1.unwrap_or(0.0), 0.42),
+        "{x:?}"
+    );
+    let opacity = writes(&s, node, "opacity");
+    assert!(
+        near(opacity[0].0, 0.65) && opacity[0].1.is_none(),
+        "{opacity:?}"
+    );
+    assert!(
+        opacity
+            .iter()
+            .any(|(v, seconds)| near(*v, 1.0) && seconds.is_some_and(|d| near(d, 0.42))),
         "{opacity:?}"
     );
     // The slide starts with the picture it plays on, not before it.
     let ops = s.rig.comp.ops();
     let picture = ops
         .iter()
-        .position(|op| matches!(op, TxOp::Set { node: n, key, .. } if *n == node.0 && key == "pixels"))
+        .position(
+            |op| matches!(op, TxOp::Set { node: n, key, .. } if *n == node.0 && key == "pixels"),
+        )
         .expect("a picture was written");
     let slide = ops
         .iter()
         .position(|op| matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if *n == node.0 && key == "x"))
         .expect("the slide was played");
-    assert!(picture < slide, "the first picture ({picture}) comes before the slide ({slide})");
+    assert!(
+        picture < slide,
+        "the first picture ({picture}) comes before the slide ({slide})"
+    );
     assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
 
 #[test]
-fn a_press_on_a_toast_that_is_sliding_in_stops_it_where_it_is_drawn_and_the_swipe_goes_on_from_there() {
+fn a_press_on_a_toast_that_is_sliding_in_stops_it_where_it_is_drawn_and_the_swipe_goes_on_from_there()
+ {
     let mut s = setup();
     s.hub.received(message(1, "Hello"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(50));
@@ -775,21 +789,38 @@ fn a_press_on_a_toast_that_is_sliding_in_stops_it_where_it_is_drawn_and_the_swip
         drawn > 1524.0 + 1.0 && drawn < 1524.0 + 395.0,
         "a moment into a 420 ms slide it is part of the way: {drawn}"
     );
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
     s.rig.turn();
     let x = writes(&s, node, "x");
     let held = x.last().expect("a write");
-    assert!(near(held.0, drawn - 1524.0) && held.1.is_none(), "stopped where it is drawn: {held:?} for {drawn}");
-    // The card is told how far it is held, so that the pointer is measured from there.
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Moved((drawn - 1524.0 + 10.0) as f32)), true, at);
+    assert!(
+        near(held.0, drawn - 1524.0) && held.1.is_none(),
+        "stopped where it is drawn: {held:?} for {drawn}"
+    );
+    // The card is told how far it is held, so that the pointer is measured from there. The pointer pulls it back 10 px: it was
+    // let go nearer its place than it was taken, so it goes back (a swipe is a dismissal only when it ends past 48 px and not
+    // nearer the place than it began).
+    s.hub.command(
+        Cmd::Swipe(key.clone(), Swipe::Moved((drawn - 1524.0 - 10.0) as f32)),
+        true,
+        at,
+    );
     s.rig.turn();
     let moved = *writes(&s, node, "x").last().expect("a write");
-    assert!(near(moved.0, drawn - 1524.0 + 10.0) && moved.1.is_none(), "{moved:?}");
-    // Let go short of the dismiss distance? It is far from it: the card slides back from where it is, over the same time.
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Released), true, at);
+    assert!(
+        near(moved.0, drawn - 1524.0 - 10.0) && moved.1.is_none(),
+        "{moved:?}"
+    );
+    // Let go: the card slides back from where it is, over the same time.
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Released), true, at);
     s.rig.turn();
     let back = *writes(&s, node, "x").last().expect("a write");
-    assert!(near(back.0, 0.0) && back.1.is_some_and(|d| near(d, 0.42)), "{back:?}");
+    assert!(
+        near(back.0, 0.0) && back.1.is_some_and(|d| near(d, 0.42)),
+        "{back:?}"
+    );
     assert_eq!(s.hub.toast_keys(), [key]);
 }
 
@@ -807,14 +838,27 @@ fn the_close_button_slides_a_toast_out_and_the_others_move_up_only_when_it_is_go
     s.rig.turn();
     let x = writes(&s, top, "x");
     let out = x.last().expect("a write");
-    assert!(near(out.0, 396.0) && out.1.is_some_and(|d| near(d, 0.42)), "slides out past the clip: {out:?}");
-    assert!(s.hub.toast_keys().contains(&newest), "it is archived when it has gone, not before");
-    assert_eq!(writes(&s, below, "y").len(), moves_before, "the card below stays while it slides out");
+    assert!(
+        near(out.0, 396.0) && out.1.is_some_and(|d| near(d, 0.42)),
+        "slides out past the clip: {out:?}"
+    );
+    assert!(
+        s.hub.toast_keys().contains(&newest),
+        "it is archived when it has gone, not before"
+    );
+    assert_eq!(
+        writes(&s, below, "y").len(),
+        moves_before,
+        "the card below stays while it slides out"
+    );
     let at = s.rig.now + Duration::from_millis(430);
     s.rig.now = at;
     s.hub.advance(at);
     s.rig.advance(Duration::from_millis(50));
-    assert!(!s.hub.toast_keys().contains(&newest), "archived once it had slid out");
+    assert!(
+        !s.hub.toast_keys().contains(&newest),
+        "archived once it had slid out"
+    );
     assert_eq!(s.hub.count(), 2, "both cards are in the history");
     let y = writes(&s, below, "y");
     // The node's y is in its clip group, whose top is the column's top: the toast at the top is at 0.
@@ -833,21 +877,35 @@ fn a_press_on_a_toast_that_is_sliding_out_takes_the_dismissal_back() {
     s.hub.received(message(1, "Hello"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(500));
     let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
-    let t0 = s.rig.now;
+    // The hub starts a card's entrance when its first picture is painted, on the machine's clock, which the rig's is not: a moment
+    // a second ahead of that clock is after the entrance, whatever the machine was doing.
+    let t0 = Instant::now() + Duration::from_secs(1);
     s.hub.command(Cmd::Dismiss(key.clone()), true, t0);
     s.rig.turn();
     let at = t0 + Duration::from_millis(100);
     let drawn = s.hub.shown_x(&key, at).expect("the toast");
-    assert!(drawn > 1524.0 + 1.0 && drawn < 1524.0 + 395.0, "part of the way out: {drawn}");
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Released), true, at);
+    assert!(
+        drawn > 1524.0 + 1.0 && drawn < 1524.0 + 395.0,
+        "part of the way out: {drawn}"
+    );
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Released), true, at);
     s.rig.turn();
     let back = *writes(&s, node, "x").last().expect("a write");
-    assert!(near(back.0, 0.0) && back.1.is_some(), "it slides back to its place: {back:?}");
+    assert!(
+        near(back.0, 0.0) && back.1.is_some(),
+        "it slides back to its place: {back:?}"
+    );
     let later = t0 + Duration::from_millis(700);
     s.rig.now = later;
     s.hub.advance(later);
-    assert_eq!(s.hub.toast_keys(), [key], "the dismissal was taken back: the toast is still on screen");
+    assert_eq!(
+        s.hub.toast_keys(),
+        [key],
+        "the dismissal was taken back: the toast is still on screen"
+    );
     assert!(!s.backend.outs.borrow().contains(&Out::Archived));
 }
 
@@ -857,14 +915,24 @@ fn a_swipe_past_the_distance_dismisses_from_where_it_was_let_go() {
     s.hub.received(message(1, "Hello"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(500));
     let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
-    let t0 = s.rig.now;
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, t0);
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Moved(60.0)), true, t0);
-    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Released), true, t0);
+    let t0 = Instant::now() + Duration::from_secs(1);
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, t0);
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Moved(60.0)), true, t0);
+    s.hub
+        .command(Cmd::Swipe(key.clone(), Swipe::Released), true, t0);
     s.rig.turn();
     let out = *writes(&s, node, "x").last().expect("a write");
-    assert!(near(out.0, 396.0 + 60.0) && out.1.is_some_and(|d| near(d, 0.42)), "out from 60 px, to 396 px past that: {out:?}");
-    assert_eq!(s.hub.toast_keys(), [key.clone()], "archived when it is gone");
+    assert!(
+        near(out.0, 396.0 + 60.0) && out.1.is_some_and(|d| near(d, 0.42)),
+        "out from 60 px, to 396 px past that: {out:?}"
+    );
+    assert_eq!(
+        s.hub.toast_keys(),
+        [key.clone()],
+        "archived when it is gone"
+    );
     let at = t0 + Duration::from_millis(430);
     s.rig.now = at;
     s.hub.advance(at);
@@ -878,12 +946,27 @@ fn a_toast_that_arrives_before_there_is_an_output_is_made_when_one_comes() {
     s.backend.no_output.set(true);
     s.hub.received(message(1, "Early"), 0, s.rig.now);
     s.rig.advance(Duration::from_millis(50));
-    assert!(s.rig.shell.open_popups().is_empty(), "nowhere to put it yet");
-    assert_eq!(s.hub.toast_keys().len(), 1, "the notification is a toast in the model all the same");
+    assert!(
+        s.rig.shell.open_popups().is_empty(),
+        "nowhere to put it yet"
+    );
+    assert_eq!(
+        s.hub.toast_keys().len(),
+        1,
+        "the notification is a toast in the model all the same"
+    );
     s.backend.no_output.set(false);
     s.hub.outputs_changed(s.rig.now);
     s.rig.advance(Duration::from_millis(50));
-    assert_eq!(s.rig.shell.open_popups().len(), 1, "the toast is on screen once an output is there");
-    let rect = s.rig.shell.popup_rect(s.rig.shell.open_popups()[0]).expect("a rectangle");
+    assert_eq!(
+        s.rig.shell.open_popups().len(),
+        1,
+        "the toast is on screen once an output is there"
+    );
+    let rect = s
+        .rig
+        .shell
+        .popup_rect(s.rig.shell.open_popups()[0])
+        .expect("a rectangle");
     assert_eq!((rect.x, rect.y), (1524.0, 40.0));
 }

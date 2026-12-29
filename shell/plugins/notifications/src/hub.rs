@@ -994,7 +994,11 @@ impl Hub {
         let scroll = core.scroll;
         // A card whose height is not known yet is laid out as a guess: the cards under it wait for its own height, so that they
         // move once, to where they stay.
-        let settled = core.toasts.iter().filter(|t| t.staying()).all(|t| t.measured);
+        let settled = core
+            .toasts
+            .iter()
+            .filter(|t| t.staying())
+            .all(|t| t.measured);
         let mut pos = 0.0;
         let mut plan = Vec::new();
         for toast in core.toasts.iter().filter(|t| t.staying()) {
@@ -1238,11 +1242,7 @@ impl Hub {
         };
         let rest = out.x + out.width - CARD - EDGE_GAP;
         let reduced = core.look.reduced;
-        let Some(at) = core
-            .toasts
-            .iter()
-            .position(|t| t.key == key && t.staying())
-        else {
+        let Some(at) = core.toasts.iter().position(|t| t.key == key && t.staying()) else {
             return;
         };
         let popup = core.toasts[at].popup;
@@ -1297,12 +1297,9 @@ impl Hub {
                         toast.x.put(rest);
                         handle.set_popup_number(popup, "x", rest);
                     } else if (toast.x.at(now) - rest).abs() > 0.5 {
-                        toast.x.play(
-                            rest,
-                            now,
-                            TOAST_MOTION.as_secs_f64(),
-                            Curve::OutCubic,
-                        );
+                        toast
+                            .x
+                            .play(rest, now, TOAST_MOTION.as_secs_f64(), Curve::OutCubic);
                         handle.animate_popup(
                             popup,
                             Motion {
