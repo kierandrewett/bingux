@@ -28,7 +28,7 @@ use bingux_ui::theme::Tokens;
 use crate::apps::{Apps, GENERIC_ICON};
 use crate::badges::{Badges, identities};
 use crate::desktop::{Desktop, OutputRect};
-use crate::model::{Session, Window};
+use crate::model::{Session, Window, after_switch};
 use crate::prefs::Prefs;
 
 /// How long the strip takes to fade out (`WindowSwitcher.qml:107`).
@@ -96,7 +96,12 @@ pub struct Switcher {
     generation: Cell<u64>,
     /// The number of the strip that owns the shared root: the newest one made.
     owner: Rc<Cell<u64>>,
+    /// The window the switcher last focused, and when, until the compositor's history shows it first and focused.
+    switched: Cell<Option<(u64, std::time::Instant)>>,
 }
+
+/// How long a switch is trusted before the compositor's history shows it.
+const SWITCH_TRUST: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// The strip's content: one root, shared by every strip, so a second Alt+Tab finds its tree laid out and its text shaped.
 ///
@@ -226,6 +231,7 @@ impl Switcher {
             prefs: RefCell::new(Prefs::default()),
             generation: Cell::new(0),
             owner: Rc::new(Cell::new(0)),
+            switched: Cell::new(None),
         })
     }
 
@@ -282,8 +288,22 @@ impl Switcher {
         self.select_changed();
     }
 
+    /// The windows by use, with the window just switched to first while the compositor has not yet said so.
+    fn used_history(&self) -> Vec<Window> {
+        let switched = self
+            .switched
+            .get()
+            .filter(|(_, at)| at.elapsed() < SWITCH_TRUST)
+            .map(|(id, _)| id);
+        let (history, keep) = after_switch(self.wiring.desktop.history(), switched);
+        if !keep {
+            self.switched.set(None);
+        }
+        history
+    }
+
     fn begin(self: &Rc<Self>, backwards: bool) {
-        let history = self.wiring.desktop.history();
+        let history = self.used_history();
         let Some(session) = Session::start(history, backwards) else {
             (self.wiring.announce_end)();
             return;
@@ -521,6 +541,7 @@ impl Switcher {
             && self.wiring.desktop.alive(id)
         {
             self.wiring.desktop.switch_to(id);
+            self.switched.set(Some((id, std::time::Instant::now())));
         }
     }
 

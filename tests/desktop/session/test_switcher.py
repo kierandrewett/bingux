@@ -927,12 +927,17 @@ def test_a_strip_opened_while_the_last_one_fades_is_whole(start):
     shot = session.settled()
     box = strip_box(session, baseline, shot)
     assert box is not None
-    session.wait_until(
-        lambda: len(picture_boxes(session.capture(), strip_box(session, baseline) or box)) == 3,
-        15,
-        "a picture of each window in the second strip",
-        interval=0.4,
-    )
+    try:
+        session.wait_until(
+            lambda: len(picture_boxes(session.capture(), strip_box(session, baseline) or box)) == 3,
+            15,
+            "a picture of each window in the second strip",
+            interval=0.4,
+        )
+    except TimeoutError:
+        late = session.screenshot("overlap-timeout")
+        found = sorted(picture_boxes(late, strip_box(session, baseline) or box))
+        raise AssertionError(f"the second strip has pictures of {found} only: {status(session)}") from None
     shot = session.screenshot("overlap")
     assert_cards_say_their_windows(
         shot, picture_boxes(shot, strip_box(session, baseline, shot) or box), "the second strip"
@@ -1019,10 +1024,12 @@ def test_a_window_that_closed_is_not_listed_and_a_window_that_opened_comes_first
     assert opened["windows"] == [current, other], opened
     assert opened["selected"] == other
     end_session(session)
+    # Ending the session on the chosen window moved the focus to it.
+    session.wait_until(lambda: focused(session) == other, 10, "the choice to take focus")
     open_window(session, "blue")
     opened = open_session(session)
-    assert opened["windows"][:2] == ["blue", current], (
+    assert opened["windows"][:2] == ["blue", other], (
         "the window that opened has the focus, the one used before it is next"
     )
-    assert opened["selected"] == current
+    assert opened["selected"] == other
     end_session(session)
