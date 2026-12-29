@@ -726,6 +726,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-test-frame-probe"
+version = "0.1.0"
+dependencies = [
+ "gnoblin",
+]
+
+[[package]]
 name = "bingux-test-output"
 version = "0.1.0"
 dependencies = [

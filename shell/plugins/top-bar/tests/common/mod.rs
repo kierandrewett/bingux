@@ -52,16 +52,33 @@ impl Calendar {
     }
 
     pub fn with(source: Source, scheme: Scheme) -> Self {
-        Self::build(source, scheme, false, [0, 0, 0, 255])
+        Self::build(source, scheme, false, [0, 0, 0, 255], 1.0)
+    }
+
+    /// The popup on a black ground at `scale` (a display scaled 2 has four times the pixels to paint).
+    pub fn at_scale(scale: f64) -> Self {
+        Self::build(
+            Source::default(),
+            Scheme::PreferDark,
+            false,
+            [0, 0, 0, 255],
+            scale,
+        )
     }
 
     /// The popup as the plugin scopes it ([`bingux_shell_top_bar::popups::scoped`]) for a renderer that cannot blur (`flat`) or
     /// can, drawn on a clear ground, so a pixel's alpha is the card's own.
     pub fn scoped(flat: bool) -> Self {
-        Self::build(Source::default(), Scheme::PreferDark, flat, [0, 0, 0, 0])
+        Self::build(
+            Source::default(),
+            Scheme::PreferDark,
+            flat,
+            [0, 0, 0, 0],
+            1.0,
+        )
     }
 
-    fn build(source: Source, scheme: Scheme, flat: bool, ground: [u8; 4]) -> Self {
+    fn build(source: Source, scheme: Scheme, flat: bool, ground: [u8; 4], scale: f64) -> Self {
         let config = Config::default();
         let model = Model::new(&config);
         let mut calendar = model.calendar;
@@ -81,7 +98,7 @@ impl Calendar {
                 )
             },
             (width as f32, height as f32),
-            1.0,
+            scale,
             Appearance {
                 scheme,
                 ..Appearance::default()

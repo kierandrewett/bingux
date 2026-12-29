@@ -3830,13 +3830,15 @@ impl<S: Stage> Shell<S> {
                         self.stage.log(
                             Level::Info,
                             &format!(
-                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={}",
+                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={} render_us={} damage_px={}",
                                 self.turn,
                                 timing::mono_us(),
                                 node.0,
                                 picture.width,
                                 picture.height,
-                                pane.scale
+                                pane.scale,
+                                parts.render.as_micros(),
+                                parts.pixels
                             ),
                         );
                     }
