@@ -2420,12 +2420,10 @@ impl<S: Stage> Shell<S> {
                         "x" => {
                             popup.rect.x = motion.to;
                             motion.to -= origin.0;
-                            popup.moving.0 = true;
                         }
                         "y" => {
                             popup.rect.y = motion.to;
                             motion.to -= origin.1;
-                            popup.moving.1 = true;
                         }
                         _ => {}
                     }
@@ -2627,6 +2625,14 @@ impl<S: Stage> Shell<S> {
 
     /// Plays `motion` on `node`. `false` when the compositor refused the write: the property keeps the value it has.
     pub fn animate(&mut self, node: Nid, motion: &Motion) -> bool {
+        // A size waiting for its picture writes the place with it: not the axis a motion plays on, which that write would end.
+        if let Some(popup) = self.popups.iter_mut().find(|popup| popup.node == node) {
+            match motion.property {
+                "x" => popup.moving.0 = true,
+                "y" => popup.moving.1 = true,
+                _ => {}
+            }
+        }
         let timing = Timed {
             seconds: motion.seconds,
             delay: motion.delay,

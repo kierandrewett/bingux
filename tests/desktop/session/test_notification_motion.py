@@ -410,7 +410,9 @@ def attempt_interrupt(session: Session, width: int, base, mode: str, delay: floa
     first = left_edge(session, width, base)
     time.sleep(0.8)
     second = left_edge(session, width, base)
-    held.move(point[0] + 14, point[1])  # a swipe, not a click: a click on a card is not what is tried here
+    # A swipe back, not a click and not on past the dismiss distance: a card held far out and pulled further is dismissed, as
+    # `NotificationStack.qml` does, and one pulled back goes back to its place.
+    held.move(point[0] - 14, point[1])
     time.sleep(0.2)
     let_go = held.release()
     time.sleep(2.5)
