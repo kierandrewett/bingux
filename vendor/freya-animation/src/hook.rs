@@ -1,5 +1,6 @@
 use std::{
     ops::Deref,
+    sync::OnceLock,
     time::{
         Duration,
         Instant,
@@ -10,6 +11,29 @@ use freya_core::prelude::*;
 
 /// Bingux patch: the most one tick may add to an animation's clock, two frames at 60 Hz.
 const MAX_TICK: Duration = Duration::from_millis(34);
+
+/// Bingux patch: one step of an animation's clock, as a probe sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct Tick {
+    /// How many times the animation has been run (`UseAnimation::runs`), so the steps of two runs are told apart.
+    pub run: usize,
+    /// The time since the animation's last step (since it was run, for the first step, which counts for nothing).
+    pub wall: Duration,
+    /// What the step added to the animation's clock: `wall`, at most [`MAX_TICK`], scaled by the animation clock's speed.
+    pub counted: Duration,
+    /// The animation's clock after the step, in milliseconds.
+    pub index: u128,
+    /// Whether this step ended the animation.
+    pub finished: bool,
+}
+
+static PROBE: OnceLock<fn(&Tick)> = OnceLock::new();
+
+/// Bingux patch: calls `probe` at every step of every animation of the process (once; a second call changes nothing). Off, a
+/// step costs one load.
+pub fn set_probe(probe: fn(&Tick)) {
+    let _ = PROBE.set(probe);
+}
 
 #[derive(Default, PartialEq, Clone, Debug)]
 pub struct AnimConfiguration {
@@ -273,6 +297,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
         let animation_task = spawn(async move {
             platform.send(UserEvent::RequestRedraw);
 
+            let run_number = *runs.peek();
             let mut index = 0u128;
             let mut prev_frame = Instant::now();
             let mut first_tick = true;
@@ -287,12 +312,12 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 // page mounting), and an uncapped delta let one slow frame eat
                 // most of a 320 ms slide: the page jumped to its end. A hitch
                 // now delays the animation by a frame or two instead.
-                let measured = prev_frame.elapsed();
+                let wall = prev_frame.elapsed();
                 let measured = if first_tick {
                     first_tick = false;
                     Duration::ZERO
                 } else {
-                    measured.min(MAX_TICK)
+                    wall.min(MAX_TICK)
                 };
                 let elapsed = animation_clock.correct_elapsed_duration(measured);
 
@@ -306,6 +331,16 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
 
                     is_finished
                 };
+
+                if let Some(probe) = PROBE.get() {
+                    probe(&Tick {
+                        run: run_number,
+                        wall,
+                        counted: elapsed,
+                        index,
+                        finished: is_finished,
+                    });
+                }
 
                 if is_finished {
                     let delay = match on_finish {

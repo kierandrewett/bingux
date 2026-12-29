@@ -50,12 +50,19 @@ use crate::theme::Tokens;
 mod animated_number;
 mod dwell;
 mod icon_morph;
+mod probe;
 mod slide;
 pub use animated_number::{AnimatedNumber, NumberFormat, animated_number};
 pub use dwell::{Dwell, DwellGate, use_dwell};
 pub(crate) use icon_morph::MorphGlyph;
 pub use icon_morph::{MORPH_SMALLEST, MORPH_TURN, MorphLayer, icon_morph, morph_layers};
 pub use slide::{SLIDE_DIM, SLIDE_MS, SlidePages, slide_layers, slide_pages};
+
+/// Starts the log of every animation step when `BINGUX_ANIM_LOG` names a file (see `probe`). Every window and every embed root
+/// calls it as it starts; a second call changes nothing.
+pub(crate) fn install_probe() {
+    probe::install();
+}
 
 /// The default duration of a motion, in milliseconds, before reduced motion.
 pub const MOVE_MS: u64 = 160;

@@ -679,6 +679,7 @@ impl Core {
         // mounts, which is what a start-up is for. The thread is the UI thread from the end of this function on.
         let began = Instant::now();
         crate::resilience::install();
+        crate::motion::install_probe();
         ensure_globals();
         super::pump_stage(7, began);
 
