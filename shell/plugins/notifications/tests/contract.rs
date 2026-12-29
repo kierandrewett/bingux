@@ -777,6 +777,56 @@ fn a_toast_is_made_past_the_right_edge_and_slides_in_with_its_first_picture() {
 }
 
 #[test]
+fn a_toast_whose_first_picture_is_refused_once_still_appears_and_slides_in() {
+    let mut s = setup();
+    s.rig.stage().refuse_pixels = usize::MAX;
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let node = toast_node(&s, 0);
+    assert!(
+        writes(&s, node, "x")
+            .iter()
+            .all(|(_, seconds)| seconds.is_none()),
+        "no slide plays without a picture"
+    );
+    assert!(
+        s.rig.shell.next_wake().is_some(),
+        "the shell asks to be woken to write the picture again"
+    );
+    s.rig.stage().refuse_pixels = 0;
+    s.rig.advance(Duration::from_millis(200));
+    let x = writes(&s, node, "x");
+    assert!(
+        x.iter()
+            .any(|(v, seconds)| near(*v, 0.0) && seconds.is_some_and(|d| near(d, 0.42))),
+        "the slide began with the retried picture: {x:?}"
+    );
+    let opacity = writes(&s, node, "opacity");
+    assert!(
+        opacity
+            .iter()
+            .any(|(v, seconds)| near(*v, 1.0) && seconds.is_some()),
+        "and the card fades in: {opacity:?}"
+    );
+}
+
+#[test]
+fn a_toast_whose_slide_the_compositor_cannot_play_is_shown_at_its_place() {
+    let mut s = setup();
+    s.rig.stage().refuse_timed = true;
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    let node = toast_node(&s, 0);
+    let x = writes(&s, node, "x");
+    assert_eq!(
+        x.last().map(|(v, _)| *v),
+        Some(0.0),
+        "the end value lands at once: {x:?}"
+    );
+    assert_eq!(s.rig.comp.number(node.0, "opacity"), 1.0);
+}
+
+#[test]
 fn a_press_on_a_toast_that_is_sliding_in_stops_it_where_it_is_drawn_and_the_swipe_goes_on_from_there()
  {
     let mut s = setup();
@@ -930,7 +980,7 @@ fn a_swipe_past_the_distance_dismisses_from_where_it_was_let_go() {
     );
     assert_eq!(
         s.hub.toast_keys(),
-        [key.clone()],
+        std::slice::from_ref(&key),
         "archived when it is gone"
     );
     let at = t0 + Duration::from_millis(430);

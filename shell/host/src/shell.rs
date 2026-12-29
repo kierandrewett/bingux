@@ -4047,7 +4047,7 @@ impl<S: Stage> Shell<S> {
             }
         }
         if let Some((entrance, to)) = opening.entrance {
-            self.animate(
+            let played = self.animate(
                 node,
                 &Motion {
                     property: "x",
@@ -4057,6 +4057,9 @@ impl<S: Stage> Shell<S> {
                     curve: entrance.curve,
                 },
             );
+            if !played {
+                let _ = self.stage.set(node, "x", Val::Num(to));
+            }
         }
     }
 }
