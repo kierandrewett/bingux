@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, imaging
 from bxdesktop.kdl import SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -519,6 +519,13 @@ def row_card_mask(scale: int = 1) -> np.ndarray:
     return mask
 
 
+def keep(session: Session, name: str, pixels: np.ndarray) -> None:
+    """Writes `pixels` (a crop of a frame) to the artefacts, for a failure to be looked at."""
+    path = session.artefacts / "failures"
+    path.mkdir(exist_ok=True)
+    imaging.Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).save(path / f"{name}.png")
+
+
 def tone_row_pixels(shot, card: tuple[int, int], scale: int = 1) -> np.ndarray:
     return region(
         shot, (card[0] + ROW_LEFT, card[1] + ROW_TOP, card[0] + ROW_LEFT + ROW[0], card[1] + ROW_TOP + ROW[1]), scale
@@ -555,9 +562,13 @@ def test_a_press_on_the_tone_button_that_is_open_never_draws_the_row_away(start)
     frames = recorder.stop()
     assert len(frames) >= 1
     mask = row_card_mask()
-    for frame in frames:
+    for index, frame in enumerate(frames):
         pixels = tone_row_pixels(frame.shot, card).astype(np.int16)
-        assert np.abs(pixels - opened)[mask].max() < 40, "a frame of the second press drew the row away"
+        worst = int(np.abs(pixels - opened)[mask].max())
+        if worst >= 40:
+            keep(session, "row-opened", opened)
+            keep(session, f"row-frame-{index}", pixels)
+        assert worst < 40, f"frame {index} of {len(frames)} of the second press drew the row away: {worst}"
     # A press on the grid closes it.
     session.click(card[0] + CARD[0] // 2, card[1] + GRID_TOP + 120, settle=0.8)
     closed = tone_row_pixels(session.capture(), card).astype(np.int16)
@@ -599,9 +610,11 @@ def frames_of_the_grid(session: Session, box: tuple[int, int, int, int], act) ->
     return [(frame.end, region(frame.shot, box).astype(np.int16)) for frame in recorder.stop()]
 
 
-def test_a_key_glides_the_grid_over_140_ms(start):
+def test_a_key_glides_the_grid_over_140_ms(request, start):
     """`EmojiPicker.qml:309-333`: the row the choice moved to comes into view over 140 ms, out cubic: some frame has the grid part of the
-    way, no frame moves it back, and it is at rest within the 140 ms (a few frames' grace) of the first frame that moved."""
+    way, no frame moves it back, and it is at rest within the 140 ms (a few frames' grace) of the first frame that moved. The software
+    renderer is reduced motion (the flat palette): there the row is in view at once, and no frame has it part of the way."""
+    jumps = request.config.getoption("--renderer") == "software"
     session, _ = start()
     open_card(session)
     card = card_at(session)
@@ -627,11 +640,20 @@ def test_a_key_glides_the_grid_over_140_ms(start):
         steps = [shift for _, shift in shifts]
         assert all(b >= a - 1 for a, b in zip(steps, steps[1:])), f"the grid moved back: {steps}"
         assert steps[-1] >= total - 1
-        if any(1 < shift < total - 1 for _, shift in shifts):
+        part_way = any(1 < shift < total - 1 for _, shift in shifts)
+        if jumps:
+            assert not part_way, f"reduced motion, and a frame has the grid part of the way: {steps}"
+            return
+        if part_way:
             seen = (shifts, moving, total)
             break
-        # Back up for another go: the motion is quicker than the frames of a loaded machine.
-        session.key("Up", settle=0.8)
+        # Back up for another go (the motion is quicker than the frames of a loaded machine): five keys up take the choice to the
+        # first row and the grid to the top, four down bring it back to the row before the one that scrolls.
+        for _ in range(5):
+            session.key("Up", settle=0.3)
+        time.sleep(0.5)
+        for _ in range(4):
+            session.key("Down", settle=0.3)
     assert seen is not None, "no frame ever showed the grid part of the way: it jumps instead of gliding"
     shifts, moving, total = seen
     done = min(at for at, shift in shifts if shift >= total - 1)
@@ -709,12 +731,18 @@ def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(sta
     session.click(*button, settle=0.5)
     frames = recorder.stop()
     assert len(frames) >= 1
-    for frame in frames:
+    mask = row_card_mask(scale)
+    for index, frame in enumerate(frames):
         pixels = tone_row_pixels(frame.shot, card, scale).astype(np.int16)
-        mask = row_card_mask(scale)
-        whole = np.abs(pixels - opened)[mask].max() < 40
-        gone = np.abs(pixels - closed)[mask].max() < 40
-        assert whole or gone, "a frame has the row half drawn"
+        from_open = int(np.abs(pixels - opened)[mask].max())
+        from_closed = int(np.abs(pixels - closed)[mask].max())
+        if from_open >= 40 and from_closed >= 40:
+            keep(session, "row-opened", opened)
+            keep(session, "row-closed", closed)
+            keep(session, f"row-frame-{index}", pixels)
+        assert from_open < 40 or from_closed < 40, (
+            f"frame {index} of {len(frames)} has the row half drawn: {from_open} from open, {from_closed} from closed"
+        )
     final = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
     assert np.abs(final - opened)[row_card_mask(scale)].max() < 40, "the last press opened the row"
 
