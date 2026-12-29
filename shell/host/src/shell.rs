@@ -47,6 +47,9 @@ const CLOSE_GRACE: Duration = Duration::from_millis(250);
 /// turn's own instant that frame is never due, and the content waited for some other event to turn (a badge that fades in stayed at
 /// 0 until the pointer moved). A frame 2 ms early is not seen; a frame that never comes is.
 const DUE_SLACK: Duration = Duration::from_millis(2);
+/// How long after a refused picture the first try again is, and the longest wait between tries (it doubles).
+const RETRY_FIRST: Duration = Duration::from_millis(50);
+const RETRY_LAST: Duration = Duration::from_secs(1);
 
 /// The most damage rectangles one write carries (`BUFFER_MAX_DAMAGE`).
 const MOST_DAMAGE: usize = 64;
@@ -1048,6 +1051,10 @@ pub struct Shell<S: Stage> {
     timing: Timing,
     /// A pane was left owed a picture because its turn was used up: the next turn is due at once.
     deferred: bool,
+    /// When to try again to write a picture the compositor refused, and how long the last wait was: a card whose picture is owed
+    /// must not wait for something else to wake the shell.
+    retry_at: Option<Instant>,
+    retry_wait: Duration,
     /// The pixels of pictures written so far in this turn (all its rounds).
     turn_pixels: u64,
     /// The turns taken so far, in the trace lines that say what was written in which turn.
@@ -1090,6 +1097,8 @@ impl<S: Stage> Shell<S> {
             notify: Arc::new(|| {}),
             timing: Timing::default(),
             deferred: false,
+            retry_at: None,
+            retry_wait: Duration::ZERO,
             turn_pixels: 0,
             turn: 0,
             on_wake: None,
@@ -1276,6 +1285,9 @@ impl<S: Stage> Shell<S> {
                 pane.ask();
             }
         }
+        if self.retry_at.is_some_and(|at| at <= now) {
+            self.retry_at = None;
+        }
         for round in 0..MOST_ROUNDS {
             let began = Instant::now();
             let events = self.stage.take_events();
@@ -1326,6 +1338,9 @@ impl<S: Stage> Shell<S> {
         let mut wake = self.settle;
         if self.deferred {
             wake = Some(Instant::now());
+        }
+        if let Some(at) = self.retry_at {
+            wake = Some(wake.map_or(at, |current| current.min(at)));
         }
         let mut sooner = |at: Option<Instant>| {
             if let Some(at) = at {
@@ -2406,7 +2421,9 @@ impl<S: Stage> Shell<S> {
                         );
                     }
                 }
-                Request::Zoom { node, zoom } => self.zoom(node, &zoom),
+                Request::Zoom { node, zoom } => {
+                    self.zoom(node, &zoom);
+                }
                 Request::Raise(node) => {
                     if let Err(error) = self.stage.insert_top(node) {
                         self.log(
@@ -2581,8 +2598,8 @@ impl<S: Stage> Shell<S> {
             })
     }
 
-    /// Plays `motion` on `node`.
-    pub fn animate(&mut self, node: Nid, motion: &Motion) {
+    /// Plays `motion` on `node`. `false` when the compositor refused the write: the property keeps the value it has.
+    pub fn animate(&mut self, node: Nid, motion: &Motion) -> bool {
         let timing = Timed {
             seconds: motion.seconds,
             delay: motion.delay,
@@ -2596,18 +2613,21 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: {} could not be animated: {error}", motion.property),
             );
+            return false;
         }
+        true
     }
 
-    /// Plays `zoom` on `node`: the scale is set to where it starts, then played to where it ends.
-    pub fn zoom(&mut self, node: Nid, zoom: &Zoom) {
+    /// Plays `zoom` on `node`: the scale is set to where it starts, then played to where it ends. `false` when a write was
+    /// refused: the scale is then wherever the writes left it.
+    pub fn zoom(&mut self, node: Nid, zoom: &Zoom) -> bool {
         let list = |scale: f64| vec![scale, scale, 1.0];
         if let Err(error) = self.stage.set(node, "scale", Val::List(list(zoom.from))) {
             self.log(
                 Level::Warn,
                 &format!("shell: a scale could not be written: {error}"),
             );
-            return;
+            return false;
         }
         let timing = Timed {
             seconds: zoom.seconds,
@@ -2622,7 +2642,9 @@ impl<S: Stage> Shell<S> {
                 Level::Warn,
                 &format!("shell: a scale could not be animated: {error}"),
             );
+            return false;
         }
+        true
     }
 
     // ---- mounted contents -------------------------------------------------------------------------------------------
@@ -3739,6 +3761,7 @@ impl<S: Stage> Shell<S> {
         let mut wrote = false;
         let mut opened: Vec<(Nid, Opening)> = Vec::new();
         let mut lost = Vec::new();
+        let mut refused = false;
         self.deferred = false;
         // Each pane that is to be painted ticks first, and what the ticks ask of the host about the rectangle of a card (another size
         // or place) is served before any picture is drawn: the picture is then drawn for the size it is written with, in this turn, and
@@ -3903,13 +3926,27 @@ impl<S: Stage> Shell<S> {
                 // The node is gone for good: writing again can only fail again, so the picture is not owed any more.
                 Err(error) if error.is_gone() => lost.push(node),
                 Err(error) => {
+                    // The first refusal of a run is a warning; the tries after it, a second apart at most, are only noted.
+                    let level = if self.retry_wait.is_zero() {
+                        Level::Warn
+                    } else {
+                        Level::Info
+                    };
                     self.stage.log(
-                        Level::Warn,
+                        level,
                         &format!("shell: a picture could not be written: {error}"),
                     );
                     pane.owed = Owed::Whole;
+                    refused = true;
                 }
             }
+        }
+        // A picture that was refused is owed still, and nothing else may be coming to wake the shell for it.
+        if refused {
+            self.retry_wait = (self.retry_wait * 2).clamp(RETRY_FIRST, RETRY_LAST);
+            self.retry_at = Some(now + self.retry_wait);
+        } else if wrote {
+            self.retry_wait = Duration::ZERO;
         }
         for (node, opening) in opened {
             self.play_opening(node, &opening);
@@ -3922,10 +3959,14 @@ impl<S: Stage> Shell<S> {
     }
 
     /// Starts the opening of a popup whose first picture has just been written: the fade, the zoom and the slide on its node.
+    ///
+    /// The card was made invisible, at the start of its motion, to wait for this. A write the compositor refuses must not leave it
+    /// so: each track that cannot be played lands its end value at once, so the card is shown whole, without its motion, and never
+    /// stays at its start while its opener thinks it is up.
     fn play_opening(&mut self, node: Nid, opening: &Opening) {
         let motion = opening.motion;
         if let Some(from) = opening.zoom {
-            self.zoom(
+            let played = self.zoom(
                 node,
                 &Zoom {
                     from,
@@ -3935,11 +3976,16 @@ impl<S: Stage> Shell<S> {
                     curve: motion.curve,
                 },
             );
+            if !played {
+                let _ = self
+                    .stage
+                    .set(node, "scale", Val::List(vec![1.0, 1.0, 1.0]));
+            }
         }
         let tracks = [(node, "opacity", Some(1.0)), (node, "y", opening.y)];
         for (target, property, to) in tracks {
             let Some(to) = to else { continue };
-            self.animate(
+            let played = self.animate(
                 target,
                 &Motion {
                     property,
@@ -3949,6 +3995,9 @@ impl<S: Stage> Shell<S> {
                     curve: motion.curve,
                 },
             );
+            if !played {
+                let _ = self.stage.set(target, property, Val::Num(to));
+            }
         }
     }
 }

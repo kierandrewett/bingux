@@ -1902,6 +1902,79 @@ fn a_card_that_is_somewhere_else_or_called_something_else_does_not_take_over_a_f
 }
 
 #[test]
+fn a_card_whose_first_picture_the_compositor_refuses_is_written_again_without_anything_waking_the_shell()
+ {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.stage().refuse_pixels = 1;
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert!(
+        timed_sets(rig, node, "opacity").is_empty(),
+        "the motion waits for the picture it plays on"
+    );
+    assert_eq!(
+        rig.comp.number(node.0, "opacity"),
+        0.0,
+        "and the card is not shown yet"
+    );
+    assert!(
+        rig.shell.next_wake().is_some(),
+        "the shell asks to be woken to write the picture again"
+    );
+    rig.advance(Duration::from_millis(200));
+    assert_eq!(
+        timed_sets(rig, node, "opacity").len(),
+        1,
+        "the picture went out at the wake and the card's motion began"
+    );
+    assert!(
+        rig.warnings().len() <= 1,
+        "one refusal, one warning: {:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn a_card_whose_motion_the_compositor_cannot_play_is_shown_whole() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.stage().refuse_timed = true;
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert_eq!(
+        rig.comp.number(node.0, "opacity"),
+        1.0,
+        "a card that was made invisible to wait for its motion is not left so"
+    );
+    let (_, y, _, _) = rect_of(rig, node);
+    assert_eq!(y, 32.0, "it is at its place");
+    assert_eq!(
+        rig.comp.value(node.0, "scale"),
+        Some(MirrorValue::List(vec![1.0, 1.0, 1.0])),
+        "at its size"
+    );
+}
+
+#[test]
 fn a_popups_opening_starts_with_its_first_picture_not_when_it_is_made() {
     let motion = PopupMotion {
         seconds: 0.16,
