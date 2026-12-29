@@ -729,9 +729,14 @@ impl Rig {
         }
     }
 
+    /// Starts the shell and takes the turns that make its surfaces and first pictures (the plugin host's own loop takes them after
+    /// the entry returns).
     pub fn start(&mut self) {
         self.shell.start(self.now);
         self.shell.stage().sync();
+        for _ in 0..4 {
+            self.turn();
+        }
     }
 
     /// Moves the clock by `by`, takes a turn and lets the compositor answer.
@@ -763,6 +768,27 @@ impl Rig {
             if self.now >= end {
                 return false;
             }
+            self.now = (self.now + TURN).max(Instant::now());
+            self.turn();
+        }
+        true
+    }
+
+    /// Takes a turn, then more, until the shell asks for no more (every frame a card wanted is painted, every animation it ran has
+    /// ended), and answers whether that happened within `within` of real time. The first turn reads what the compositor has delivered
+    /// and the shell has not yet seen, which is what the first answer depends on.
+    ///
+    /// A root's animations (a tween, a caret's fade) run on the machine's clock, not on the clock this rig moves by hand, so they
+    /// end after enough real time however many turns were taken. Each later turn waits 2 ms of real time and moves the clock as
+    /// [`Rig::until`] does.
+    pub fn rest(&mut self, within: Duration) -> bool {
+        let end = Instant::now() + within;
+        self.turn();
+        while self.shell.next_wake().is_some() {
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
             self.now = (self.now + TURN).max(Instant::now());
             self.turn();
         }

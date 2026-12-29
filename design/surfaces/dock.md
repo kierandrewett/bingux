@@ -56,17 +56,23 @@ All numbers are logical pixels.
   an export and an event as `bingux.notifications.apps`, each reader listens first and asks second). `visible` is the QML's
   `dock.visible`: the first data is in and `desktop.dock` is on. The value is in logical pixels, so the output's scale does not change
   it, and it applies to every output, as the QML's one number did. It is the settled edge: the QML's value moved with the 360 ms slide-in
-  (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report gives the
-  readers the QML's defaults (`Edge::absent`: 96, shown, which is the 104 every `dockSafeInset` property of the QML started with).
-  What each reader keeps clear of:
+  (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report (the plugin
+  is not loaded, has not answered yet, or has gone) lays out as the QML with `desktop.dock` off, the only no-dock state the QML had
+  (`Edge::absent`: 96, not visible). There `Dock` is not visible (`shell.qml:1324`: `visible: dock.startupReady &&
+profileSettings.dockEnabled`), and `dockTopFromBottom` (`Dock.qml:446`) keeps the value of a settled dock of the default size
+  (a 104 px window with the 88 px surface centred in it: 96 over the bottom), so each reader's own formula gives the QML's number:
+  104 for the cards (`shell.qml:334`), `max(104, 96)` = 104 for the popups (`shell.qml:541,574`), and 0 for search
+  (`shell.qml:209`, `dock.visible ? .. : 0`). Before the QML dock had started, `dockTopFromBottom` was near 0 while the surface slid in
+  (`enterOffset`, `Dock.qml:274`): a slide-in and not a layout, which the plugin's settled edge does not follow. What each reader keeps
+  clear of:
 
-    | Reader                                             | Room it keeps under it                          | QML                                  |
-    | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------ |
-    | OSD card (16 over it)                              | `top + 8` (`dockTopFromBottom + dockPadding`)   | `shell.qml:354`, `OsdSurface.qml:60` |
-    | Control centre, notification centre (history list) | `max(104, top)`                                 | `shell.qml:565,598`                  |
-    | Search                                             | `max(104, top)` while the dock is shown, else 0 | `shell.qml:211`                      |
+    | Reader                                             | Room it keeps under it                          | QML                                            |
+    | -------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------- |
+    | OSD card (16 over it)                              | `top + 8` (`dockTopFromBottom + dockPadding`)   | `OsdSurface.qml:60` (removed with the QML OSD) |
+    | Control centre, notification centre (history list) | `max(104, top)`                                 | `shell.qml:541,574`                            |
+    | Search (an open card follows it)                   | `max(104, top)` while the dock is shown, else 0 | `shell.qml:209`                                |
 
-    The workspace label stands over it as the OSD does (`shell.qml:355`). The sidebar does not read it: the QML's sidebar kept a constant
+    The workspace label stands over it as the OSD does (`shell.qml:334`). The sidebar does not read it: the QML's sidebar kept a constant
     `Theme.dockExclusiveHeight` while `desktop.dock` is on (`TerminalSidebar.qml:241`, `SidebarPanelWidget.qml:38`), and so does the
     plugin (`DOCK_CLEARANCE`, `bingux_shell_host::dock_edge::EXCLUSIVE_HEIGHT`). The plugins' `dock-clearance` settings are gone.
 

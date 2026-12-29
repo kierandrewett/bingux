@@ -12,13 +12,15 @@ but some window controls and shortcuts require Gnoblin.
 ## Install
 
 The supported source-install path is a managed per-user install. The shell's
-surfaces are Gnoblin plugins that link against Gnoblin's own libraries, so the
-build needs the Gnoblin install they are for:
+surfaces are Gnoblin plugins; they run in the Gnoblin you start the session with:
 
 ```sh
 make doctor
-make install-user GNOBLIN_PREFIX=/path/to/gnoblin
+make install-user
 ```
+
+`make install-user GNOBLIN_PREFIX=/path/to/gnoblin` links the plugins against the
+libraries of that install; without it the build links generated stand-ins.
 
 Everything is kept under `$XDG_DATA_HOME/bingux` (normally
 `~/.local/share/bingux`). Only convenience symlinks in `~/.local/bin` and

@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session, wlinput
-from bxdesktop.kdl import SessionConfig, native_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -64,10 +64,11 @@ def tools(plugin_stack):
 def start(request, plugin_stack, artifact_root, capture_binary, tools, tmp_path):
     sessions: list[Session] = []
 
-    def start(name: str = "", client: str | None = None) -> tuple[Session, Path]:
+    def start(name: str = "", client: str | None = None, reduced: bool = False) -> tuple[Session, Path]:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(native_plugin("bingux-capture", capture_binary),),
+            blocks=(Block("appearance", (("reduced-motion", True),)),) if reduced else (),
         )
         label = f"capture-{request.node.name}{name}"
         session = Session(
@@ -342,7 +343,10 @@ SHOTS = "/tmp/shots"
 
 def configure(session: Session, **changes) -> dict:
     answer = session.gnoblinctl("--json", "plugin", "call", "capture::configure", json.dumps(changes)).strip()
-    assert "error" not in answer.lower() or 'error":null' in answer, answer
+    # The reply's own `error` field, not the word anywhere in it: a status message may say "(os error 2)".
+    reply = json.loads(answer)
+    body = json.loads(reply["answer"]) if isinstance(reply.get("answer"), str) else reply
+    assert not reply.get("error") and not body.get("error"), answer
     return status(session)
 
 

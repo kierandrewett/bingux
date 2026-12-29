@@ -320,12 +320,8 @@ client is on `sp/installer`, not on `feat/shell-plugins`.
 Behaviours of the QML that no plugin or client has and no page above or in `design/surfaces` records as a gap or a decision
 (found while checking each claim against the code on `feat/shell-plugins`; this change does not port them):
 
-- **The dock's measured top edge.** `Dock.qml:446` (`dockTopFromBottom`) feeds the OSD (`shell.qml:565,598`), the notification
-  surface, the control centre, search (`shell.qml:211`, which is 0 while the dock is hidden) and the workspace change card
-  (`shell.qml:355`). No plugin publishes it: the OSD and the search take a `dock-clearance` setting (default 104), the workspace
-  change label takes the same key, the control centre `DOCK_ROOM` (`shell/plugins/control-centre/src/placement.rs:15`) and the sidebar
-  `DOCK_CLEARANCE` (`shell/plugins/sidebar/src/geometry.rs:34`) constants. A dock that has another height (the icon size) or is hidden
-  does not move them. `design/surfaces/osd.md` records it for the OSD only.
+- **The dock's measured top edge** is ported: the dock publishes it (`bingux_shell_host::dock_edge`) and the OSD, the workspace
+  change label, the control centre, the notification centre and search follow it. The sidebar keeps its constant, as the QML did.
 
 Ported since: the layout snapshot and one-time import (`control-centre` `import.rs`, which owns it because it writes `control_layout`; the dock answers `dock::layout` and the sidebar `sidebar::status` for their parts; `controls::layout-snapshot`, `binguxctl ipc shell layoutSnapshot`); the separate horizontal wheel on a table (tests in `crates/ui/src/desktop/tests.rs`, and `hscroll` in the session's virtual pointer); `shell windowMenu` (`window-tools::menu`, `binguxctl windows menu ID X Y`, `binguxctl ipc shell windowMenu PAYLOAD`; the QML handler called a `showRequest` that no file defined, so the payload fields are those of `WindowMenu.openNativeRequest`). The session manager's requests are in `control-centre` `bsm.rs`.
 
@@ -539,7 +535,18 @@ the numbers do not show. The rules instead:
     - A plugin's entry is held to the same 5 ms (`timed_entry`). The dock's took 0.85 s of CPU time (measured by `dock-laps entry`:
       0.85 s of it in the first root, built inside the entry before the warm-up thread had finished the process's fonts). Its pill
       is now a `LazyDock` that makes the root on the first turn after `prepare_thread` says the fonts are ready, and shows nothing
-      until then; the model, the renderer's caps and the output are known at once.
+      until then; the model, the renderer's caps and the output are known at once. The host's own start no longer runs the first turn
+      inside the entry either: `Shell::start` reads the renderer's capabilities and asks for a turn, and the surfaces (a turn that has
+      used its 3 ms slice leaves the first frames to the next) and the first pictures are made in turns that the entry posts, so
+      the entry holds the thread for the plugin's own set-up only. `shell-laps start` (over 1 ms of CPU) says where an entry's
+      time went; `shell-laps slot`, `shell-laps popup` and `shell-laps keyboard` do the same for a surface's first node, a
+      popup's opening and a popup's taking the keyboard, and a turn line's `requests_by=` names the kinds of request that took
+      0.3 ms or more of its `requests_us`.
+    - A popup whose look has a backdrop blur takes 5.3 to 9.1 ms of CPU time in the flush that waits for the compositor's answer to
+      the keyboard (`shell-laps keyboard`, `flush=`), whatever else its look holds; without the blur the flush takes 0.1 ms (153
+      popups, 88 without and 65 with the blur). The compositor applies a transaction on the plugin thread, and each write of a
+      `program` effect parses and validates its WGSL again, with no result kept by source (Gnoblin issue 931). The shell does not
+      work around it: the turn that opens such a popup is over the budget until the compositor keeps the result.
     - The sidebar's terminal (`bingux_ui::terminal`, the only plugin that links it) resolved its four faces and measured its cell in
       the first two turns of the panel: the view's first build took 37 to 60 ms of CPU (93 to 130 ms of wall time) and its first
       picture 66 to 105 ms, on a busy machine, software and GLES. The warm-up thread now makes the faces and the cell metrics in the
