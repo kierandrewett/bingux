@@ -7823,16 +7823,18 @@ fn solid_png(path: &std::path::Path, side: u32, rgb: [u8; 3]) {
 #[derive(PartialEq)]
 struct CoverSwap;
 
+const COVER_NAMES: [&str; 3] = ["red", "blue", "green"];
+
 impl Component for CoverSwap {
     fn render(&self) -> impl IntoElement {
-        let mut next = use_state(|| false);
+        let mut step = use_state(|| 0_usize);
         let dir = std::env::temp_dir();
-        let name = if next() { "blue" } else { "red" };
+        let name = COVER_NAMES[step().min(COVER_NAMES.len() - 1)];
         let path = dir.join(format!("bingux-cover-{}-{name}.png", std::process::id()));
         rect()
             .width(Size::px(200.0))
             .height(Size::px(200.0))
-            .on_press(move |_| next.set(true))
+            .on_press(move |_| step.set(step() + 1))
             .child(
                 crate::media::artwork(Some(path), "A song")
                     .cross_fade(true)
@@ -7845,21 +7847,29 @@ fn cover_swap() -> Element {
     CoverSwap.into_element()
 }
 
+/// The three covers, each one colour, written where [`CoverSwap`] reads them.
+fn write_covers() {
+    let dir = std::env::temp_dir();
+    let id = std::process::id();
+    for (name, rgb) in COVER_NAMES
+        .iter()
+        .zip([[230, 30, 30], [30, 30, 230], [30, 230, 30]])
+    {
+        solid_png(&dir.join(format!("bingux-cover-{id}-{name}.png")), 8, rgb);
+    }
+}
+
+/// A press on the picture that moves [`CoverSwap`] to its next cover and lets no time pass: [`Shot::press`] and [`Shot::release`]
+/// settle for 400 ms each, longer than the whole fade.
+fn next_cover(shot: &mut Shot) {
+    shot.shot.press((48.0, 48.0));
+    shot.shot.release((48.0, 48.0));
+}
+
 /// `AlbumArtwork.qml`: a new cover fades in over the old one along a straight line in 220 ms; half way both show.
 #[test]
 fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
-    let dir = std::env::temp_dir();
-    let id = std::process::id();
-    solid_png(
-        &dir.join(format!("bingux-cover-{id}-red.png")),
-        8,
-        [230, 30, 30],
-    );
-    solid_png(
-        &dir.join(format!("bingux-cover-{id}-blue.png")),
-        8,
-        [30, 30, 230],
-    );
+    write_covers();
     let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
     shot.shot.settle(Duration::from_millis(400));
     let at = |shot: &mut Shot| shot.at(48.0, 48.0);
@@ -7869,8 +7879,13 @@ fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
         "the red cover: {}",
         colour_to_hex(first)
     );
-    shot.press(48.0, 48.0);
-    shot.release(48.0, 48.0);
+    next_cover(&mut shot);
+    let start = at(&mut shot);
+    assert!(
+        start.r() > 200 && start.b() < 80,
+        "the old cover is still up on the frame the new one comes: {}",
+        colour_to_hex(start)
+    );
     shot.shot.settle(Duration::from_millis(110));
     let middle = at(&mut shot);
     assert!(
@@ -7883,6 +7898,52 @@ fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
     assert!(
         end.b() > 200 && end.r() < 80,
         "the blue cover: {}",
+        colour_to_hex(end)
+    );
+}
+
+/// A cover that comes while the last one is still fading in is no jump: on the frame it comes the picture is what it was, the
+/// fade of the layers under it turns round from where they are, and the new cover comes in over them.
+#[test]
+fn a_cover_that_comes_mid_fade_carries_on_from_what_is_on_screen() {
+    write_covers();
+    let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
+    shot.shot.settle(Duration::from_millis(400));
+    let at = |shot: &mut Shot| shot.at(48.0, 48.0);
+    next_cover(&mut shot);
+    shot.shot.settle(Duration::from_millis(110));
+    let before = at(&mut shot);
+    assert!(
+        before.r() > 60 && before.b() > 60,
+        "red and blue both show half way: {}",
+        colour_to_hex(before)
+    );
+    next_cover(&mut shot);
+    let after = at(&mut shot);
+    for (name, was, is) in [
+        ("red", before.r(), after.r()),
+        ("green", before.g(), after.g()),
+        ("blue", before.b(), after.b()),
+    ] {
+        assert!(
+            was.abs_diff(is) <= 12,
+            "the {name} of the picture holds on the frame the third cover comes: {} then {}",
+            colour_to_hex(before),
+            colour_to_hex(after)
+        );
+    }
+    shot.shot.settle(Duration::from_millis(110));
+    let later = at(&mut shot);
+    assert!(
+        later.g() > 60,
+        "the third cover is coming in: {}",
+        colour_to_hex(later)
+    );
+    shot.shot.settle(Duration::from_millis(500));
+    let end = at(&mut shot);
+    assert!(
+        end.g() > 200 && end.r() < 80 && end.b() < 80,
+        "the green cover: {}",
         colour_to_hex(end)
     );
 }
