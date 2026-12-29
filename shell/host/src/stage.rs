@@ -371,4 +371,9 @@ pub trait Stage {
     fn take_events(&mut self) -> Vec<Event>;
     /// Writes a line to the session's log.
     fn log(&mut self, level: Level, message: &str);
+    /// What the compositor said of the frames it shows, when the stage can hear it: the host moves the time of a frame it paints
+    /// by timer to the start of a refresh ([`crate::pace`]). A stage that cannot says `None` and the host paces itself.
+    fn pace(&self) -> Option<std::sync::Arc<crate::pace::Pace>> {
+        None
+    }
 }
