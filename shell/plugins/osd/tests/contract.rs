@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use bingux_shell_host::Nid;
 use bingux_shell_host::dock_edge::Edge;
+use bingux_shell_host::inset::Insets;
 use bingux_shell_osd::Osd;
 use bingux_shell_osd::state::Targets;
 use bingux_ui::desktop::OsdReading;
@@ -203,6 +204,43 @@ fn the_dock_edge_moves_the_card_with_the_dock_and_back_when_the_dock_goes() {
     osd.follow_dock(&Edge::absent());
     rig.turn();
     assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 120.0);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+/// The sidebar covers a side of the output: the host centres the card in what it leaves (`OsdSurface.qml:22-25`), and puts it back
+/// when the sidebar goes. The plugin's callback for `inset::follow` is empty because the host moves the node.
+#[test]
+fn a_covered_side_moves_the_card_into_the_room_that_is_left() {
+    let mut rig = Rig::new(&two_outputs());
+    setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let other = rig.node("bingux-osd HDMI-A-1");
+    let (x, y) = (rig.comp.number(node.0, "x"), rig.comp.number(node.0, "y"));
+    assert_eq!(x, 780.0);
+    let handle = rig.shell.handle();
+    handle.set_output_insets(
+        "DP-1",
+        Insets {
+            left: 400,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    // The room is 400..1920 wide: 1520, so the 360 px card stands at 400 + 580.
+    assert_eq!(rig.comp.number(node.0, "x"), 980.0);
+    assert_eq!(
+        rig.comp.number(node.0, "y"),
+        y,
+        "only the covered side moves it"
+    );
+    assert_eq!(
+        rig.comp.number(other.0, "x"),
+        1920.0 + 460.0,
+        "the other output keeps its place"
+    );
+    handle.set_output_insets("DP-1", Insets::default());
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "x"), x, "the card goes back");
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
