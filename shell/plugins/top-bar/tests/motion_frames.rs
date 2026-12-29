@@ -4,6 +4,9 @@
 //! `MOTIONFRAME` lines. `BINGUX_MEASURE_SCALE` sets the scale of the output the popup is drawn for (1 by default); with
 //! `BINGUX_ANIM_LOG=FILE` the animation clock's steps go to `FILE` beside it, on the same clock as `mono_us`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::timing::{mono_us, thread_cpu};
@@ -21,10 +24,44 @@ fn scale() -> f64 {
         .unwrap_or(1.0)
 }
 
+/// A thread that runs until `stop` is set and returns the stalls it saw: `(kind, mono_us at the end of the stall, ms)`.
+fn hiccup_watcher(
+    stop: Arc<AtomicBool>,
+    sleeping: bool,
+) -> JoinHandle<Vec<(&'static str, u64, f64)>> {
+    std::thread::spawn(move || {
+        let mut stalls = Vec::new();
+        let mut last = mono_us();
+        while !stop.load(Ordering::Relaxed) {
+            if sleeping {
+                std::thread::sleep(Duration::from_millis(1));
+            } else {
+                std::hint::spin_loop();
+            }
+            let now = mono_us();
+            let gap_ms = (now - last) as f64 / 1000.0;
+            if gap_ms > if sleeping { 6.0 } else { 5.0 } {
+                stalls.push((if sleeping { "sleep" } else { "spin" }, now, gap_ms));
+            }
+            last = now;
+        }
+        stalls
+    })
+}
+
 #[test]
 #[ignore = "a measurement"]
 fn the_frames_of_a_month_switch_cost_and_come() {
     let mut calendar = Calendar::at_scale(scale());
+    let stop = Arc::new(AtomicBool::new(false));
+    let watchers: Vec<_> = if std::env::var("BINGUX_MEASURE_HICCUPS").is_ok_and(|v| v == "1") {
+        [false, true]
+            .into_iter()
+            .map(|sleeping| hiccup_watcher(stop.clone(), sleeping))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // This tree paints every frame whole and compares it with the last for the damage, as a session does.
     let (width, height) = calendar.root.pixel_size();
     eprintln!("MOTIONFRAME picture={width}x{height} scale={}", scale());
@@ -81,5 +118,11 @@ fn the_frames_of_a_month_switch_cost_and_come() {
         }
         // Whatever is left of the motion settles before the next switch.
         calendar.settle();
+    }
+    stop.store(true, Ordering::Relaxed);
+    for watcher in watchers {
+        for (kind, at, ms) in watcher.join().expect("a hiccup watcher") {
+            eprintln!("HICCUP kind={kind} mono_us={at} ms={ms:.1}");
+        }
     }
 }
