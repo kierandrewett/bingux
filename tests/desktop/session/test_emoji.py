@@ -716,8 +716,8 @@ def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(sta
     open_card(session)
     card = card_at(session)
     button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
-    # A press outside the row that chooses nothing: the card's bottom padding (a press on a tile would choose it and close the card).
-    outside = (card[0] + CARD[0] // 2, card[1] + CARD[1] - 6)
+    # A press outside the row that chooses nothing: the footer (a press on a tile would choose it and close the card).
+    outside = (card[0] + CARD[0] // 2, card[1] + CARD[1] - PAD - 16)
     closed = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
     session.click(*button, settle=0.8)
     opened = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
