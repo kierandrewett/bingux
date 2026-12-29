@@ -432,6 +432,10 @@ fn a_menu_the_toolkit_reveals_grows_about_the_point_it_names_over_the_time_it_na
     let bar = rig.node("bar DP-1");
     rig.comp.clear_sent();
     let card = open_menu_on_bar(&mut rig, bar);
+    // The motion starts with the card's first picture, which a turn after it is up may not have written yet.
+    for _ in 0..30 {
+        rig.advance(FRAME);
+    }
     // `DockPointMenu.qml`: from 0.9 about the card's top left corner, 80 ms.
     assert_eq!(
         (

@@ -81,3 +81,10 @@ def test_the_opacity_and_width_are_read_from_a_frame():
     assert readings[2].at == pytest.approx(0.21)
     assert motion.width_of(final, blank, REGION) == 40
     assert [r.opacity for r in motion.in_motion(readings)] == [readings[1].opacity]
+
+
+def test_a_card_that_is_up_fades_out_from_full_when_it_is_closed():
+    out = motion.simulate([motion.Request(1.0, 0.0)], 0.0, [0.5, 1.06, 2.0], up=True)
+    assert out[0] == (1.0, 1.0)
+    assert out[1][0] == pytest.approx(1.0 - motion.out_cubic(0.5))
+    assert out[2] == (0.0, 1.0)

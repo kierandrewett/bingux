@@ -44,28 +44,30 @@ def simulate(
     open_seconds: float = OPEN_SECONDS,
     close_seconds: float = CLOSE_SECONDS,
     from_scale: float = FROM_SCALE,
+    up: bool = False,
 ) -> list[tuple[float, float]]:
     """The (opacity, scale) of the card at each of `times`, when each request starts its motion `delay` seconds after it was made.
 
     A request starts a fade from the opacity the card has to its target along out cubic: 0 or 1, over the open or the close time. An
     open also starts the scale on the way to 1, from the scale it has (0.9 for a card that was not up); a close leaves the scale
-    alone.
+    alone. The card is up (whole, at scale 1) before the first request when `up` is true and gone otherwise.
     """
+    initial = (1.0, 1.0) if up else (0.0, from_scale)
     segments: list[tuple[float, float, float, float, float, float]] = []
     # Each segment: start time, duration, opacity from and to, scale from and to; what it starts from is the value the segment
     # before it has reached by then.
     for request in sorted(requests, key=lambda r: r.at):
         start = request.at + delay
-        opacity, scale = _value(segments, start, from_scale)
+        opacity, scale = _value(segments, start, initial)
         seconds = open_seconds if request.to >= 0.5 else close_seconds
         scale_to = 1.0 if request.to >= 0.5 else scale
         segments.append((start, seconds, opacity, request.to, scale, scale_to))
-    return [_value(segments, t, from_scale) for t in times]
+    return [_value(segments, t, initial) for t in times]
 
 
-def _value(segments, t: float, scale: float) -> tuple[float, float]:
-    """The (opacity, scale) at `t`: that of the last segment that has started, or a card that is not there, at `scale`."""
-    current = (0.0, scale)
+def _value(segments, t: float, initial: tuple[float, float]) -> tuple[float, float]:
+    """The (opacity, scale) at `t`: that of the last segment that has started, or `initial` before any has."""
+    current = initial
     for start, seconds, o_from, o_to, s_from, s_to in segments:
         if t < start:
             break
@@ -78,6 +80,8 @@ def _value(segments, t: float, scale: float) -> tuple[float, float]:
 class Reading:
     """One frame: when (the middle of its bracket), how opaque the card was in it, how wide, and the row its top edge is on."""
 
+    begin: float
+    end: float
     at: float
     opacity: float
     width: float | None
@@ -110,6 +114,8 @@ def read(
         shown = columns.size > 0
         readings.append(
             Reading(
+                frame.begin,
+                frame.end,
                 (frame.begin + frame.end) / 2,
                 opacity,
                 float(columns[-1] - columns[0] + 1) if shown else None,
