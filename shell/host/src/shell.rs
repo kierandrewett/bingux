@@ -960,6 +960,9 @@ struct PopupState {
     size_pending: bool,
     /// Whether `x` or `y` was asked for while the size waited: they go out with it.
     place_pending: bool,
+    /// Whether a timed move of `x` or of `y` was started while the size waited: the pending place must not write that axis again
+    /// (it would end the move at once, at the place the move is going to).
+    moving: (bool, bool),
 }
 
 /// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
@@ -2417,10 +2420,12 @@ impl<S: Stage> Shell<S> {
                         "x" => {
                             popup.rect.x = motion.to;
                             motion.to -= origin.0;
+                            popup.moving.0 = true;
                         }
                         "y" => {
                             popup.rect.y = motion.to;
                             motion.to -= origin.1;
+                            popup.moving.1 = true;
                         }
                         _ => {}
                     }
@@ -2933,6 +2938,7 @@ impl<S: Stage> Shell<S> {
             views: Vec::new(),
             size_pending: false,
             place_pending: false,
+            moving: (false, false),
         });
         if self.timing.every() {
             let seen = self
@@ -3137,10 +3143,12 @@ impl<S: Stage> Shell<S> {
         let value = match property {
             "x" => {
                 popup.rect.x = value;
+                popup.moving.0 = false;
                 value - origin.0
             }
             "y" => {
                 popup.rect.y = value;
+                popup.moving.1 = false;
                 value - origin.1
             }
             _ => value,
@@ -3921,6 +3929,7 @@ impl<S: Stage> Shell<S> {
                     {
                         popup.size_pending = false;
                         let place = std::mem::take(&mut popup.place_pending);
+                        let moving = std::mem::take(&mut popup.moving);
                         let rect = popup.rect;
                         let origin = popup.clip_origin.unwrap_or_else(|| {
                             self.outputs
@@ -3931,8 +3940,8 @@ impl<S: Stage> Shell<S> {
                         let writes = [
                             ("width", rect.width, true),
                             ("height", rect.height, true),
-                            ("x", rect.x - origin.0, place),
-                            ("y", rect.y - origin.1, place),
+                            ("x", rect.x - origin.0, place && !moving.0),
+                            ("y", rect.y - origin.1, place && !moving.1),
                         ];
                         for (property, value) in writes
                             .into_iter()
