@@ -308,8 +308,6 @@ pub enum DeskMotion {
     SwitchWidth,
     /// A digit of a rolling number slides (`RollingNumber.qml`, 140).
     Roll,
-    /// The emoji grid brings the chosen row into view (`EmojiPicker.qml:309-333`, `gridScroll`, 140).
-    GridScroll,
     /// A capture marker turns to the accent, the edge line of its handle shows, and the toolbar dims while a region is
     /// dragged (`CaptureRegionMarker.qml:14-18`, `CaptureTool.qml:926-931,1065-1075`, 100).
     CaptureMarker,
@@ -353,7 +351,7 @@ impl DeskMotion {
             DeskMotion::SessionExit => 360,
             DeskMotion::Press | DeskMotion::SwitchWidth => 80,
             DeskMotion::SwitchTravel | DeskMotion::CaptureMarker => 100,
-            DeskMotion::Roll | DeskMotion::GridScroll => 140,
+            DeskMotion::Roll => 140,
             DeskMotion::MarqueeDwell => 500,
             DeskMotion::MarqueeRest => 800,
         }

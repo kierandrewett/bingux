@@ -25,6 +25,9 @@ use crate::typography::TextStyle;
 #[path = "greeter_tests.rs"]
 mod greeter_tests;
 
+#[path = "emoji_tests.rs"]
+mod emoji_tests;
+
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
 
@@ -772,7 +775,6 @@ fn the_durations_are_themes() {
         (SwitchTravel, 100),
         (SwitchWidth, 80),
         (Roll, 140),
-        (GridScroll, 140),
         (CaptureMarker, 100),
         (CapturePage, 160),
         (CaptureResize, 180),

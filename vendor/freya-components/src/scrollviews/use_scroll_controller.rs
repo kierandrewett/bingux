@@ -190,7 +190,9 @@ impl ScrollController {
     }
 
     fn bounded_position(&self, position: i32, direction: Direction) -> i32 {
-        let Some((content_size, viewport_size)) = *self.bounds.read() else {
+        // Bingux patch: a write is not a reader. `read` here made every effect that scrolls (`scroll_to_y` in a side effect) listen
+        // to the bounds, which the scroll view sets on each layout, and run again with its old position after the wheel moved it.
+        let Some((content_size, viewport_size)) = *self.bounds.peek() else {
             return position;
         };
 
@@ -199,6 +201,25 @@ impl ScrollController {
             Direction::Vertical => (content_size.height, viewport_size.height),
         };
         get_corrected_scroll_position(content_size, viewport_size, position as f32) as i32
+    }
+
+    /// Bingux patch: the position the content is at, read without listening to it: `(x, y)` in pixels, as the tuple the controller
+    /// converts to. For an owner that moves the content from an effect or an event and must not run again when the wheel does.
+    pub fn offset(&self) -> (i32, i32) {
+        *self.scroll.peek()
+    }
+
+    /// Bingux patch: scrolls the vertical axis to `to` pixels the way an arrow key does in a scroll view: the content glides there
+    /// from where it is drawn now, a glide that is under way carrying on from its place. Returns whether the position changed.
+    pub fn glide_to_y(&mut self, to: i32) -> bool {
+        let (x, y) = self.offset();
+        let from = if self.task.peek().is_some() {
+            self.damp.peek().position
+        } else {
+            Point2D::new(x as f32, y as f32)
+        };
+        self.animate_from(from);
+        self.scroll_to_y(to)
     }
 
     /// Scrolls `scroll_direction` to `scroll_position`.
@@ -398,7 +419,7 @@ impl ScrollController {
     }
 
     fn start(&mut self, current: Point2D, velocity: Option<Vector2D>, smooth_time: f32) {
-        let is_animating = self.task.read().is_some();
+        let is_animating = self.task.peek().is_some();
         {
             let mut damp = self.damp.write();
             damp.smooth_time = smooth_time;
