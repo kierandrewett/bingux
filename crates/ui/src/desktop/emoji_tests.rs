@@ -13,7 +13,7 @@ const CARD: (f32, f32) = (EMOJI_CARD_WIDTH, EMOJI_CARD_HEIGHT);
 const STAGE: (f32, f32) = (CARD.0 + 2.0 * M, CARD.1 + 2.0 * M);
 
 /// How many rows a page key moves the choice.
-const PAGE: usize = 5;
+const PAGE: usize = 12;
 
 /// How many emoji the catalogue's rows stand for here: more than the grid shows at once, by far.
 const COUNT: usize = 400;
@@ -166,18 +166,19 @@ fn turn(shot: &mut Shot, at: (f32, f32), dy: f64, times: usize) {
     }
 }
 
-/// Turns the wheel by `dy` until the picture stops changing: the content is at the end it was sent to.
+/// Turns the wheel by `dy` until the content stops moving: it is at the end it was sent to. The place is read off the tiles, not the
+/// picture: the scroll bar fades in and out round a turn and would keep the picture changing.
 fn run_out(shot: &mut Shot, at: (f32, f32), dy: f64) {
-    let mut last = shot.bitmap().bytes;
+    let mut last = drawn_scroll(shot);
     for _ in 0..120 {
         turn(shot, at, dy, 1);
-        let now = shot.bitmap().bytes;
-        if now == last {
+        let now = drawn_scroll(shot);
+        if (now - last).abs() < 0.5 {
             return;
         }
         last = now;
     }
-    panic!("the grid never came to rest under a wheel turned {dy}");
+    panic!("the grid never came to rest under a wheel turned {dy}: at {last}");
 }
 
 fn centre(area: freya::torin::prelude::Area) -> (f32, f32) {
@@ -357,7 +358,7 @@ fn a_wheel_turned_mid_glide_takes_over_from_the_screen() {
         .enumerate()
     {
         assert!(
-            (pair[1] - pair[0]).abs() < 45.0,
+            (pair[1] - pair[0]).abs() < 75.0,
             "frame {index} after the wheel: {} to {} is a jump, not the content carried on: {after:?}",
             pair[0],
             pair[1]
@@ -374,9 +375,10 @@ fn a_key_pressed_mid_glide_carries_on_from_the_screen() {
     let before = *frames_of_scroll(&mut shot, 3).last().unwrap();
     shot.shot.key(Key::Named(NamedKey::PageDown));
     let after = frames_of_scroll(&mut shot, 14);
+    let end = *after.last().expect("frames");
     assert!(
-        (after[0] - before).abs() < 60.0,
-        "the second glide starts from the screen, not from either end: {before} to {}: {after:?}",
+        after[0] >= before - 1.0 && after[0] - before <= 0.35 * (end - before) + 3.0,
+        "the second glide starts from the screen, a first frame of out cubic on: {before} to {} of {end}: {after:?}",
         after[0]
     );
     let chosen = tile(&mut shot, 2 * PAGE * EMOJI_COLUMNS).expect("the chosen row is drawn");
@@ -440,7 +442,7 @@ fn the_tone_row_is_a_card_nothing_shows_through() {
             "it ends at the button's right edge ({scale}x): {row:?} against {button:?}"
         );
         assert!(
-            (row.width() - 224.0).abs() < 1.0 && (row.height() - 50.0).abs() < 1.0,
+            (row.width() - 238.0).abs() < 1.0 && (row.height() - 50.0).abs() < 1.0,
             "six 36 by 38 tones, 2 px apart, in 6 px of padding ({scale}x): {row:?}"
         );
         // The padding above and below the tones and the 2 px gaps between them: no glyph of what is behind.

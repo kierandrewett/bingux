@@ -399,9 +399,9 @@ def test_a_choice_is_typed_into_foot(start):
 PAD = 16
 GRID_TOP = PAD + 40 + 8 + 32 + 8
 GRID_BOTTOM = CARD[1] - PAD - 8 - 16
-ROW_LEFT = CARD[0] - PAD - 224
+ROW_LEFT = CARD[0] - PAD - 238
 ROW_TOP = PAD + 40 + 4
-ROW = (224, 50)
+ROW = (238, 50)
 TONE_BUTTON = (CARD[0] - PAD - 20, PAD + 20)
 
 
@@ -452,6 +452,9 @@ def test_the_wheel_scrolls_the_grid(start, scale):
         np.abs(region(rest, head, scale).astype(np.int16) - region(scrolled, head, scale).astype(np.int16)).max() < 40
     )
     session.scroll(-3, settle=0.8)
+    # The pointer chooses the tile under it when it moves, not when the grid moves under it: touch it again, and let the bar fade.
+    session.move(centre[0] + 1, centre[1], settle=0.2)
+    session.move(*centre, settle=1.8)
     back = region(session.screenshot("grid-back"), box, scale).astype(np.int16)
     assert float((np.abs(before - back).max(axis=-1) > 24).mean()) < 0.02, "the grid returns to the top"
 
@@ -591,8 +594,8 @@ def test_a_key_glides_the_grid_over_140_ms(start):
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
-    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
-    # Rows 0 to 4 are whole in the grid; the fifth key brings row 5 in, a little under half a row up.
+    # The pointer is left alone: it would choose a tile where it stands. Rows 0 to 4 are whole in the grid; the fifth key brings row 5
+    # in, a little under half a row up.
     for _ in range(4):
         session.key("Down", settle=0.3)
     seen = None
@@ -626,7 +629,6 @@ def test_keys_pressed_in_a_run_carry_the_grid_on_from_the_screen(start):
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
-    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
     for _ in range(4):
         session.key("Down", settle=0.3)
     before = region(session.capture(), box).astype(np.int16)
@@ -645,12 +647,11 @@ def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start
     card = card_at(session)
     box = grid_box(card)
     session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
-    for _ in range(4):
-        session.key("Down", settle=0.3)
     before = region(session.capture(), box).astype(np.int16)
 
     def act() -> None:
-        for _ in range(4):
+        # The pointer chose row 2; six keys take the choice to row 8, which is 169 px of scroll.
+        for _ in range(6):
             session.key("Down", settle=0.03)
         session.scroll(-2, settle=0.05)
 
