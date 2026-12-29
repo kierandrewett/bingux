@@ -708,7 +708,7 @@ fn the_card_has_four_38_px_rows_a_translucent_fill_the_qml_s_edges_and_a_fade_in
 fn the_card_grows_from_0_9_about_its_top_middle_while_it_fades_in() {
     let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], true);
     let card = open_menu(&mut setup, 700.0, 500.0);
-    let sets = |timed: bool| -> Vec<(Vec<f64>, Option<f64>)> {
+    let sets = |setup: &Setup, timed: bool| -> Vec<(Vec<f64>, Option<f64>)> {
         setup
             .rig
             .comp
@@ -729,12 +729,12 @@ fn the_card_grows_from_0_9_about_its_top_middle_while_it_fades_in() {
             .collect()
     };
     assert_eq!(
-        sets(false),
+        sets(&setup, false),
         [(vec![0.9, 0.9, 1.0], None)],
         "it opens at 0.9"
     );
     assert_eq!(
-        sets(true),
+        sets(&setup, true),
         [(vec![1.0, 1.0, 1.0], Some(0.16))],
         "and grows to full size in the fade's time"
     );
@@ -751,7 +751,7 @@ fn the_card_grows_from_0_9_about_its_top_middle_while_it_fades_in() {
         "the corner is at the pointer"
     );
     press_key(&mut setup.rig, card, "Escape");
-    assert_eq!(sets(true).len(), 1, "closing plays no zoom");
+    assert_eq!(sets(&setup, true).len(), 1, "closing plays no zoom");
     assert_eq!(setup.rig.warnings(), Vec::<String>::new());
 }
 

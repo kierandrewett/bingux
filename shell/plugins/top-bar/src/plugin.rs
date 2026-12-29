@@ -373,14 +373,12 @@ impl Plugin {
             }
             Verdict::Pass
         });
-        match installed {
-            Ok(subscription) => {
-                let _ = subscription.keep();
-            }
-            Err(error) => self.host.say(
+        // Dropping the subscription leaves the filter in place for the plugin's life (`scoped` is the guard that unsubscribes).
+        if let Err(error) = installed {
+            self.host.say(
                 LogLevel::Warn,
                 &format!("top-bar: Super let go cannot be heard, so the layouts' menu does not wait for it: {error}"),
-            ),
+            );
         }
     }
 
