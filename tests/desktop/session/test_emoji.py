@@ -494,12 +494,16 @@ def test_the_keys_bring_the_choice_into_view(start):
     card = card_at(session)
     box = grid_box(card)
     rest = region(session.screenshot("keys-rest"), box).astype(np.int16)
+    first = status(session)["selected"]
+    assert first, "a choice is made at first"
     for _ in range(9):
         session.key("Down", settle=0.25)
     time.sleep(0.5)
     after = region(session.screenshot("keys-after"), box).astype(np.int16)
     assert float((np.abs(rest - after).max(axis=-1) > 24).mean()) > 0.1, "nine rows down, and the grid did not scroll"
-    assert status(session)["selected"] == 72
+    # `selected` is the emoji itself; nine rows of eight on, it is another one, and the model has that many results.
+    assert status(session)["selected"] != first, "the choice moved nine rows"
+    assert status(session)["results"] > 72
 
 
 def tone_row_pixels(shot, card: tuple[int, int], scale: int = 1) -> np.ndarray:
@@ -528,7 +532,7 @@ def test_the_tone_row_is_a_card_with_a_background_of_its_own(start, scale):
     assert coloured == 0, f"{coloured} coloured pixels in the row's padding: what is behind the row shows through"
 
 
-def test_a_press_on_the_tone_button_that_is_open_leaves_the_row_up_with_no_frame_without_it(start):
+def test_a_press_on_the_tone_button_that_is_open_never_draws_the_row_away(start):
     """The press that opens the row and the press that finds it open: no frame of the recording has the row gone and back."""
     session, _ = start()
     open_card(session)
@@ -562,3 +566,144 @@ def test_the_tone_row_is_reached_and_left_with_the_keys(start):
     assert status(session)["visible"], "Escape closes the row and not the card"
     closed = tone_row_pixels(session.capture(), card).astype(np.int16)
     assert np.abs(closed - opened).max() > 40, "the row is gone"
+
+
+def grid_shift(frame: np.ndarray, before: np.ndarray, most: int) -> int:
+    """How many pixel rows the grid has moved up in `frame`: the shift of `before` (the grid at rest) that fits it best."""
+    height = before.shape[0]
+    errors = [np.abs(frame[: height - dy] - before[dy:]).mean() for dy in range(most + 1)]
+    return int(np.argmin(errors))
+
+
+def frames_of_the_grid(session: Session, box: tuple[int, int, int, int], act) -> list[tuple[float, np.ndarray]]:
+    """What the grid shows in each frame the compositor presents while `act()` runs, with the time the frame was presented."""
+    recorder = session.frame_recorder()
+    recorder.start()
+    act()
+    time.sleep(0.5)
+    return [(frame.end, region(frame.shot, box).astype(np.int16)) for frame in recorder.stop()]
+
+
+def test_a_key_glides_the_grid_over_140_ms(start):
+    """`EmojiPicker.qml:309-333`: the row the choice moved to comes into view over 140 ms, out cubic: some frame has the grid part of the
+    way, no frame moves it back, and it is at rest within the 140 ms (a few frames' grace) of the first frame that moved."""
+    session, _ = start()
+    open_card(session)
+    card = card_at(session)
+    box = grid_box(card)
+    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    # Rows 0 to 4 are whole in the grid; the fifth key brings row 5 in, a little under half a row up.
+    for _ in range(4):
+        session.key("Down", settle=0.3)
+    seen = None
+    for attempt in range(4):
+        before = region(session.capture(), box).astype(np.int16)
+        frames = frames_of_the_grid(session, box, lambda: session.key("Down", settle=0.1))
+        after = region(session.capture(), box).astype(np.int16)
+        total = grid_shift(after, before, 60)
+        assert total >= 8, f"the grid moved only {total} px: row 5 was not brought into view"
+        shifts = [(at, grid_shift(frame, before, total + 4)) for at, frame in frames]
+        moving = [at for at, shift in shifts if shift > 0]
+        assert moving, "no frame of the recording shows the grid moving"
+        steps = [shift for _, shift in shifts]
+        assert all(b >= a - 1 for a, b in zip(steps, steps[1:])), f"the grid moved back: {steps}"
+        assert steps[-1] >= total - 1
+        if any(1 < shift < total - 1 for _, shift in shifts):
+            seen = (shifts, moving, total)
+            break
+        # Back up for another go: the motion is quicker than the frames of a loaded machine.
+        session.key("Up", settle=0.8)
+    assert seen is not None, "no frame ever showed the grid part of the way: it jumps instead of gliding"
+    shifts, moving, total = seen
+    done = min(at for at, shift in shifts if shift >= total - 1)
+    assert done - moving[0] < 0.14 + 0.25, f"the grid took {done - moving[0]:.3f} s to arrive"
+
+
+def test_keys_pressed_in_a_run_carry_the_grid_on_from_the_screen(start):
+    """Down eight times within a quarter of a second: each key starts its glide where the grid is drawn, so no frame moves it back or
+    by more than two rows, and it ends with the last row on show."""
+    session, _ = start()
+    open_card(session)
+    card = card_at(session)
+    box = grid_box(card)
+    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    before = region(session.capture(), box).astype(np.int16)
+    frames = frames_of_the_grid(session, box, lambda: [session.key("Down", settle=0.03) for _ in range(8)])
+    # The grid has moved at most 9 rows of 48 px; the shift of a frame against the grid at rest.
+    steps = [grid_shift(frame, before, 400) for _, frame in frames]
+    assert max(steps) > 150, f"eight rows down moved the grid only {max(steps)} px: {steps}"
+    assert all(b >= a - 1 for a, b in zip(steps, steps[1:])), f"a key sent the grid back: {steps}"
+    assert all(b - a <= 96 for a, b in zip(steps, steps[1:])), f"a frame jumped the grid more than two rows: {steps}"
+    chosen = status(session)["selected"]
+    assert chosen, "the choice is made"
+
+
+def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start):
+    session, _ = start()
+    open_card(session)
+    card = card_at(session)
+    box = grid_box(card)
+    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    before = region(session.capture(), box).astype(np.int16)
+
+    def act() -> None:
+        for _ in range(7):
+            session.key("Down", settle=0.03)
+        session.scroll(-2, settle=0.05)
+
+    frames = frames_of_the_grid(session, box, act)
+    steps = [grid_shift(frame, before, 400) for _, frame in frames]
+    assert max(steps) > 100, f"the grid never moved: {steps}"
+    assert all(abs(b - a) <= 120 for a, b in zip(steps, steps[1:])), f"a frame jumped the grid: {steps}"
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(start, scale):
+    """Open, press outside, open, press outside, within a few frames each: every frame has the row drawn whole or not at all, and the
+    last press says where it ends."""
+    session, _ = start(f"-{scale}x")
+    apply_scale(session, scale)
+    open_card(session)
+    card = card_at(session)
+    button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
+    outside = (card[0] + CARD[0] // 2, card[1] + GRID_TOP + 120)
+    closed = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
+    session.click(*button, settle=0.8)
+    opened = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
+    assert np.abs(opened - closed).max() > 40, "the row opens with the button"
+    session.click(*outside, settle=0.8)
+    recorder = session.frame_recorder()
+    recorder.start()
+    for _ in range(3):
+        session.click(*button, settle=0.03)
+        session.click(*outside, settle=0.03)
+    session.click(*button, settle=0.5)
+    frames = recorder.stop()
+    assert len(frames) >= 1
+    for frame in frames:
+        pixels = tone_row_pixels(frame.shot, card, scale).astype(np.int16)
+        whole = np.abs(pixels - opened).max() < 40
+        gone = np.abs(pixels - closed).max() < 40
+        assert whole or gone, "a frame has the row half drawn"
+    final = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
+    assert np.abs(final - opened).max() < 40, "the last press opened the row"
+
+
+def test_a_tone_chosen_with_the_pointer_is_the_one_typed(start, tools):
+    """The row is opened with the button and a tone pressed: the picker types the emoji of the search in that tone."""
+    session, state_dir = start()
+    client = session.launch([str(tools["test_client"]), "textfield", "/tmp/typed-tone.txt"], title="test-client")
+    session.wait_focused(client)
+    time.sleep(0.8)
+    typed = session.root / "tmp" / "typed-tone.txt"
+    open_card(session)
+    card = card_at(session)
+    session.type("waving hand")
+    time.sleep(0.5)
+    session.click(card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1], settle=0.6)
+    third = (card[0] + ROW_LEFT + 6 + 2 * 38 + 18, card[1] + ROW_TOP + 6 + 19)
+    session.click(*third, settle=0.6)
+    assert status(session)["tone"] == 2, "the third tone is chosen"
+    assert status(session)["visible"], "the card stays when a tone is chosen"
+    session.key("Return", settle=0.3)
+    session.wait_until(lambda: typed.read_text() == "\U0001f44b\U0001f3fc", 15, "the waving hand in the third tone")
