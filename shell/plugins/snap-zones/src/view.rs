@@ -16,7 +16,8 @@ use bingux_shell_host::{
 };
 use bingux_ui::desktop::{PopupChrome, desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::view::{
-    Border, BorderAlignment, BorderWidth, Component, Element, IntoElement, Position, Size, rect,
+    Border, BorderAlignment, BorderWidth, ChildrenExt, Component, ContainerPositionExt,
+    ContainerSizeExt, DecorationExt, Element, IntoElement, KeyExt, Position, Size, rect,
 };
 use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::prelude::use_tokens;
@@ -396,12 +397,15 @@ struct Shown {
     pill: Option<Pill>,
 }
 
+/// Runs a piece of work after so many milliseconds.
+pub type After = Rc<dyn Fn(u32, Box<dyn FnOnce()>)>;
+
 /// The pieces of snap assist, opened and moved to match a [`Model`].
 pub struct View {
     handle: Handle,
     caps: Rc<dyn Fn() -> Caps>,
     /// Runs `work` after `ms` milliseconds.
-    after: Rc<dyn Fn(u32, Box<dyn FnOnce()>)>,
+    after: After,
     /// What the card's keys and pointer meant.
     told: Rc<dyn Fn(Act, (f64, f64))>,
     /// A card that was closed by the compositor or by Escape.
@@ -417,7 +421,7 @@ impl View {
     pub fn new(
         handle: Handle,
         caps: Rc<dyn Fn() -> Caps>,
-        after: Rc<dyn Fn(u32, Box<dyn FnOnce()>)>,
+        after: After,
         told: Rc<dyn Fn(Act, (f64, f64))>,
         gone: Rc<dyn Fn()>,
     ) -> Self {

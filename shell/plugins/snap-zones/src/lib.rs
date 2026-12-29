@@ -79,9 +79,13 @@ impl Snap {
                     output.get_f64("width").unwrap_or(0.0),
                     output.get_f64("height").unwrap_or(0.0),
                 );
-                let area = output.area().ok().flatten().map_or(monitor, |area| {
-                    Rect::new(area.x, area.y, area.width, area.height)
-                });
+                let area = output
+                    .area()
+                    .ok()
+                    .filter(|area| area.len() == 4)
+                    .map_or(monitor, |area| {
+                        Rect::new(area[0], area[1], area[2], area[3])
+                    });
                 (monitor, area)
             })
             .collect()
@@ -378,8 +382,8 @@ fn listen(g: &Gnoblin, snap: &Rc<Snap>, key: &str) -> gnoblin::Result<()> {
             .keep();
     }
     // Control is read from the keys the seat shows, which take nothing from anyone.
+    g.host().seat()?.observe(OBSERVE_ID, "keys")?;
     let seat = g.input()?.primary()?;
-    seat.observe(OBSERVE_ID, "keys")?;
     {
         let snap = Rc::clone(snap);
         let _ = g.host().on_signal_named("tree", "event", move |_, event| {
