@@ -1336,8 +1336,9 @@ the desktop entry's `Icon` value; an empty one is allowed) and build the rows wi
 dropdown with `app_dropdown(apps, selected, on_select)`, which icons the list
 and the collapsed value. The icon is looked up off the UI thread by the shared
 `app_icon` loader; until it arrives the slot is an empty tile of the same
-size, and an application whose icon the theme lacks shows the generic
-application glyph, so a row is never empty and never moves. An application row
+size (a host that knows the icons it will draw calls `app_icon::warm(name, size)`
+on a worker first, and the first frame finds the file), and an application whose
+icon the theme lacks shows the generic application glyph, so a row is never empty and never moves. An application row
 anywhere in a panel widens the panel's leading column to 20 px for every row,
 ticks included, so labels stay aligned. The Menus page of the taxonomy shows
 an Open with submenu, a dropdown of applications and the compact sheet.

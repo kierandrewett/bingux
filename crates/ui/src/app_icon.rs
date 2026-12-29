@@ -362,6 +362,23 @@ pub fn resolve(name: &str, size: u32) -> Option<IconFile> {
     found
 }
 
+/// The pixels the theme is asked for an icon drawn `size` logical pixels wide: twice that, so the icon stays sharp on a HiDPI
+/// output.
+fn asked_size(size: f32) -> u32 {
+    (size * 2.0).ceil() as u32
+}
+
+/// Looks up the file of icon `name` as [`app_icon`] of `size` will ask for it, into the cache the component reads, so that the
+/// first frame that draws the icon finds its file and does not draw an empty tile while a worker looks. The lookup reads
+/// directories: call it on a worker, never on the thread that draws. A bundled symbolic name has no file to look up. The size is
+/// the regular class's: a worker is outside any Freya context and cannot read the window's density.
+pub fn warm(name: &str, size: IconSize) {
+    if name.is_empty() || crate::desktop::symbolic_bytes(name).is_some() {
+        return;
+    }
+    let _ = resolve(name, asked_size(size.px_in(SizeClass::Regular)));
+}
+
 /// The file for icon `name` at `size`. A cached result is used at once; an
 /// uncached one is looked up on a background thread, and the result is `None`
 /// while it runs. `Some(file)` holds `None` when the theme has no such icon.
@@ -534,8 +551,7 @@ impl AppIcon {
         let bundled = crate::desktop::symbolic_bytes(&self.name).is_some();
         // The hook runs for every name, so its count does not change when the name does; a bundled one looks nothing up.
         let looked_up = if bundled { "" } else { self.name.as_str() };
-        // Ask for twice the size so the icon stays sharp on a HiDPI output.
-        let found = use_resolved(looked_up, (size * 2.0).ceil() as u32);
+        let found = use_resolved(looked_up, asked_size(size));
         if bundled {
             return (
                 crate::desktop::symbolic_icon(self.name.clone())
@@ -748,6 +764,24 @@ fn png_of(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     chunk(&mut out, b"IDAT", &zlib);
     chunk(&mut out, b"IEND", &[]);
     out
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+
+    /// A worker has no Freya context: `warm` must not read the window's density there (it panicked once, killing the thread).
+    #[test]
+    fn warm_runs_on_a_thread_outside_freya() {
+        std::thread::spawn(|| {
+            warm("warm-test-no-such-icon", IconSize::Large);
+            warm("warm-test-no-such-icon", IconSize::App);
+        })
+        .join()
+        .expect("warm does not panic off the Freya thread");
+        let asked = asked_size(IconSize::Large.px_in(SizeClass::Regular));
+        assert!(cached("warm-test-no-such-icon", asked).is_some());
+    }
 }
 
 #[cfg(test)]
