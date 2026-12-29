@@ -51,7 +51,8 @@ pub struct Fake {
     tells_gone: bool,
     /// The tokens of `when_answered` that the compositor has not answered yet.
     awaiting: Vec<u64>,
-    /// How many of the next pictures the compositor refuses (a test of a card whose picture is owed).
+    /// How many of the next pictures the compositor refuses, not counting a click catcher's single pixel (a test of a card whose
+    /// picture is owed).
     pub refuse_pixels: usize,
     /// Whether the compositor refuses every timed write (a test of a motion that cannot be played).
     pub refuse_timed: bool,
@@ -526,7 +527,7 @@ impl Stage for Fake {
     }
 
     fn set_pixels(&mut self, node: Nid, picture: &Picture<'_>) -> Result<()> {
-        if self.refuse_pixels > 0 {
+        if self.refuse_pixels > 0 && picture.width > 1 {
             self.refuse_pixels -= 1;
             return Err(refused("pixels", "a picture the test refuses"));
         }

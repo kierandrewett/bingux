@@ -1910,14 +1910,20 @@ fn a_card_whose_first_picture_the_compositor_refuses_is_written_again_without_an
         slide: 0.0,
         close: None,
     };
-    let mut popups = with_popup(move || PopupSpec {
-        motion: Some(motion),
-        zoom_from: Some(0.9),
-        ..plain_popup()
-    });
-    popups.rig.stage().refuse_pixels = 1;
-    let (_, node) = popups.open();
+    let mut popups = with_popup(plain_popup);
     let rig = &mut popups.rig;
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = plain_popup();
+    spec.motion = Some(motion);
+    spec.zoom_from = Some(0.9);
+    let id = rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&seen)));
+    // The compositor refuses every picture of this turn: the rig runs the shell twice at one moment, each time for up to four rounds.
+    rig.stage().refuse_pixels = usize::MAX;
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("the card's node");
     assert!(
         timed_sets(rig, node, "opacity").is_empty(),
         "the motion waits for the picture it plays on"
@@ -1931,14 +1937,16 @@ fn a_card_whose_first_picture_the_compositor_refuses_is_written_again_without_an
         rig.shell.next_wake().is_some(),
         "the shell asks to be woken to write the picture again"
     );
+    rig.stage().refuse_pixels = 0;
     rig.advance(Duration::from_millis(200));
     assert_eq!(
         timed_sets(rig, node, "opacity").len(),
         1,
         "the picture went out at the wake and the card's motion began"
     );
-    assert!(
-        rig.warnings().len() <= 1,
+    assert_eq!(
+        rig.warnings().len(),
+        1,
         "one refusal, one warning: {:?}",
         rig.warnings()
     );

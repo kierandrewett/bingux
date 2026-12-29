@@ -462,7 +462,26 @@ fn a_menu_the_toolkit_reveals_grows_about_the_point_it_names_over_the_time_it_na
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(scale(false), [(vec![0.9, 0.9, 1.0], None)], "from 0.9");
+    let on_card: Vec<String> = ops
+        .iter()
+        .filter_map(|op| match op {
+            TxOp::Set {
+                node, key, seconds, ..
+            } if node == &card.0 => Some(format!("{key} {seconds:?}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        scale(false),
+        [(
+            vec![f64::from(0.9f32); 2]
+                .into_iter()
+                .chain([1.0])
+                .collect::<Vec<_>>(),
+            None
+        )],
+        "from 0.9; the card's writes: {on_card:?}"
+    );
     assert_eq!(
         scale(true),
         [(vec![1.0, 1.0, 1.0], Some(0.08))],

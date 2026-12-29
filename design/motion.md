@@ -37,6 +37,21 @@ so it cannot stop a track where it is without a write that would jump.
 | Sidebar content menu                               | middle of the top edge           | 160 ms                        | `sidebar` sets `spec.zoom_from`                                                                                          |
 | Emoji picker                                       | middle of the card               | 160 ms                        | `emoji` sets `zoom_from` and `zoom_origin` (0.5, 0.5)                                                                    |
 
+## How a card's entrance can fail
+
+A card that waits for its motion is made invisible, at the start of the motion, and shown when the host writes the card's first
+picture (`Shell::paint`, then `play_opening`). Two things could leave it invisible while its opener believes it is up, and the host
+now answers both:
+
+- The compositor refused the picture. The pane stayed owed with nothing to wake the shell, so the card waited for some other event
+  (opening another panel woke the shell). The shell now asks for a turn 50 ms later, then at doubling waits up to a second
+  (`Shell::retry_at`), and warns only for the first refusal of a run.
+- The compositor refused the motion. When the write of the fade, the zoom or the slide fails, `play_opening` lands that track's end
+  value at once, so the card shows whole, without its motion.
+
+The motion does not wait for a configure or for any event the compositor sends: it starts with the host's own write of the card's
+first picture. A card opened while another popup holds the grab starts the same way; the grab only decides who has the keyboard.
+
 ## Surfaces
 
 | Surface                               | Event                        | QML                                                                                                                | Port before                                                                             | Verdict before                             | Now                                                                                            |
