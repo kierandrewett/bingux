@@ -387,7 +387,7 @@ mod tests {
     fn the_card_grows_from_0_9_only_while_it_plays_motion() {
         assert_eq!(
             card_style(&appearance(), &GPU).zoom_from,
-            Some(0.9),
+            Some(0.9_f32),
             "`Theme.popupOpenScale`"
         );
         assert_eq!(card_style(&appearance(), &SOFTWARE).zoom_from, None);

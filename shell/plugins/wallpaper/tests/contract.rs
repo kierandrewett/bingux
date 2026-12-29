@@ -730,8 +730,8 @@ fn the_card_grows_from_0_9_about_its_top_middle_while_it_fades_in() {
     };
     assert_eq!(
         sets(&setup, false),
-        [(vec![0.9, 0.9, 1.0], None)],
-        "it opens at 0.9"
+        [(vec![f64::from(0.9_f32), f64::from(0.9_f32), 1.0], None)],
+        "it opens at 0.9 (an f32 on the way to the compositor)"
     );
     assert_eq!(
         sets(&setup, true),
