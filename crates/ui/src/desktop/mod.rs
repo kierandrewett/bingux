@@ -72,6 +72,8 @@ mod tooltip;
 mod workspace_change;
 
 #[cfg(all(test, feature = "testing"))]
+mod capture_motion_tests;
+#[cfg(all(test, feature = "testing"))]
 mod tests;
 
 pub use crate::style::desktop::ICON_SHADOW;

@@ -26,7 +26,7 @@ case "$distro" in
             qt6-qtdeclarative-devel qt6-qtshadertools-devel \
             qt6-qtsvg-devel qt6-qttools-devel qt6-qtwayland-devel rust \
             spirv-tools systemd-devel util-linux wayland-devel wayland-protocols-devel wl-clipboard \
-            cairo-devel fontconfig-devel freetype-devel xdg-utils binutils patch tar xz
+            cairo-devel fontconfig-devel freetype-devel xdg-utils binutils patch tar xz libheif-devel mpv-devel
         dnf clean all
         ;;
     debian)
@@ -46,7 +46,7 @@ case "$distro" in
             pkgconf python3 qmake6 qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
             qt6-declarative-private-dev qt6-shadertools-dev qt6-svg-dev qt6-tools-dev \
             qt6-tools-dev-tools qt6-wayland-dev qt6-wayland-private-dev spirv-tools util-linux \
-            wayland-protocols wl-clipboard xdg-utils xz-utils
+            wayland-protocols wl-clipboard xdg-utils xz-utils libheif-dev libmpv-dev
         apt-get clean
         ;;
     arch)
@@ -56,7 +56,7 @@ case "$distro" in
             libxcb libxkbcommon mesa ninja pam pipewire pkgconf poppler-glib polkit python qt6-base \
             qt6-declarative qt6-shadertools qt6-svg qt6-tools qt6-wayland seatd spirv-tools \
             systemd-libs util-linux wayland wayland-protocols wl-clipboard xdg-utils cairo fontconfig \
-            freetype2 xz
+            freetype2 xz libheif mpv
         pacman -Scc --noconfirm
         ;;
     *)
