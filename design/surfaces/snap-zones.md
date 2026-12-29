@@ -9,11 +9,11 @@ Snap assist: while a window is dragged, the places a drop tiles it to, and a car
 The QML shell had to ask Mutter for each drag (`ShortcutSession.trackWindowDrag`) and to offer snap targets before a drop
 (`snap-offer`). Gnoblin needs neither, so the split is:
 
-| Gnoblin (`window_state`, `client_state`)                                                       | The plugin                                      |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Tells every plugin of each move of a window: `move_started`, `move_updated` and `move_ended`   | Decides what the pointer is on, shows it        |
-| `client_state.snap_to_region`: tiles a window to a share of the work area, less room each side | Calls it (or `window_state.maximise`) on a drop |
-| Plays the motion of a maximise for any snap, and keeps a snap's share when the work area moves | Draws the marks, the highlight and the card     |
+| Gnoblin (`window_state`, `client_state`)                                                               | The plugin                                      |
+| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| Tells every plugin of each move of a window: `move_started`, `move_updated` and `move_ended`           | Decides what the pointer is on, shows it        |
+| `client_state.snap_to_region`: tiles a window to a share of the work area, less room each side         | Calls it (or `window_state.maximise`) on a drop |
+| Plays every snap and maximise as one cancellable motion; keeps a snap's share when the work area moves | Draws the marks, the highlight and the card     |
 
 The signals come from the one place every move goes through (a `DragRule::Move`), so a titlebar drag, a `Super` drag, a client's own
 `move` request and `begin_move` are told the same way. The plugin sets `window-state { edge-tiling false }` (in

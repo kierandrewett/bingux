@@ -20,6 +20,9 @@ pytestmark = [pytest.mark.needs_gnoblin]
 
 FRAME = 33
 GAP = 8
+# The colour of the terminal's background in the tests that watch a motion, and how long the motion of a snap lasts there.
+GREEN = (0x20, 0xA0, 0x60)
+MOTION_MS = 1000
 
 
 @pytest.fixture
@@ -45,7 +48,12 @@ def start(request, plugin_stack, artifact_root, binaries):
             native_plugin("bingux-window-frames", frames),
             native_plugin("snap-zones", snap, inner_gap=GAP, outer_gap=GAP),
         )
-        blocks = (Block("window-state", (("edge-tiling", False), ("maximize-motion", motion))),)
+        blocks = (
+            Block(
+                "window-state",
+                (("edge-tiling", False), ("maximize-motion", motion), ("maximize-duration", MOTION_MS)),
+            ),
+        )
         config = SessionConfig(renderer=request.config.getoption("--renderer"), plugins=plugins, blocks=blocks)
         name = f"snap-zones-{label or request.node.name}"
         session = Session(
@@ -78,10 +86,12 @@ def plugin_state(session: Session, name: str) -> str | None:
     return next((row for row in rows if row["name"] == name), {}).get("state")
 
 
-def open_terminal(session: Session, name: str = "snap"):
-    """A foot terminal named `name`, in the middle of the screen."""
+def open_terminal(session: Session, name: str = "snap", background: str | None = None):
+    """A foot terminal named `name`, in the middle of the screen, with a plain `background` (hex) when a test looks for it."""
+    colours = ["-o", f"colors.background={background}", "-o", "colors.alpha=1"] if background else []
     client = session.launch(
-        ["foot", "-T", name, "-a", name, "-W", "50x14", "-o", "resize-by-cells=no", "sleep", "600"], title=name
+        ["foot", "-T", name, "-a", name, "-W", "50x14", "-o", "resize-by-cells=no", *colours, "sleep", "600"],
+        title=name,
     )
     session.wait_until(
         lambda: next((w for w in session.windows() if w["id"] == client.window["id"] and w.get("focused")), None),
@@ -204,21 +214,59 @@ def test_a_drag_that_ends_in_the_middle_of_the_screen_tiles_nothing(start):
     assert after[2:] == before[2:], f"the window kept its size: {before} then {after}"
 
 
-def test_the_snap_to_an_edge_grows_over_the_motion_of_a_maximise_when_it_is_on(start):
+def widths_shown(session: Session, act, seconds: float = 2.0) -> list[int]:
+    """The width of the green terminal in every frame the compositor presents while `act()` runs and for `seconds` after it.
+
+    The tree holds a motion's end from its first turn and the compositor draws the window's picture along the curve, so the sizes in
+    between are in the frames and not in the window list."""
+    recorder = session.frame_recorder()
+    recorder.start()
+    act()
+    time.sleep(seconds)
+    sizes = []
+    shots = [frame.shot for frame in recorder.stop()]
+    # A loaded machine presents few frames and none once the window is at rest: the picture the window ends on is read last.
+    shots.append(session.capture())
+    for shot in shots:
+        box = shot.find_colour(GREEN)
+        if box is not None:
+            sizes.append(box[2] - box[0])
+    return sizes
+
+
+def test_the_snap_to_an_edge_grows_along_the_motion_of_a_maximise_when_it_is_on(start):
     session = start(motion=True)
     width, height = screen(session)
-    client = open_terminal(session)
+    client = open_terminal(session, background="20a060")
     began = rect(window_now(session, client))[2]
     session.drag(title_point(window_now(session, client)), (2, height // 2), steps=12, release=False)
     time.sleep(0.5)
-    session.release(settle=0.0)
-    sizes = []
-    for _ in range(12):
-        sizes.append(rect(window_now(session, client))[2])
-        time.sleep(0.03)
+    sizes = widths_shown(session, lambda: session.release(settle=0.0))
     final = width // 2 - GAP - GAP // 2
     low, high = sorted((began, final))
-    assert any(low < size < high for size in sizes), (
-        f"the window passed through sizes between {began} and {final} on its way: {sizes}"
+    assert any(low + 2 < size < high - 2 for size in sizes), (
+        f"a frame shows a size between {began} and {final} on the way: {sizes}"
     )
+    assert all(later >= earlier - 2 for earlier, later in zip(sizes, sizes[1:], strict=False)), (
+        f"each frame at least as wide as the one before: {sizes}"
+    )
+    assert abs(sizes[-1] - final) <= 2, f"the last frame is the tile's width {final}: {sizes}"
     wait_rect(session, client, (GAP, GAP + FRAME, final, height - 2 * GAP - FRAME), "the left half after the motion")
+
+
+def test_a_drop_on_the_top_edge_maximises_over_the_motion_when_it_is_on(start):
+    session = start(motion=True)
+    width, height = screen(session)
+    client = open_terminal(session, background="20a060")
+    began = rect(window_now(session, client))[2]
+    session.drag(title_point(window_now(session, client)), (width // 2, 2), steps=12, release=False)
+    time.sleep(0.5)
+    sizes = widths_shown(session, lambda: session.release(settle=0.0))
+    assert any(began + 2 < size < width - 2 for size in sizes), (
+        f"a frame shows a size between {began} and {width} on the way: {sizes}"
+    )
+    assert all(later >= earlier - 2 for earlier, later in zip(sizes, sizes[1:], strict=False)), (
+        f"each frame at least as wide as the one before: {sizes}"
+    )
+    assert abs(sizes[-1] - width) <= 2, f"the last frame fills the work area: {sizes}"
+    wait_rect(session, client, (0, FRAME, width, height - FRAME), "the maximised window", tolerance=2)
