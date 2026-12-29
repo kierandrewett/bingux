@@ -113,10 +113,10 @@ pub fn place(output: &OutputInfo, caret: Option<Caret>) -> Rect {
     )
 }
 
-/// Where a card was put: its rectangle in global logical pixels, and the caret that placed it.
+/// What placed the card that is up: the caret it opened at, if there was a usable one. The card's rectangle is worked out from this
+/// and the outputs at each look, so a change of outputs moves it.
 #[derive(Clone, Copy)]
 struct Placed {
-    rect: Rect,
     caret: Option<Caret>,
 }
 
@@ -220,7 +220,9 @@ impl Core {
 
     /// The card's rectangle now, in global logical pixels.
     pub fn rect(&self) -> Option<Rect> {
-        self.placement().map(|placed| placed.rect)
+        let placed = self.placement()?;
+        self.target(placed.caret)
+            .map(|output| place(&output, placed.caret))
     }
 
     /// The caret the card that is up was placed by: none when the card went to its resting place.
@@ -321,7 +323,6 @@ impl Core {
         appearance.reduced_motion |= caps.reduced_motion || flat;
         let rect = place(&output, caret);
         self.placed.set(Some(Placed {
-            rect,
             caret: caret.filter(|caret| usable(*caret)),
         }));
         let reduced = appearance.reduced_motion;

@@ -6,24 +6,22 @@
 [workspace]
 resolver = "3"
 exclude = ["lock", "greeter"]
-members = ["host", "panes", "plugins/capture", "plugins/control-centre", "plugins/dock", "plugins/emoji", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-frames", "plugins/window-tools", "tools/client", "tools/output", "tools/panel-peer", "tools/test-client", "tools/tray-item", "../tests/desktop/plugins/panel-emitter"]
+members = ["host", "panes", "plugins/capture", "plugins/control-centre", "plugins/dock", "plugins/emoji", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-frames", "plugins/window-tools", "tools/client", "tools/output", "tools/panel-peer", "tools/test-client", "tools/tray-item", "../tests/desktop/plugins/frame-probe", "../tests/desktop/plugins/panel-emitter", "../tests/desktop/plugins/tree-probe"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
-# The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md). This one is the head of
-# Gnoblin's devkit-12-27 integration branch, which has js-TextInputCaret (the seat's `text_input`, `caret` and `commit_text`)
-# merged; it moves to a commit of main once that has it.
-gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc", default-features = false, features = ["stdlib"] }
+# The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md).
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191", default-features = false, features = ["stdlib"] }
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
-gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
-gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
-gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
-gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "5ea10df00cfc725027cc9ab15ab9258ad1f48edc" }
+gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
+gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
+gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
+gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -53,7 +51,3 @@ freya-animation = { path = "../vendor/freya-animation" }
 freya-components = { path = "../vendor/freya-components" }
 torin = { path = "../vendor/torin" }
 winit = { path = "../vendor/winit" }
-# The engine of the web view (`bingux-ui` lists it as an optional dependency, which the lockfile still resolves), from the
-# repository next to this one.
-vivarium = { path = "../../vivarium/bindings/rust/vivarium" }
-vivarium-sys = { path = "../../vivarium/bindings/rust/vivarium-sys" }
