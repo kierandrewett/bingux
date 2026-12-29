@@ -51,7 +51,3 @@ freya-animation = { path = "../vendor/freya-animation" }
 freya-components = { path = "../vendor/freya-components" }
 torin = { path = "../vendor/torin" }
 winit = { path = "../vendor/winit" }
-# The engine of the web view (`bingux-ui` lists it as an optional dependency, which the lockfile still resolves), from the
-# repository next to this one.
-vivarium = { path = "../../vivarium/bindings/rust/vivarium" }
-vivarium-sys = { path = "../../vivarium/bindings/rust/vivarium-sys" }
