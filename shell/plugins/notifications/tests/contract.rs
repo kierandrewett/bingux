@@ -998,7 +998,8 @@ fn a_swipe_past_the_distance_dismisses_from_where_it_was_let_go() {
     let out = *writes(&s, node, "x").last().expect("a write");
     assert!(
         near(out.0, 396.0 + 60.0) && out.1.is_some_and(|d| near(d, 0.42)),
-        "out from 60 px, to 396 px past that: {out:?}"
+        "out from 60 px, to 396 px past that: {out:?} of {:?}",
+        writes(&s, node, "x")
     );
     assert_eq!(
         s.hub.toast_keys(),
