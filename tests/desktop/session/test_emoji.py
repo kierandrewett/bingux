@@ -509,6 +509,16 @@ def test_the_keys_bring_the_choice_into_view(start):
     assert status(session)["results"] > 72
 
 
+def row_card_mask(scale: int = 1) -> np.ndarray:
+    """The part of the tone row that is its card: the padding all round and the 2 px gaps, without the six tone buttons (their fills
+    fade in and out with the pointer and the keyboard, which is not the row appearing or going)."""
+    mask = np.ones((ROW[1] * scale, ROW[0] * scale), dtype=bool)
+    for index in range(6):
+        left = (6 + index * 38) * scale
+        mask[6 * scale : 44 * scale, left : left + 36 * scale] = False
+    return mask
+
+
 def tone_row_pixels(shot, card: tuple[int, int], scale: int = 1) -> np.ndarray:
     return region(
         shot, (card[0] + ROW_LEFT, card[1] + ROW_TOP, card[0] + ROW_LEFT + ROW[0], card[1] + ROW_TOP + ROW[1]), scale
@@ -527,11 +537,7 @@ def test_the_tone_row_is_a_card_with_a_background_of_its_own(start, scale):
     row = tone_row_pixels(shot, card, scale).astype(np.int16)
     spread = row.max(axis=-1) - row.min(axis=-1)
     # Everything of the row that is not a tone: 6 px of padding all round and the 2 px gaps.
-    mask = np.ones(spread.shape, dtype=bool)
-    for index in range(6):
-        left = (6 + index * 38) * scale
-        mask[6 * scale : 44 * scale, left : left + 36 * scale] = False
-    coloured = int(((spread > 48) & mask).sum())
+    coloured = int(((spread > 48) & row_card_mask(scale)).sum())
     assert coloured == 0, f"{coloured} coloured pixels in the row's padding: what is behind the row shows through"
 
 
@@ -548,9 +554,10 @@ def test_a_press_on_the_tone_button_that_is_open_never_draws_the_row_away(start)
     session.click(*button, settle=0.8)
     frames = recorder.stop()
     assert len(frames) >= 1
+    mask = row_card_mask()
     for frame in frames:
         pixels = tone_row_pixels(frame.shot, card).astype(np.int16)
-        assert np.abs(pixels - opened).max() < 40, "a frame of the second press drew the row away"
+        assert np.abs(pixels - opened)[mask].max() < 40, "a frame of the second press drew the row away"
     # A press on the grid closes it.
     session.click(card[0] + CARD[0] // 2, card[1] + GRID_TOP + 120, settle=0.8)
     closed = tone_row_pixels(session.capture(), card).astype(np.int16)
@@ -605,11 +612,15 @@ def test_a_key_glides_the_grid_over_140_ms(start):
         session.key("Down", settle=0.3)
     seen = None
     for attempt in range(4):
-        before = region(session.capture(), box).astype(np.int16)
+        before_shot = session.screenshot(f"glide-before-{attempt}")
+        before = region(before_shot, box).astype(np.int16)
         frames = frames_of_the_grid(session, box, lambda: session.key("Down", settle=0.1))
-        after = region(session.capture(), box).astype(np.int16)
+        after_shot = session.screenshot(f"glide-after-{attempt}")
+        after = region(after_shot, box).astype(np.int16)
         total = grid_shift(after, before, 60)
-        assert total >= 8, f"the grid moved only {total} px: row 5 was not brought into view"
+        assert total >= 8, (
+            f"the grid moved only {total} px: row 5 was not brought into view ({status(session)['selected']})"
+        )
         shifts = [(at, grid_shift(frame, before, total + 4)) for at, frame in frames]
         moving = [at for at, shift in shifts if shift > 0]
         assert moving, "no frame of the recording shows the grid moving"
@@ -664,7 +675,15 @@ def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start
     frames = frames_of_the_grid(session, box, act)
     steps = [grid_shift(frame, before, 400) for _, frame in frames]
     assert max(steps) > 60, f"the grid never moved: {steps}"
-    assert all(abs(b - a) <= 120 for a, b in zip(steps, steps[1:])), f"a frame jumped the grid: {steps}"
+    # The wheel's turn up takes the grid from where the glide had it: once it has turned back it goes up and stays up, and it ends
+    # no further up than the wheel's own distance. A glide that restarted from rest would snap the grid to the top first (a frame at
+    # 0) and then rise again. The frames of a loaded machine are 50 to 100 ms apart, so the step between two is not held to a size.
+    peak = steps.index(max(steps))
+    after = steps[peak:]
+    assert all(b <= a + 2 for a, b in zip(after, after[1:])), (
+        f"the grid went back down after the wheel took it: {steps}"
+    )
+    assert min(after) >= after[-1] - 8, f"the grid went past where the wheel left it: {steps}"
 
 
 def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(start):
@@ -692,11 +711,12 @@ def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(sta
     assert len(frames) >= 1
     for frame in frames:
         pixels = tone_row_pixels(frame.shot, card, scale).astype(np.int16)
-        whole = np.abs(pixels - opened).max() < 40
-        gone = np.abs(pixels - closed).max() < 40
+        mask = row_card_mask(scale)
+        whole = np.abs(pixels - opened)[mask].max() < 40
+        gone = np.abs(pixels - closed)[mask].max() < 40
         assert whole or gone, "a frame has the row half drawn"
     final = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
-    assert np.abs(final - opened).max() < 40, "the last press opened the row"
+    assert np.abs(final - opened)[row_card_mask(scale)].max() < 40, "the last press opened the row"
 
 
 def test_a_tone_chosen_with_the_pointer_is_the_one_typed(start, tools):
