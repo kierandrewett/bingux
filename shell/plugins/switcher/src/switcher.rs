@@ -10,7 +10,7 @@
 //! release of the held modifier uses the choice, Escape or a click anywhere else changes nothing; a window that closes while the
 //! strip is up leaves it and the choice stays on its own window.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use bingux_shell_host::embed::{EmbedContent, chrome_look};
@@ -93,39 +93,73 @@ pub struct Switcher {
     content: Rc<RefCell<EmbedContent>>,
     state: RefCell<Option<Open>>,
     prefs: RefCell<Prefs>,
-    generation: std::cell::Cell<u64>,
+    generation: Cell<u64>,
+    /// The number of the strip that owns the shared root: the newest one made.
+    owner: Rc<Cell<u64>>,
 }
 
 /// The strip's content: one root, shared by every strip, so a second Alt+Tab finds its tree laid out and its text shaped.
-struct Shared(Rc<RefCell<EmbedContent>>);
+///
+/// A strip that is still fading out when the next one opens shares the root with it, and a root has one frame to give: whichever
+/// pane asked first would take what changed and leave the other's buffer stale or empty. So the newest strip owns the root; an
+/// older one keeps the picture it last painted and fades out with it.
+struct Shared {
+    root: Rc<RefCell<EmbedContent>>,
+    /// The number of the strip that owns the root now.
+    owner: Rc<Cell<u64>>,
+    /// This strip's number.
+    mine: u64,
+}
+
+impl Shared {
+    fn owns(&self) -> bool {
+        self.owner.get() == self.mine
+    }
+}
 
 impl Content for Shared {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &bingux_shell_host::Caps) {
-        self.0.borrow_mut().resize(width, height, scale, caps);
+        if self.owns() {
+            self.root.borrow_mut().resize(width, height, scale, caps);
+        }
     }
 
     fn input(&mut self, input: &bingux_shell_host::Input) {
-        self.0.borrow_mut().input(input);
+        if self.owns() {
+            self.root.borrow_mut().input(input);
+        }
     }
 
     fn tick(&mut self, now: std::time::Instant) {
-        self.0.borrow_mut().tick(now);
+        if self.owns() {
+            self.root.borrow_mut().tick(now);
+        }
     }
 
     fn next_frame_due(&self) -> Option<std::time::Instant> {
-        self.0.borrow().next_frame_due()
+        self.owns()
+            .then(|| self.root.borrow().next_frame_due())
+            .flatten()
     }
 
     fn render(&mut self, frame: &mut bingux_shell_host::Frame) -> bingux_shell_host::Damage {
-        self.0.borrow_mut().render(frame)
+        if self.owns() {
+            self.root.borrow_mut().render(frame)
+        } else {
+            bingux_shell_host::Damage::none()
+        }
     }
 
     fn attached(&mut self, attach: &bingux_shell_host::Attach) {
-        self.0.borrow_mut().attached(attach);
+        if self.owns() {
+            self.root.borrow_mut().attached(attach);
+        }
     }
 
     fn set_waker(&mut self, waker: Waker) {
-        self.0.borrow_mut().set_waker(waker);
+        if self.owns() {
+            self.root.borrow_mut().set_waker(waker);
+        }
     }
 
     fn label(&self) -> String {
@@ -134,9 +168,12 @@ impl Content for Shared {
 }
 
 impl Drop for Shared {
-    /// The strip's node goes with its popup: the root stays for the next one, and has no node to keep a look on until then.
+    /// The strip's node goes with its popup: the root stays for the next one, and has no node to keep a look on until then. A strip
+    /// that was replaced leaves the newer one's node alone.
     fn drop(&mut self) {
-        self.0.borrow_mut().detach();
+        if self.owns() {
+            self.root.borrow_mut().detach();
+        }
     }
 }
 
@@ -187,7 +224,8 @@ impl Switcher {
             content: Rc::new(RefCell::new(content)),
             state: RefCell::new(None),
             prefs: RefCell::new(Prefs::default()),
-            generation: std::cell::Cell::new(0),
+            generation: Cell::new(0),
+            owner: Rc::new(Cell::new(0)),
         })
     }
 
@@ -353,6 +391,17 @@ impl Switcher {
         card
     }
 
+    /// The content of a new strip: it owns the shared root from now on, and every older strip leaves it alone.
+    fn strip_content(&self) -> Box<dyn Content> {
+        let mine = self.owner.get() + 1;
+        self.owner.set(mine);
+        Box::new(Shared {
+            root: Rc::clone(&self.content),
+            owner: Rc::clone(&self.owner),
+            mine,
+        })
+    }
+
     /// Makes the strip appear.
     fn show(self: &Rc<Self>) {
         let (view, views, rect, reduced) = {
@@ -384,10 +433,7 @@ impl Switcher {
             on_dismiss: Some(Rc::new(move || this.dismissed())),
             ..Hooks::default()
         };
-        let id = self
-            .wiring
-            .handle
-            .open_popup(spec, Box::new(Shared(Rc::clone(&self.content))));
+        let id = self.wiring.handle.open_popup(spec, self.strip_content());
         if let Some(open) = self.state.borrow_mut().as_mut() {
             open.popup = Some(id);
             open.placed = Some(placed);
@@ -519,6 +565,21 @@ impl Switcher {
         (self.wiring.announce_end)();
     }
 
+    /// Asks for the application of every window: its name, and its icon found for the cards. Called as windows come and change
+    /// their application, so a strip finds each card's application known and does not wait for the lookup it asks for itself.
+    pub fn prefetch(&self) {
+        for window in self.wiring.desktop.history() {
+            self.prefetch_app(&window.app_id);
+        }
+    }
+
+    /// Asks for one application, as a window's event named it: no window list is read.
+    pub fn prefetch_app(&self, app_id: &str) {
+        if !app_id.is_empty() {
+            self.wiring.apps.get(app_id);
+        }
+    }
+
     /// An application's name and icon arrived from the lookup thread. True when it changes what a card shows.
     pub fn learn_app(&self, app_id: String, info: crate::apps::AppInfo) -> bool {
         self.wiring.apps.learn(app_id, info) && self.is_shown()
@@ -576,6 +637,56 @@ mod tests {
         program: true,
         reduced_motion: false,
     };
+
+    /// Two strips over one root, the older fading while the newer is shown: only the newer one draws and ticks.
+    fn two_strips() -> (Shared, Shared) {
+        let root = Rc::new(RefCell::new(EmbedContent::new(
+            || {
+                bingux_ui::embed::view::rect()
+                    .expanded()
+                    .background(bingux_ui::embed::view::Color::from_rgb(200, 40, 40))
+                    .into_element()
+            },
+            (64.0, 32.0),
+            1.0,
+            Appearance::default(),
+        )));
+        let owner = Rc::new(Cell::new(1));
+        let older = Shared {
+            root: Rc::clone(&root),
+            owner: Rc::clone(&owner),
+            mine: 1,
+        };
+        owner.set(2);
+        let newer = Shared {
+            root,
+            owner,
+            mine: 2,
+        };
+        (older, newer)
+    }
+
+    #[test]
+    fn a_replaced_strip_draws_nothing_and_the_newest_one_draws_whole() {
+        let (mut older, mut newer) = two_strips();
+        for strip in [&mut older, &mut newer] {
+            strip.resize(64.0, 32.0, 1.0, &GPU);
+        }
+        let mut frame = bingux_shell_host::Frame::new(64, 32);
+        assert!(
+            older.render(&mut frame).is_empty(),
+            "the older strip owes nothing"
+        );
+        assert!(
+            !newer.render(&mut frame).is_empty(),
+            "the newest strip draws"
+        );
+        assert!(
+            older.next_frame_due().is_none(),
+            "the older strip schedules no frame"
+        );
+        assert!(!older.owns() && newer.owns());
+    }
 
     /// `WindowSwitcher.qml:521-541`: a `BackgroundEffect` with the strip's radius (`Theme.cardRadius`, 20), the popup shadow and
     /// both outlines.

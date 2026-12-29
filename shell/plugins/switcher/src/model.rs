@@ -1,8 +1,9 @@
 //! The switcher's session: which windows it lists and which one is chosen.
 //!
-//! The rules are those of `WindowSwitcher.qml` (`step`, `refresh`): the list is the focus history with the focused window
-//! first, so the first forward step chooses the window used before this one; a backward step chooses the oldest. Later steps wrap.
-//! While the session is open the list loses windows that closed, and the choice stays on its window.
+//! The list is the focus history, most recently focused first. A forward start chooses the window used before the current
+//! one: the second of the list when the first has the keyboard, else (nothing has it, a shell popup holds it) the first, which
+//! is the window used last. A backward start chooses the oldest. Later steps wrap. While the session is open the list loses
+//! windows that closed, and the choice stays on its window.
 
 /// A window the switcher can list.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,15 +28,14 @@ pub struct Session {
 }
 
 impl Session {
-    /// A session over `history` (the focused window first): the second window is chosen, or the last when `backwards`, or the
-    /// only one. `None` when there is no window.
+    /// A session over `history` (most recently focused first). A forward start chooses the window used before the current one:
+    /// the second when the first has the keyboard, the first when no listed window has it. A backward start chooses the last.
+    /// `None` when there is no window.
     pub fn start(history: Vec<Window>, backwards: bool) -> Option<Self> {
-        if history.is_empty() {
-            return None;
-        }
+        let first = history.first()?;
         let selected = if backwards {
             history.len() - 1
-        } else if history.len() > 1 {
+        } else if first.focused && history.len() > 1 {
             1
         } else {
             0
@@ -132,6 +132,21 @@ mod tests {
     fn one_window_is_chosen_whichever_way() {
         assert_eq!(Session::start(history(1), false).unwrap().selected(), 0);
         assert_eq!(Session::start(history(1), true).unwrap().selected(), 0);
+    }
+
+    /// A shell popup holds the keyboard: no window is focused, so the window used last is the one the first step goes to,
+    /// not the one before it.
+    #[test]
+    fn with_no_focused_window_a_forward_start_chooses_the_window_used_last() {
+        let mut unfocused = history(3);
+        unfocused[0].focused = false;
+        let session = Session::start(unfocused.clone(), false).unwrap();
+        assert_eq!(session.selected_window().unwrap().id, 1);
+        assert_eq!(
+            Session::start(unfocused, true).unwrap().selected(),
+            2,
+            "a backward start still chooses the oldest"
+        );
     }
 
     #[test]
