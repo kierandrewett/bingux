@@ -1,10 +1,7 @@
 use std::{
     ops::Deref,
     sync::OnceLock,
-    time::{
-        Duration,
-        Instant,
-    },
+    time::Duration,
 };
 
 use freya_core::prelude::*;
@@ -298,8 +295,8 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
             platform.send(UserEvent::RequestRedraw);
 
             let run_number = *runs.peek();
-            let mut index = 0u128;
-            let mut prev_frame = Instant::now();
+            let mut elapsed_us = 0u128;
+            let mut prev_frame = animation_clock.now();
             let mut first_tick = true;
 
             loop {
@@ -312,7 +309,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 // page mounting), and an uncapped delta let one slow frame eat
                 // most of a 320 ms slide: the page jumped to its end. A hitch
                 // now delays the animation by a frame or two instead.
-                let wall = prev_frame.elapsed();
+                let wall = animation_clock.now().saturating_duration_since(prev_frame);
                 let measured = if first_tick {
                     first_tick = false;
                     Duration::ZERO
@@ -321,7 +318,10 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 };
                 let elapsed = animation_clock.correct_elapsed_duration(measured);
 
-                index += elapsed.as_millis();
+                // Bingux patch: the clock is kept in microseconds and cut to milliseconds only to read it. Adding each tick cut to
+                // whole milliseconds lost the fraction of every frame (16 of 16.7 ms: a motion 4% too slow at 60 Hz, 14% at 144 Hz).
+                elapsed_us += elapsed.as_micros();
+                let index = elapsed_us / 1000;
 
                 let is_finished = {
                     let mut animated_value = animated_value.write();
@@ -360,7 +360,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                         timer(delay).await;
                     }
 
-                    index = 0;
+                    elapsed_us = 0;
 
                     // Restart/reverse the animation
                     animated_value.write().prepare(direction);
@@ -369,7 +369,7 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                 // Request another redraw to move the animation forward
                 platform.send(UserEvent::RequestRedraw);
 
-                prev_frame = Instant::now();
+                prev_frame = animation_clock.now();
             }
 
             is_running.set(false);
