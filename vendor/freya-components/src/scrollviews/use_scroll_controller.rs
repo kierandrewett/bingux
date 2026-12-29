@@ -376,8 +376,8 @@ impl SmoothDamp {
                 return true;
             }
             // The speed is kept as the curve has it, so a spring that takes over mid-glide carries on at the pace on screen.
-            let step = (timed.ease((t + 0.001).min(1.0)) - timed.ease(t)) / 0.001;
-            let y = timed.from + (timed.to - timed.from) * timed.ease(t);
+            let step = ((timed.ease)((t + 0.001).min(1.0)) - (timed.ease)(t)) / 0.001;
+            let y = timed.from + (timed.to - timed.from) * (timed.ease)(t);
             self.velocity = Vector2D::new(0.0, (timed.to - timed.from) * step / timed.seconds);
             self.position = Point2D::new(target.x, y);
             return false;

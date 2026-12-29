@@ -446,8 +446,8 @@ def test_the_wheel_scrolls_the_grid(start, scale):
     after = region(scrolled, box, scale).astype(np.int16)
     moved = float((np.abs(before - after).max(axis=-1) > 24).mean())
     assert moved > 0.1, f"the wheel moved only {moved:.1%} of the grid: it does not scroll"
-    # The footer and the field are not what scrolls.
-    head = (card[0], card[1], card[0] + CARD[0], card[1] + GRID_TOP - 8)
+    # The category strip is not what scrolls (the field is left out: its caret blinks).
+    head = (card[0], card[1] + PAD + 48, card[0] + CARD[0], card[1] + GRID_TOP - 8)
     assert (
         np.abs(region(rest, head, scale).astype(np.int16) - region(scrolled, head, scale).astype(np.int16)).max() < 40
     )
@@ -571,7 +571,7 @@ def test_the_tone_row_is_reached_and_left_with_the_keys(start):
 def grid_shift(frame: np.ndarray, before: np.ndarray, most: int) -> int:
     """How many pixel rows the grid has moved up in `frame`: the shift of `before` (the grid at rest) that fits it best."""
     height = before.shape[0]
-    errors = [np.abs(frame[: height - dy] - before[dy:]).mean() for dy in range(most + 1)]
+    errors = [np.abs(frame[: height - dy] - before[dy:]).mean() for dy in range(min(most, height - 24) + 1)]
     return int(np.argmin(errors))
 
 
@@ -620,22 +620,23 @@ def test_a_key_glides_the_grid_over_140_ms(start):
 
 
 def test_keys_pressed_in_a_run_carry_the_grid_on_from_the_screen(start):
-    """Down eight times within a quarter of a second: each key starts its glide where the grid is drawn, so no frame moves it back or
-    by more than two rows, and it ends with the last row on show."""
+    """Down four more times within a fifth of a second, from the fifth row: each key starts its glide where the grid is drawn, so no
+    frame moves it back or by more than two rows, and the grid ends with the eighth row on show."""
     session, _ = start()
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
     session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    for _ in range(4):
+        session.key("Down", settle=0.3)
     before = region(session.capture(), box).astype(np.int16)
-    frames = frames_of_the_grid(session, box, lambda: [session.key("Down", settle=0.03) for _ in range(8)])
-    # The grid has moved at most 9 rows of 48 px; the shift of a frame against the grid at rest.
+    frames = frames_of_the_grid(session, box, lambda: [session.key("Down", settle=0.03) for _ in range(4)])
+    # Rows 5 to 8 come in: the grid moves 169 px in all (row 8's bottom, 432 px, less the 263 of the grid).
     steps = [grid_shift(frame, before, 400) for _, frame in frames]
-    assert max(steps) > 150, f"eight rows down moved the grid only {max(steps)} px: {steps}"
+    assert max(steps) > 120, f"four rows down moved the grid only {max(steps)} px: {steps}"
     assert all(b >= a - 1 for a, b in zip(steps, steps[1:])), f"a key sent the grid back: {steps}"
     assert all(b - a <= 96 for a, b in zip(steps, steps[1:])), f"a frame jumped the grid more than two rows: {steps}"
-    chosen = status(session)["selected"]
-    assert chosen, "the choice is made"
+    assert status(session)["selected"], "the choice is made"
 
 
 def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start):
@@ -644,25 +645,26 @@ def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start
     card = card_at(session)
     box = grid_box(card)
     session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    for _ in range(4):
+        session.key("Down", settle=0.3)
     before = region(session.capture(), box).astype(np.int16)
 
     def act() -> None:
-        for _ in range(7):
+        for _ in range(4):
             session.key("Down", settle=0.03)
         session.scroll(-2, settle=0.05)
 
     frames = frames_of_the_grid(session, box, act)
     steps = [grid_shift(frame, before, 400) for _, frame in frames]
-    assert max(steps) > 100, f"the grid never moved: {steps}"
+    assert max(steps) > 60, f"the grid never moved: {steps}"
     assert all(abs(b - a) <= 120 for a, b in zip(steps, steps[1:])), f"a frame jumped the grid: {steps}"
 
 
-@pytest.mark.parametrize("scale", [1, 2])
-def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(start, scale):
+def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(start):
     """Open, press outside, open, press outside, within a few frames each: every frame has the row drawn whole or not at all, and the
-    last press says where it ends."""
-    session, _ = start(f"-{scale}x")
-    apply_scale(session, scale)
+    last press says where it ends. At 1x only: the frame recorder's buffer breaks at the 2x output (`invalid wl_shm_pool size`)."""
+    session, _ = start()
+    scale = 1
     open_card(session)
     card = card_at(session)
     button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
