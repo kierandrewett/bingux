@@ -571,9 +571,14 @@ def test_the_tone_row_is_reached_and_left_with_the_keys(start):
     assert np.abs(closed - opened).max() > 40, "the row is gone"
 
 
+SKIP_COLUMN = 56
+
+
 def grid_shift(frame: np.ndarray, before: np.ndarray, most: int) -> int:
-    """How many pixel rows the grid has moved up in `frame`: the shift of `before` (the grid at rest) that fits it best."""
+    """How many pixel rows the grid has moved up in `frame`: the shift of `before` (the grid at rest) that fits it best. The first
+    column of cells is left out: the choice, which moves with the keys, is highlighted there."""
     height = before.shape[0]
+    frame, before = frame[:, SKIP_COLUMN:], before[:, SKIP_COLUMN:]
     errors = [np.abs(frame[: height - dy] - before[dy:]).mean() for dy in range(min(most, height - 24) + 1)]
     return int(np.argmin(errors))
 
@@ -646,7 +651,8 @@ def test_a_wheel_turned_while_a_key_glides_takes_the_grid_over_where_it_is(start
     open_card(session)
     card = card_at(session)
     box = grid_box(card)
-    session.move((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, settle=0.3)
+    # The pointer stands over the first column of cells: it chooses the tile there, and the keys move the choice down that column.
+    session.move(box[0] + 20, (box[1] + box[3]) // 2, settle=0.3)
     before = region(session.capture(), box).astype(np.int16)
 
     def act() -> None:
@@ -669,7 +675,8 @@ def test_the_tone_row_never_shows_half_open_when_the_pointer_toggles_it_fast(sta
     open_card(session)
     card = card_at(session)
     button = (card[0] + TONE_BUTTON[0], card[1] + TONE_BUTTON[1])
-    outside = (card[0] + CARD[0] // 2, card[1] + GRID_TOP + 120)
+    # A press outside the row that chooses nothing: the card's bottom padding (a press on a tile would choose it and close the card).
+    outside = (card[0] + CARD[0] // 2, card[1] + CARD[1] - 6)
     closed = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
     session.click(*button, settle=0.8)
     opened = tone_row_pixels(session.capture(), card, scale).astype(np.int16)
