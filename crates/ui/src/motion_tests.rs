@@ -471,3 +471,88 @@ mod strips {
         }
     }
 }
+
+/// A crossfade whose child is swapped while it is still fading: every child goes on from the opacity it was drawn at.
+mod crossfades {
+    use super::*;
+
+    fn child(width: f32) -> Element {
+        rect().width(Size::px(width)).height(Size::px(10.0)).into()
+    }
+
+    /// The opacities of the shown child and of the leaving ones at `progress`, and what that leaves for the next swap.
+    fn at(fades: &mut Fades, progress: f32) -> (f32, Vec<f32>) {
+        let (shown, leaving) = fades.drawn_at(progress);
+        (
+            shown,
+            leaving.into_iter().map(|(_, opacity)| opacity).collect(),
+        )
+    }
+
+    fn fades(first: &Element) -> Fades {
+        Fades {
+            shown: first.clone(),
+            leaving: Vec::new(),
+            drawn_shown: 1.0,
+            drawn_leaving: Vec::new(),
+            swaps: 0,
+            hold: (0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn a_swap_fades_the_old_child_out_as_the_new_one_comes_in() {
+        let (a, b) = (child(10.0), child(20.0));
+        let mut fades = fades(&a);
+        fades.swap(&b, (10.0, 10.0));
+        assert_eq!(at(&mut fades, 0.0), (0.0, vec![1.0]));
+        assert_eq!(at(&mut fades, 0.25), (0.25, vec![0.75]));
+        assert_eq!(at(&mut fades, 1.0), (1.0, vec![]));
+        assert_eq!(fades.hold, (0.0, 0.0), "the held size is let go at the end");
+    }
+
+    #[test]
+    fn a_child_that_comes_mid_swap_goes_on_from_every_opacity_on_screen() {
+        let (a, b, c) = (child(10.0), child(20.0), child(30.0));
+        let mut fades = fades(&a);
+        fades.swap(&b, (10.0, 10.0));
+        // Drawn 40% of the way: b at 0.4, a at 0.6.
+        let before = at(&mut fades, 0.4);
+        assert_eq!(before.0, 0.4);
+        fades.swap(&c, (20.0, 10.0));
+        // The instant c comes: c is nothing, b is as drawn, a is as drawn.
+        let after = at(&mut fades, 0.0);
+        assert_eq!(after.0, 0.0);
+        assert_eq!(after.1.len(), 2);
+        assert!(
+            (after.1[0] - 0.6).abs() < 1e-6,
+            "a goes on from 0.6: {after:?}"
+        );
+        assert!(
+            (after.1[1] - 0.4).abs() < 1e-6,
+            "b goes on from 0.4: {after:?}"
+        );
+        // Both go down from where they were, c comes up, and the sum of what is drawn never jumps.
+        let half = at(&mut fades, 0.5);
+        assert!((half.1[0] - 0.3).abs() < 1e-6 && (half.1[1] - 0.2).abs() < 1e-6);
+        assert_eq!(half.0, 0.5);
+        assert_eq!(at(&mut fades, 1.0), (1.0, vec![]));
+    }
+
+    #[test]
+    fn a_child_that_goes_back_while_it_fades_in_comes_in_from_where_it_was() {
+        let (a, b) = (child(10.0), child(20.0));
+        let mut fades = fades(&a);
+        fades.swap(&b, (10.0, 10.0));
+        at(&mut fades, 0.5);
+        // a is asked for again at half: it fades in from nothing, b leaves from its 0.5, and nothing already drawn jumps (a's own
+        // 0.5 leaves with it).
+        fades.swap(&a, (20.0, 10.0));
+        let now = at(&mut fades, 0.0);
+        assert_eq!(now.0, 0.0);
+        assert!(
+            now.1.iter().all(|opacity| *opacity <= 0.5 + 1e-6),
+            "{now:?}"
+        );
+    }
+}
