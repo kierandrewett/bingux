@@ -674,6 +674,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-window-motion"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "gnoblin",
+ "rustix 1.1.6",
+]
+
+[[package]]
 name = "bingux-shell-window-tools"
 version = "0.1.0"
 dependencies = [
