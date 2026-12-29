@@ -7,8 +7,9 @@ are from `shell/bingux`).
 
 ## What the Gnoblin SDK cannot do yet
 
-- **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer and modifiers) and a way to
-  offer snap targets. The SDK has neither.
+- **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer) and a call that tiles a
+  window into a region. Gnoblin #956 adds both; the plugin has no snap module until it merges. Holding Control to switch between the
+  layouts needs the modifier state on those events, which they do not carry.
 - **Pad help** (`PadHelpSurface.qml`) needs the request that a tablet pad's `help` button makes. Gnoblin's configuration has the
   action (`pad-button N { action "help" }`, "Ask the plugin to show pad help"), but no hook, event or signal of the SDK carries it
   to a plugin, and the DRM backend announces no pad at all (the toolkit's libinput source drops a pad's events). The request the
@@ -16,16 +17,16 @@ are from `shell/bingux`).
   plugin needs: an event (or a signal of the `seat`) naming the pad device (id, name, type), the output the pointer is on, its
   buttons with the actions the configuration gives them, its mode groups and its rings, strips and dials. That is new public
   API, so it is Gnoblin's owner's decision; the card waits for it.
-- **"Always on Visible Workspace"** (`WindowMenu.qml:98`) is not offered. Evidence (Gnoblin `05f620cdd`, the revision `shell/Cargo.toml`
+- **"Always on Visible Workspace"** (`WindowMenu.qml:98`) is not offered. Evidence (Gnoblin `1e3d93b5f`, the revision `shell/Cargo.toml`
   pins): the one sticky switch is the export `window-state::sticky` (`plugins/window-state/src/exports.rs:278`), which toggles the
   window that has the keyboard (`on_focused`), not a window named by the caller, and nothing reads whether a window is sticky
   (`grep -rn sticky crates/gnoblin/src` finds no `Client`, `ClientState` or `WindowState` member). `window-state::sticky-rule WINDOW
 true|false` names a window but only sets a rule's word, which the user's choice overrides, and it too cannot be read back. The menu
-  needs a window id and a checked state, so the row waits for a per-window sticky property on the SDK. The row is not faked by
+  needs a window id and a checked state, so the row waits for a per-window sticky property on the SDK (Gnoblin issue #962). The row is not faked by
   focusing the window and toggling blind: its check mark would be a guess.
   Until then the plugin's menu is one row (36 px) shorter than the QML's, which has "Always on Visible Workspace" between "Always on Top"
   and the rule above "Close".
-- **The capability flags** the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`;
+- **The capability flags** (accepted: `size_hints` and `kind` cover what the tree can say) the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`;
   `WindowMenu.qml:68-101,134-136`) are not in the tree (no such member in `crates/gnoblin/src/generated/model_api.rs`'s `Client`;
   they were Mutter's `can_minimize` and the like, and only the QML tests' fake window list still sets them). `Facts::can` carries them
   and the rows follow them as the QML did (Hide, Maximize and Close disabled, Move and Resize left out), and `live::can_of` fills the

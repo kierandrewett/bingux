@@ -890,7 +890,8 @@ Fixed after the last parity pairs:
 
 Not done, with the reason:
 
-- The system monitors popup (`SystemMetricsPopup.qml`): the top-bar plugin owns it (`design/surfaces/top-bar.md`).
+- The system monitors popup (`SystemMetricsPopup.qml`) is not a control-centre gap: it is ported, and the top-bar plugin owns it
+  (`shell/plugins/top-bar/src/popups.rs`, `design/surfaces/top-bar.md`).
 - The restricted contexts (lock, greeter, kiosk): those surfaces are not plugins of the desktop session. The session manager's
   requests are ported for the desktop session it hosts (`src/bsm.rs`, `src/plugin/hosted.rs`; `BSM_SESSION_ID`, `BINGUX_BSMCTL`).
 - The layout editor and the saved placement of controls in other zones: the QML has no way to turn the editor on (§0). What it saved
