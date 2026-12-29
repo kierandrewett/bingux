@@ -63,7 +63,7 @@ def session(request, plugin_stack, artifact_root):
         running.wait_until(lambda name=name: plugin_state(running, name) == "running", 30, f"{name} to run")
     output = running._objects("output")[0]["id"]
     running.gnoblinctl("output", "call", str(output), "apply", f"mode={MODE}@60.000", "scale=1")
-    running.wait_until(lambda: running.size[3] == 600, 30, "the output to take its mode")
+    running.wait_until(lambda: running._layout()[3] == 600, 30, "the output to take its mode")
     running.relayout()
     yield running
     running.stop()
