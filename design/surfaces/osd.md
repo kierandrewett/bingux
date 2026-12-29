@@ -7,8 +7,8 @@ below are from `shell/bingux` before the removal; `git log --diff-filter=D -- sh
 
 ## Surface per output
 
-| Surface      | Band    | Anchors | Size    | Margin from the bottom | Takes input | Draws        |
-| ------------ | ------- | ------- | ------- | ---------------------- | ----------- | ------------ |
+| Surface      | Band    | Anchors | Size                                                                                         | Margin from the bottom | Takes input | Draws        |
+| ------------ | ------- | ------- | -------------------------------------------------------------------------------------------- | ---------------------- | ----------- | ------------ |
 | `bingux-osd` | overlay | bottom  | 360x100 at start; then the card on show: 360x100, 360x80, 80x80, narrower on a narrow output | dock's edge + 24       | no          | one OSD card |
 
 - The QML had one full-output transparent window per screen (`OsdSurface.qml:15-66`), unmapped while idle. The plugin has a
