@@ -693,3 +693,173 @@ fn the_history_list_keeps_clear_of_the_dock_the_dock_reports() {
     s.hub.follow_dock(&Edge::absent());
     assert_eq!(s.hub.history_limit(), 824.0);
 }
+
+// ---- toast motion -------------------------------------------------------------------------------------------------------
+
+use bingux_shell_host::Nid;
+use bingux_ui::desktop::Swipe;
+use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
+
+/// The node of the `index`th toast, newest first.
+fn toast_node(s: &Setup, index: usize) -> Nid {
+    let popup = s.hub.toast_popups()[index];
+    s.rig.node(&format!("bingux-toast#{}", popup.0))
+}
+
+/// What was written to `key` of `node`, in order: the value, and the duration when the write was timed.
+fn writes(s: &Setup, node: Nid, key: &str) -> Vec<(f64, Option<f64>)> {
+    s.rig
+        .comp
+        .ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            TxOp::Set {
+                node: n,
+                key: k,
+                value: MirrorValue::Double(value),
+                seconds,
+                ..
+            } if n == node.0 && k == key => Some((value, seconds)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn a_toast_is_made_past_the_right_edge_and_slides_in_with_its_first_picture() {
+    let mut s = setup();
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    let node = toast_node(&s, 0);
+    // The card's place is the left edge of its clip group, which is 396 px wide: it is made 396 px right of it, wholly outside.
+    let x = writes(&s, node, "x");
+    assert_eq!(x.first(), Some(&(396.0, None)), "{x:?}");
+    let slides: Vec<_> = x.iter().filter(|(_, seconds)| seconds.is_some()).collect();
+    assert_eq!(slides.len(), 1, "one slide: {x:?}");
+    assert!(near(slides[0].0, 0.0) && near(slides[0].1.unwrap_or(0.0), 0.42), "{x:?}");
+    let opacity = writes(&s, node, "opacity");
+    assert!(near(opacity[0].0, 0.65) && opacity[0].1.is_none(), "{opacity:?}");
+    assert!(
+        opacity.iter().any(|(v, seconds)| near(*v, 1.0) && seconds.is_some_and(|d| near(d, 0.42))),
+        "{opacity:?}"
+    );
+    // The slide starts with the picture it plays on, not before it.
+    let ops = s.rig.comp.ops();
+    let picture = ops
+        .iter()
+        .position(|op| matches!(op, TxOp::Set { node: n, key, .. } if *n == node.0 && key == "pixels"))
+        .expect("a picture was written");
+    let slide = ops
+        .iter()
+        .position(|op| matches!(op, TxOp::Set { node: n, key, seconds: Some(_), .. } if *n == node.0 && key == "x"))
+        .expect("the slide was played");
+    assert!(picture < slide, "the first picture ({picture}) comes before the slide ({slide})");
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn a_press_on_a_toast_that_is_sliding_in_stops_it_where_it_is_drawn_and_the_swipe_goes_on_from_there() {
+    let mut s = setup();
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
+    let at = Instant::now() + Duration::from_millis(120);
+    let drawn = s.hub.shown_x(&key, at).expect("the toast");
+    assert!(
+        drawn > 1524.0 + 1.0 && drawn < 1524.0 + 395.0,
+        "120 ms into a 420 ms slide it is part of the way: {drawn}"
+    );
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
+    s.rig.turn();
+    let x = writes(&s, node, "x");
+    let held = x.last().expect("a write");
+    assert!(near(held.0, drawn - 1524.0) && held.1.is_none(), "stopped where it is drawn: {held:?} for {drawn}");
+    // The card is told how far it is held, so that the pointer is measured from there.
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Moved((drawn - 1524.0 + 10.0) as f32)), true, at);
+    s.rig.turn();
+    let moved = *writes(&s, node, "x").last().expect("a write");
+    assert!(near(moved.0, drawn - 1524.0 + 10.0) && moved.1.is_none(), "{moved:?}");
+    // Let go short of the dismiss distance? It is far from it: the card slides back from where it is, over the same time.
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Released), true, at);
+    s.rig.turn();
+    let back = *writes(&s, node, "x").last().expect("a write");
+    assert!(near(back.0, 0.0) && back.1.is_some_and(|d| near(d, 0.42)), "{back:?}");
+    assert_eq!(s.hub.toast_keys(), [key]);
+}
+
+#[test]
+fn the_close_button_slides_a_toast_out_and_the_others_move_up_only_when_it_is_gone() {
+    let mut s = setup();
+    s.hub.received(message(1, "First"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    s.hub.received(message(2, "Second"), 1, s.rig.now);
+    s.rig.advance(Duration::from_millis(50));
+    let newest = s.hub.toast_keys()[0].clone();
+    let (top, below) = (toast_node(&s, 0), toast_node(&s, 1));
+    let moves_before = writes(&s, below, "y").len();
+    s.hub.command(Cmd::Dismiss(newest.clone()), true, s.rig.now);
+    s.rig.turn();
+    let x = writes(&s, top, "x");
+    let out = x.last().expect("a write");
+    assert!(near(out.0, 396.0) && out.1.is_some_and(|d| near(d, 0.42)), "slides out past the clip: {out:?}");
+    assert!(s.hub.toast_keys().contains(&newest), "it is archived when it has gone, not before");
+    assert_eq!(writes(&s, below, "y").len(), moves_before, "the card below stays while it slides out");
+    let at = s.rig.now + Duration::from_millis(430);
+    s.rig.now = at;
+    s.hub.advance(at);
+    s.rig.advance(Duration::from_millis(50));
+    assert!(!s.hub.toast_keys().contains(&newest), "archived once it had slid out");
+    assert_eq!(s.hub.count(), 2, "both cards are in the history");
+    let y = writes(&s, below, "y");
+    assert!(y.len() > moves_before && y.last().is_some_and(|(v, d)| near(*v, 40.0) && d.is_some_and(|d| near(d, 0.26))), "{y:?}");
+    assert!(s.backend.outs.borrow().contains(&Out::Archived));
+}
+
+#[test]
+fn a_press_on_a_toast_that_is_sliding_out_takes_the_dismissal_back() {
+    let mut s = setup();
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(500));
+    let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
+    let t0 = s.rig.now;
+    s.hub.command(Cmd::Dismiss(key.clone()), true, t0);
+    s.rig.turn();
+    let at = t0 + Duration::from_millis(100);
+    let drawn = s.hub.shown_x(&key, at).expect("the toast");
+    assert!(drawn > 1524.0 + 1.0 && drawn < 1524.0 + 395.0, "part of the way out: {drawn}");
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, at);
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Released), true, at);
+    s.rig.turn();
+    let back = *writes(&s, node, "x").last().expect("a write");
+    assert!(near(back.0, 0.0) && back.1.is_some(), "it slides back to its place: {back:?}");
+    let later = t0 + Duration::from_millis(700);
+    s.rig.now = later;
+    s.hub.advance(later);
+    assert_eq!(s.hub.toast_keys(), [key], "the dismissal was taken back: the toast is still on screen");
+    assert!(!s.backend.outs.borrow().contains(&Out::Archived));
+}
+
+#[test]
+fn a_swipe_past_the_distance_dismisses_from_where_it_was_let_go() {
+    let mut s = setup();
+    s.hub.received(message(1, "Hello"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(500));
+    let (key, node) = (s.hub.toast_keys()[0].clone(), toast_node(&s, 0));
+    let t0 = s.rig.now;
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Pressed), true, t0);
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Moved(60.0)), true, t0);
+    s.hub.command(Cmd::Swipe(key.clone(), Swipe::Released), true, t0);
+    s.rig.turn();
+    let out = *writes(&s, node, "x").last().expect("a write");
+    assert!(near(out.0, 396.0 + 60.0) && out.1.is_some_and(|d| near(d, 0.42)), "out from 60 px, to 396 px past that: {out:?}");
+    assert_eq!(s.hub.toast_keys(), [key.clone()], "archived when it is gone");
+    let at = t0 + Duration::from_millis(430);
+    s.rig.now = at;
+    s.hub.advance(at);
+    assert!(s.hub.toast_keys().is_empty());
+    assert_eq!(s.hub.count(), 1);
+}

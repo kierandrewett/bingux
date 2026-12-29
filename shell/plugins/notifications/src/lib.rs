@@ -40,6 +40,7 @@ pub mod apps;
 pub mod clock;
 pub mod hub;
 pub mod model;
+pub mod motion;
 pub mod senders;
 pub mod service;
 pub mod view;
