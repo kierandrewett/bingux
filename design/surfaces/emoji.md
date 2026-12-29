@@ -84,8 +84,8 @@ The glyphs are `Noto Color Emoji` (`:588,712`), as the QML names it.
 | Selection scroll | grid offset  | now  | the chosen row in view | 140 ms   | OutCubic | a key moved the choice (not a hover) | `EmojiPicker.qml:309-333` |
 
 All are 0 under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's setting) and on a renderer with no `program` effects, which
-also takes the flat palette. The open and the close are compositor-side timed writes on the popup's node (`Handle::zoom_popup` is new
-for the scale); the scroll is repainted by the grid.
+also takes the flat palette. The open and the close are compositor-side timed writes on the popup's node (`PopupSpec::zoom_from` with
+`zoom_origin` (0.5, 0.5) for the scale, which the host starts with the card's first picture); the scroll is repainted by the grid.
 
 ## Keys
 

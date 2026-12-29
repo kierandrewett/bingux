@@ -12,7 +12,7 @@ use std::time::Instant;
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
     Attach, Caps, Chores, Content, Curve, Damage, Frame, Handle, Input, OutputCache, OutputInfo,
-    PopupId, PopupMotion, PopupSpec, Rect, Waker, Zoom,
+    PopupId, PopupMotion, PopupSpec, Rect, Waker,
 };
 use bingux_ui::desktop::{
     ChromeDraw, EMOJI_CARD_HEIGHT, EMOJI_CARD_WIDTH, EmojiActions, EmojiView, desktop_scope,
@@ -204,6 +204,9 @@ impl Core {
                 slide: 0.0,
                 close: Some((DeskMotion::PopupClose.ms() as f64 / 1000.0, Curve::OutCubic)),
             });
+            // It grows from 0.9 about the middle of the card (`EmojiPicker.qml`: `revealOriginY: popupHeight / 2`).
+            spec.zoom_from = Some(f64::from(Desk::POPUP_INITIAL_SCALE));
+            spec.zoom_origin = Some((0.5, 0.5));
         }
         let id = Rc::new(Cell::new(None::<PopupId>));
         spec.hooks.on_close = Some(Rc::new({
@@ -244,18 +247,6 @@ impl Core {
         let opened = self.handle.open_popup(spec, Box::new(content));
         id.set(Some(opened));
         self.current.set(Some(opened));
-        if !reduced {
-            self.handle.zoom_popup(
-                opened,
-                Zoom {
-                    from: f64::from(Desk::POPUP_INITIAL_SCALE),
-                    to: 1.0,
-                    seconds: DeskMotion::PopupOpen.ms() as f64 / 1000.0,
-                    delay: 0.0,
-                    curve: Curve::OutCubic,
-                },
-            );
-        }
         self.outside.panel(true);
     }
 
