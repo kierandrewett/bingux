@@ -96,7 +96,7 @@ def start(request, plugin_stack, artifact_root):
                     (
                         Block(
                             "input-sources",
-                            children=tuple(Block("source", (("id", id), ("type", "xkb"))) for id in layouts),
+                            children=tuple(Block(f'source "{id}"', (("type", "xkb"),)) for id in layouts),
                         ),
                     )
                     if layouts
