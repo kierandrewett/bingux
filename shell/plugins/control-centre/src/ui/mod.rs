@@ -154,6 +154,26 @@ impl Component for Root {
         // process, a busy compositor) would otherwise find the 250 ms over before the card had a height, and open it by animating
         // it from 0 over 180 ms.
         let mut natural = use_state(|| 0.0_f32);
+        // The first layout of a page that has just been made can be partial (the overview's was its header alone for a frame, and the
+        // card followed it down and back up). The height the card follows is held for the first two layouts after a page change, or
+        // for `HELD_RENDERS` renders if fewer come: `raw` is the latest layout, `natural` the one the card follows.
+        let raw = use_hook(|| Rc::new(Cell::new(0.0_f32)));
+        let layouts = use_hook(|| Rc::new(Cell::new(0_u32)));
+        let renders = use_hook(|| Rc::new(Cell::new(0_u32)));
+        let held = use_hook(|| Rc::new(Cell::new(false)));
+        let shown_page = use_hook(|| Rc::new(Cell::new(view.page)));
+        if shown_page.replace(view.page) != view.page {
+            layouts.set(0);
+            renders.set(0);
+            held.set(true);
+        }
+        renders.set(renders.get() + 1);
+        if held.get() && (layouts.get() >= HELD_LAYOUTS || renders.get() > HELD_RENDERS) {
+            held.set(false);
+        }
+        if !held.get() && raw.get() > 0.0 {
+            natural.set_if_modified(raw.get());
+        }
         let mounted = use_state(Instant::now);
         let measured = use_hook(|| Rc::new(Cell::new(false)));
         let settled = mounted.peek().elapsed() >= SETTLE && measured.get();
@@ -180,7 +200,15 @@ impl Component for Root {
                     .width(Size::fill())
                     .padding(PADDING - 1.0)
                     .on_sized(move |event: Event<SizedEventData>| {
-                        natural.set_if_modified(event.area.height())
+                        let height = event.area.height();
+                        raw.set(height);
+                        layouts.set(layouts.get() + 1);
+                        if held.get() && layouts.get() >= HELD_LAYOUTS {
+                            held.set(false);
+                        }
+                        if !held.get() {
+                            natural.set_if_modified(height);
+                        }
                     })
                     .child(body),
             )
@@ -219,6 +247,10 @@ impl Root {
 
 /// How long the card takes to follow a change of its content's height.
 const HEIGHT_MS: u64 = 180;
+/// How many layouts after a page change the card's followed height waits for: the first can be partial.
+const HELD_LAYOUTS: u32 = 2;
+/// How many renders after a page change it waits for them at most.
+const HELD_RENDERS: u32 = 3;
 /// The card opens in 160 ms; its height does not animate before this has passed.
 const SETTLE: Duration = Duration::from_millis(250);
 

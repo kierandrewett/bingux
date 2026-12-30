@@ -12,19 +12,22 @@ use bingux_system::vpn::{ConnectionSettings, Programs, Status, Vpns};
 use bingux_system::{Error, ErrorKind};
 use serde_json::json;
 use support::*;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 const UUID: &str = "11111111-1111-4111-8111-111111111111";
 
-fn peer(key: &str, ips: &[&str]) -> Value<'static> {
+fn peer(key: &str, ips: &[&str]) -> Variant<'static> {
     dict(vec![
-        ("public-key", Value::from(key.to_string())),
+        ("public-key", Variant::from(key.to_string())),
         (
             "allowed-ips",
-            Value::from(ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>()),
+            Variant::from(ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>()),
         ),
-        ("endpoint", Value::from("vpn.example.org:51820".to_string())),
-        ("persistent-keepalive", Value::from(25u32)),
+        (
+            "endpoint",
+            Variant::from("vpn.example.org:51820".to_string()),
+        ),
+        ("persistent-keepalive", Variant::from(25u32)),
     ])
 }
 
@@ -44,7 +47,10 @@ fn wireguard_scene() -> (Nm, String) {
                         array_of("a{sv}", vec![peer("KEY1", &["10.0.0.0/24"])]),
                     )],
                 ),
-                ("ipv4", vec![("method", Value::from("manual".to_string()))]),
+                (
+                    "ipv4",
+                    vec![("method", Variant::from("manual".to_string()))],
+                ),
             ],
         ),
     );

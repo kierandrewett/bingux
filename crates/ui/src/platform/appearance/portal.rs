@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use super::Reading;
 use crate::platform::bus;
@@ -37,7 +37,7 @@ pub(crate) const SETTINGS: bus::Target = bus::Target {
 
 const WITHIN: Duration = Duration::from_millis(1200);
 
-type Namespaces = HashMap<String, HashMap<String, OwnedValue>>;
+type Namespaces = HashMap<String, HashMap<String, OwnedVariant>>;
 
 /// Read the Settings portal. `None` when there is no bus, no portal or no
 /// answer in time.
@@ -56,7 +56,7 @@ pub(super) fn read() -> Option<Reading> {
 pub(crate) fn parse(all: &Namespaces) -> Reading {
     let appearance = all.get(APPEARANCE);
     let interface = all.get(INTERFACE);
-    let number = |namespace: Option<&HashMap<String, OwnedValue>>, key: &str| -> Option<u32> {
+    let number = |namespace: Option<&HashMap<String, OwnedVariant>>, key: &str| -> Option<u32> {
         namespace?.get(key)?.downcast_ref::<u32>().ok()
     };
     // 0 is "no preference": not an opinion.
@@ -103,13 +103,13 @@ pub(crate) fn accent_from_colour(red: f64, green: f64, blue: f64) -> Option<&'st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::{Structure, Value};
+    use zbus::{Structure, Variant};
 
-    fn colour(red: f64, green: f64, blue: f64) -> OwnedValue {
-        owned(Value::Structure(Structure::from((red, green, blue))))
+    fn colour(red: f64, green: f64, blue: f64) -> OwnedVariant {
+        owned(Variant::Structure(Structure::from((red, green, blue))))
     }
 
-    fn owned<'a>(value: impl Into<Value<'a>>) -> OwnedValue {
+    fn owned<'a>(value: impl Into<Variant<'a>>) -> OwnedVariant {
         value
             .into()
             .try_to_owned()
@@ -117,10 +117,10 @@ mod tests {
     }
 
     fn answer(
-        appearance: Vec<(&str, OwnedValue)>,
-        interface: Vec<(&str, OwnedValue)>,
+        appearance: Vec<(&str, OwnedVariant)>,
+        interface: Vec<(&str, OwnedVariant)>,
     ) -> Namespaces {
-        let table = |entries: Vec<(&str, OwnedValue)>| -> HashMap<String, OwnedValue> {
+        let table = |entries: Vec<(&str, OwnedVariant)>| -> HashMap<String, OwnedVariant> {
             entries
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), v))

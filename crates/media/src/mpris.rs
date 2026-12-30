@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 use zbus::{connection, interface};
 
 use crate::player::{Change, Player, Precision};
@@ -146,35 +146,37 @@ fn track_id(status: &Status) -> OwnedObjectPath {
         .unwrap_or_else(|_| OwnedObjectPath::from(ObjectPath::from_static_str_unchecked(NO_TRACK)))
 }
 
-fn value(value: Value<'_>) -> Option<OwnedValue> {
+fn value(value: Variant<'_>) -> Option<OwnedVariant> {
     value.try_to_owned().ok()
 }
 
 /// MPRIS metadata of what is playing.
-fn metadata(status: &Status) -> HashMap<String, OwnedValue> {
+fn metadata(status: &Status) -> HashMap<String, OwnedVariant> {
     let mut map = HashMap::new();
     let Some(item) = &status.item else {
-        if let Some(id) = value(Value::from(ObjectPath::from_static_str_unchecked(NO_TRACK))) {
+        if let Some(id) = value(Variant::from(ObjectPath::from_static_str_unchecked(
+            NO_TRACK,
+        ))) {
             map.insert("mpris:trackid".to_owned(), id);
         }
         return map;
     };
-    let mut put = |key: &str, entry: Option<OwnedValue>| {
+    let mut put = |key: &str, entry: Option<OwnedVariant>| {
         if let Some(entry) = entry {
             map.insert(key.to_owned(), entry);
         }
     };
     put(
         "mpris:trackid",
-        value(Value::from(track_id(status).into_inner())),
+        value(Variant::from(track_id(status).into_inner())),
     );
     if let Some(duration) = status.duration.or(item.duration) {
-        put("mpris:length", value(Value::from(micros(duration))));
+        put("mpris:length", value(Variant::from(micros(duration))));
     }
     let title = status.title().unwrap_or_else(|| item.title.clone());
-    put("xesam:title", value(Value::from(title)));
+    put("xesam:title", value(Variant::from(title)));
     if let Some(artist) = status.artist() {
-        put("xesam:artist", value(Value::from(vec![artist])));
+        put("xesam:artist", value(Variant::from(vec![artist])));
     }
     let album = if item.album.is_empty() {
         status.tags.album.clone().unwrap_or_default()
@@ -182,26 +184,26 @@ fn metadata(status: &Status) -> HashMap<String, OwnedValue> {
         item.album.clone()
     };
     if !album.is_empty() {
-        put("xesam:album", value(Value::from(album)));
+        put("xesam:album", value(Variant::from(album)));
     }
     if !item.album_artist.is_empty() {
         put(
             "xesam:albumArtist",
-            value(Value::from(vec![item.album_artist.clone()])),
+            value(Variant::from(vec![item.album_artist.clone()])),
         );
     }
     if let Some(track) = item.track {
-        put("xesam:trackNumber", value(Value::from(track as i32)));
+        put("xesam:trackNumber", value(Variant::from(track as i32)));
     }
     if let Some(artwork) = &item.artwork {
         put(
             "mpris:artUrl",
-            value(Value::from(bingux_files::location::file_uri(artwork))),
+            value(Variant::from(bingux_files::location::file_uri(artwork))),
         );
     }
     put(
         "xesam:url",
-        value(Value::from(bingux_files::location::file_uri(&item.path))),
+        value(Variant::from(bingux_files::location::file_uri(&item.path))),
     );
     map
 }
@@ -325,7 +327,7 @@ impl PlayerInterface {
     }
 
     #[zbus(property)]
-    fn metadata(&self) -> HashMap<String, OwnedValue> {
+    fn metadata(&self) -> HashMap<String, OwnedVariant> {
         metadata(&self.player.status())
     }
 
@@ -435,28 +437,22 @@ impl Session {
             .spawn(move || {
                 zbus::block_on(async move {
                     let connection = connection::Builder::session()
-                        .and_then(|builder| builder.name(BUS_NAME))
-                        .and_then(|builder| {
-                            builder.serve_at(
-                                OBJECT_PATH,
-                                Root {
-                                    requests: requests.clone(),
-                                },
-                            )
-                        })
-                        .and_then(|builder| {
-                            builder.serve_at(
-                                OBJECT_PATH,
-                                PlayerInterface {
-                                    player: player.clone(),
-                                    requests: requests.clone(),
-                                },
-                            )
-                        });
-                    let connection = match connection {
-                        Ok(builder) => builder.build().await,
-                        Err(error) => Err(error),
-                    };
+                        .name(BUS_NAME)
+                        .serve_at(
+                            OBJECT_PATH,
+                            Root {
+                                requests: requests.clone(),
+                            },
+                        )
+                        .serve_at(
+                            OBJECT_PATH,
+                            PlayerInterface {
+                                player: player.clone(),
+                                requests: requests.clone(),
+                            },
+                        )
+                        .build()
+                        .await;
                     let connection = match connection {
                         Ok(connection) => connection,
                         Err(error) => {
