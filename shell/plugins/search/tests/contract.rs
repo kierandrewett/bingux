@@ -387,10 +387,9 @@ fn a_press_outside_the_card_closes_it() {
     fixture.search.open(None);
     fixture.card();
     let catcher = fixture.rig.node("bingux-popups-catcher DP-1");
-    fixture
-        .rig
-        .comp
-        .pointer(catcher.0, "release", 10.0, 10.0, 0x110);
+    for kind in ["press", "release"] {
+        fixture.rig.comp.pointer(catcher.0, kind, 10.0, 10.0, 0x110);
+    }
     fixture.until("the card closed", |rig| rig.shell.open_popups().is_empty());
 }
 
