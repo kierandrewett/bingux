@@ -2082,6 +2082,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "gnoblin-blur"
+version = "0.2.0-alpha.0"
+source = "git+https://github.com/kierandrewett/gnoblin?rev=fb67c309cbefcc38bef77a67d68705c001952191#fb67c309cbefcc38bef77a67d68705c001952191"
+
+[[package]]
 name = "gnoblin-client"
 version = "0.2.0-alpha.0"
 source = "git+https://github.com/kierandrewett/gnoblin?rev=fb67c309cbefcc38bef77a67d68705c001952191#fb67c309cbefcc38bef77a67d68705c001952191"
@@ -2154,6 +2159,7 @@ name = "gnoblin-render-frame"
 version = "0.2.0-alpha.0"
 source = "git+https://github.com/kierandrewett/gnoblin?rev=fb67c309cbefcc38bef77a67d68705c001952191#fb67c309cbefcc38bef77a67d68705c001952191"
 dependencies = [
+ "gnoblin-blur",
  "gnoblin-render",
  "gnoblin-types",
  "naga",
