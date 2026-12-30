@@ -74,9 +74,7 @@ def start(request, plugin_stack, artifact_root):
                 Block("safe-areas", switch=safe_areas),
                 backdrop.plugin(plugin_stack),
                 *(
-                    native_plugin(
-                        name, library, **({"bar_height": BAR, "dock_clearance": DOCK} if name == "search" else {})
-                    )
+                    native_plugin(name, library, **({"bar_height": BAR} if name == "search" else {}))
                     for name, library in libraries.items()
                 ),
             ),

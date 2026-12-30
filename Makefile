@@ -26,14 +26,18 @@ ROOT := $(abspath .)
 .PHONY: check-static test-desktop test-desktop-fast test-desktop-fast all native shell shell-archive shell-plugins daemons bsm apps icons icons-check doctor doctor-build check check-session layout-check overflow-check copy-check pixel-check stability-check motion-check ui-motion state-check rules-check install install-user uninstall-user install-apps uninstall-apps install-bsm prefix packages package-check licenses source-archive
 all: native shell shell-plugins daemons
 
-# The shell's surfaces that are Gnoblin plugins: one library each (libbingux_shell_<name>.so), loaded by the compositor and linked
-# against Gnoblin's own libraries, which GNOBLIN_PREFIX names (the prefix that holds bin/gnoblin and lib/libgnoblin-core.so.1;
-# GNOBLIN_LIB_DIR when they are somewhere else, such as lib64). The names are SHELL_PLUGINS in scripts/install-shell.py.
+# The shell's surfaces that are Gnoblin plugins: one library each (libbingux_shell_<name>.so), loaded by the compositor, which
+# resolves the libraries each one records as NEEDED (libgnoblin-core.so.1, libgnoblin-std.so.1) from the Gnoblin it runs in.
+# The link needs none of them installed: with GNOBLIN_PREFIX unset, the `gnoblin` crate links a generated stub that carries
+# the same SONAME, and that is how the packages are built (the `bingux` package depends on `gnoblin`, which ships the real
+# libraries). GNOBLIN_PREFIX (the prefix that holds bin/gnoblin and lib/libgnoblin-core.so.1; GNOBLIN_LIB_DIR when they are
+# somewhere else, such as lib64) links the real libraries of that install instead.
+# The names are SHELL_PLUGINS in scripts/install-shell.py.
 SHELL_PLUGIN_CRATES ?= capture control-centre dock emoji notifications osd search sidebar switcher top-bar wallpaper window-frames window-tools
 GNOBLIN_LIB_DIR ?= $(if $(GNOBLIN_PREFIX),$(GNOBLIN_PREFIX)/lib)
+GNOBLIN_LINK_ENV = $(if $(GNOBLIN_LIB_DIR),GNOBLIN_CORE_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_STD_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_SERVICES_LIB_DIR='$(GNOBLIN_LIB_DIR)')
 shell-plugins:
-	@test -n '$(GNOBLIN_LIB_DIR)' || { echo 'make shell-plugins: set GNOBLIN_PREFIX to the Gnoblin install the plugins are built for (GNOBLIN_LIB_DIR if its libraries are not in PREFIX/lib)' >&2; exit 1; }
-	GNOBLIN_CORE_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_STD_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_SERVICES_LIB_DIR='$(GNOBLIN_LIB_DIR)' \
+	$(GNOBLIN_LINK_ENV) \
 		$(CARGO) build --locked --release -j $(JOBS) --manifest-path shell/Cargo.toml $(addprefix -p bingux-shell-,$(SHELL_PLUGIN_CRATES) client) --target-dir $(CARGO_TARGET)
 
 native: $(BUILD_DIR)/bingux-image-clipboard
@@ -236,6 +240,7 @@ check: doctor-build native daemons
 	$(CARGO) test --locked --manifest-path crates/data-usage/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/system/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/sni/Cargo.toml
+	$(CARGO) test --locked --manifest-path crates/statusd-client/Cargo.toml
 	$(CARGO) test --locked --manifest-path crates/text/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path apps/text-editor/Cargo.toml --target-dir $(CARGO_TARGET)
 	$(CARGO) test --locked --manifest-path apps/taxonomy/Cargo.toml --target-dir $(CARGO_TARGET)

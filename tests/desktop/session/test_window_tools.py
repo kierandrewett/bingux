@@ -717,8 +717,8 @@ def test_a_label_goes_by_itself_after_five_seconds(start):
 
 # ---- the workspace change label ------------------------------------------------------------------------------------------------
 
-# The card is 360 px wide (`Theme.osdWidth`) and stands 104 px of dock, 8 px of dock padding less 8, and 2 x 8 px of gap above the
-# bottom of the output: its bottom edge is 120 px up (`WorkspaceChangeSurface.qml`, `dock-clearance` 104 + 16).
+# The card is 360 px wide (`Theme.osdWidth`) and stands 16 px over the dock's top edge and its padding (96 + 8 with the default dock,
+# and with no dock in these sessions): its bottom edge is 120 px up (`WorkspaceChangeSurface.qml`, `shell.qml:355`).
 CHANGE_WIDTH = 360
 CHANGE_BOTTOM = 120
 

@@ -104,7 +104,7 @@ impl Made<'_> {
         if normalised.is_empty() && fallback.is_empty() {
             return None;
         }
-        let entry = self.apps.lookup(&normalised).cloned();
+        let entry = self.apps.for_window(&normalised, title);
         let identity = entry.as_ref().map(Entry::group_id).unwrap_or_default();
         let id = if !identity.is_empty() {
             identity

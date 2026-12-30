@@ -50,6 +50,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bingux_shell_host::Say;
+use bingux_shell_host::dock_edge;
 use bingux_shell_host::panels;
 use bingux_shell_host::{Caps, Rect, Worker};
 use bingux_ui::embed::Appearance;
@@ -131,6 +132,11 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("notifications: the notification service is not available: {error}"),
         );
     }
+    dock_edge::follow(&host, "notifications", move |edge| {
+        if let Some(hub) = active() {
+            hub.follow_dock(&edge);
+        }
+    });
     if let Err(error) = live.watch_away() {
         host.say(
             LogLevel::Warn,

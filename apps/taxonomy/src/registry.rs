@@ -1352,7 +1352,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Application icons",
         category: Category::Icons,
         page: "Application icons",
-        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon; pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
+        api: "app_icon(name, IconSize::{AppSmall, App, AppLarge, Hero}) -> AppIcon (.silhouette_shadow(SilhouetteShadow) .cut_outs(Vec<CutOut>) .desaturate(amount): baked into the icon's picture on a worker); pixmap_icon(width, height, rgba, size) -> PixmapIcon; row(..).leading_app(name)",
         doc: "icons",
         covers: &[
             "AppIcon",
@@ -1361,6 +1361,7 @@ pub static ENTRIES: &[Entry] = &[
             "resolve",
             "PixmapIcon",
             "pixmap_icon",
+            "ICON_SHADOW",
         ],
         body: Body::States(icon_set::APP_ICON),
     },
@@ -2884,6 +2885,20 @@ pub static ENTRIES: &[Entry] = &[
         body: Body::States(desktop::METRIC_GRAPH),
     },
     Entry {
+        name: "Metric readouts",
+        category: Category::Controls,
+        page: "Desktop bar",
+        api: "pill([metric_readouts(&[MetricReadout { caption, value, reserved, number: Some((value, decimals, unit)), points, end, graph, scale: MetricScale::Fixed(top) | AtLeast(floor) | Rate, accent }])]); metric_readout_width(caption, reserved): SystemMetrics.qml, readouts two to a column, each a caption, a value in rolling digits and the last minute as a sparkline once there are ten seconds of history",
+        doc: "desktop-components",
+        covers: &[
+            "MetricReadout",
+            "MetricScale",
+            "metric_readout_width",
+            "metric_readouts",
+        ],
+        body: Body::States(desktop::METRIC_READOUTS),
+    },
+    Entry {
         name: "Desktop table",
         category: Category::Controls,
         page: "Desktop controls",
@@ -3036,7 +3051,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Lock screen",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "session_screen(ScreenView { card: CardView, clock: ClockFace, wallpaper, leaving }, on_submit, on_retry).top(bar).overlay(osd); session_card(CardView, on_submit, on_retry).width(px); session_field(FieldView, on_submit); session_clock(ClockFace); session_avatar(name, picture).size(px); session_link(text, on_press); session_background(picture); session_scrim(); session_bar(BarView { date, time, keyboard: Option<LayoutView { choices: Vec<LayoutChoice>, current, busy, error, cycling }>, indicators }).on_layout(|index| ..).on_layout_menu(|open| ..); session_layout_pill(LayoutView, on_select, on_menu); session_osd(Option<OsdReading>): AuthScreen.qml, AuthCard.qml, AuthClock.qml, UserAvatar.qml, SessionLink.qml and BackgroundView.qml, views of what the lock program knows (a typed secret is never in the tree)",
+        api: "session_screen(ScreenView { card: CardView, clock: ClockFace, wallpaper, leaving }, on_submit, on_retry).top(bar).overlay(osd); session_card(CardView, on_submit, on_retry).width(px); session_field(FieldView, on_submit); session_clock(ClockFace); session_avatar(name, picture).size(px); session_link(text, on_press); session_background(picture); session_scrim(); session_bar(BarView { date, time, metrics: Option<Vec<MetricReadout>>, keyboard: Option<LayoutView { choices: Vec<LayoutChoice>, current, busy, error, cycling }>, indicators }).on_layout(|index| ..).on_layout_menu(|open| ..); session_layout_pill(LayoutView, on_select, on_menu); session_osd(Option<OsdReading>): AuthScreen.qml, AuthCard.qml, AuthClock.qml, UserAvatar.qml, SessionLink.qml and BackgroundView.qml, views of what the lock program knows (a typed secret is never in the tree)",
         doc: "desktop-components",
         covers: &[
             "AVATAR_SIZE",
@@ -3241,7 +3256,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Dock strip",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "dock_strip(DockStrip { icon, item, width, height, origin, tiles: [Tile { id, x, slot, shift, slide, opacity, scale, plate: Plate, ring, body: Body::App(AppBody { icon, show_icon, label, faded, badges: Badges }) | Body::Folder(FolderBody), indicators: Indicators, name, description }], divider, accent }); DockChrome::of(&tokens): the surface's fill, two outlines and blur a host draws as node effects: the tiles inside the dock surface of Dock.qml, AppIcon.qml, DockBadge.qml, DockWindowIndicators.qml and DockFolderIcon.qml, drawn from numbers the host animates",
+        api: "dock_strip(DockStrip { icon, item, width, height, origin, tiles: [Tile { id, x, slot, shift, slide, opacity, scale, plate: Plate, ring, body: Body::App(AppBody { icon, show_icon, label, faded, badges: Badges, effects }) | Body::Folder(FolderBody), indicators: Indicators, name, description }], divider, accent }); DockChrome::of(&tokens): the surface's fill, two outlines and blur a host draws as node effects: the tiles inside the dock surface of Dock.qml, AppIcon.qml, DockBadge.qml, DockWindowIndicators.qml and DockFolderIcon.qml, drawn from numbers the host animates",
         doc: "desktop-components",
         covers: &[
             "AppBody",

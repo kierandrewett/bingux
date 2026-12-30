@@ -10,6 +10,7 @@
 //! tones, with the same size control and search.
 
 use bingux_ui::component::ComponentName;
+use bingux_ui::desktop::ICON_SHADOW;
 use bingux_ui::files::{ColourIcon, colour_icon_view};
 use bingux_ui::prelude::*;
 use freya::prelude::*;
@@ -269,6 +270,31 @@ pub const APP_ICON: &[Spec] = &[
     }),
     Spec::forced("Missing icon", || {
         app_icon("no-such-icon", IconSize::App).into_element()
+    }),
+    Spec::forced("Effects", || {
+        // The dock's: a shadow of the icon's shape, a ring cut out round a badge's circle, and the grey of a launch that failed.
+        let shadow = ICON_SHADOW;
+        let badge = CutOut {
+            x: 36.0,
+            y: -6.0,
+            width: 28.0,
+            height: 28.0,
+            radius: 14.0,
+            strength: 1.0,
+        };
+        hstack(S3)
+            .child(app_icon("org.gnome.Nautilus", IconSize::AppLarge).silhouette_shadow(shadow))
+            .child(
+                app_icon("org.gnome.Nautilus", IconSize::AppLarge)
+                    .silhouette_shadow(shadow)
+                    .cut_outs(vec![badge]),
+            )
+            .child(
+                app_icon("org.gnome.Nautilus", IconSize::AppLarge)
+                    .silhouette_shadow(shadow)
+                    .desaturate(1.0),
+            )
+            .into_element()
     }),
     Spec::forced("From pixels", || {
         // A tray item's pixmap: a 16 px square, blue over orange, straight-alpha RGBA.

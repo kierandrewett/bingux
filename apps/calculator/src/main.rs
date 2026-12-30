@@ -17,10 +17,11 @@ mod snapshot_mode;
 
 use bingux_ui::prelude::{Application, Message, i18n_id, tr};
 
-const USAGE: &str = "Usage: bingux-calculator [--mode MODE]\n\
+const USAGE: &str = "Usage: bingux-calculator [--mode MODE | URI]\n\
 \n\
-Opens the calculator. MODE is basic, scientific, programmer or convert.\n\
-A second launch raises the window that is open, in the mode it names.\n\
+Opens the calculator. MODE is basic, scientific, programmer or convert; a URI\n\
+such as bingux-calculator://programmer names a mode too. A second launch\n\
+raises the window that is open, in the mode it names.\n\
 \n\
 The history, the mode, the window size and the exchange rates are kept under\n\
 $XDG_STATE_HOME and $XDG_CACHE_HOME in a folder named bingux-calculator.\n";

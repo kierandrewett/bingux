@@ -61,13 +61,12 @@ window-menu false
 alerts false
 window-tools {
     path "/path/to/libbingux_shell_window_tools.so"
-    dock-clearance 104   // logical pixels from the bottom edge to the top of the dock, default 104
 }
 ```
 
-`dock-clearance` is the key the OSD and the search take: the workspace change label stands 16 px above it. The dock plugin does not publish
-its top edge (it is a constant in each plugin that needs it, see `design/shell.md`, "Unported behaviours"), so the label does not follow a
-dock of another height.
+The block takes no other key. The workspace change label stands 16 px over the dock's top edge and its padding of 8 (`dockTopFromBottom +
+dockPadding + gap * 2`, `shell.qml:355`): the dock publishes the edge (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry") and the
+label follows it, so a dock of another height moves it; with no dock reporting it is 120 px up. A label that is up keeps its place until it goes.
 
 | Piece                | Trigger                                                                                                      | Drawn as                                                                                                             |
 | -------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |

@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    AnchorRect, GraphSeries, activity_indicator, metric_graph, notification_badge, pill,
-    rate_maximum, status_indicator, symbolic_icon,
+    AnchorRect, MetricReadout, MetricScale, activity_indicator, metric_readouts,
+    notification_badge, pill, status_indicator, symbolic_icon,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
@@ -24,9 +24,9 @@ use super::widths;
 use super::{Actions, Ctx, Slot, TrayClick};
 use crate::layout::{self, Control};
 use crate::model::{Capture, Clock, Indicators, Keyboard, Model, Panel, Privacy, TrayItem};
-use bingux_shell_panes::model::{Metrics, Point};
-use bingux_shell_panes::monitor::Monitor;
-use bingux_shell_panes::readout;
+use bingux_statusd_client::metrics::Metrics;
+use bingux_statusd_client::monitor::Monitor;
+use bingux_statusd_client::readout;
 
 /// How a sidebar beside the bar changes its divider (`shell.qml:1104-1113`): the divider stops short of the side that faces the
 /// sidebar by the size of the corner join, and a sidebar along the top covers it.
@@ -99,84 +99,6 @@ fn clock(ctx: &Ctx, clock: &Clock, selected: bool) -> bingux_ui::embed::view::El
         .into_element()
 }
 
-/// One readout of the metrics pill: the caption, the value, and the graph once there are 10 s of history.
-fn readout_view(
-    monitor: Monitor,
-    metrics: &Metrics,
-    tokens_accent: bool,
-) -> bingux_ui::embed::view::Element {
-    let tokens = tokens_now();
-    let sample = metrics.sample.as_ref().filter(|_| metrics.available);
-    let value = sample.and_then(|sample| readout::numeric(monitor, sample));
-    let swap_total = sample.and_then(|sample| sample.swap_total);
-    let written = readout::text(monitor, value, swap_total);
-    let style = widths::small_style();
-    let caption_w = bingux_ui::controls::text_width(readout::caption(monitor), style);
-    let value_w = bingux_ui::controls::text_width(readout::reserved(monitor), style)
-        .max(bingux_ui::controls::text_width(&written, style))
-        .ceil();
-    let total = widths::readout(monitor).max(caption_w + 4.0 + value_w + 6.0 + 42.0);
-    let history = metrics.history.first().map(|first| first.at);
-    let graph_visible = history.is_some_and(|first| metrics.chart_time - first >= 10_000);
-    let points: Rc<Vec<(f64, Option<f64>)>> = Rc::new(
-        metrics
-            .history
-            .iter()
-            .map(|point: &Point| (point.at as f64, readout::plot(monitor, point)))
-            .collect(),
-    );
-    let windowed = bingux_ui::desktop::graph_window(&points, metrics.chart_time as f64, 60_000.0);
-    let peak = bingux_ui::desktop::graph_peak(&windowed);
-    let fixed = readout::maximum(monitor, sample.and_then(|sample| sample.logical_cpus), peak);
-    let maximum = if fixed > 0.0 {
-        fixed
-    } else {
-        rate_maximum(&[&windowed])
-    };
-    let ink = if tokens_accent {
-        Paint::Accent
-    } else {
-        Paint::Desk(DeskPaint::Text)
-    };
-    let value_element: bingux_ui::embed::view::Element = match readout::split_value(&written) {
-        Some((number, decimals, suffix)) => bingux_ui::motion::animated_number(number)
-            .decimals(decimals)
-            .suffix(suffix)
-            .style(style)
-            .silent()
-            .into_element(),
-        None => style.label(&tokens, written.clone()).into_element(),
-    };
-    rect()
-        .width(bingux_ui::embed::view::Size::px(total))
-        .height(bingux_ui::embed::view::Size::px(14.0))
-        .tw(&tokens, &[flex_row(), items(Align::Center)])
-        .child(style.label(&tokens, readout::caption(monitor)))
-        .child(
-            rect()
-                .margin(bingux_ui::embed::view::Gaps::new(0.0, 0.0, 0.0, 4.0))
-                .width(bingux_ui::embed::view::Size::px(value_w))
-                .child(value_element),
-        )
-        .child(rect().width(bingux_ui::embed::view::Size::px(
-            (total - caption_w - 4.0 - value_w - 42.0).max(0.0),
-        )))
-        .child(
-            rect()
-                .width(bingux_ui::embed::view::Size::px(42.0))
-                .height(bingux_ui::embed::view::Size::px(12.0))
-                .maybe_child(graph_visible.then(|| {
-                    metric_graph([GraphSeries::new(points).ink(ink).filled()])
-                        .end(metrics.chart_time as f64)
-                        .maximum(maximum)
-                        .height(12.0)
-                        .width(42.0)
-                        .into_element()
-                })),
-        )
-        .into_element()
-}
-
 /// The metrics pill: two readouts to a column (`SystemMetrics.qml`).
 fn metrics_pill(
     ctx: &Ctx,
@@ -184,35 +106,13 @@ fn metrics_pill(
     monitors: &[Monitor],
     selected: bool,
 ) -> bingux_ui::embed::view::Element {
-    let tokens = tokens_now();
     let actions = Rc::clone(ctx.actions());
     let (press, secondary) = (Rc::clone(&actions), Rc::clone(&actions));
-    let columns: Vec<bingux_ui::embed::view::Element> = monitors
-        .chunks(2)
-        .enumerate()
-        .map(|(index, pair)| {
-            let mut column = rect().tw(&tokens, &[bingux_ui::style::flex_col()]).margin(
-                bingux_ui::embed::view::Gaps::new(
-                    0.0,
-                    0.0,
-                    0.0,
-                    if index == 0 { 0.0 } else { 14.0 },
-                ),
-            );
-            for monitor in pair {
-                column = column.child(readout_view(
-                    *monitor,
-                    metrics,
-                    matches!(monitor, Monitor::Cpu | Monitor::Receive),
-                ));
-            }
-            column.into_element()
-        })
+    let readouts: Vec<MetricReadout> = monitors
+        .iter()
+        .map(|monitor| metric_readout(readout::readout_of(*monitor, metrics)))
         .collect();
-    let row = rect()
-        .tw(&tokens, &[flex_row(), items(Align::Center)])
-        .children(columns);
-    pill([row.into_element()])
+    pill([metric_readouts(&readouts)])
         .horizontal_padding(primary())
         .selected(selected)
         .item_gap(space::PAD)
@@ -221,6 +121,25 @@ fn metrics_pill(
         .on_secondary(move |()| secondary.metrics_page(true))
         .on_press("System monitors", move |()| press.metrics_page(false))
         .into_element()
+}
+
+/// What the readout of the feed's reading is drawn from.
+fn metric_readout(readout: readout::Readout) -> MetricReadout {
+    MetricReadout {
+        caption: readout.caption.to_owned(),
+        value: readout.value,
+        reserved: readout.reserved.to_owned(),
+        number: readout.number,
+        points: Rc::new(readout.points),
+        end: readout.end,
+        graph: readout.graph,
+        scale: match readout.scale {
+            readout::Scale::Fixed(top) => MetricScale::Fixed(top),
+            readout::Scale::AtLeast(floor) => MetricScale::AtLeast(floor),
+            readout::Scale::Rate => MetricScale::Rate,
+        },
+        accent: readout.accent,
+    }
 }
 
 /// The keyboard layout selector: the short name of the layout in use (`InputSourceSelector.qml`).

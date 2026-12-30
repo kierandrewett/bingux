@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::{NetworkManager, ROOT, SERVICE, SETTINGS, types::*};
 use crate::{Error, Props, Result};
@@ -15,7 +15,7 @@ const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
 /// `a{sa{sv}}`: a connection's settings.
-pub(crate) type ConnectionSettings = HashMap<String, HashMap<String, OwnedValue>>;
+pub(crate) type ConnectionSettings = HashMap<String, HashMap<String, OwnedVariant>>;
 
 /// A connection profile with its settings, as NetworkManager keeps it.
 pub(crate) struct Profile {
@@ -24,7 +24,7 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    fn value(&self, section: &str, key: &str) -> Option<&OwnedValue> {
+    fn value(&self, section: &str, key: &str) -> Option<&OwnedVariant> {
         self.settings.get(section)?.get(key)
     }
 
@@ -590,7 +590,7 @@ fn address_data(props: &Props, key: &str) -> Vec<HashMap<&'static str, String>> 
     let Some(value) = props.0.get(key).and_then(|value| value.try_clone().ok()) else {
         return Vec::new();
     };
-    let Ok(entries) = Vec::<HashMap<String, OwnedValue>>::try_from(value) else {
+    let Ok(entries) = Vec::<HashMap<String, OwnedVariant>>::try_from(value) else {
         return Vec::new();
     };
     entries

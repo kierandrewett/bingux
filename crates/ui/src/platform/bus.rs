@@ -10,7 +10,7 @@
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use zbus::blocking::Connection;
+use zbus::{Connection, block_on};
 
 /// A call that names a service answers within this, or is taken to be absent.
 /// A portal frontend that has to be started on demand needs most of it.
@@ -75,7 +75,8 @@ pub(crate) fn session() -> Result<Connection, BusError> {
     if let Some(connection) = held.as_ref() {
         return Ok(connection.clone());
     }
-    let connection = Connection::session().map_err(|error| BusError::Failed(error.to_string()))?;
+    let connection =
+        block_on(Connection::session()).map_err(|error| BusError::Failed(error.to_string()))?;
     *held = Some(connection.clone());
     Ok(connection)
 }
@@ -118,16 +119,16 @@ pub(crate) fn call_on<B, R>(
     body: &B,
 ) -> Result<R, zbus::Error>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
-    R: serde::de::DeserializeOwned + zbus::zvariant::Type,
+    B: serde::Serialize + zbus::DynamicType,
+    R: serde::de::DeserializeOwned + zbus::Type,
 {
-    let reply = connection.call_method(
+    let reply = block_on(connection.call_method(
         Some(target.destination),
         target.path,
         Some(target.interface),
         member,
         body,
-    )?;
+    ))?;
     Ok(reply.body().deserialize::<R>()?)
 }
 
@@ -168,7 +169,7 @@ pub(crate) fn on_session<T: Send + 'static>(
     within(limit, move || {
         let connection = session()?;
         work(&connection).map_err(|error| {
-            if !matches!(error, zbus::Error::MethodError(..)) {
+            if !matches!(error, zbus::Error::MethodError(..) | zbus::Error::FDO(_)) {
                 forget();
             }
             BusError::Failed(error.to_string())
@@ -185,8 +186,8 @@ pub(crate) fn call<B, R>(
     body: B,
 ) -> Result<R, BusError>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
-    R: serde::de::DeserializeOwned + zbus::zvariant::Type + Send + 'static,
+    B: serde::Serialize + zbus::DynamicType + Send + 'static,
+    R: serde::de::DeserializeOwned + zbus::Type + Send + 'static,
 {
     on_session(limit, move |connection| {
         call_on::<B, R>(connection, target, member, &body)
@@ -201,18 +202,17 @@ pub(crate) fn call_unit<B>(
     body: B,
 ) -> Result<(), BusError>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
+    B: serde::Serialize + zbus::DynamicType + Send + 'static,
 {
     on_session(limit, move |connection| {
-        connection
-            .call_method(
-                Some(target.destination),
-                target.path,
-                Some(target.interface),
-                member,
-                &body,
-            )
-            .map(|_| ())
+        block_on(connection.call_method(
+            Some(target.destination),
+            target.path,
+            Some(target.interface),
+            member,
+            &body,
+        ))
+        .map(|_| ())
     })
 }
 

@@ -2,7 +2,7 @@
 name = "bingux-weather-app"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "Weather, the forecast app of the Bingux desktop shell"
 authors = ["Kieran Drewett"]

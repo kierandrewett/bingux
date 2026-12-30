@@ -2,7 +2,7 @@
 name = "bingux-calendar-core"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "Bingux Calendar model: events, iCalendar files, recurrence, the local store, reminders; no UI"
 
@@ -17,4 +17,4 @@ rrule = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = "6.9"
