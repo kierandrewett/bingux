@@ -693,6 +693,13 @@ older than the checkout: read `stack.json`. A missing piece skips the desktop te
 variable that sets it; `--require-desktop` (CI sets it) turns the skip into a failure. A session that does not
 start with a complete stack is always a failure.
 
+The Gnoblin prefix of a native-plugin session (`desktop="plugins"`) must be built from the Gnoblin rev pinned in
+`shell/Cargo.toml` or a newer one. A prefix from before the node pivot (`pivot_x` and `pivot_y`, which every popup card
+sets) refuses the card with `class buffer has no such member pivot_x`, the host drops the card, and each test that
+opens a popup waits for it until it times out. `Stack.discover` reads the prefix's core library for those member names
+and names the prefix when they are missing, so the run stops at once with the reason. When the shell starts writing a
+member of a newer Gnoblin, add its name to `REQUIRED_NODE_MEMBERS` in `bxdesktop/stack.py`.
+
 A busy machine needs longer waits, not different tests: `BINGUX_TEST_TIMEOUT_SCALE=3` triples every
 `wait_until`.
 
