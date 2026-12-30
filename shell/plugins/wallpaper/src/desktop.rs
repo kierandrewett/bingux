@@ -385,10 +385,11 @@ mod tests {
 
     #[test]
     fn the_card_grows_from_0_9_only_while_it_plays_motion() {
+        assert_eq!(Desk::POPUP_INITIAL_SCALE, 0.9, "`Theme.popupOpenScale`");
         assert_eq!(
             card_style(&appearance(), &GPU).zoom_from,
-            Some(0.9_f32),
-            "`Theme.popupOpenScale`"
+            Some(f64::from(Desk::POPUP_INITIAL_SCALE)),
+            "the card opens from the theme's scale"
         );
         assert_eq!(card_style(&appearance(), &SOFTWARE).zoom_from, None);
         let caps = Caps {
