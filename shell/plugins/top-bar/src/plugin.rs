@@ -48,6 +48,16 @@ pub const BAR_HEIGHT: u32 = 32;
 /// The keysyms of the two Super keys, `Super_L` and `Super_R`.
 const SUPER: [u32; 2] = [0xffeb, 0xffec];
 
+/// How long the seat has to report the layout it is asked for before the call counts as failed, in milliseconds.
+const KEYBOARD_REPORT_MS: u32 = 3000;
+
+/// A layout call to the seat that has not ended: its serial, the layout it asks for and what to do when it ends.
+struct Inflight {
+    serial: u64,
+    index: usize,
+    done: Box<dyn FnOnce(bool)>,
+}
+
 /// What the bar's controls ask for, answered with plugin events.
 pub struct Plugin {
     host: Host,
@@ -72,6 +82,10 @@ pub struct Plugin {
     /// The layout the compositor is to be asked for next, by its kind and id (`pendingSource`): one place, so the press that came
     /// last is the one that goes out.
     pending: RefCell<Option<(String, String)>>,
+    /// The call to the seat that is out, if one is.
+    inflight: RefCell<Option<Inflight>>,
+    /// How many layout calls were made: the next one's serial.
+    calls: std::cell::Cell<u64>,
     /// Whether the menu stays up when the call that is out returns (`keepOpenAfterSelection`).
     keep_open: std::cell::Cell<bool>,
     /// The Super keys that are down, one bit for each of [`SUPER`], kept by the input filter of `follow_super`.
@@ -125,6 +139,8 @@ impl Plugin {
             layout_watch: RefCell::default(),
             gnoblin: RefCell::default(),
             pending: RefCell::default(),
+            inflight: RefCell::default(),
+            calls: std::cell::Cell::default(),
             keep_open: std::cell::Cell::default(),
             held: Arc::default(),
             released: Arc::default(),
@@ -267,9 +283,14 @@ impl Plugin {
     }
 
     /// Sends the layout that waits, unless a call is out or the list no longer has it (`dispatchSelection`,
-    /// `InputSourceSelector.qml:97-102`). The selector takes no input while the answer is awaited; when it comes, the layout that
-    /// waited goes next, else a menu that was not to stay up closes, and a refusal shows "Could not change keyboard layout" in
+    /// `InputSourceSelector.qml:97-102`). The selector takes no input while the call is out; when it ends, the layout that
+    /// waited goes next, else a menu that was not to stay up closes, and a failure shows "Could not change keyboard layout" in
     /// the menu (`InputSourceSelector.qml:229-239`).
+    ///
+    /// The seat's `select_input_source` takes effect at once and gives no answer (Gnoblin's `seat.toml`), so the call ends when
+    /// the seat reports the layout asked for (`seat_moved`), at once when that layout is already the one in use (the seat has
+    /// nothing to report), or when an answer comes, if a Gnoblin gives one. A seat that says nothing for
+    /// [`KEYBOARD_REPORT_MS`] failed to change it.
     fn dispatch_pending(&self) {
         let keyboard = self.hub.model.keyboard.peek().clone();
         if keyboard.busy {
@@ -285,13 +306,14 @@ impl Plugin {
         else {
             return;
         };
+        let in_use = keyboard.current == Some(index);
         self.hub.set_keyboard(Keyboard {
             busy: true,
             error: false,
             ..keyboard
         });
         let me = self.me.clone();
-        let answered = move |worked: bool| {
+        let done = move |worked: bool| {
             let Some(plugin) = me.upgrade() else {
                 return;
             };
@@ -309,29 +331,77 @@ impl Plugin {
                 plugin.close_menu();
             }
         };
-        let answered = Rc::new(RefCell::new(Some(answered)));
-        let on_answer = Rc::clone(&answered);
+        let serial = self.calls.get() + 1;
+        self.calls.set(serial);
+        *self.inflight.borrow_mut() = Some(Inflight {
+            serial,
+            index,
+            done: Box::new(done),
+        });
+        if in_use {
+            self.settle(serial, true);
+            return;
+        }
+        let answered = self.me.clone();
         let sent = self.host.seat().and_then(|seat| {
             seat.call_with(
                 "select_input_source",
                 &[Value::from(index as i64)],
                 move |answer| {
-                    let done = on_answer.borrow_mut().take();
-                    if let Some(done) = done {
-                        done(answer.error.is_none());
+                    if let Some(plugin) = answered.upgrade() {
+                        plugin.settle(serial, answer.error.is_none());
                     }
                 },
             )
         });
-        if let Err(error) = sent {
-            self.host.say(
-                LogLevel::Warn,
-                &format!("top-bar: keyboard layout {index} could not be asked for: {error}"),
-            );
-            let done = answered.borrow_mut().take();
-            if let Some(done) = done {
-                done(false);
+        match sent {
+            Ok(_) => {
+                let me = self.me.clone();
+                let _ = self.host.after(KEYBOARD_REPORT_MS, move |_| {
+                    if let Some(plugin) = me.upgrade() {
+                        plugin.settle(serial, false);
+                    }
+                });
             }
+            Err(error) => {
+                self.host.say(
+                    LogLevel::Warn,
+                    &format!("top-bar: keyboard layout {index} could not be asked for: {error}"),
+                );
+                self.settle(serial, false);
+            }
+        }
+    }
+
+    /// Ends the layout call `serial` once, as it worked or not. The answer, the seat's report and the wait that ran out can all
+    /// come for one call, and only the first counts. A call that ended and has a successor is left alone.
+    fn settle(&self, serial: u64, worked: bool) {
+        let ended = {
+            let mut inflight = self.inflight.borrow_mut();
+            if inflight.as_ref().is_some_and(|call| call.serial == serial) {
+                inflight.take()
+            } else {
+                None
+            }
+        };
+        if let Some(call) = ended {
+            (call.done)(worked);
+        }
+    }
+
+    /// The seat's active layout moved: a call that asked for it has worked.
+    fn seat_moved(&self) {
+        let asked = self
+            .inflight
+            .borrow()
+            .as_ref()
+            .map(|call| (call.serial, call.index));
+        let Some((serial, index)) = asked else {
+            return;
+        };
+        let active = self.host.seat().and_then(|seat| seat.active_input_source());
+        if active.is_ok_and(|active| active == index as i64) {
+            self.settle(serial, true);
         }
     }
 
@@ -392,14 +462,12 @@ impl Plugin {
             }
             Verdict::Pass
         });
-        match installed {
-            Ok(subscription) => {
-                let _ = subscription.keep();
-            }
-            Err(error) => self.host.say(
+        // Dropping the subscription leaves the filter in place for the plugin's life (`scoped` is the guard that unsubscribes).
+        if let Err(error) = installed {
+            self.host.say(
                 LogLevel::Warn,
                 &format!("top-bar: Super let go cannot be heard, so the layouts' menu does not wait for it: {error}"),
-            ),
+            );
         }
     }
 
@@ -1010,6 +1078,24 @@ fn bind_cycle(g: &Gnoblin, plugin: &Rc<Plugin>) {
     }
 }
 
+/// Tells the plugin when the main seat's active layout moves, which is how a layout call it made is known to have worked.
+fn follow_seat_layout(g: &Gnoblin, plugin: &Rc<Plugin>) {
+    let me = Rc::downgrade(plugin);
+    let followed =
+        g.host()
+            .on_class_property_changed("seat", "active_input_source", move |_, _, _| {
+                if let Some(plugin) = me.upgrade() {
+                    plugin.seat_moved();
+                }
+            });
+    if let Err(error) = followed {
+        g.host().say(
+            LogLevel::Warn,
+            &format!("top-bar: the layout in use cannot be followed: {error}"),
+        );
+    }
+}
+
 /// Runs the plugin until the compositor stops it.
 ///
 /// # Errors
@@ -1073,6 +1159,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     tick_clock(&host, &hub, config.clock_seconds);
     // Super+Space and Super+Shift+Space cycle the keyboard layouts (`InputSourceSelector.qml:121-143`).
     bind_cycle(g, &plugin);
+    follow_seat_layout(g, &plugin);
     // The recording indicator follows the capture plugin's phases.
     if let Err(error) = crate::recording::start(&host, &hub) {
         host.say(
@@ -1110,16 +1197,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                         state.set(arrangement);
                     }
                 }
-                Some(Err(error)) => {
-                    if said.borrow().as_deref() != Some(error.as_str()) {
-                        host.say(
-                            LogLevel::Warn,
-                            &format!("top-bar: the layout in bingux.toml is not used: {error}"),
-                        );
-                        *said.borrow_mut() = Some(error);
-                    }
+                Some(Err(error)) if said.borrow().as_deref() != Some(error.as_str()) => {
+                    host.say(
+                        LogLevel::Warn,
+                        &format!("top-bar: the layout in bingux.toml is not used: {error}"),
+                    );
+                    *said.borrow_mut() = Some(error);
                 }
-                None => {}
+                Some(Err(_)) | None => {}
             }
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);

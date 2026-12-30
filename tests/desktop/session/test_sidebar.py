@@ -268,7 +268,8 @@ def osd_card_extent(session: Session, left: int, right: int) -> tuple[int, int] 
 
 def test_the_osd_card_is_centred_in_what_a_sidebar_opened_by_its_edge_gesture_leaves(start):
     """`OsdSurface.qml:22-25`: the card on the sidebar's output is centred in the area the sidebar leaves, and is as it was when the
-    sidebar closes. The panel is opened with the virtual pointer, from the edge."""
+    sidebar closes. The panel is opened with the virtual pointer, from the edge, so it keeps the width the drag gave it (338 px
+    here, not the 576 px of a panel opened by `open`): the area it leaves is read from the panel's own `contentX`."""
     session = start(with_osd=True)
     settle(session)
     extent = osd_card_extent(session, 8, WIDTH - 8)
@@ -279,10 +280,12 @@ def test_the_osd_card_is_centred_in_what_a_sidebar_opened_by_its_edge_gesture_le
     session.drag((WIDTH - 2, middle), (WIDTH - 340, middle))
     wait_open(session, True, "the sidebar to open after the drag")
     settle(session)
-    extent = osd_card_extent(session, 8, WIDTH - 576 - 8)
+    left = int(status(session)["contentX"])
+    assert abs(WIDTH - left - 338) <= 2, f"the panel keeps the width of the drag, its content starts at {left}"
+    extent = osd_card_extent(session, 8, left - 8)
     assert extent is not None, "a card is drawn beside the sidebar"
     assert abs(extent[1] - extent[0] - 362) <= 4, extent
-    assert abs((extent[0] + extent[1]) / 2 - (WIDTH - 576) / 2) <= 3, extent
+    assert abs((extent[0] + extent[1]) / 2 - left / 2) <= 3, extent
     session.screenshot("osd-beside-the-sidebar")
     call(session, "hide")
     wait_open(session, False, "the sidebar to close")

@@ -253,7 +253,7 @@ impl Desktop for Live {
 
 #[cfg(test)]
 mod tests {
-    use super::fixed_size;
+    use super::{can_from_hints, fixed_size};
 
     #[test]
     fn a_pinned_window_cannot_maximise_or_resize_and_the_other_three_stay_allowed() {

@@ -90,7 +90,7 @@ class Launcher:
                     (
                         Block(
                             "input-sources",
-                            children=tuple(Block("source", (("id", id), ("type", "xkb"))) for id in layouts),
+                            children=tuple(Block(f'source "{id}"', (("type", "xkb"),)) for id in layouts),
                         ),
                     )
                     if layouts
@@ -677,19 +677,24 @@ def test_the_selector_names_the_layout_in_its_tooltip_and_a_click_opens_the_menu
 
 
 LAYOUT_ROWS = ("English", "German", "French", "Spanish")
+# The layouts menu's rows (the desk menu's compact list): the first row's middle is 33 px under the heading's, and each is 40 px.
+FIRST_ROW_BELOW_HEADING = 33
+ROW_PITCH = 40
 
 
 def lit_layout_row(session: Session, names: tuple[str, ...] = LAYOUT_ROWS) -> str | None:
-    """The row of the open layouts menu that has the selection fill: the one whose strip beside its label is lighter than every
-    other row's by more than a few levels. None while a row is not found or none stands out."""
+    """The row of the open layouts menu that has the selection fill: the one whose fill, in the empty part of the row between its
+    label and its tick, is lighter than every other row's by more than a few levels. None while the menu is not up or none stands
+    out. Only the heading is read by OCR: Tesseract does not find the label of the lit row on its fill."""
     shot = session.capture()
+    heading = shot.find_text("Keyboard layout", below_bar(session))
+    if heading is None:
+        return None
+    middle = (heading[1] + heading[3]) // 2
     levels: dict[str, float] = {}
-    for name in names:
-        box = shot.find_text(name, below_bar(session))
-        if box is None:
-            return None
-        middle = (box[1] + box[3]) // 2
-        levels[name] = float(shot.region((box[0] - 8, middle - 8, box[0] - 2, middle + 8)).mean())
+    for index, name in enumerate(names):
+        row = middle + FIRST_ROW_BELOW_HEADING + ROW_PITCH * index
+        levels[name] = float(shot.region((heading[0] + 120, row - 8, heading[0] + 160, row + 8)).mean())
     lit = max(levels, key=levels.get)
     others = max(level for name, level in levels.items() if name != lit)
     return lit if levels[lit] - others > 6 else None
@@ -752,7 +757,11 @@ def test_a_quick_tap_of_super_space_moves_one_layout_and_leaves_no_menu_open(sta
 
 def test_presses_of_space_that_come_while_a_choice_is_awaited_are_not_lost(start):
     """`InputSourceSelector.qml:88-102`: a layout chosen while a call is out waits in one place, and the press that came last is
-    the one sent when the call returns. Three presses sent together from the first of four layouts end on the fourth."""
+    the one sent when the call returns. Three presses sent together from the first of four layouts end on the fourth.
+
+    The selector looks selected while its menu is up, so a picture is only compared with one taken in the same state: the walk
+    through the layouts with Super held compares each with the one before, and the layouts that end with the menu closed are
+    compared with pictures of them taken with it closed."""
     session = start(layouts=("us", "de", "fr", "es"), metrics=False)
     session.key_down("Super_L")
     try:
@@ -766,18 +775,31 @@ def test_presses_of_space_that_come_while_a_choice_is_awaited_are_not_lost(start
             pictures.append(layout_bar(session))
         session.key_tap("space")
         session.wait_until(
-            lambda: not layout_differs(session, pictures[0]), 10, "the cycle to wrap round to the first layout"
+            lambda: lit_layout_row(session) == "English", 10, "the cycle to wrap round to the first layout"
         )
     finally:
         session.key_up("Super_L")
     session.wait_until(lambda: lit_layout_row(session) is None, 10, "the menu to close")
+    first = layout_bar(session)
+    # The fourth layout with no menu up, for the burst to be checked against.
+    for _ in range(3):
+        session.key("Super_L", "space")
+    spanish = layout_bar(session)
+    assert layout_differs(session, first), "three steps from the first layout is another one"
+    session.key("Super_L", "space")
+    session.wait_until(
+        lambda: not layout_differs(session, first), 10, "the cycle to wrap round to the first layout again"
+    )
     session.key_down("Super_L", settle=0.3)
     try:
         for _ in range(3):
             session.key_tap("space", settle=0.0)
+        session.wait_until(lambda: lit_layout_row(session) == "Spanish", 10, "the burst to end on the fourth layout")
     finally:
         session.key_up("Super_L", settle=0.5)
-    session.wait_until(lambda: not layout_differs(session, pictures[3]), 10, "the burst to end on the fourth layout")
+    session.wait_until(
+        lambda: not layout_differs(session, spanish), 10, "the fourth layout to stay when Super is let go"
+    )
     session.log_report().assert_clean()
 
 

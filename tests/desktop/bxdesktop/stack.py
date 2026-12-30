@@ -23,6 +23,7 @@ the same code with different values.
 
 from __future__ import annotations
 
+import mmap
 import os
 import shutil
 import subprocess
@@ -47,6 +48,22 @@ DEFAULT_BINGUX_PREFIXES = ("build/test-prefix", "~/.local/share/bingux", "/usr/l
 
 class StackUnavailable(RuntimeError):
     """A piece of the stack is missing. The message says which and how to point at one."""
+
+
+# Node members the shell writes that only a newer Gnoblin has: the node pivot (`pivot_x`, `pivot_y`, in Gnoblin since
+# 4ec04366), which every popup card sets. A compositor without them refuses the write (`class buffer has no such member
+# pivot_x`), the host then drops the card, and each test that opens a popup times out waiting for it. The tree's class
+# catalog is in the core library, so the names are there as plain text.
+REQUIRED_NODE_MEMBERS = ("pivot_x", "pivot_y")
+
+
+def node_members_missing(prefix: Path) -> list[str] | None:
+    """The `REQUIRED_NODE_MEMBERS` the prefix's compositor core does not know; `None` when it has no core library to read."""
+    cores = sorted((prefix / "lib").glob("libgnoblin-core.so*"))
+    if not cores:
+        return None
+    with cores[0].resolve().open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        return [name for name in REQUIRED_NODE_MEMBERS if image.find(name.encode()) < 0]
 
 
 def _first_existing(candidates, test) -> Path | None:
@@ -130,6 +147,14 @@ class Stack:
             shell_target = Path(setting) if setting else _first_existing(("shell/target",), Path.is_dir)
             if shell_target is None:
                 missing.append("the Cargo target directory of `shell/` (set BINGUX_SHELL_TARGET)")
+            if gnoblin_prefix is not None and (gnoblin_prefix / "bin" / "gnoblin").is_file():
+                absent = node_members_missing(gnoblin_prefix)
+                if absent:
+                    missing.append(
+                        f"a Gnoblin prefix whose compositor knows the node members {', '.join(absent)} (the rev pinned in "
+                        f"shell/Cargo.toml or newer; {gnoblin_prefix} predates them, so the host drops every popup card "
+                        "with `no such member` and no popup opens)"
+                    )
 
         tools = {}
         for name in ("bwrap", "nsenter", "dbus-daemon", "grim", "wtype", "cc", "wayland-scanner"):
