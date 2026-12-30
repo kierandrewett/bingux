@@ -100,6 +100,12 @@ impl Context {
             Context::Greeter | Context::Kiosk => false,
         }
     }
+
+    /// Whether the bar hangs tooltips on its controls. The kiosk's `StatusBar.qml`, which is the greeter's bar and the installer's,
+    /// has none; the `BarTooltip`s are in `shell.qml`, the desktop's and the lock screen's.
+    pub fn tooltips(self) -> bool {
+        matches!(self, Context::Desktop | Context::Locked)
+    }
 }
 
 /// The keys the block takes.
@@ -248,5 +254,14 @@ mod tests {
         assert_eq!(allowed(Context::Locked), [Notifications, Privacy]);
         assert!(allowed(Context::Greeter).is_empty());
         assert!(allowed(Context::Kiosk).is_empty());
+    }
+
+    /// `StatusBar.qml` has no tooltips; `shell.qml`'s bar does.
+    #[test]
+    fn only_the_desktop_and_the_lock_screen_hang_tooltips() {
+        assert!(Context::Desktop.tooltips());
+        assert!(Context::Locked.tooltips());
+        assert!(!Context::Greeter.tooltips());
+        assert!(!Context::Kiosk.tooltips());
     }
 }

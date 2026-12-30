@@ -489,6 +489,14 @@ impl Actions for Plugin {
             return;
         }
         let model = &self.hub.model;
+        let tips = self
+            .ctx
+            .borrow()
+            .as_ref()
+            .is_none_or(|ctx| ctx.config().context.tooltips());
+        if !tips {
+            return;
+        }
         if words::suppressed(&slot, model) {
             return;
         }
