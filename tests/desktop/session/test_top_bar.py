@@ -380,8 +380,13 @@ def test_a_control_of_another_plugins_panel_asks_for_it_with_the_controls_rectan
 
 @pytest.mark.parametrize("control", OWN_POPUPS)
 def test_a_panel_another_plugin_opened_closes_the_popup(start, control):
+    """The pointer is away from the control when the other plugin's panel opens, as it is when the user pressed that panel's own
+    control. A pointer left on the metrics control brings its tooltip back once the popup is gone (`shell.qml` shows the tooltip
+    while the pill is hovered and its popup is down), and the tooltip is a change under the bar too: the check for the closed
+    popup then passes only if it looks before the tooltip's 500 ms delay ends."""
     session = start()
     before, _ = open_popup(session, control, f"popup-{control}")
+    session.move(width_of(session) // 2, session.size[3] // 2)
     peer(session, "opened", "controls")
     gone(session, before)
     session.screenshot(f"popup-{control}-replaced")
