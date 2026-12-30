@@ -61,6 +61,12 @@ pub enum Command {
         key: String,
         id: i32,
     },
+    /// The watch heard a signal of the tray: read the items. The watch's thread sends it, so the worker sleeps on its one queue
+    /// until something comes, instead of looking at the watch every 200 ms.
+    Changed,
+    /// The plugin's side is gone: the worker ends. The worker holds senders of its own (the watch wakes it through one), so the queue
+    /// never reports that the plugin's was dropped.
+    Stop,
 }
 
 /// What the worker tells the plugin.
@@ -85,6 +91,12 @@ pub struct Handle {
     messages: Receiver<Message>,
 }
 
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Stop);
+    }
+}
+
 impl Handle {
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
@@ -99,10 +111,11 @@ impl Handle {
 pub fn start(wake: &LateWaker) -> Handle {
     let (commands, command_queue) = mpsc::channel();
     let (sender, messages) = wire::channel(wake);
+    let wakes = commands.clone();
     let _ = std::thread::Builder::new()
         .name("top-bar-tray".to_owned())
         .spawn(move || match Bus::session().and_then(Tray::start) {
-            Ok(tray) => work(&tray, &command_queue, &sender),
+            Ok(tray) => work(&tray, &command_queue, &wakes, &sender),
             Err(error) => {
                 let _ = sender.send(Message::Trouble(format!(
                     "the tray could not start: {error}"
@@ -139,22 +152,32 @@ fn read_items(tray: &Tray, known: &[Item]) -> Option<Read> {
     Some(Read { items, unread })
 }
 
-fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
-    let watch = tray.watch();
+fn work(
+    tray: &Tray,
+    commands: &Receiver<Command>,
+    wakes: &Sender<Command>,
+    sender: &Outbox<Message>,
+) {
+    let wakes = wakes.clone();
+    let watch = tray.watch_notify(move || {
+        let _ = wakes.send(Command::Changed);
+    });
     if let Err(error) = &watch {
         let text = format!("the tray cannot hear changes, so it reads every 30 s: {error}");
         if sender.send(Message::Trouble(text)).is_err() {
             return;
         }
     }
-    let watch = watch.ok();
+    // Held for as long as the worker runs: dropping the watch ends its thread.
+    let _watch = watch.ok();
     let mut items: Vec<Item> = Vec::new();
     // The items that are listed and could not be read, so a log line says it once, not at every read.
     let mut reported: Vec<String> = Vec::new();
     let mut due = Instant::now();
+    let mut changed = false;
     loop {
-        let changed = watch.as_ref().is_some_and(|w| w.changed());
         if changed || Instant::now() >= due {
+            changed = false;
             due = Instant::now() + REFRESH;
             if let Some(Read {
                 items: next,
@@ -178,13 +201,16 @@ fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
                 }
             }
         }
-        let command = match commands.recv_timeout(Duration::from_millis(200)) {
+        // Asleep until a command or the watch's signal comes, or until the items are due to be read though no signal said so.
+        let command = match commands.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(command) => command,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         let find = |key: &str| items.iter().find(|item| item.key == key);
         match command {
+            Command::Changed => changed = true,
+            Command::Stop => return,
             Command::Activate { key, x, y } => {
                 if let Some(item) = find(&key) {
                     let _ = tray.activate(item, x, y);
@@ -335,9 +361,10 @@ mod tests {
             let bus = private.bus();
             let (commands, command_queue) = mpsc::channel();
             let (outbox, messages) = wire::channel::<Message>(&LateWaker::new());
+            let wakes = commands.clone();
             let thread = std::thread::spawn(move || {
                 let tray = Tray::start(bus).expect("the tray starts");
-                work(&tray, &command_queue, &outbox);
+                work(&tray, &command_queue, &wakes, &outbox);
             });
             Self {
                 commands: Some(commands),
@@ -371,7 +398,9 @@ mod tests {
 
     impl Drop for Worker {
         fn drop(&mut self) {
-            self.commands.take();
+            if let Some(commands) = self.commands.take() {
+                let _ = commands.send(Command::Stop);
+            }
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
             }

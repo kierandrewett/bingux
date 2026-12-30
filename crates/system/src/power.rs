@@ -121,11 +121,16 @@ impl Power {
 
     /// Fires when a battery or the active power mode changes.
     pub fn watch(&self) -> Result<Watch> {
+        self.bus.watch(&Self::signals())
+    }
+
+    /// The signals [`Power::watch`] listens to, for a caller that follows several services with one [`Watch`].
+    pub fn signals() -> Vec<SignalRule> {
         let mut rules = vec![SignalRule::service(UPOWER, UPOWER_ROOT)];
         for (service, root) in PROFILE_SERVICES {
             rules.push(SignalRule::service(service, root));
         }
-        self.bus.watch(&rules)
+        rules
     }
 
     /// The first laptop battery UPower lists, or `None` on a machine with

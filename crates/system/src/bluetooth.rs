@@ -91,14 +91,19 @@ impl Bluetooth {
 
     /// Fires when an adapter or a device changes, appears or goes.
     pub fn watch(&self) -> Result<Watch> {
-        self.bus.watch(&[
+        self.bus.watch(&Self::signals())
+    }
+
+    /// The signals [`Bluetooth::watch`] listens to, for a caller that follows several services with one [`Watch`].
+    pub fn signals() -> Vec<SignalRule> {
+        vec![
             SignalRule::service(SERVICE, "/org/bluez"),
             SignalRule {
                 sender: Some(SERVICE.into()),
                 interface: Some(OBJECT_MANAGER.into()),
                 ..SignalRule::default()
             },
-        ])
+        ]
     }
 
     fn managed(&self) -> Result<Managed> {

@@ -27,8 +27,21 @@ use std::time::Duration;
 #[derive(Debug, Default)]
 pub struct Stop {
     set: AtomicBool,
+    /// Set by [`Stop::nudge`], taken by the [`Stop::wait`] that heard it.
+    nudged: AtomicBool,
     wake: Condvar,
     lock: Mutex<()>,
+}
+
+/// Why a [`Stop::wait`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Woken {
+    /// The worker was asked to stop.
+    Stopped,
+    /// Something told the worker to look now ([`Stop::nudge`]).
+    Nudged,
+    /// The time ran out.
+    Elapsed,
 }
 
 impl Stop {
@@ -42,6 +55,34 @@ impl Stop {
         self.set.store(true, Ordering::Release);
         let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         self.wake.notify_all();
+    }
+
+    /// Tells a worker that sleeps in [`Stop::wait`] to look now, from any thread. A worker that looked at a file every half second
+    /// looks when the plugin is told the file may have changed, and every few seconds besides.
+    pub fn nudge(&self) {
+        self.nudged.store(true, Ordering::Release);
+        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.wake.notify_all();
+    }
+
+    /// Sleeps up to `time`, ending early when the worker is asked to stop or nudged.
+    pub fn wait(&self, time: Duration) -> Woken {
+        let held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.is_set() && !self.nudged.load(Ordering::Acquire) {
+            let _ = self
+                .wake
+                .wait_timeout_while(held, time, |_| {
+                    !self.is_set() && !self.nudged.load(Ordering::Acquire)
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        if self.is_set() {
+            Woken::Stopped
+        } else if self.nudged.swap(false, Ordering::AcqRel) {
+            Woken::Nudged
+        } else {
+            Woken::Elapsed
+        }
     }
 
     /// Sleeps up to `time`; answers true when the worker was asked to stop, at once or meanwhile.
@@ -216,6 +257,28 @@ mod tests {
         finished
             .recv_timeout(ENDS_WITHIN)
             .expect("the thread saw the stop and ended");
+    }
+
+    #[test]
+    fn a_nudge_ends_a_wait_early_and_is_taken_once() {
+        let stop = Arc::new(Stop::default());
+        assert_eq!(stop.wait(Duration::from_millis(10)), Woken::Elapsed);
+        let nudging = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            nudging.nudge();
+        });
+        let begun = Instant::now();
+        assert_eq!(stop.wait(ENDS_WITHIN), Woken::Nudged);
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        thread.join().unwrap();
+        assert_eq!(
+            stop.wait(Duration::from_millis(10)),
+            Woken::Elapsed,
+            "the nudge was taken by the wait that heard it"
+        );
+        stop.set();
+        assert_eq!(stop.wait(ENDS_WITHIN), Woken::Stopped);
     }
 
     #[test]

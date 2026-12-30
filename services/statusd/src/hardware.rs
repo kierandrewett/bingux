@@ -97,6 +97,9 @@ pub struct Sampler {
     previous: BTreeMap<u32, (u64, u64)>,
     at: Option<Instant>,
     process_snapshot: Hardware,
+    /// The executable and arguments of each process by pid and start time. Neither changes while a process lives, and reading
+    /// them is two system calls for each of the few hundred processes of a desktop on every snapshot.
+    identities: BTreeMap<(u32, u64), (String, Vec<String>)>,
 }
 impl Sampler {
     pub fn sample(&mut self) -> Hardware {
@@ -155,23 +158,33 @@ impl Sampler {
             self.at = Some(now);
             // Bound pathological process counts while retaining the complete normal desktop list.
             processes.sort_by_key(|process| process.pid);
+            let mut identities = BTreeMap::new();
             result.processes = processes
                 .into_iter()
                 .take(8192)
                 .map(|mut process| {
-                    process.executable = fs::read_link(format!("/proc/{}/exe", process.pid))
-                        .ok()
-                        .and_then(|p| {
-                            p.file_name()
-                                .map(|s| s.to_string_lossy().chars().take(256).collect())
-                        })
-                        .unwrap_or_default();
-                    process.argv = fs::read(format!("/proc/{}/cmdline", process.pid))
-                        .map(|bytes| parse_argv(&bytes))
-                        .unwrap_or_default();
+                    let key = (process.pid, process.start_time);
+                    let (executable, argv) = self.identities.remove(&key).unwrap_or_else(|| {
+                        (
+                            fs::read_link(format!("/proc/{}/exe", process.pid))
+                                .ok()
+                                .and_then(|p| {
+                                    p.file_name()
+                                        .map(|s| s.to_string_lossy().chars().take(256).collect())
+                                })
+                                .unwrap_or_default(),
+                            fs::read(format!("/proc/{}/cmdline", process.pid))
+                                .map(|bytes| parse_argv(&bytes))
+                                .unwrap_or_default(),
+                        )
+                    });
+                    process.executable.clone_from(&executable);
+                    process.argv.clone_from(&argv);
+                    identities.insert(key, (executable, argv));
                     process
                 })
                 .collect();
+            self.identities = identities;
             result.processes_sampled_at_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()

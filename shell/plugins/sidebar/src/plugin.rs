@@ -586,9 +586,9 @@ fn subscribe(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(())
     })?;
-    // The preferences file: looked at once a second, which is a stat of one file.
+    // The preferences file: looked at when the config may have changed, which is a stat of one file.
     let seen = Rc::new(RefCell::new(prefs::stamp(&prefs::file())));
-    host.every(1000, move |_| {
+    bingux_shell_host::follow::on_config_touched(host, move || {
         let now = prefs::stamp(&prefs::file());
         if *seen.borrow() == now {
             return;

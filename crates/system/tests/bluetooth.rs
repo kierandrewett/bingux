@@ -283,3 +283,27 @@ fn the_watch_fires_for_a_device_that_appears() {
             .unwrap_or(false)
     });
 }
+
+#[test]
+fn a_watch_of_groups_says_which_group_heard() {
+    use bingux_system::SignalRule;
+    let scene = scene("groups");
+    // Group 0 is BlueZ's signals and group 1 a service that never speaks, on one watch with one thread.
+    let silent = vec![SignalRule {
+        sender: Some("org.example.Silent".into()),
+        ..SignalRule::default()
+    }];
+    let watch = scene
+        .bus
+        .bus()
+        .watch_groups(&[Bluetooth::signals(), silent])
+        .unwrap();
+    assert_eq!(watch.wait_groups(Duration::from_millis(100)), 0);
+    scene.fake.update(
+        &format!("{ADAPTER}/dev_00_11_22_33_44_66"),
+        "org.bluez.Device1",
+        "Connected",
+        true,
+    );
+    assert_eq!(watch.wait_groups(Duration::from_secs(5)), 0b01);
+}

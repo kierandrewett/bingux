@@ -181,10 +181,47 @@ pub fn link_of(link: SystemLink) -> Link {
 /// Reads the link every few seconds for the tile (`SystemIndicators.qml:171-197`).
 pub fn read_link(tx: &Tx) {
     spawn(tx, |tx| {
-        let link = NetworkManager::system()
-            .and_then(|nm| nm.overview())
-            .map_or(Link::Unknown, |overview| link_of(overview.link()));
+        let link = link_now();
         send(tx, move |data| data.link = link);
+    });
+}
+
+fn link_now() -> Link {
+    NetworkManager::system()
+        .and_then(|nm| nm.overview())
+        .map_or(Link::Unknown, |overview| link_of(overview.link()))
+}
+
+/// How long the tile's link goes without a read when NetworkManager said nothing: the signals are how a change is heard, and
+/// this is for a NetworkManager that came onto the bus after the watch was made.
+const LINK_SLOW: Duration = Duration::from_secs(60);
+
+/// Keeps the tile's link (`SystemIndicators.updateNetworkState`) up to date whether the card is open or not: a worker reads it,
+/// then sleeps until NetworkManager says the state of the link changed. It used to start a thread, and a connection to the system
+/// bus, every five seconds.
+pub fn follow_link(tx: &Tx) {
+    let _ = tx.start("bingux-cc-link", |stop, tx| {
+        let watch = bingux_system::Bus::system()
+            .ok()
+            .and_then(|bus| bus.watch(&NetworkManager::link_signals()).ok());
+        let mut last = None;
+        while !stop.is_set() {
+            let link = link_now();
+            if last != Some(link) {
+                last = Some(link);
+                send(tx, move |data| data.link = link);
+            }
+            match &watch {
+                Some(watch) => {
+                    watch.wait(LINK_SLOW);
+                }
+                None => {
+                    if stop.sleep(LINK_SLOW) {
+                        return;
+                    }
+                }
+            }
+        }
     });
 }
 

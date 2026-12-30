@@ -439,7 +439,17 @@ and not again at the later pin. Each entry has a Gnoblin issue. Per-surface gaps
   and wakes the shell; each embed root, a surface's or a popup's, takes the new scheme and accent on its next tick, and a
   root made later starts with them. Only the scheme and accent are followed: `Theme.qml` follows nothing else of GNOME
   (its reduced motion is `BINGUX_REDUCED_MOTION` or software rendering, fixed for the run, and it has no text scale). The
-  desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`).
+  desktop's surfaces are dark in every scheme and the scheme changes only the accent (`desktop_scope`). The session has one
+  follower, not one per plugin: every plugin is a library with its own copy of `follow`, so the first plugin to start owns the
+  reader thread and the listeners and answers the export `bingux.appearance` (a JSON text with `scheme`, `accent`,
+  `reduced_motion` and `corner_radius`, `null` before the first read), emits `bingux.appearance.changed` after each change, and
+  emits `bingux.appearance.released` when it goes; every other plugin reads the export, hears the event, and has no thread, no
+  `gsettings monitor` child and no bus connection for it. A reader that hears `released` asks again and takes the follower over,
+  exactly as the audio meter's readers do ("The audio meter" below).
+  The owner also emits `bingux.config.touched` after every notice of its listeners (the folder of `bingux.toml` among them), so a
+  plugin that reads its own settings from `bingux.toml` (the sidebar, the switcher) looks at the file when it hears that
+  (`follow::on_config_touched`, with a slow look every 15 seconds for a folder that did not exist when the owner made its watches)
+  and has no timer of its own that wakes the plugin thread every second.
 - A card's node effects (corners, outlines, shadow, blur) are a function of the appearance and of what the renderer draws, not a
   value a plugin computes once: `EmbedPopups::new` takes `Fn(&Appearance, &Caps) -> Look`, and a content that sits in a node of its own
   (an OSD card, a toast, a free card, a strip, the search card) calls `EmbedContent::follow_look`. The content works the look out for

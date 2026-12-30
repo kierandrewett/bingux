@@ -326,7 +326,7 @@ where
         let _ = poster.post(|_| turn());
     }));
     #[cfg(feature = "embed")]
-    crate::follow::start(shell.waker());
+    crate::follow::start(shell.waker(), &host);
     build(&mut shell);
     RUNNING.with(|running| {
         *running.borrow_mut() = Some(Running {

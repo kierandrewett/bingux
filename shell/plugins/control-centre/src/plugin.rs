@@ -39,8 +39,6 @@ use crate::sources::{self, Services, Sources};
 use crate::ui::{Actions, CompactMediaAction, Ctx, Root};
 use crate::work::{self, Change, Tx};
 
-/// How often the network link is read (`SystemIndicators.qml:171`).
-const LINK_EVERY: Duration = Duration::from_secs(5);
 /// How often the card looks at its timers while it is open: the optional tiles' services (`tick`, 4 s), the network page (`Timer`,
 /// 10 s) and the media position (1 s) are read on multiples of it.
 const POLL_MS: u32 = 1000;
@@ -735,9 +733,9 @@ impl Plugin {
         }
     }
 
-    /// Reads the network link again: the tile shows it whether the card is open or not.
-    pub fn poll_link(&self) {
-        work::read_link(&self.tx);
+    /// Keeps the network link up to date: the tile shows it whether the card is open or not.
+    pub fn follow_link(&self) {
+        work::follow_link(&self.tx);
     }
 
     /// One look at the open card's timers: the optional tiles, the network page and the media position are read again when due.
@@ -1628,14 +1626,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Ok(Val::Text(answer.to_string()))
         })?;
     }
-    plugin.poll_link();
-    {
-        let polling = Rc::clone(&plugin);
-        host.every(
-            u32::try_from(LINK_EVERY.as_millis()).unwrap_or(5000),
-            move |_| polling.poll_link(),
-        )?;
-    }
+    plugin.follow_link();
     host.on_event(panels::REQUEST, move |args| {
         let (Some(request), Some(plugin)) = (events::parse(args), active()) else {
             return Ok(());

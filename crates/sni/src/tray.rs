@@ -77,6 +77,16 @@ impl Tray {
     /// Fires when an item appears or goes, changes how it looks or what it
     /// says, or changes its menu.
     pub fn watch(&self) -> Result<Watch> {
+        self.bus.watch(&Self::signals())
+    }
+
+    /// [`Tray::watch`], and `notify` is called on the watch's thread for each signal: a worker that waits for commands too is woken
+    /// by it.
+    pub fn watch_notify(&self, notify: impl Fn() + Send + 'static) -> Result<Watch> {
+        self.bus.watch_notify(&Self::signals(), notify)
+    }
+
+    fn signals() -> Vec<SignalRule> {
         let from_watcher = SignalRule {
             sender: None,
             path: Some(WATCHER_PATH.into()),
@@ -97,7 +107,7 @@ impl Tray {
             arg0: Some(ITEM_INTERFACE.into()),
             ..SignalRule::default()
         };
-        self.bus.watch(&[from_watcher, items, menus, properties])
+        vec![from_watcher, items, menus, properties]
     }
 
     fn call(&self, item: &Item, method: &str, args: &(i32, i32)) -> Result<()> {

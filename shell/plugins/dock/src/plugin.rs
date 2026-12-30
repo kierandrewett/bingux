@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::popups::{MenuAction, Menus};
@@ -19,7 +20,7 @@ use bingux_shell_host::sound::Sound;
 use bingux_shell_host::{
     Anchor, Attach, Band, Blur, Border, Button, Caps, Content, Cursor, Damage, Edge, Frame, Handle,
     Input, Look, Margin, OutputInfo, Outputs, Rect, Rgba, Say, Shell, Size, SurfaceId, SurfaceSpec,
-    Waker, Worker,
+    Waker, Woken, Worker,
 };
 use bingux_ui::desktop::{
     DockChrome, DockStrip, desktop_scope, dock_strip, filled_dock_strip, flat_desktop_scope,
@@ -43,8 +44,8 @@ use crate::pointer::Button as DockButton;
 /// The role the session manager waits for.
 pub const ROLE: &str = "dock";
 
-/// How often a worker looks at the preferences file and at the applications' directories.
-const POLL: Duration = Duration::from_millis(500);
+/// How long the dock's worker goes without a look at the preferences files when nothing told it the config changed.
+const POLL: Duration = Duration::from_secs(5);
 /// The least time between two turns of a motion: 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
 const POLL_APPS: Duration = Duration::from_secs(2);
@@ -1550,7 +1551,9 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
                 crate::state::path().unwrap_or_default(),
             ];
             let mut seen = files.clone().map(|file| stamp(&file));
-            while !stop.sleep(POLL) {
+            // Looks when the plugin says the config may have changed, and every few seconds for the dock's own file, which no
+            // signal tells of.
+            while stop.wait(POLL) != Woken::Stopped {
                 let now = files.clone().map(|file| stamp(&file));
                 if now == seen {
                     continue;
@@ -1572,7 +1575,17 @@ fn start_workers(host: &Host) -> (Workers, Sound) {
             }
         },
     ) {
-        Ok(worker) => workers.push(worker),
+        Ok(worker) => {
+            let nudged = Arc::clone(worker.stop());
+            if let Err(error) = bingux_shell_host::follow::on_touched(host, move || nudged.nudge())
+            {
+                host.say(
+                    LogLevel::Warn,
+                    &format!("dock: the config's changes are not heard: {error}"),
+                );
+            }
+            workers.push(worker);
+        }
         Err(error) => host.say(
             LogLevel::Warn,
             &format!("dock: the preferences cannot be watched: {error}"),

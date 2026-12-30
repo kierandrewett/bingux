@@ -3923,7 +3923,9 @@ previous, value, work)`. It shows `value` at once, runs `work` in the
   the UI thread after success, for a reload of a cached model. The control never
   waits on the command.
 - **Blocking work runs on the executor.** `task::spawn_blocking(f)` runs `f`
-  on a bounded worker pool (four to eight threads, following the CPU count) and
+  on a bounded worker pool (up to four to eight threads, following the CPU count;
+  a worker is started when a job has none free and ends after ten idle seconds,
+  so a window with nothing to load holds no worker thread) and
   returns a future a Freya `spawn` task can `.await`. `task::use_resource(key,
 load)` loads a `Resource<T>` in the background: it is `Loading`, then
   `Ready(T)`, or `Error(String)` when `load` fails; `refresh()` reloads it and

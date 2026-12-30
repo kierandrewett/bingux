@@ -13,6 +13,17 @@
 #define ENTER_LEVEL 0.0031623f // -50 dBFS
 #define HOLD_LEVEL 0.001f      // -60 dBFS
 #define PEAK_BUFFER_BYTES 4096
+// Peaks per second of a monitor stream: each one wakes the process, for as long as the stream lives and the sink plays. A
+// sink input that is on but silent keeps its monitor stream connected, so this is the idle cost of the meter. It is the rate at
+// which a stream can start to sound, so the freshness window below is two periods and a margin.
+#define PEAK_RATE 5
+#define PEAK_PERIOD_MS (1000 / PEAK_RATE)
+#define FRESH_MS (2 * PEAK_PERIOD_MS + 50)
+// How often the loop looks at a meter that is in the middle of attack or release, while one is.
+#define STEP_MS 50
+// A monitor with no sample this long is dead and made again.
+#define STALE_MS 2000
+#define MOST_BACKOFF_MS 8000
 
 typedef struct Meter {
     uint32_t id, sink;
@@ -21,12 +32,20 @@ typedef struct Meter {
     bool muted, corked, active, removed, seen;
     float peak;
     uint64_t sampled, candidate, audible, retry_at;
+    // How long the next monitor of a silent sink input waits: it doubles each time the last one saw no sample.
+    uint64_t backoff;
     struct Meter* next;
 } Meter;
 static Meter* meters;
 static pa_mainloop* mainloop;
 static pa_context* context;
 static bool dirty = true;
+static pa_mainloop_api* api;
+static pa_time_event* timer;
+// When the timer fires, in now_ms() terms; 0 when it is not armed. The loop wakes for what has a deadline and for nothing else: a
+// tick every 50 ms for the life of the process was most of the meter's wakeups when no sound played.
+static uint64_t armed_at;
+static bool need_scan;
 static volatile sig_atomic_t stopped;
 // The event stream alone cannot guarantee that a meter lives only as long as its
 // sink input: a reply to a change query can arrive after the remove event and
@@ -92,6 +111,17 @@ static void unref(pa_operation* operation) {
     if (operation)
         pa_operation_unref(operation);
 }
+// Wakes the loop at `at` (now_ms() terms) unless it is already due to wake sooner.
+static void arm(uint64_t at) {
+    if (!timer || (armed_at && armed_at <= at))
+        return;
+    uint64_t now = now_ms();
+    struct timeval when;
+    pa_gettimeofday(&when);
+    pa_timeval_add(&when, (at > now ? at - now : 0) * 1000);
+    api->time_restart(timer, &when);
+    armed_at = at ? at : 1;
+}
 static Meter* find(uint32_t id) {
     for (Meter* meter = meters; meter; meter = meter->next)
         if (meter->id == id)
@@ -123,7 +153,9 @@ static void drop_stream(Meter* meter) {
     pa_stream* stream = meter->stream;
     meter->stream = NULL;
     meter->peak = 0;
+    need_scan = true;
     pa_stream_set_read_callback(stream, NULL, NULL);
+    pa_stream_set_state_callback(stream, NULL, NULL);
     if (pa_stream_get_state(stream) == PA_STREAM_CREATING) {
         pa_stream_set_state_callback(stream, dropped_state, NULL);
         return;
@@ -162,15 +194,26 @@ static void read_peak(pa_stream* stream, size_t bytes, void* userdata) {
             }
         meter->peak = peak;
         meter->sampled = now_ms();
+        meter->backoff = 0;
+        // A level that counts as sound (or keeps a meter on) needs the loop to follow its attack and release.
+        if (!meter->muted && !meter->corked && peak >= (meter->active ? HOLD_LEVEL : ENTER_LEVEL))
+            arm(meter->sampled + STEP_MS);
         pa_stream_drop(stream);
     }
+}
+// A monitor that fails or ends on its own is noticed when it does, not by a look every 50 ms.
+static void live_state(pa_stream* stream, void* userdata) {
+    (void)userdata;
+    pa_stream_state_t state = pa_stream_get_state(stream);
+    if (state == PA_STREAM_FAILED || state == PA_STREAM_TERMINATED)
+        arm(0);
 }
 static void sink_info(pa_context* ctx, const pa_sink_info* info, int eol, void* userdata) {
     uint32_t id = (uint32_t)(uintptr_t)userdata;
     Meter* meter = find(id);
     if (eol || !meter || meter->stream || !info || info->index != meter->sink)
         return;
-    pa_sample_spec spec = {PA_SAMPLE_FLOAT32NE, 20, 1};
+    pa_sample_spec spec = {PA_SAMPLE_FLOAT32NE, PEAK_RATE, 1};
     pa_proplist* properties = pa_proplist_new();
     pa_proplist_sets(properties, PA_PROP_APPLICATION_ID, "bingux-audio-meter");
     pa_proplist_sets(properties, PA_PROP_APPLICATION_NAME, "Bingux audio activity");
@@ -182,6 +225,8 @@ static void sink_info(pa_context* ctx, const pa_sink_info* info, int eol, void* 
         return;
     meter->sampled = now_ms();
     pa_stream_set_read_callback(meter->stream, read_peak, meter);
+    pa_stream_set_state_callback(meter->stream, live_state, NULL);
+    need_scan = true;
     // Peak detection receives one float per sample. Keep each monitor well below
     // PipeWire-Pulse's oversized default record queue.
     pa_buffer_attr buffer = {PEAK_BUFFER_BYTES, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1,
@@ -228,11 +273,15 @@ static void input_info(pa_context* ctx, const pa_sink_input_info* info, int eol,
     meter->corked = info->corked;
     meter->removed = false;
     meter->seen = true;
+    if (!sweep)
+        meter->backoff = 0;
     if (meter->properties)
         pa_proplist_free(meter->properties);
     meter->properties = pa_proplist_copy(info->proplist);
     dirty = true;
-    if (!meter->stream) {
+    arm(0);
+    // A sweep does not start a monitor that is waiting out its back-off.
+    if (!meter->stream && (!sweep || now_ms() >= meter->retry_at)) {
         meter->retry_at = now_ms() + 1000;
         unref(pa_context_get_sink_info_by_index(ctx, info->sink, sink_info,
                                                 (void*)(uintptr_t)info->index));
@@ -249,6 +298,7 @@ static void subscribe(pa_context* ctx, pa_subscription_event_type_t event, uint3
             drop_stream(meter);
             meter->removed = true;
             meter->corked = true;
+            arm(0);
         }
     } else
         unref(pa_context_get_sink_input_info(ctx, id, input_info, NULL));
@@ -260,6 +310,7 @@ static void state_changed(pa_context* ctx, void* userdata) {
         pa_context_set_subscribe_callback(ctx, subscribe, NULL);
         unref(pa_context_subscribe(ctx, PA_SUBSCRIPTION_MASK_SINK_INPUT, NULL, NULL));
         unref(pa_context_get_sink_input_info_list(ctx, input_info, NULL));
+        arm(0);
         break;
     case PA_CONTEXT_FAILED:
     case PA_CONTEXT_TERMINATED:
@@ -269,61 +320,103 @@ static void state_changed(pa_context* ctx, void* userdata) {
         break;
     }
 }
-static void json_string(const char* value) {
-    putchar('"');
+static void json_string(FILE* out, const char* value) {
+    putc('"', out);
     for (const unsigned char* p = (const unsigned char*)(value ? value : ""); *p; p++) {
         if (*p == '"' || *p == '\\') {
-            putchar('\\');
-            putchar(*p);
+            putc('\\', out);
+            putc(*p, out);
         } else if (*p < 32)
-            printf("\\u%04x", *p);
+            fprintf(out, "\\u%04x", *p);
         else
-            putchar(*p);
+            putc(*p, out);
     }
-    putchar('"');
+    putc('"', out);
 }
+// Prints the list of sounding streams, once for each change of it: a sweep reads every sink input again and marks the
+// list dirty, and the reader of this program has nothing to learn from the same line twice.
 static void emit(void) {
     static const char* keys[] = {"application.id", "application.desktop",
                                  "application.process.binary", "application.name", "node.name"};
+    static char* last;
+    static size_t last_length;
+    char* text = NULL;
+    size_t length = 0;
+    FILE* out = open_memstream(&text, &length);
+    if (!out)
+        return;
     bool first = true;
-    fputs("[", stdout);
+    fputs("[", out);
     for (Meter* meter = meters; meter; meter = meter->next) {
         if (!meter->active)
             continue;
-        printf("%s{\"id\":%u,\"properties\":{", first ? "" : ",", meter->id);
+        fprintf(out, "%s{\"id\":%u,\"properties\":{", first ? "" : ",", meter->id);
         first = false;
         for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             if (i)
-                putchar(',');
-            json_string(keys[i]);
-            putchar(':');
-            json_string(pa_proplist_gets(meter->properties, keys[i]));
+                putc(',', out);
+            json_string(out, keys[i]);
+            putc(':', out);
+            json_string(out, pa_proplist_gets(meter->properties, keys[i]));
         }
-        fputs("}}", stdout);
+        fputs("}}", out);
     }
-    puts("]");
+    fputs("]\n", out);
+    fclose(out);
+    if (last && length == last_length && memcmp(text, last, length) == 0) {
+        free(text);
+        return;
+    }
+    fwrite(text, 1, length, stdout);
     fflush(stdout);
+    free(last);
+    last = text;
+    last_length = length;
 }
-static void tick(pa_mainloop_api* api, pa_time_event* event, const struct timeval* time,
+// Looks at every meter and at the sweeps, and arms the timer for the next thing that has a deadline: a meter in its attack or
+// release, a monitor that may go stale, a retry, a sweep. With none of them it arms nothing, and the process sleeps in poll(2).
+static void tick(pa_mainloop_api* mainloop_api, pa_time_event* event, const struct timeval* time,
                  void* userdata) {
+    (void)mainloop_api;
+    (void)event;
     (void)time;
     (void)userdata;
+    armed_at = 0;
     uint64_t now = now_ms();
-    for (Meter *meter = meters, *next; meter; meter = next) {
-        next = meter->next;
+    uint64_t next = 0;
+#define WANT(at)                                                                               \
+    do {                                                                                       \
+        uint64_t at_ = (at);                                                                   \
+        if (at_ <= now)                                                                        \
+            at_ = now + 100;                                                                   \
+        if (!next || at_ < next)                                                               \
+            next = at_;                                                                        \
+    } while (0)
+    for (Meter *meter = meters, *following; meter; meter = following) {
+        following = meter->next;
         // A monitor can fail asynchronously as an application recreates its
         // audio ports. A non-null stream is not necessarily a live connection.
+        bool stale = meter->stream && !meter->corked && now - meter->sampled > STALE_MS;
         if (meter->stream && (pa_stream_get_state(meter->stream) == PA_STREAM_FAILED ||
-                              pa_stream_get_state(meter->stream) == PA_STREAM_TERMINATED ||
-                              (!meter->corked && now - meter->sampled > 2000)))
+                              pa_stream_get_state(meter->stream) == PA_STREAM_TERMINATED || stale)) {
             drop_stream(meter);
+            if (stale) {
+                // A sink input that is on but writes nothing leaves its sink asleep and its monitor without a sample. Making the
+                // monitor again every second, for as long as that goes on, is two events and two lists of the sound server for
+                // each round (the status daemon reads them), so each round waits twice as long as the last.
+                meter->backoff = meter->backoff ? meter->backoff * 2 : STALE_MS;
+                if (meter->backoff > MOST_BACKOFF_MS)
+                    meter->backoff = MOST_BACKOFF_MS;
+                meter->retry_at = now + meter->backoff;
+            }
+        }
         if (!meter->removed && !meter->stream && now >= meter->retry_at &&
             pa_context_get_state(context) == PA_CONTEXT_READY) {
             meter->retry_at = now + 1000;
             unref(pa_context_get_sink_info_by_index(context, meter->sink, sink_info,
                                                     (void*)(uintptr_t)meter->id));
         }
-        bool sound = !meter->muted && !meter->corked && now - meter->sampled < 250 &&
+        bool sound = !meter->muted && !meter->corked && now - meter->sampled < FRESH_MS &&
                      meter->peak >= (meter->active ? HOLD_LEVEL : ENTER_LEVEL);
         if (sound) {
             meter->audible = now;
@@ -340,11 +433,20 @@ static void tick(pa_mainloop_api* api, pa_time_event* event, const struct timeva
                 dirty = true;
             }
         }
-        if (meter->removed && !meter->active)
+        if (meter->removed && !meter->active) {
             remove_meter(meter->id);
+            continue;
+        }
+        if (meter->candidate || meter->active)
+            WANT(now + STEP_MS);
+        if (meter->stream && !meter->corked)
+            WANT(meter->sampled + STALE_MS + 1);
+        if (!meter->removed && !meter->stream && pa_context_get_state(context) == PA_CONTEXT_READY)
+            WANT(meter->retry_at);
     }
     static uint64_t swept, scanned;
-    if (!sweeping && pa_context_get_state(context) == PA_CONTEXT_READY && now - swept >= SWEEP_MS) {
+    if (!sweeping && pa_context_get_state(context) == PA_CONTEXT_READY && meters &&
+        now - swept >= SWEEP_MS) {
         swept = now;
         sweeping = true;
         for (Meter* meter = meters; meter; meter = meter->next)
@@ -356,10 +458,13 @@ static void tick(pa_mainloop_api* api, pa_time_event* event, const struct timeva
         else
             sweeping = false;
     }
+    // The orphan scan is for the record streams this process made and could not end: it runs while it has made one, and
+    // while the last scan still found something.
     if (!scanning && pa_context_get_state(context) == PA_CONTEXT_READY &&
-        now - scanned >= SWEEP_MS) {
+        (need_scan || n_orphans_before) && now - scanned >= SWEEP_MS) {
         scanned = now;
         scanning = true;
+        need_scan = false;
         n_orphans_now = 0;
         pa_operation* operation =
             pa_context_get_source_output_info_list(context, reap_orphans, NULL);
@@ -368,14 +473,17 @@ static void tick(pa_mainloop_api* api, pa_time_event* event, const struct timeva
         else
             scanning = false;
     }
+    if (meters)
+        WANT(swept + SWEEP_MS);
+    if (need_scan || n_orphans_before)
+        WANT(scanned + SWEEP_MS);
     if (dirty) {
         emit();
         dirty = false;
     }
-    struct timeval next;
-    pa_gettimeofday(&next);
-    pa_timeval_add(&next, 50000);
-    api->time_restart(event, &next);
+#undef WANT
+    if (next)
+        arm(next > now ? next : now + 1);
 }
 static void stop(int signal) {
     (void)signal;
@@ -388,19 +496,22 @@ int main(void) {
     mainloop = pa_mainloop_new();
     if (!mainloop)
         return 1;
-    pa_mainloop_api* api = pa_mainloop_get_api(mainloop);
+    api = pa_mainloop_get_api(mainloop);
     context = pa_context_new(api, "Bingux audio activity");
     if (!context)
         return 1;
     pa_context_set_state_callback(context, state_changed, NULL);
     if (pa_context_connect(context, NULL, PA_CONTEXT_NOFLAGS, NULL) < 0)
         return 1;
-    struct timeval next;
-    pa_gettimeofday(&next);
-    pa_time_event* timer = api->time_new(api, &next, tick, NULL);
+    // The timer is made disabled-in-effect: it fires first when something arms it.
+    struct timeval never;
+    pa_gettimeofday(&never);
+    never.tv_sec += 24 * 3600;
+    timer = api->time_new(api, &never, tick, NULL);
     while (!stopped && pa_mainloop_iterate(mainloop, 1, NULL) >= 0) {
     }
     api->time_free(timer);
+    timer = NULL;
     while (meters)
         remove_meter(meters->id);
     pa_context_disconnect(context);
