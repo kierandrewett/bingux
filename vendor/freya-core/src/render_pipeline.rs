@@ -8,6 +8,7 @@ use torin::prelude::Area;
 use crate::{
     data::EdgeFade,
     element::{ClipContext, RenderContext},
+    layer_effects::{EffectLayer, combined_desaturation, draw_cut_out},
     node_id::NodeId,
     prelude::Color,
     style::shadow::ShadowPosition,
@@ -246,6 +247,19 @@ impl RenderPipeline<'_> {
                         self.canvas.save_layer_alpha_f(layer_bounds, opacity);
                     }
 
+                    // What is inside an element that cuts out, desaturates or casts a shadow of its shape is drawn in a layer of its own,
+                    // which the effects are applied to as it is composed: the shadow is cast by the picture after its cut-outs.
+                    let desaturation =
+                        combined_desaturation(effect_state.desaturations.iter().copied());
+                    let shadow = effect_state.silhouette_shadows.last().copied();
+                    if !effect_state.cut_outs.is_empty() || desaturation > 0.0 || shadow.is_some() {
+                        let layer = EffectLayer::new(desaturation, shadow, scale_factor);
+                        let bounds = layer_bounds.with_outset(layer.outset);
+                        self.canvas.save_layer(
+                            &SaveLayerRec::default().bounds(&bounds).paint(&layer.paint),
+                        );
+                    }
+
                     // Transform the canvas area given the scale effects
                     for id in effect_state.scales.iter() {
                         let layout_node = self.tree.layout.get(id).unwrap();
@@ -272,6 +286,29 @@ impl RenderPipeline<'_> {
                 hotpath::measure_block!("Element Render", {
                     element.render(render_context);
                 });
+
+                // The cut-outs of the elements this one is inside: each takes its rounded rectangle out of what was just drawn
+                if let Some(effect_state) = effect_state {
+                    for cut_node_id in effect_state.cut_outs.iter() {
+                        let (Some(cut_element), Some(cut_layout), Some(cut_effect)) = (
+                            self.tree.elements.get(cut_node_id),
+                            self.tree.layout.get(cut_node_id),
+                            self.tree.effect_state.get(cut_node_id),
+                        ) else {
+                            continue;
+                        };
+                        let Some(cut_data) = cut_element.effect() else {
+                            continue;
+                        };
+                        let area = self
+                            .scale_transformed_area(cut_layout.visible_area(), &cut_effect.scales);
+                        let scale_factor = self.scale_factor as f32;
+                        let origin = (area.min_x(), area.min_y());
+                        for cut in cut_data.cut_outs.iter().filter(|cut| cut.strength > 0.0) {
+                            draw_cut_out(self.canvas, cut, origin, scale_factor);
+                        }
+                    }
+                }
 
                 self.canvas.restore_to_count(layer);
             }

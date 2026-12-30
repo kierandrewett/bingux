@@ -33,6 +33,7 @@ pub mod plugin;
 pub mod pointer;
 pub mod popups;
 pub mod state;
+pub mod steam;
 pub mod tips;
 pub mod windows;
 

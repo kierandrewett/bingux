@@ -28,7 +28,6 @@ from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image
 
 BAR = 32
-DOCK = 104
 
 FILES = ("notes.txt", "plan.md")
 NOTES = "Shopping list\nMilk\nEggs\nBread\n\nRemember to call the plumber.\n"
@@ -119,7 +118,7 @@ def start(
         renderer=renderer,
         plugins=(
             *((native_plugin("wallpaper", stack.shell_plugin("bingux-shell-wallpaper")),) if wallpaper else ()),
-            native_plugin("search", library, bar_height=BAR, dock_clearance=DOCK),
+            native_plugin("search", library, bar_height=BAR),
         ),
     )
     session = Session(

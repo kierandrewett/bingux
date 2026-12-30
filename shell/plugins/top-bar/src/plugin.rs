@@ -679,9 +679,9 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let (mut config, problems) = Config::from_block(&g.config()?, &env);
     let monitors_file = env("HOME")
         .filter(|home| !home.is_empty())
-        .map(|home| bingux_shell_panes::preferences::location(&home));
+        .map(|home| bingux_statusd_client::preferences::location(&home));
     if let Some(path) = &monitors_file {
-        config.monitors = bingux_shell_panes::preferences::load(path);
+        config.monitors = bingux_statusd_client::preferences::load(path);
     }
     for problem in problems {
         host.say(LogLevel::Warn, &format!("top-bar: {problem}"));

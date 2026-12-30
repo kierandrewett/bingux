@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::Duration;
 
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::read::AccessPoint;
 use super::types::*;
@@ -22,13 +22,13 @@ const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const SETTINGS_IFACE: &str = "org.freedesktop.NetworkManager.Settings";
 
-type NewSettings = HashMap<String, HashMap<String, Value<'static>>>;
+type NewSettings = HashMap<String, HashMap<String, Variant<'static>>>;
 
 fn path(text: &str) -> Result<ObjectPath<'_>> {
     ObjectPath::try_from(text).map_err(|error| Error::invalid(error.to_string()))
 }
 
-fn section(entries: Vec<(&str, Value<'static>)>) -> HashMap<String, Value<'static>> {
+fn section(entries: Vec<(&str, Variant<'static>)>) -> HashMap<String, Variant<'static>> {
     entries
         .into_iter()
         .map(|(key, value)| (key.to_string(), value))
@@ -62,27 +62,27 @@ fn new_uuid() -> String {
 }
 
 fn wifi_profile(ssid: &str, hidden: bool) -> NewSettings {
-    let mut wireless = vec![("ssid", Value::from(ssid.as_bytes().to_vec()))];
+    let mut wireless = vec![("ssid", Variant::from(ssid.as_bytes().to_vec()))];
     if hidden {
-        wireless.push(("hidden", Value::from(true)));
+        wireless.push(("hidden", Variant::from(true)));
     }
     let mut settings = NewSettings::new();
     settings.insert(
         "connection".into(),
         section(vec![
-            ("id", Value::from(ssid.to_string())),
-            ("uuid", Value::from(new_uuid())),
-            ("type", Value::from("802-11-wireless".to_string())),
+            ("id", Variant::from(ssid.to_string())),
+            ("uuid", Variant::from(new_uuid())),
+            ("type", Variant::from("802-11-wireless".to_string())),
         ]),
     );
     settings.insert("802-11-wireless".into(), section(wireless));
     settings
 }
 
-fn psk_security(key_mgmt: &str, password: &str) -> HashMap<String, Value<'static>> {
+fn psk_security(key_mgmt: &str, password: &str) -> HashMap<String, Variant<'static>> {
     section(vec![
-        ("key-mgmt", Value::from(key_mgmt.to_string())),
-        ("psk", Value::from(password.to_string())),
+        ("key-mgmt", Variant::from(key_mgmt.to_string())),
+        ("psk", Variant::from(password.to_string())),
     ])
 }
 
@@ -161,7 +161,7 @@ impl NetworkManager {
                 .get_property::<u32>(SERVICE, &device, DEVICE, "DeviceType")
                 .is_ok_and(|kind| DeviceKind::from_nm(kind) == DeviceKind::Wifi)
             {
-                let options: HashMap<String, Value<'_>> = HashMap::new();
+                let options: HashMap<String, Variant<'_>> = HashMap::new();
                 let _ = self
                     .bus
                     .call_unit(SERVICE, &device, WIRELESS, "RequestScan", &(options,));
@@ -298,7 +298,7 @@ impl NetworkManager {
             _ => "psk",
         };
         let profile = self.profile_by_uuid(uuid)?;
-        let secrets: HashMap<String, HashMap<String, OwnedValue>> = self.bus.call(
+        let secrets: HashMap<String, HashMap<String, OwnedVariant>> = self.bus.call(
             SERVICE,
             &profile,
             CONNECTION,
@@ -370,14 +370,14 @@ impl NetworkManager {
             if let Some(password) = password {
                 let security = if point.privacy && point.wpa == 0 && point.rsn == 0 {
                     section(vec![
-                        ("key-mgmt", Value::from("none".to_string())),
-                        ("wep-key0", Value::from(password.to_string())),
-                        ("wep-key-type", Value::from(1u32)),
+                        ("key-mgmt", Variant::from("none".to_string())),
+                        ("wep-key0", Variant::from(password.to_string())),
+                        ("wep-key-type", Variant::from(1u32)),
                     ])
                 } else if point.rsn & 0x400 != 0 && point.rsn & 0x100 == 0 {
                     psk_security("sae", password)
                 } else if point.rsn & 0x1800 != 0 && point.rsn & 0x100 == 0 {
-                    section(vec![("key-mgmt", Value::from("owe".to_string()))])
+                    section(vec![("key-mgmt", Variant::from("owe".to_string()))])
                 } else {
                     psk_security("wpa-psk", password)
                 };
@@ -415,16 +415,16 @@ impl NetworkManager {
             let mut settings = wifi_profile(ssid, false);
             settings.insert(
                 "802-11-wireless-security".into(),
-                section(vec![("key-mgmt", Value::from("wpa-eap".to_string()))]),
+                section(vec![("key-mgmt", Variant::from("wpa-eap".to_string()))]),
             );
             settings.insert(
                 "802-1x".into(),
                 section(vec![
-                    ("eap", Value::from(vec!["peap".to_string()])),
-                    ("phase2-auth", Value::from("mschapv2".to_string())),
-                    ("identity", Value::from(user.to_string())),
-                    ("password", Value::from(password.to_string())),
-                    ("system-ca-certs", Value::from(true)),
+                    ("eap", Variant::from(vec!["peap".to_string()])),
+                    ("phase2-auth", Variant::from("mschapv2".to_string())),
+                    ("identity", Variant::from(user.to_string())),
+                    ("password", Variant::from(password.to_string())),
+                    ("system-ca-certs", Variant::from(true)),
                 ]),
             );
             self.add_and_up(settings)

@@ -14,9 +14,8 @@
 use std::collections::HashMap;
 
 use serde_json::{Map, Number, Value as Json};
-use zbus::zvariant::{
-    Array, Dict, ObjectPath, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value,
-};
+use zbus::wire::StructureBuilder;
+use zbus::{Array, Dict, ObjectPath, OwnedObjectPath, OwnedVariant, Signature, Variant};
 
 use crate::{Bus, Error, Result};
 
@@ -53,7 +52,7 @@ impl ConnectionSettings {
 
     /// All settings of the connection at `path`, without secrets.
     pub fn get_settings(&self, path: &str) -> Result<Json> {
-        let settings: HashMap<String, HashMap<String, OwnedValue>> =
+        let settings: HashMap<String, HashMap<String, OwnedVariant>> =
             self.bus
                 .call(SERVICE, path, CONNECTION, "GetSettings", &())?;
         settings_to_json(&settings)
@@ -61,7 +60,7 @@ impl ConnectionSettings {
 
     /// The secrets of one setting (`wireguard`) of the connection at `path`.
     pub fn get_secrets(&self, path: &str, setting: &str) -> Result<Json> {
-        let secrets: HashMap<String, HashMap<String, OwnedValue>> =
+        let secrets: HashMap<String, HashMap<String, OwnedVariant>> =
             self.bus
                 .call(SERVICE, path, CONNECTION, "GetSecrets", &(setting,))?;
         settings_to_json(&secrets)
@@ -71,7 +70,7 @@ impl ConnectionSettings {
     /// that `settings` leaves out are kept by NetworkManager.
     pub fn update(&self, path: &str, settings: &Json) -> Result<()> {
         let invalid = || Error::invalid("settings do not have the shape a{sa{sv}}");
-        let mut body: HashMap<String, HashMap<String, Value<'static>>> = HashMap::new();
+        let mut body: HashMap<String, HashMap<String, Variant<'static>>> = HashMap::new();
         for (name, keys) in settings.as_object().ok_or_else(invalid)? {
             let mut section = HashMap::new();
             for (key, variant) in keys.as_object().ok_or_else(invalid)? {
@@ -89,7 +88,7 @@ impl ConnectionSettings {
     }
 }
 
-fn settings_to_json(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> Result<Json> {
+fn settings_to_json(settings: &HashMap<String, HashMap<String, OwnedVariant>>) -> Result<Json> {
     let mut sections = Map::new();
     for (name, section) in settings {
         let mut keys = Map::new();
@@ -102,7 +101,7 @@ fn settings_to_json(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> 
 }
 
 /// A variant as `busctl` prints it.
-fn variant_json(value: &Value<'_>) -> Json {
+fn variant_json(value: &Variant<'_>) -> Json {
     let mut object = Map::new();
     object.insert(
         "type".into(),
@@ -112,35 +111,35 @@ fn variant_json(value: &Value<'_>) -> Json {
     Json::Object(object)
 }
 
-fn to_json(value: &Value<'_>) -> Json {
+fn to_json(value: &Variant<'_>) -> Json {
     let number = |n: f64| Number::from_f64(n).map_or(Json::Null, Json::Number);
     match value {
-        Value::U8(v) => Json::from(*v),
-        Value::Bool(v) => Json::Bool(*v),
-        Value::I16(v) => Json::from(*v),
-        Value::U16(v) => Json::from(*v),
-        Value::I32(v) => Json::from(*v),
-        Value::U32(v) => Json::from(*v),
-        Value::I64(v) => Json::from(*v),
-        Value::U64(v) => Json::from(*v),
-        Value::F64(v) => number(*v),
-        Value::Str(v) => Json::String(v.to_string()),
-        Value::Signature(v) => Json::String(v.to_string()),
-        Value::ObjectPath(v) => Json::String(v.to_string()),
-        Value::Value(inner) => variant_json(inner),
-        Value::Array(array) => Json::Array(array.iter().map(to_json).collect()),
-        Value::Dict(dict) => {
+        Variant::U8(v) => Json::from(*v),
+        Variant::Bool(v) => Json::Bool(*v),
+        Variant::I16(v) => Json::from(*v),
+        Variant::U16(v) => Json::from(*v),
+        Variant::I32(v) => Json::from(*v),
+        Variant::U32(v) => Json::from(*v),
+        Variant::I64(v) => Json::from(*v),
+        Variant::U64(v) => Json::from(*v),
+        Variant::F64(v) => number(*v),
+        Variant::Str(v) => Json::String(v.to_string()),
+        Variant::Signature(v) => Json::String(v.to_string()),
+        Variant::ObjectPath(v) => Json::String(v.to_string()),
+        Variant::Variant(inner) => variant_json(inner),
+        Variant::Array(array) => Json::Array(array.iter().map(to_json).collect()),
+        Variant::Dict(dict) => {
             let mut object = Map::new();
             for (key, value) in dict.iter() {
                 let key = match key {
-                    Value::Str(text) => text.to_string(),
+                    Variant::Str(text) => text.to_string(),
                     other => to_json(other).to_string(),
                 };
                 object.insert(key, to_json(value));
             }
             Json::Object(object)
         }
-        Value::Structure(structure) => {
+        Variant::Structure(structure) => {
             Json::Array(structure.fields().iter().map(to_json).collect())
         }
         _ => Json::Null,
@@ -182,7 +181,7 @@ fn parse_signature(text: &str) -> Result<Signature> {
 }
 
 /// The D-Bus value of type `signature` that the busctl-shaped `json` stands for.
-fn from_json(signature: &str, json: &Json) -> Result<Value<'static>> {
+fn from_json(signature: &str, json: &Json) -> Result<Variant<'static>> {
     let mismatch = || {
         Error::invalid(format!(
             "a value does not match its D-Bus type {signature:?}"
@@ -192,28 +191,28 @@ fn from_json(signature: &str, json: &Json) -> Result<Value<'static>> {
     let unsigned = || json.as_u64().ok_or_else(mismatch);
     let first = signature.chars().next().ok_or_else(mismatch)?;
     Ok(match first {
-        's' => Value::from(json.as_str().ok_or_else(mismatch)?.to_string()),
-        'o' => Value::from(
+        's' => Variant::from(json.as_str().ok_or_else(mismatch)?.to_string()),
+        'o' => Variant::from(
             ObjectPath::try_from(json.as_str().ok_or_else(mismatch)?.to_string())
                 .map_err(|_| mismatch())?,
         ),
-        'g' => Value::from(parse_signature(json.as_str().ok_or_else(mismatch)?)?),
-        'b' => Value::from(json.as_bool().ok_or_else(mismatch)?),
-        'y' => Value::from(u8::try_from(unsigned()?).map_err(|_| mismatch())?),
-        'n' => Value::from(i16::try_from(integer()?).map_err(|_| mismatch())?),
-        'q' => Value::from(u16::try_from(unsigned()?).map_err(|_| mismatch())?),
-        'i' => Value::from(i32::try_from(integer()?).map_err(|_| mismatch())?),
-        'u' => Value::from(u32::try_from(unsigned()?).map_err(|_| mismatch())?),
-        'x' => Value::from(integer()?),
-        't' => Value::from(unsigned()?),
-        'd' => Value::from(json.as_f64().ok_or_else(mismatch)?),
+        'g' => Variant::from(parse_signature(json.as_str().ok_or_else(mismatch)?)?),
+        'b' => Variant::from(json.as_bool().ok_or_else(mismatch)?),
+        'y' => Variant::from(u8::try_from(unsigned()?).map_err(|_| mismatch())?),
+        'n' => Variant::from(i16::try_from(integer()?).map_err(|_| mismatch())?),
+        'q' => Variant::from(u16::try_from(unsigned()?).map_err(|_| mismatch())?),
+        'i' => Variant::from(i32::try_from(integer()?).map_err(|_| mismatch())?),
+        'u' => Variant::from(u32::try_from(unsigned()?).map_err(|_| mismatch())?),
+        'x' => Variant::from(integer()?),
+        't' => Variant::from(unsigned()?),
+        'd' => Variant::from(json.as_f64().ok_or_else(mismatch)?),
         'v' => {
             let inner = json
                 .get("type")
                 .and_then(Json::as_str)
                 .ok_or_else(mismatch)?;
             let data = json.get("data").ok_or_else(mismatch)?;
-            Value::Value(Box::new(from_json(inner, data)?))
+            Variant::Variant(Box::new(from_json(inner, data)?))
         }
         'a' if signature.starts_with("a{") => {
             let body = &signature[2..signature.len() - 1];
@@ -226,10 +225,10 @@ fn from_json(signature: &str, json: &Json) -> Result<Value<'static>> {
             let map = json.as_object().ok_or_else(mismatch)?;
             let mut dict = Dict::new(&parse_signature(key)?, &parse_signature(value_type)?);
             for (name, item) in map {
-                dict.append(Value::from(name.clone()), from_json(value_type, item)?)
+                dict.append(Variant::from(name.clone()), from_json(value_type, item)?)
                     .map_err(Error::from)?;
             }
-            Value::Dict(dict)
+            Variant::Dict(dict)
         }
         'a' => {
             let items = json.as_array().ok_or_else(mismatch)?;
@@ -240,7 +239,7 @@ fn from_json(signature: &str, json: &Json) -> Result<Value<'static>> {
                     .append(from_json(element, item)?)
                     .map_err(Error::from)?;
             }
-            Value::Array(array)
+            Variant::Array(array)
         }
         '(' => {
             let items = json.as_array().ok_or_else(mismatch)?;
@@ -251,7 +250,7 @@ fn from_json(signature: &str, json: &Json) -> Result<Value<'static>> {
                 builder = builder.append_field(from_json(member, item)?);
                 rest = tail;
             }
-            Value::Structure(builder.build().map_err(Error::from)?)
+            Variant::Structure(builder.build().map_err(Error::from)?)
         }
         _ => return Err(mismatch()),
     })

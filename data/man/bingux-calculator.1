@@ -3,6 +3,8 @@
 bingux-calculator \- calculator for the Bingux desktop
 .SH SYNOPSIS
 .B bingux-calculator
+.RB [ \-\-mode
+.IR MODE " | " URI ]
 .SH DESCRIPTION
 .B bingux-calculator
 opens the Calculator window with four modes: Basic, Scientific, Programmer
@@ -17,6 +19,12 @@ significant digits; the Precision menu sets 10 to 50.
 .PP
 Only one Calculator window runs.
 A second launch raises the window that is open.
+.PP
+.B \-\-mode
+.I MODE
+opens a mode: basic, scientific, programmer or convert.
+A URI such as bingux-calculator://programmer opens the same mode, so a link
+of the calculator's scheme opens it.
 .SH MODES
 .TP
 .B Basic

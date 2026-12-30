@@ -106,9 +106,11 @@ make install-user
 
 The installer builds native pieces when needed and puts the Bingux payload in
 `$XDG_DATA_HOME/bingux`, normally `~/.local/share/bingux`. The shell's surfaces are
-Gnoblin plugins, libraries the compositor loads, so the build links them against the
-Gnoblin install you will run them on: `make install-user GNOBLIN_PREFIX=/path/to/gnoblin`
-(`GNOBLIN_LIB_DIR` names its libraries when they are not in `GNOBLIN_PREFIX/lib`).
+Gnoblin plugins, libraries the compositor loads. They record Gnoblin's libraries as
+needed and the compositor resolves them at run time, so the build links generated
+stand-ins; `make install-user GNOBLIN_PREFIX=/path/to/gnoblin` links the libraries of
+that Gnoblin install instead (`GNOBLIN_LIB_DIR` names them when they are not in
+`GNOBLIN_PREFIX/lib`).
 `make shell-plugins` builds only them. The plugins go to `lib/bingux/plugins`, one
 `libbingux_shell_<surface>.so` each.
 

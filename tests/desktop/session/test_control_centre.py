@@ -9,7 +9,8 @@ should look at (`session.screenshot`).
 
 A fake `tailscale` is in the session's `PATH` (`/tmp/bin`, first). It prints a fixed `tailscale status --json` document, which is what
 makes the VPN row, the VPN tile and the Tailscale page appear. A session action is a real call of the compositor's session (`reboot`,
-`suspend`...): the sandbox has no login manager behind it, so the compositor refuses it and the card says so. What the plugin asks for
+`suspend`...): a headless session has no power backend (only a hardware session reaches the machine's logind), so the compositor
+refuses every verb `unavailable` and the card says so. What the plugin asks for
 is held by the contract tests (`tests/contract.rs`, `each_session_action_calls_its_method_...`).
 
 Where the QML's card is reached by something other than a control (the Display page has no control that opens it: the QML opens
@@ -32,6 +33,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from bxdesktop import Session
+from bxdesktop.imaging import ocr_available
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.metricsfeed import MetricsFeed
 
@@ -523,28 +525,41 @@ def confirm_restart(session: Session):
 
 
 def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_is_refused(start):
-    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`; the sandbox has no login manager (no system
-    bus), so the compositor refuses the verb and the confirmation says the request could not be completed.
+    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`. A headless session has no power backend
+    (Gnoblin gives the machine's logind to a hardware session only, so a test never reaches the host's), so the compositor refuses
+    the verb `unavailable` and the confirmation says the request could not be completed.
 
-    The screen is black only from the end of the fade until the refusal arrives, which in the sandbox is at once: the black frame is
-    over before a screenshot can see it. That the screen goes black, and only then asks, is the contract tests' (`tests/contract.rs`,
-    `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`); this test proves the call reaches the
-    compositor and its refusal comes back to the card."""
+    The compositor logs nothing for that refusal, and the screen is black only from the end of the fade until it arrives, which is
+    at once: the black frame is over before a screenshot can see it. That the screen goes black, and only then asks, is the
+    contract tests' (`tests/contract.rs`, `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`).
+    This test proves the refusal comes back to the card: a request nobody answers leaves the screen black until the plugin gives up
+    after ten seconds, so a screen that is back well before then, showing the failure, was refused."""
     session = start()
     box, confirm = confirm_restart(session)
-    log = session.log_path("gnoblin.log")
+    pressed = time.monotonic()
+    # The fade out and the request take 350 ms and the fade back 180 ms: after a second the screen is back unless the verb was not
+    # answered, which leaves it black until the plugin's ten second deadline, past this wait.
     session.wait_until(
         lambda: (
-            'verb="reboot"' in log.read_text(errors="replace")
-            and "power verb refused" in log.read_text(errors="replace")
+            time.monotonic() - pressed > 1.0
+            and not black(shot := session.capture())
+            and shot.changed_fraction(confirm, box, tolerance=2) > 0.002
         ),
-        20,
-        "the compositor to refuse the reboot verb",
+        8,
+        "the screen to be back with the compositor's refusal",
     )
-    session.wait_until(lambda: not black(session.capture()), 20, "the screen to be back")
+    back = time.monotonic() - pressed
+    assert back < 9.0, f"the screen came back after {back:.1f} s: the plugin gave up, the compositor did not answer"
     refused = session.settled(box)
     session.screenshot("refused")
+    assert not black(refused), "the screen stays back"
     assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
+    if ocr_available():
+        # The shell's own words, read from the screen: the user is told, not left with a card that merely looks different.
+        assert confirm.find_text("could not complete", box) is None, "the question does not say it yet"
+        assert refused.find_text("could not complete", box) is not None, (
+            "the card says the request could not be completed"
+        )
     time.sleep(0.2)
     session.log_report().assert_clean()
 
@@ -717,8 +732,8 @@ def test_the_card_opens_by_growing_about_its_top_edge(start, glass):
 
     The motion starts when the card's first picture reaches the compositor, so a card that takes a while to draw still plays all
     of it. The frames of one opening are read at spread-out moments: some show the card before it is there, some whole, and, if
-    the motion is played where it can be seen, some part-grown. The card grows by one scale track on a frame whose middle is its
-    top edge (`PopupSpec::zoom_from`), so in every frame the top edge is where the card ends: no part-grown frame has it
+    the motion is played where it can be seen, some part-grown. The card grows by one scale track on the card, whose pivot is the middle
+    of its top edge (`PopupSpec::zoom_from`), so in every frame the top edge is where the card ends: no part-grown frame has it
     anywhere else, however busy the compositor is.
     """
     session = start(motion=True)
@@ -993,8 +1008,77 @@ def test_the_card_and_every_page_stay_within_the_turn_budget(start):
         if us > TURN_BUDGET_US:
             print(f"  over budget ({us / 1000:.2f} ms): {line}")
     assert every, "the control centre logged its turns"
+    # The turns are judged against the machine's stalls (`bxdesktop.logs.judge_turns`, `docs/desktop-testing.md`, "The turn budget"): a
+    # kind of turn of the card that is slow more often than the canary's stall rate explains fails, and so does one turn too long
+    # for any stall the canary saw.
+    session.judge_turns().assert_ok()
     over = {name: row["worst_us"] for name, row in report.items() if row["worst_us"] > TURN_BUDGET_US}
     # On a busy machine every number is inflated by an unknown factor: the counts are a report, and only an idle machine
     # (`BINGUX_BUDGET_GATE=1`, `docs/desktop-testing.md`, "The turn budget") fails the run on a turn over the budget.
     if os.environ.get("BINGUX_BUDGET_GATE") == "1":
         assert not over, f"turns over the {TURN_BUDGET_US} us budget: {over}"
+
+
+def switch_frames(session: Session, act) -> list[tuple[int, int, int, int]]:
+    """The card's (left, top, right, bottom) in every frame the compositor presents from before `act` until the card has settled."""
+    recorder = session.frame_recorder()
+    recorder.start()
+    try:
+        time.sleep(0.25)
+        act()
+        time.sleep(1.2)
+    finally:
+        frames = recorder.stop()
+    x, _ = card_origin(session)
+    found = []
+    for frame in frames:
+        column = frame.shot.pixels[:, x + 40 : x + CARD_WIDTH - 40, :3].astype(int)
+        background = frame.shot.pixels[5, 5, :3].astype(int)
+        rows = [
+            i for i, row in enumerate((abs(column - background).sum(axis=2) > 12).mean(axis=1) > 0.5) if row and i > 20
+        ]
+        row = frame.shot.pixels[(rows[0] + rows[-1]) // 2, :, :3].astype(int) if rows else None
+        if row is None:
+            continue
+        columns = [i for i, px in enumerate(abs(row - background).sum(axis=1) > 12) if px]
+        found.append((columns[0], rows[0], columns[-1] + 1, rows[-1] + 1))
+    return found
+
+
+@pytest.mark.parametrize(
+    "act_in, act_out",
+    [
+        (lambda session: press(session, NETWORK_CHEVRON, settle=0.0), lambda session: press(session, BACK, settle=0.0)),
+        (lambda session: call(session, "controls::page", "display"), lambda session: session.key("Escape")),
+    ],
+    ids=["network", "display"],
+)
+def test_the_card_changes_size_between_pages_with_its_picture_in_every_presented_frame(start, act_in, act_out):
+    """Each frame of a page switch shows one card: its place, size and picture change together, never the old picture stretched.
+
+    The host writes the size and the place of every popup in the transaction of the picture drawn for them, so in every
+    frame the card is as wide as at rest, its top is where it rests, and its height is between the two pages' heights: a frame with the
+    old picture over the new size, or the new place under the old picture, would show an extent outside them.
+    """
+    session = start(motion=True)
+    box = card_box(session)
+    empty = session.settled()
+    request(session, "open")
+    overview = later(session, box, empty)
+    top, bottom = card_extent(overview, session)
+    frames = switch_frames(session, lambda: act_in(session))
+    page = later(session, box, overview)
+    session.screenshot("switch-in")
+    _, page_bottom = card_extent(page, session)
+    low, high = sorted((bottom, page_bottom))
+    back = switch_frames(session, lambda: act_out(session))
+    session.screenshot("switch-out")
+    assert frames and back, "the compositor presented frames of both switches"
+    rest_width = frames[0][2] - frames[0][0]
+    for frame_left, frame_top, frame_right, frame_bottom in frames + back:
+        assert frame_right - frame_left == rest_width, f"the card is {rest_width} wide in every frame: {frames} {back}"
+        assert abs(frame_top - top) <= TOP_EDGE_SLACK, f"the card's top stays at {top}: {frames} {back}"
+        assert low - 4 <= frame_bottom <= high + 4, (
+            f"the card is between the pages' heights {(low, high)}: {frames} {back}"
+        )
+    session.log_report().assert_clean()

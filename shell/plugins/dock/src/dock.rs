@@ -98,6 +98,9 @@ pub struct Dock {
     /// The icon size now: the preference, less what the row needs to fit.
     pub(crate) icon: f64,
     pub(crate) reduced: bool,
+    /// Whether the renderer draws what the QML's layers did (`!Theme.softwareRendering`): an icon's drop shadow, the clear ring
+    /// round a badge and the grey of a failed launch.
+    pub(crate) icon_effects: bool,
     /// Whether the dock has been shown. Nothing enters before, and the saved order is not disturbed.
     pub(crate) ready: bool,
     /// How far below its place the surface is while it slides in.
@@ -145,6 +148,7 @@ impl Dock {
             output,
             icon,
             reduced,
+            icon_effects: false,
             ready: false,
             rise: Animated::at(0.0, now),
             associations: BTreeMap::new(),
@@ -220,6 +224,11 @@ impl Dock {
 
     // ---- what the dock is told ---------------------------------------------------------------------------------------
 
+    /// The renderer's palette: with the glass one (a renderer that can blur) the icons have their effects.
+    pub fn set_icon_effects(&mut self, effects: bool) {
+        self.icon_effects = effects;
+    }
+
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced = reduced;
         for tile in self.tiles.values_mut() {
@@ -248,7 +257,15 @@ impl Dock {
     }
 
     pub fn set_apps(&mut self, apps: Apps, now: Instant) {
-        self.apps = apps;
+        self.apps = apps.keeping_games_of(&self.apps);
+        let apps = &self.apps;
+        self.prefs.resolve(&|id| Grouper::pin_identity(apps, id));
+        self.refresh_soon(now);
+    }
+
+    /// The installed Steam games were read (`steam-games.py`'s answer): a game's window is told from the shortcut or has an entry made.
+    pub fn set_games(&mut self, games: Vec<crate::steam::Game>, now: Instant) {
+        self.apps = self.apps.with_games(games);
         let apps = &self.apps;
         self.prefs.resolve(&|id| Grouper::pin_identity(apps, id));
         self.refresh_soon(now);
@@ -1106,7 +1123,14 @@ impl Dock {
                 audio: tile.audio.value(now) as f32,
                 failure: tile.failure.value(now) as f32,
                 pin: tile.pin.value(now) as f32,
+                steam: f32::from(u8::from(
+                    group
+                        .entry
+                        .as_ref()
+                        .is_some_and(|entry| !entry.steam_app_id.is_empty()),
+                )),
             },
+            effects: self.icon_effects,
         })
     }
 

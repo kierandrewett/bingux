@@ -18,6 +18,10 @@ scripts/verify-packages.sh   installs the packages in a clean container, checks 
 its own CI; Bingux builds none of Gnoblin and depends on the packages Gnoblin
 publishes.
 
+The shell's plugins record Gnoblin's libraries as needed (`libgnoblin-core.so.1` and its siblings). `make shell-plugins`
+links generated stand-ins that carry those names, so the prefix build needs no Gnoblin install, and the compositor resolves
+the real libraries from the `gnoblin` package at run time. Set `GNOBLIN_PREFIX` to link the libraries of an install instead.
+
 ## The packages
 
 | Package           | What it is                                                                                  |
@@ -116,8 +120,10 @@ tag, distribution) so the packages can be written on another machine. Variables
 `SKIP_BUILD`) are listed in the header of the script.
 
 The libraries live in `/usr/lib64/bingux` on Fedora and `/usr/lib/bingux` on Debian
-and Arch. The build needs the network for the Rust crates and for the prebuilt Skia
-archive, and about 6 GB.
+and Arch. The build needs the network for the Rust crates and for Skia's sources: bingux-ui builds Skia with its own FreeType
+(`embed-freetype`, which a `COLRv1` emoji font needs), and no prebuilt Skia archive exists for that, so the build compiles Skia
+with `clang`, `ninja`, `python3` and `git`. Measured once, the Skia build and the bingux-ui test build took 12,729 s (3.5 hours) on an
+8-vCPU box that other jobs were loading. The build needs about 6 GB.
 
 ## Write the packages
 

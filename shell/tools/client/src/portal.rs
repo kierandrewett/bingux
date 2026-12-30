@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
-use zbus::blocking::{Connection, MessageIterator};
-use zbus::zvariant::{OwnedValue, Value};
+use futures_lite::StreamExt;
+use zbus::{Connection, MessageStream, block_on};
 use zbus::{MatchRule, message::Type};
+use zbus::{OwnedVariant, Variant};
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -31,7 +32,7 @@ fn token() -> String {
 pub fn choose(chooser: &Chooser<'_>) -> Result<Option<Vec<String>>, String> {
     let fail =
         |error: &dyn std::fmt::Display| format!("The file chooser could not be opened: {error}");
-    let conn = Connection::session().map_err(|error| fail(&error))?;
+    let conn = block_on(Connection::session()).map_err(|error| fail(&error))?;
     let token = token();
     let sender = conn
         .unique_name()
@@ -42,39 +43,36 @@ pub fn choose(chooser: &Chooser<'_>) -> Result<Option<Vec<String>>, String> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .interface("org.freedesktop.portal.Request")
-        .map_err(|error| fail(&error))?
         .member("Response")
-        .map_err(|error| fail(&error))?
         .path(request.as_str())
-        .map_err(|error| fail(&error))?
-        .build();
-    let responses =
-        MessageIterator::for_match_rule(rule, &conn, None).map_err(|error| fail(&error))?;
-    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
-    options.insert("handle_token", Value::from(token.as_str()));
-    options.insert("modal", Value::from(true));
+        .build()
+        .map_err(|error| fail(&error))?;
+    let mut responses =
+        block_on(MessageStream::for_match_rule(rule, &conn, None)).map_err(|error| fail(&error))?;
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+    options.insert("handle_token", Variant::from(token.as_str()));
+    options.insert("modal", Variant::from(true));
     let (method, title) = match chooser {
         Chooser::Save { title, name } => {
-            options.insert("current_name", Value::from(*name));
+            options.insert("current_name", Variant::from(*name));
             ("SaveFile", *title)
         }
         Chooser::Folder { title } => {
-            options.insert("directory", Value::from(true));
+            options.insert("directory", Variant::from(true));
             ("OpenFile", *title)
         }
     };
-    conn.call_method(
+    block_on(conn.call_method(
         Some(DESTINATION),
         PATH,
         Some("org.freedesktop.portal.FileChooser"),
         method,
         &("", title, options),
-    )
+    ))
     .map_err(|error| fail(&error))?;
-    let mut responses = responses;
-    if let Some(message) = responses.next() {
+    if let Some(message) = block_on(responses.next()) {
         let message = message.map_err(|error| fail(&error))?;
-        let (code, results): (u32, HashMap<String, OwnedValue>) =
+        let (code, results): (u32, HashMap<String, OwnedVariant>) =
             message.body().deserialize().map_err(|error| fail(&error))?;
         if code != 0 {
             return Ok(None);

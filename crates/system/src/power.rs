@@ -6,7 +6,7 @@
 //! power mode, which Gnoblin does not cover.
 
 use crate::{Bus, Error, Props, Result, SignalRule, Watch};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_ROOT: &str = "/org/freedesktop/UPower";
@@ -179,7 +179,7 @@ impl Power {
     pub fn profiles(&self) -> Result<Profiles> {
         let (_, _, props) = self.profile_service()?;
         let listed = props
-            .get::<Vec<std::collections::HashMap<String, zbus::zvariant::OwnedValue>>>("Profiles")
+            .get::<Vec<std::collections::HashMap<String, zbus::OwnedVariant>>>("Profiles")
             .unwrap_or_default();
         let mut choices: Vec<String> = listed
             .iter()
