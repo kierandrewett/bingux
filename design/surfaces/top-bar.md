@@ -187,7 +187,9 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   is a compact list 260 px wide: the heading "Keyboard layout", a row for each layout with a tick on the one in use, and under
   them "Could not change keyboard layout" in amber after a choice that failed. `sources.rs` sets `Keyboard.available` once the seat
   tells its list, and a list with no layout draws `--` and chooses nothing: no tooltip, no menu, and Super+Space does nothing. A
-  row calls `select_input_source` and closes the menu when the compositor answers, a refusal opens it again with the line, and a
+  row calls `select_input_source` and closes the menu when the seat reports that layout as the one in use (the call is switched at
+  once and has no answer, so the report is what ends it; a layout already in use ends it with no call, and a seat that says nothing
+  for 3 s is a failure), a failure opens it again with the line, and a
   press on the selector while a call is awaited opens nothing. The layout in use is
   lit with the selection fill when the menu opens and the arrows go on from it (`DeskMenu::choice`, the QML's selection
   rectangle); the yellow line is a fixed colour as in the QML. The menu that Super+Space opens is `DeskMenu::passive`: it takes no
