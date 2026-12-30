@@ -113,7 +113,7 @@ pub(crate) fn grab_handler(
     }
 }
 
-/// Seconds on the sheet gesture's clock: the animation clock's time since `epoch`, so a drag that a test drives on the manual time
+/// Seconds on the sheet gesture's clock: the animation clock's time since `epoch`, so a drag that a test drives on the test clock
 /// has the speed the frames say.
 fn gesture_clock(epoch: Instant) -> Seconds {
     crate::drag::clock_since(epoch).as_secs_f64()

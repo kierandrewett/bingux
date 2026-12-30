@@ -808,8 +808,9 @@ impl EmbedRoot {
         self.core.pump();
     }
 
-    /// The clock every animation of this root reads. A test puts it on manual time (`use_manual_time`) and moves it by the length of
-    /// each frame it draws (`advance`), so a motion's progress is the test's and not the machine's.
+    /// The clock every animation of this root reads: `crate::clock::now`, which is the test clock under a test. A test moves it by
+    /// the length of each frame it draws (`advance`), so a motion's progress is the test's and not the machine's. A root that no
+    /// `Snapshot` drives calls `use_manual_time` first, to put its thread on the test clock.
     pub fn animation_clock(&self) -> AnimationClock {
         self.core.animation_clock.clone()
     }

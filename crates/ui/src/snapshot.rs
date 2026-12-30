@@ -46,10 +46,6 @@ pub struct IconButtonLook {
 /// One step of the animation clock. Each step is one recorded frame.
 const FRAME: Duration = Duration::from_millis(16);
 
-/// MEASUREMENT: set it and the harness sleeps the wall time of every step and reads the real clock, as it did before the
-/// test clock existed.
-const WALL_CLOCK_ENV: &str = "BINGUX_UI_TEST_WALL_CLOCK";
-
 /// The running headless app, for scripted interaction before a capture.
 pub struct Snapshot {
     runner: TestingRunner,
@@ -59,9 +55,7 @@ pub struct Snapshot {
     last_input: Option<Instant>,
     /// The test clock of this thread, installed while the snapshot lives: every timer, hover delay and animation
     /// step of the app reads it, and only [`Snapshot::step`] and its callers move it (see [`crate::clock`]).
-    _clock: Option<crate::clock::Installed>,
-    /// Measurement only: the harness runs on the wall clock, as it did before the test clock.
-    wall: bool,
+    _clock: crate::clock::Installed,
     /// A wait for work on other threads ran out its generous budget: that work is not coming back (a picture that never
     /// loads, a job that never ends), so later waits are short.
     workers_stuck: bool,
@@ -88,8 +82,7 @@ impl Snapshot {
         // arrow keys move accessibility focus exactly as they do on screen.
         let app: std::rc::Rc<dyn Fn() -> Element> = std::rc::Rc::new(app);
         // Before the runner is made, so every timer the first render starts is on the test clock.
-        let wall = std::env::var_os(WALL_CLOCK_ENV).is_some();
-        let clock = (!wall).then(crate::clock::install);
+        let clock = crate::clock::install();
         // The harness is a window like any other: panic hook installed, and the
         // app inside the same last-resort error boundary `Application::run`
         // gives it, so a failing specimen shows an error card and the test goes on.
@@ -116,7 +109,6 @@ impl Snapshot {
             recorder: None,
             last_input: None,
             _clock: clock,
-            wall,
             workers_stuck: false,
         }
     }
@@ -168,12 +160,8 @@ impl Snapshot {
     /// With frames on, every turn is recorded.
     pub fn poll_n(&mut self, step: Duration, times: u32) -> &mut Self {
         for _ in 0..times {
-            if self.wall {
-                self.runner.poll_n(step, 1);
-            } else {
-                self.runner.poll_n(Duration::ZERO, 1);
-                crate::clock::advance(step);
-            }
+            self.runner.poll_n(Duration::ZERO, 1);
+            crate::clock::advance(step);
             if self.recorder.is_some() {
                 self.capture_frame();
             }
@@ -199,9 +187,6 @@ impl Snapshot {
     /// Gives work on other threads the real time it needs: while a job or a picture is out, waits for it (at most
     /// `budget` of wall time), taking the turns that deliver what comes back without moving the test clock.
     fn drain_workers(&mut self, floor: Duration) {
-        if self.wall {
-            return;
-        }
         // Waiting costs nothing when the work comes back, so the budget is generous: a loaded machine takes a long
         // time to give a worker the CPU for a picture. Work that has not come back by then never will, and the
         // snapshot stops giving it more than `floor`.
@@ -242,13 +227,9 @@ impl Snapshot {
     /// thread (a folder read, a watcher) a test waits for with [`Snapshot::settle_until`].
     pub fn settle(&mut self, duration: Duration) -> &mut Self {
         // One step more than `duration` holds: the first tick of an animation that starts here counts as nothing.
-        let steps =
-            duration.as_millis().div_ceil(FRAME.as_millis()).max(1) + u128::from(!self.wall);
-        let start = crate::clock::real_now();
-        let mut taken = 0;
-        while taken < steps || (self.wall && crate::clock::real_elapsed(start) < duration) {
+        let steps = duration.as_millis().div_ceil(FRAME.as_millis()).max(1) + 1;
+        for _ in 0..steps {
             self.step();
-            taken += 1;
         }
         self.drain_workers(duration.max(Duration::from_millis(50)));
         self
@@ -258,11 +239,7 @@ impl Snapshot {
     /// ended the last frame. The tick that ends this one is taken by the next. With no turn after it, `by` is how long a test
     /// that sleeps for the clock to run out waits.
     pub fn advance(&mut self, by: Duration) -> &mut Self {
-        if self.wall && !self.runner.animation_clock().is_manual() {
-            std::thread::sleep(by);
-        } else {
-            self.runner.animation_clock().advance(by);
-        }
+        self.runner.animation_clock().advance(by);
         self.runner.poll_n(Duration::ZERO, 1);
         self
     }
@@ -274,15 +251,6 @@ impl Snapshot {
         self.advance(by);
         self.runner.handle_events_immediately();
         self.runner.sync_and_update();
-        self
-    }
-
-    /// Measurement only (the wall-clock harness): puts the app on the test clock, as every snapshot is without it. A snapshot
-    /// that is not on the wall clock is there already.
-    pub fn use_manual_time(&mut self) -> &mut Self {
-        if self.wall {
-            self.runner.animation_clock().use_manual_time();
-        }
         self
     }
 
@@ -307,9 +275,7 @@ impl Snapshot {
                 return false;
             }
             self.step();
-            if !self.wall {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 

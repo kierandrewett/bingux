@@ -3,7 +3,7 @@
 //! `use_tween*` helpers, `use_presence` and the scroll spring a mouse wheel's notch drives (`reveal`, `crossfade` and `slide_pages`
 //! have tests of their own beside them).
 //!
-//! The animation clock stands on its manual time, one frame of 60 Hz at a time, so what a test reads is what the motion does and
+//! The animation clock stands on the test clock, one frame of 60 Hz at a time, so what a test reads is what the motion does and
 //! not what the machine is doing.
 
 use std::cell::Cell;
@@ -84,7 +84,6 @@ fn start(primitive: Primitive) -> Snapshot {
     SHOWN.set(f32::NAN);
     let mut shot = Snapshot::new(move || Scene(primitive).into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.use_manual_time();
     shot
 }
 
@@ -250,11 +249,10 @@ mod scrolling {
             .expect("the marker")
     }
 
-    /// A view at rest on the manual time, and where its marker rests.
+    /// A view at rest on the test clock, and where its marker rests.
     fn start() -> (Snapshot, f32) {
         let mut shot = Snapshot::new(|| Scrolled.into(), SIZE);
         shot.settle(Duration::from_millis(200));
-        shot.use_manual_time();
         let top = marker(&mut shot);
         (shot, top)
     }

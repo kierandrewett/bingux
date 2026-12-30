@@ -1,6 +1,6 @@
 //! A popup sheet on a phone, rendered frame by frame.
 //!
-//! The animation clock stands on its manual time and each step is a frame of 16 ms on it, so every step moves the animation by the
+//! The animation clock stands on the test clock and each step is a frame of 16 ms on it, so every step moves the animation by the
 //! same 16 ms whatever the machine's load, and the table of where the sheet
 //! is at each step is the same on every run. The sheet's place is the top of
 //! its title, in pixels from where it rests; the scrim is the opacity of the
@@ -23,7 +23,7 @@ use crate::window::{
 };
 
 const PHONE: (f32, f32) = (390.0, 800.0);
-/// What the animation moves each step, in milliseconds: a frame at 60 Hz on the manual time.
+/// What the animation moves each step, in milliseconds: a frame at 60 Hz on the test clock.
 const STEP_MS: u64 = 16;
 const TITLE: &str = "Wi-Fi";
 
@@ -76,11 +76,10 @@ impl Component for Body {
 fn start() -> Snapshot {
     let mut shot = Snapshot::new(|| Root.into_element(), PHONE);
     shot.settle(Duration::from_millis(900));
-    shot.use_manual_time();
     shot
 }
 
-/// One step of the animation clock: a frame of [`STEP_MS`] on the manual time.
+/// One step of the animation clock: a frame of [`STEP_MS`] on the test clock.
 fn step(shot: &mut Snapshot) {
     shot.advance(Duration::from_millis(STEP_MS));
 }

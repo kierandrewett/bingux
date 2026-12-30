@@ -14,7 +14,7 @@ use super::*;
 use crate::snapshot::Snapshot;
 use crate::theme::{Scheme, provide_tokens, scheme_scope};
 
-/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+/// A frame at 60 Hz on the test clock: every frame moves every animation by exactly 16 ms.
 const STEP: Duration = Duration::from_millis(16);
 /// The card the page is on: a recording's settings page with Advanced shut leaves room for the rows Advanced opens.
 const SIZE: (f32, f32) = (CAPTURE_EXPANDED_WIDTH, 720.0);
@@ -62,7 +62,6 @@ impl Component for Scene {
 fn shot(scene: Scene) -> Snapshot {
     let mut shot = Snapshot::new(move || scene.clone().into(), SIZE);
     shot.settle(Duration::from_millis(300));
-    shot.use_manual_time();
     shot
 }
 

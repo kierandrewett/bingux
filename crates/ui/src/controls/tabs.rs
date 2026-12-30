@@ -193,7 +193,7 @@ const MARKER_LAYER: i16 = HELD_LAYER + 1;
 const ARMED_OPACITY: f32 = 0.7;
 
 /// The time on the animation clock since a strip mounted, which the rapid-closure widths are held and grown back by. It reads the
-/// same clock as every motion, so a slowed or manual clock moves it with them.
+/// same clock as every motion, so a slowed or test clock moves it with them.
 #[derive(Clone)]
 struct Since {
     clock: AnimationClock,

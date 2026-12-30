@@ -9,7 +9,7 @@
 //! uninterrupted run settles on. See `design/ui-motion-coverage.md` for the
 //! control-by-control matrix and `docs/bingux-ui.md`, "In-motion tests".
 //!
-//! The rig steps a headless window on the animation clock's manual time, one frame of 16 ms at a time, so each step moves every
+//! The rig steps a headless window on the test clock, one frame of 16 ms at a time, so each step moves every
 //! animation by exactly 16 ms whatever the load of the machine (the same way as `shell/page_motion_tests.rs`). The first tick of an
 //! animation counts for nothing, so a motion of `ms` is over on step
 //! `ms.div_ceil(16) + 1` after the input that started it.
@@ -47,7 +47,7 @@ use crate::window::WindowHost;
 pub(crate) use frames::*;
 pub(crate) use series::*;
 
-/// What one step of the animation clock moves every animation by, in milliseconds: a frame at 60 Hz on the manual time.
+/// What one step of the animation clock moves every animation by, in milliseconds: a frame at 60 Hz on the test clock.
 pub(crate) const STEP_MS: u64 = 16;
 
 /// One rendering condition: the display scale, the colour scheme, and reduced motion.
@@ -419,7 +419,6 @@ impl Rig {
             window,
             env.scale,
         );
-        shot.use_manual_time();
         let mut rig = Rig {
             shot,
             env,

@@ -1,6 +1,6 @@
 //! Reveal, frame by frame: the height of a revealed block through an open, a
 //! close and a close that is turned around half way. Each test drives the
-//! headless app on the animation clock's manual time, one frame of motion at a
+//! headless app on the test clock, one frame of motion at a
 //! time, and reads where the box below the reveal sits. The machine's load
 //! decides nothing: a frame is as long as the test says.
 
@@ -60,7 +60,6 @@ impl Component for Scene {
 fn shot(start_open: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || Scene { start_open }.into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.use_manual_time();
     shot
 }
 
@@ -80,7 +79,7 @@ fn click_header(shot: &mut Snapshot) {
     shot.click(50.0, HEADER / 2.0);
 }
 
-/// One frame that took `by` on the manual clock. Returns the marker's top edge.
+/// One frame that took `by` on the test clock. Returns the marker's top edge.
 fn frame(shot: &mut Snapshot, by: Duration) -> f32 {
     shot.frame(by);
     marker_top(shot)
@@ -248,7 +247,6 @@ impl Component for ExpanderScene {
 fn expander(start_open: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || ExpanderScene { start_open }.into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.use_manual_time();
     shot
 }
 

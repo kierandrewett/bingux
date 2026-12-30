@@ -1,7 +1,7 @@
 //! A scrolled page keeps its offset through a push and Back, whatever the wheel
 //! does while the slides run.
 //!
-//! Frame by frame like `page_motion_tests`: the animation clock stands on its manual time and every step is a frame of 16 ms on it.
+//! Frame by frame like `page_motion_tests`: the animation clock stands on the test clock and every step is a frame of 16 ms on it.
 //! A bar at the top of each page's
 //! content is its scroll position: a page scrolled by `d` px has its bar `d` px
 //! above where it rests.
@@ -31,7 +31,7 @@ use crate::style::*;
 use crate::theme::provide_tokens;
 
 const SIZE: (f32, f32) = (1100.0, 760.0);
-/// What the animation moves each step: a frame at 60 Hz on the manual time.
+/// What the animation moves each step: a frame at 60 Hz on the test clock.
 const STEP: Duration = Duration::from_millis(16);
 /// A slide is about 250 ms; this covers it with room.
 const SLIDE_STEPS: usize = 24;
@@ -195,7 +195,6 @@ fn walk(scroll: f32, push_wheel: Option<f32>, back_wheel: Option<f32>) -> Seen {
     let mut shot = Snapshot::new(|| Window.into(), SIZE);
     shot.settle(Duration::from_millis(1500));
     let rest = bar_y(&mut shot, "BarRoot").expect("the origin page is on screen");
-    shot.use_manual_time();
     wheel(&mut shot, -scroll);
     steps(&mut shot, 40);
     let before = rest - bar_y(&mut shot, "BarRoot").expect("the origin page is on screen");
