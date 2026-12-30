@@ -157,6 +157,12 @@ SKIP_FILES = {
     ROOT / "crates/ui/src/shell/menu_over_dialog_tests.rs",
     ROOT / "crates/ui/src/preview/behaviour_tests.rs",
     ROOT / "crates/ui/src/inspector/state_checks/tests.rs",
+    # The motion tests draw boxes of exact sizes and raw probe colours so a position or an opacity
+    # can be read back from the frame: the numbers are the fixture.
+    ROOT / "crates/ui/src/motion_tests.rs",
+    ROOT / "crates/ui/src/motion_interrupt_tests.rs",
+    ROOT / "crates/ui/src/motion/slide_frames.rs",
+    ROOT / "crates/ui/examples/motion_probe.rs",
     ROOT / "crates/ui/src/charts/svg.rs",
     # The sky gradients, scale colours and weather pictures are art, not interface.
     ROOT / "apps/weather/src/sky.rs",
@@ -383,6 +389,7 @@ BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/files/search_tests.rs": "test fixtures: a folder tree written before the headless window mounts, no window thread",
     "crates/ui/src/files/preview_step_tests.rs": "test fixtures: a folder of small files written before the headless window mounts, no window thread",
     "crates/ui/src/files/colour_tests.rs": "test: writes the tones JSON to a path the test run names (BINGUX_COLOUR_TONES), no window thread",
+    "crates/ui/src/motion_stress/mod.rs": "test rig (cfg(test)): waits a frame of real time per step so timers that count real time run, headless runner, no window thread",
     "crates/ui/src/files/file_icon_surfaces.rs": 'test (cfg(all(test, feature = "testing"))): deletes the probe PNG it wrote to a path of its own, headless runner, no window thread',
     "crates/ui/src/about/details.rs": "reads os-release, the kernel release and sysfs once, in Application::run before the window exists; never in render",
     "crates/ui/src/about/link.rs": "the xdg-open child, started from a press handler and reaped on a thread of its own, and the licence-file read, run by use_resource on a worker",
