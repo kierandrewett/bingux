@@ -4315,9 +4315,9 @@ carries the licence and attribution.
 
 ### In the QML shell
 
-`scripts/icons/build.py` also writes `shell/bingux/icons/` (the same icons with a dark fill,
-which the shell's `SymbolicIcon` recolours) and `shell/bingux/BinguxIconIndex.js` listing
-their names. That set is the shell's whole symbolic icon vocabulary: `BinguxIcons.qml`
+`scripts/icons/build.py` writes `crates/ui/icons` only. `shell/bingux/icons/` and `shell/bingux/BinguxIconIndex.js` are the QML
+shell's frozen copy of the set (the same icons with a dark fill,
+which the shell's `SymbolicIcon` recolours, and a list of their names), no longer regenerated. That set is the shell's whole symbolic icon vocabulary: `BinguxIcons.qml`
 resolves every name the shell asks for to a file in it, and nothing reads the Adwaita
 theme at runtime. `scripts/ui-lint.py` fails when a QML or JavaScript file of the shell
 names an icon the set does not have, so a new icon starts as a row in `labels.tsv`.

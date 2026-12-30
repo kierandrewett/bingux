@@ -109,7 +109,8 @@ under the pointer without scrolling. A press outside the open row closes it, and
 
 ## Search
 
-`src/catalogue.rs` is `EmojiSearch.js` over `emoji-data.json` (Unicode 17, 3,944 sequences, compiled in). The sequences that differ by a skin
+`src/catalogue.rs` is `EmojiSearch.js` over `data/emoji-data.json` of the plugin (Unicode 17, 3,944 sequences, compiled in; the licence is
+`data/emoji-data.LICENSE`, and `scripts/generate-emoji-data.py` regenerates the file from Unicode's `emoji-test.txt`). The sequences that differ by a skin
 tone fold into one row (1,914 rows); the row shows the glyph of the chosen tone. A query is lower-cased, `:` and `_` become spaces, and every word must be
 in the name, the keywords or the glyph; twelve aliases stand for a word (`lol` for laugh, `yes` for thumbs up). An exact name comes first,
 then shorter names. "smile" finds only "cat with wry smile", as the reference shot shows.
