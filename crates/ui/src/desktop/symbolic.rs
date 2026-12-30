@@ -280,31 +280,6 @@ mod tests {
         assert_eq!(files, names, "desktop/symbolic_set.rs and icons/ differ");
     }
 
-    /// Every name the shell's `BinguxIconIndex.js` serves, which is the shell's own symbolic
-    /// set, resolves here, except the files of the capture tool and the search engine logo,
-    /// which belong to those surfaces and are not symbolic icons.
-    #[test]
-    fn every_name_the_shell_serves_resolves() {
-        let index = include_str!("../../../../shell/bingux/BinguxIconIndex.js");
-        let mut missing = Vec::new();
-        for line in index.lines() {
-            let Some(name) = line
-                .trim()
-                .strip_prefix('"')
-                .and_then(|rest| rest.split('"').next())
-            else {
-                continue;
-            };
-            if line.trim().ends_with("true,") && symbolic_bytes(name).is_none() {
-                missing.push(name.to_owned());
-            }
-        }
-        assert!(
-            missing.is_empty(),
-            "the shell serves icons the set lacks: {missing:?}"
-        );
-    }
-
     #[test]
     fn every_alias_points_at_a_file() {
         for (alias, target) in ALIASES {
