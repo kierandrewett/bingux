@@ -140,7 +140,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use freya::animation::*;
 use freya::prelude::*;
@@ -1501,7 +1501,7 @@ impl Component for TabStrip {
         let reaction = Duration::from_millis(tokens.motion(MOVE_MS));
         let held = rapid
             .borrow()
-            .tab_width(natural.tab, crate::clock::elapsed(started), reaction);
+            .tab_width(natural.tab, started.elapsed(), reaction);
         let fit = natural.held_at(geometry, held, effective, add);
         let content = geometry.content(effective, fit.tab).max(0.0);
         let range = (content - fit.region).max(0.0);
@@ -2198,9 +2198,7 @@ impl Component for TabStrip {
             let rapid = rapid.clone();
             let started = started.clone();
             move |_: Event<PointerEventData>| {
-                rapid
-                    .borrow_mut()
-                    .pointer_in_strip(true, crate::clock::elapsed(started))
+                rapid.borrow_mut().pointer_in_strip(true, started.elapsed())
             }
         };
         let leave = {
@@ -2211,7 +2209,7 @@ impl Component for TabStrip {
             let mut tick = tick;
             move |_: Event<PointerEventData>| {
                 env.pointer_gone();
-                let now = crate::clock::elapsed(started);
+                let now = started.elapsed();
                 if !rapid.borrow().is_held() {
                     return;
                 }
