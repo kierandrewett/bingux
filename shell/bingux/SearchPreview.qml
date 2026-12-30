@@ -7,7 +7,7 @@ Item {
     id: root
     property string path: ""
     property string title: ""
-    readonly property var helperCommand: Quickshell.env("BINGUX_PREVIEW_HELPER") ? [Quickshell.env("BINGUX_PREVIEW_HELPER")] : [Python.python, Python.helper("preview-document.py")]
+    readonly property var helperCommand: Quickshell.env("BINGUX_PREVIEW_HELPER") ? [Quickshell.env("BINGUX_PREVIEW_HELPER")] : Helper.command("preview-document")
     function zoomBy(steps) {
         if (document.item && document.item.details && !switching)
             document.item.setZoom(document.item.targetZoom * Math.pow(1.1, steps));

@@ -31,14 +31,8 @@ def check_qt_modules(qmake, source):
 
 
 # Helpers that need these degrade with a message when they are missing, so a
-# missing one never fails the check. Keep in step with PYTHON_MODULE_PACKAGES in
-# shell/bingux/bingux_runtime.py.
-OPTIONAL_PYTHON_FEATURES = (
-    ("gi", "python3-gobject", "Control Centre, calendar and most helpers"),
-    ("cairo", "python3-cairo", "document previews"),
-    ("PIL", "python3-pillow", "document and image previews"),
-    ("yaml", "python3-pyyaml", "YAML frontmatter in Markdown previews"),
-)
+# missing one never fails the check.
+OPTIONAL_PYTHON_FEATURES = (("gi", "python3-gobject", "Control Centre, calendar and most helpers"),)
 
 
 def optional_notes():

@@ -24,7 +24,7 @@ use crate::windows::{Act, Window, WindowId};
 pub trait Backend {
     /// Does `act` to a window.
     fn act(&self, act: Act);
-    /// Starts the application of `desktop_id` (`launch-application.py`).
+    /// Starts the application of `desktop_id` (`bingux-helper launch-application`).
     fn launch(&self, group: &str, serial: u64, desktop_id: &str, new_window: bool);
     /// Starts a desktop action of an application.
     fn launch_action(&self, desktop_id: &str, action: &str);
@@ -83,31 +83,28 @@ pub fn failure_of(code: Option<i32>, stdout: &str, stderr: &str) -> Option<Strin
     })
 }
 
-/// The command that starts an application: the helper of `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from
-/// `BINGUX_HELPER_DIR` run with `BINGUX_PYTHON`.
+/// The command that starts an application: the program of `BINGUX_APP_LAUNCHER_HELPER`, else `helper` (`bingux-helper`) with its
+/// `launch-application` subcommand.
 pub fn launch_command(
     env: &dyn Fn(&str) -> Option<String>,
+    helper: &str,
     options: &[&str],
     desktop_id: &str,
 ) -> Vec<String> {
     let mut command: Vec<String> =
         match env("BINGUX_APP_LAUNCHER_HELPER").filter(|helper| !helper.is_empty()) {
-            Some(helper) => vec![helper],
-            None => {
-                let python = env("BINGUX_PYTHON")
-                    .filter(|python| !python.is_empty())
-                    .unwrap_or_else(|| "python3".to_owned());
-                let directory = env("BINGUX_HELPER_DIR")
-                    .filter(|directory| !directory.is_empty())
-                    .or_else(bingux_shell_host::install::helper_dir)
-                    .unwrap_or_default();
-                vec![python, format!("{directory}/launch-application.py")]
-            }
+            Some(program) => vec![program],
+            None => vec![helper.to_owned(), "launch-application".to_owned()],
         };
     command.extend(options.iter().map(|option| (*option).to_owned()));
     command.push("--".to_owned());
     command.push(desktop_id.to_owned());
     command
+}
+
+/// The `bingux-helper` the plugin starts: `BINGUX_HELPER_BIN`, else the installed copy, else the name on `PATH`.
+fn helper_program() -> String {
+    bingux_shell_host::install::program("BINGUX_HELPER_BIN", "bingux-helper")
 }
 
 /// The dock in a Gnoblin session.
@@ -272,7 +269,7 @@ impl Backend for Live {
             &["--dock-feedback"]
         };
         let env = |name: &str| std::env::var(name).ok();
-        let command = launch_command(&env, options, desktop_id);
+        let command = launch_command(&env, &helper_program(), options, desktop_id);
         let Some((program, arguments)) = command.split_first() else {
             return;
         };
@@ -305,7 +302,12 @@ impl Backend for Live {
     fn launch_action(&self, desktop_id: &str, action: &str) {
         let env = |name: &str| std::env::var(name).ok();
         let action_option = format!("--action={action}");
-        let command = launch_command(&env, &["--notify-errors", &action_option], desktop_id);
+        let command = launch_command(
+            &env,
+            &helper_program(),
+            &["--notify-errors", &action_option],
+            desktop_id,
+        );
         let Some((program, arguments)) = command.split_first() else {
             return;
         };
@@ -615,13 +617,18 @@ mod tests {
     }
 
     #[test]
-    fn the_command_is_the_helper_or_python_with_the_script() {
+    fn the_command_is_the_launcher_override_or_the_helper_subcommand() {
         let none = |_: &str| None;
         assert_eq!(
-            launch_command(&none, &["--dock-feedback"], "a.desktop"),
+            launch_command(
+                &none,
+                "/usr/bin/bingux-helper",
+                &["--dock-feedback"],
+                "a.desktop"
+            ),
             [
-                "python3",
-                "/launch-application.py",
+                "/usr/bin/bingux-helper",
+                "launch-application",
                 "--dock-feedback",
                 "--",
                 "a.desktop"
@@ -632,7 +639,12 @@ mod tests {
             _ => None,
         };
         assert_eq!(
-            launch_command(&env, &["--new-window"], "b.desktop"),
+            launch_command(
+                &env,
+                "/usr/bin/bingux-helper",
+                &["--new-window"],
+                "b.desktop"
+            ),
             ["/bin/launch", "--new-window", "--", "b.desktop"]
         );
     }

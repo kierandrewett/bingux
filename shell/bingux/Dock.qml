@@ -1591,7 +1591,7 @@ PanelWindow {
 
     function applicationLaunchCommand(desktopId, options, token) {
         const helper = Quickshell.env("BINGUX_APP_LAUNCHER_HELPER");
-        const command = (helper ? [helper] : [Python.python, Python.helper("launch-application.py")]).concat(options);
+        const command = (helper ? [helper] : Helper.command("launch-application")).concat(options);
         if (token)
             command.push("--activation-token=" + token);
         return command.concat(["--", desktopId]);

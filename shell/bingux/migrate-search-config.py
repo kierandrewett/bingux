@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Migrate Bingux-owned search launcher defaults without replacing user settings.
 
-Usage: migrate-search-config.py CONFIG INTERPRETER LAUNCHER STEAM_GAMES
+Usage: migrate-search-config.py CONFIG HELPER INTERPRETER STEAM_GAMES
 
 Rewrites only the applicationLauncher and steamGameCatalog commands that
-earlier Bingux releases wrote. Running it again changes nothing: the file is
+earlier Bingux releases wrote: the application launcher becomes
+`HELPER launch-application`, the Steam catalogue `INTERPRETER STEAM_GAMES --search`. Running it again changes nothing: the file is
 replaced only when a command actually differs, and never otherwise.
 """
 
@@ -67,18 +68,18 @@ def migrate(path, launcher, steam_catalog):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="Point Bingux's search launcher config at the current helper scripts.",
+        description="Point Bingux's search launcher config at the current helper programs.",
     )
     parser.add_argument("config", type=Path, help="path to search.json")
-    parser.add_argument("interpreter", help="Python interpreter that runs the helpers")
-    parser.add_argument("launcher", help="absolute path to launch-application.py")
+    parser.add_argument("helper", help="absolute path to bingux-helper")
+    parser.add_argument("interpreter", help="Python interpreter that runs steam-games.py")
     parser.add_argument("steam_games", help="absolute path to steam-games.py")
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    migrate(args.config, [args.interpreter, args.launcher], [args.interpreter, args.steam_games, "--search"])
+    migrate(args.config, [args.helper, "launch-application"], [args.interpreter, args.steam_games, "--search"])
     return 0
 
 
