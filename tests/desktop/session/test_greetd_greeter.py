@@ -448,8 +448,12 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def packaged_greeter_file(libraries, directory: Path) -> Path:
-    """`gnoblin/greeter.kdl` with the packaged plugin paths pointed at the built libraries."""
+    """`gnoblin/greeter.kdl` with the packaged plugin paths pointed at the built libraries and the packaged `bingux-session` at the
+    stand-in that the session puts in `/tmp/bin` (the packaged path does not exist in the sandbox, so the greeter would find no
+    accounts and never open a conversation)."""
     text = (ROOT / "gnoblin" / "greeter.kdl").read_text()
+    assert "/usr/local/bin/bingux-session" in text
+    text = text.replace("/usr/local/bin/bingux-session", "/tmp/bin/bingux-session")
     for packaged, key in (
         ("libbingux_shell_top_bar.so", "bar"),
         ("libbingux_shell_control_centre.so", "control_centre"),
