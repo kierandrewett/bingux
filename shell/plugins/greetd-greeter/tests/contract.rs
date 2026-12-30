@@ -228,7 +228,7 @@ fn fixture(with_greetd: bool) -> Fixture {
     let program = session_program(directory.path(), &remembered);
     let late = LateWaker::new();
     let mut rig = Rig::new(&[(OUTPUT, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
-    let (metrics, _, _) = place(&output());
+    let (metrics, _, _) = place(&output(), true);
     let ended = Rc::new(Cell::new(false));
     let end = Rc::clone(&ended);
     let link = Link::open(Some(socket), late.clone());
@@ -338,7 +338,7 @@ impl Fixture {
 fn the_card_is_the_compact_kiosk_card_in_its_place_and_takes_the_keyboard() {
     let mut fixture = fixture(true);
     let node = fixture.card();
-    let (metrics, _, _) = place(&output());
+    let (metrics, _, _) = place(&output(), true);
     let (width, height) = metrics.frame();
     let (x, y) = metrics.origin();
     assert_eq!(fixture.rig.comp.number(node.0, "width"), f64::from(width));

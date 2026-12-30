@@ -29,7 +29,9 @@ plugins that would answer the same keys or draw over the card (`overview`, `laun
 - **Backdrop**, one per output, `bingux-greeter-backdrop`, bottom band, anchored to all four edges, no input: the tint, the
   account's wallpaper (its blurred copy, `wallpaper-blur` beside it, when there is one) and a black scrim at 0.18.
 - **Card**, one, `bingux-greeter`, on the primary output (else the first enabled one): the compact kiosk card, 420 wide or the
-  display less 40, 4% of the height below the middle, whatever the bar reserves. It takes the keyboard.
+  display less 40, 4% of the height below the middle, whatever the bar reserves. It takes the keyboard. It is 360 high on the login
+  page and 324 on the account and session pages: their footer row has no button, so it is 0 high, and its gap stays. The surface
+  follows the page and stays centred.
 
 ## Pages of the card
 
@@ -38,6 +40,11 @@ plugins that would answer the same keys or draw over the card (`overview`, `laun
 | Login    | the account (picture and name), its prompt, the session link, "Switch user" |
 | Accounts | the accounts and "Other…"                                                   |
 | Sessions | the `wayland-sessions` entries                                              |
+
+The login page's rows share the 232 px body as the QML's `ColumnLayout` does: no row fills the height, so each row's share is its
+height times (232 less the gaps) over the sum of the heights, the row sits in the middle of its share and the 8 px gaps stay between
+the shares (avatar 72, status 16 or 18 while the ring turns, field 36, links 28 or 0). The card's title is centred in its 36 px row.
+The bar draws no tooltips here: the kiosk's bar has none.
 
 Pages slide as a `KioskPageStack` does; Escape and the back control return to the page that opened this one. A refused password
 shakes the field and shows greetd's message (greetd's `pam_authenticate failed` is shown as "Authentication failed").

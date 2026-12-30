@@ -319,6 +319,20 @@ fn a_page_in_the_stack_ends_above_the_footer() {
     );
 }
 
+/// `KioskCard.qml:60-125`: a footer row with no button shown is 0 high and its gap stays, so the card is 36 px shorter and still
+/// centred, 4% lower.
+#[test]
+fn a_footer_without_buttons_makes_the_compact_card_36_px_shorter() {
+    let with = KioskMetrics::compact((1920.0, 1080.0), BAR, 232.0);
+    let without = with.with_footer(false);
+    assert_eq!(with.frame(), (420.0, 360.0));
+    assert_eq!(without.frame(), (420.0, 324.0));
+    assert_eq!(
+        without.origin().1,
+        ((1080.0_f32 - 324.0) / 2.0 + 43.0).round()
+    );
+}
+
 /// `KioskCard.qml:60-125`: a title row of 36 px with the title centred, the body slot, the footer row.
 #[test]
 fn the_compact_card_is_a_title_row_a_body_and_a_footer() {
@@ -340,6 +354,11 @@ fn the_compact_card_is_a_title_row_a_body_and_a_footer() {
         assert!(
             (title.min_x() + title.width() / 2.0 - (x + 210.0)).abs() < 1.0,
             "the title is centred: {title:?}"
+        );
+        // The title row is 36 high from the card's padding; the title is centred in it (`KioskCard.qml:68-98`).
+        assert!(
+            (title.min_y() + title.height() / 2.0 - (y + 20.0 + 18.0)).abs() < 1.5,
+            "the title is centred in its row: {title:?}"
         );
         shot.show("compact");
     }

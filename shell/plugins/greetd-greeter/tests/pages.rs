@@ -69,7 +69,8 @@ fn greeter(page: Page) -> Greeter {
 
 /// The card's tree with `greeter` shown, laid out.
 fn card_of(greeter: Greeter, display: (f32, f32), scale: f64) -> (EmbedRoot, KioskMetrics) {
-    let metrics = KioskMetrics::compact(display, 0.0, BODY_HEIGHT);
+    let metrics =
+        KioskMetrics::compact(display, 0.0, BODY_HEIGHT).with_footer(greeter.footer_shown());
     let view = Shared::new(View {
         serial: 0,
         greeter: Rc::new(greeter),
@@ -99,6 +100,49 @@ fn the_card_is_420_by_360_and_4_percent_below_the_middle() {
             ((display.1 - 360.0) / 2.0 + (display.1 * 0.04).round()).round()
         );
     }
+}
+
+/// `KioskCard.qml:60-125` with `GreeterScreen.qml:37-46`: the account and session pages show no button, so their footer row is 0 high
+/// and the card is 36 px shorter (measured on the reference as 324), still centred and 4% lower.
+#[test]
+fn the_card_is_324_high_on_the_pages_without_a_button_in_the_footer() {
+    for (page, height) in [
+        (Page::Login, 360.0),
+        (Page::Accounts, 324.0),
+        (Page::Sessions, 324.0),
+    ] {
+        let (_, metrics) = card_of(greeter(page), DISPLAY, 1.0);
+        assert_eq!(metrics.frame(), (420.0, height), "{page:?}");
+        assert_eq!(
+            metrics.origin().1,
+            ((DISPLAY.1 - height) / 2.0 + (DISPLAY.1 * 0.04).round()).round(),
+            "{page:?}"
+        );
+    }
+}
+
+/// `GreeterScreen.qml:148-346`: the rows of the login page share the 232 px of the body in proportion to their heights and sit in
+/// the middle of their share. On the reference at 1920 x 1080 the avatar, status, field and links land 13, 29, 39 and 51 px lower
+/// than they would packed from the top with 8 px between them.
+#[test]
+fn the_login_rows_share_the_body_in_proportion_to_their_heights() {
+    let (tree, _) = card_of(greeter(Page::Login), DISPLAY, 1.0);
+    // The tree is the card: the body starts under its padding, the title row and a gap.
+    let body = 20.0 + 36.0 + 8.0;
+    let avatar = tree.components("SessionAvatar")[0].rect;
+    let field = tree.components("KioskField")[0].rect;
+    let link = tree.components("SessionLink")[0].rect;
+    let near = |found: f32, packed: f32, shift: f32| {
+        assert!(
+            (found - (packed + shift)).abs() < 1.5,
+            "found {found}, packed {packed}, shift {shift}"
+        );
+    };
+    near(avatar.y, body, 13.3);
+    // 72 + 8 + 16 + 8 from the top of the body when packed.
+    near(field.y, body + 104.0, 39.0);
+    // 104 + 36 + 8 when packed.
+    near(link.y, body + 148.0, 50.9);
 }
 
 #[test]
@@ -217,8 +261,9 @@ fn nothing_on_a_page_runs_under_the_footer() {
         for page in [Page::Login, Page::Accounts, Page::Sessions] {
             let (tree, metrics) = card_of(greeter(page), display, 1.0);
             let (_, height) = metrics.frame();
-            // The footer row and the padding take 20 + 36 at the bottom of the card.
-            let limit = height - 20.0 - 36.0 - 8.0;
+            // The footer row, when it has a button, and the padding take 36 + 20 at the bottom of the card, under a gap of 8.
+            let footer = if metrics.has_footer() { 36.0 } else { 0.0 };
+            let limit = height - 20.0 - footer - 8.0;
             for name in ["KioskField", "KioskOption", "SessionLink", "KioskText"] {
                 for found in tree.components(name) {
                     let end = found.rect.y + found.rect.height;

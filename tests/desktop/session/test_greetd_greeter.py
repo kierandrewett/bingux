@@ -43,6 +43,8 @@ ROW = 36
 GAP = 8
 BODY = 232
 FRAME_HEIGHT = ROW + GAP + BODY + GAP + ROW + 2 * PAD
+# The account and session pages show no button in the footer: the row is 0 high, its gap stays, and the card is 36 shorter.
+LIST_FRAME_HEIGHT = FRAME_HEIGHT - ROW
 # `Page::Accounts` rows: 36 high and 4 apart, from the top of the body.
 LIST_ROW = 36
 LIST_GAP = 4
@@ -224,13 +226,13 @@ def heard_kinds(session: Session) -> list[str]:
     return [request["type"] for request in heard(session)]
 
 
-def card_box(session: Session) -> tuple[int, int, int, int]:
-    """The card's rectangle: the output's, and where `KioskMetrics::compact` puts it."""
+def card_box(session: Session, frame_height: int = FRAME_HEIGHT) -> tuple[int, int, int, int]:
+    """The card's rectangle: the output's, and where `KioskMetrics::compact` puts it. `frame_height` is the page's."""
     left, top, width, height = session.size
     card_width = min(CARD_WIDTH, width - 40)
     x = left + round((width - card_width) / 2)
-    y = top + round((height - FRAME_HEIGHT) / 2 + round(height * 0.04))
-    return x, y, x + card_width, y + FRAME_HEIGHT
+    y = top + round((height - frame_height) / 2 + round(height * 0.04))
+    return x, y, x + card_width, y + frame_height
 
 
 def footer_y(session: Session) -> int:
@@ -244,9 +246,11 @@ def secondary_spot(session: Session) -> tuple[int, int]:
     return left + PAD + 60, footer_y(session)
 
 
-# The login page of an account with a name, a 72 px avatar, the status line, the 36 px field and, under them, the session link: its
-# middle is 224 px under the card's top (20 padding, the 36 px title row, 8, the avatar and the rows between, to the link's row).
-SESSION_LINK_Y = 224
+# The login page of an account with a name, a 72 px avatar, the status line, the 36 px field and, under them, the session link. The
+# rows share the 232 px body in proportion to their heights (72, 16, 36, 28 and three gaps of 8) and sit in the middle of their
+# shares, so the link's row is 50.9 px lower than packed: its middle is 277 px under the card's top (20 padding, the 36 px title
+# row, 8, then 148 + 50.9 to the row and half of its 28).
+SESSION_LINK_Y = 277
 
 
 def session_link_spot(session: Session) -> tuple[int, int]:
@@ -257,7 +261,7 @@ def session_link_spot(session: Session) -> tuple[int, int]:
 
 def list_row(session: Session, index: int) -> tuple[int, int]:
     """The middle of row `index` of a list page: under the title row and the gap, centred."""
-    left, top, right, _ = card_box(session)
+    left, top, right, _ = card_box(session, LIST_FRAME_HEIGHT)
     return (left + right) // 2, top + PAD + ROW + GAP + LIST_ROW // 2 + index * (LIST_ROW + LIST_GAP)
 
 

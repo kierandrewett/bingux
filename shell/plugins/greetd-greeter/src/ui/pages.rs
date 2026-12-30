@@ -15,9 +15,9 @@ const GAP: f32 = 8.0;
 /// A list's rows are 36 high and 4 apart (`GreeterScreen.qml:353`, `SessionRow.qml:25`).
 const ROW: f32 = 36.0;
 const ROW_GAP: f32 = 4.0;
-/// The room under the body that an overflowing list may run into before it scrolls: the footer's gap and its empty row, which these
-/// pages leave bare (`KioskCard.qml:51-87`).
-const LIST_ROOM: f32 = BODY_HEIGHT + GAP + 36.0;
+/// The room an overflowing list has before it scrolls: the body. These pages show no button in the footer, so the card ends 20 px
+/// under the body's gap and a list that ran further would run over its edge.
+const LIST_ROOM: f32 = BODY_HEIGHT;
 
 /// A column of `gap` px between its children, as wide as its parent.
 fn column(gap: f32) -> Rect {
@@ -112,8 +112,8 @@ fn response(cx: &Cx) -> Element {
     field.into_element()
 }
 
-/// "Try again" and the session link (`GreeterScreen.qml:324-343`).
-fn links(cx: &Cx) -> Element {
+/// "Try again" and the session link (`GreeterScreen.qml:324-343`), and whether either shows.
+fn links(cx: &Cx) -> (Element, bool) {
     let g = &cx.g;
     let retry = g.ready()
         && g.auth.available()
@@ -121,7 +121,7 @@ fn links(cx: &Cx) -> Element {
         && !g.auth.response_required
         && !g.auth.finishing();
     let sessions = g.catalog.sessions.len() > 1;
-    centred(GAP)
+    let row = centred(GAP)
         .maybe_child(retry.then(|| session_link("Try again", cx.send(Msg::Retry)).into_element()))
         .maybe_child(sessions.then(|| {
             session_link(
@@ -132,6 +132,46 @@ fn links(cx: &Cx) -> Element {
             .icon("emblem-system-symbolic")
             .enabled(!g.auth.finishing())
             .into_element()
+        }));
+    (row.into_element(), retry || sessions)
+}
+
+/// What a row of the login page is: its height in the QML (`implicitHeight` of the item the `ColumnLayout` holds) and the element.
+struct Row {
+    height: f32,
+    element: Element,
+}
+
+/// The height of the avatar (`UserAvatar.size`).
+const AVATAR: f32 = 72.0;
+/// The height of the status line: a 12 px line of Adwaita Sans, or the 18 px ring while one turns (`BusyIndicator.implicitHeight`).
+const STATUS_LINE: f32 = 16.0;
+const STATUS_RING: f32 = 18.0;
+/// A field and a link (`Layout.preferredHeight: 36`, `SessionLink.implicitHeight`).
+const FIELD: f32 = 36.0;
+const LINK: f32 = 28.0;
+
+/// The rows of the login page laid out as the QML's `ColumnLayout` does it (`GreeterScreen.qml:148-346`). No row there fills the
+/// height, and the page is taller than its rows: Qt hands the room that is left over to the rows in proportion to their heights, and
+/// puts each row in the middle of what it got. So a row of height `h` has a cell of `h * k`, where `k` is the body less the gaps over
+/// the sum of the heights, and the 8 px gaps stay between the cells.
+fn spread(rows: Vec<Row>) -> Element {
+    let gaps = rows.len().saturating_sub(1) as f32 * GAP;
+    let total: f32 = rows.iter().map(|row| row.height).sum();
+    let k = if total > 0.0 {
+        ((BODY_HEIGHT - gaps) / total).max(1.0)
+    } else {
+        1.0
+    };
+    column(GAP)
+        .children(rows.into_iter().map(|row| {
+            rect()
+                .width(Size::fill())
+                .height(Size::px(row.height * k))
+                .direction(Direction::Vertical)
+                .main_align(Alignment::Center)
+                .child(row.element)
+                .into_element()
         }))
         .into_element()
 }
@@ -140,22 +180,48 @@ fn links(cx: &Cx) -> Element {
 /// is shown: there it goes under the password field, so "Enter your password" never reads as the caption of the username above it.
 pub fn login(cx: &Cx) -> Element {
     let g = &cx.g;
-    let mut page = column(GAP);
-    if g.custom_user {
-        page = page
-            .child(username(cx))
-            .child(response(cx))
-            .child(status_line(cx));
+    let busy = g.auth.finishing() || (g.auth.active() && !g.auth.response_required);
+    let status = Row {
+        height: if busy { STATUS_RING } else { STATUS_LINE },
+        element: status_line(cx),
+    };
+    let field = Row {
+        height: FIELD,
+        element: response(cx),
+    };
+    let links = links(cx);
+    // A row of links with nothing in it is 0 high, but it keeps its gap.
+    let links = Row {
+        height: if links.1 { LINK } else { 0.0 },
+        element: links.0,
+    };
+    let rows = if g.custom_user {
+        vec![
+            Row {
+                height: 84.0,
+                element: username(cx),
+            },
+            field,
+            status,
+            links,
+        ]
     } else {
-        page = page
-            .child(centred(GAP).child(session_avatar(
-                g.account_display_name(),
-                g.account_picture(),
-            )))
-            .child(status_line(cx))
-            .child(response(cx));
-    }
-    page.child(links(cx)).into_element()
+        vec![
+            Row {
+                height: AVATAR,
+                element: centred(GAP)
+                    .child(session_avatar(
+                        g.account_display_name(),
+                        g.account_picture(),
+                    ))
+                    .into_element(),
+            },
+            status,
+            field,
+            links,
+        ]
+    };
+    spread(rows)
 }
 
 /// The rows of a list, which scroll when they run further than the card leaves them room for.

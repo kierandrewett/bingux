@@ -61,6 +61,7 @@ pub struct KioskMetrics {
     bar: f32,
     wide: bool,
     body_height: f32,
+    footer: bool,
 }
 
 impl KioskMetrics {
@@ -72,6 +73,7 @@ impl KioskMetrics {
             bar,
             wide: true,
             body_height: 0.0,
+            footer: true,
         }
     }
 
@@ -83,7 +85,25 @@ impl KioskMetrics {
             bar,
             wide: false,
             body_height,
+            footer: true,
         }
+    }
+
+    /// Whether the compact card's footer row has a button to show. A footer with none is 0 high, but its gap above stays, as the
+    /// QML's `ColumnLayout` keeps the spacing of a `RowLayout` whose children are all hidden: the card is 36 px shorter.
+    pub fn with_footer(mut self, shown: bool) -> Self {
+        self.footer = shown;
+        self
+    }
+
+    /// Whether the footer row of the compact card is 36 high (see [`with_footer`](Self::with_footer)).
+    pub fn has_footer(&self) -> bool {
+        self.footer
+    }
+
+    /// The height of the compact card's footer row.
+    fn footer_row(&self) -> f32 {
+        if self.footer { COMPACT_ROW } else { 0.0 }
     }
 
     /// Whether the card is the wide one.
@@ -114,7 +134,7 @@ impl KioskMetrics {
                     + COMPACT_GAP
                     + self.body_height
                     + COMPACT_GAP
-                    + COMPACT_ROW
+                    + self.footer_row()
                     + 2.0 * COMPACT_PAD,
             )
         }
@@ -519,6 +539,7 @@ impl KioskCard {
         let title = rect()
             .width(Size::flex(1.0))
             .height(Size::px(COMPACT_ROW))
+            .main_align(Alignment::Center)
             .child(
                 px_label(
                     DESK_TEXT.semibold(),
@@ -563,7 +584,7 @@ impl KioskCard {
         });
         let footer = rect()
             .width(Size::px(inner))
-            .height(Size::px(COMPACT_ROW))
+            .height(Size::px(metrics.footer_row()))
             .tw(
                 tokens,
                 &[flex_row(), items(Align::Center), justify(Align::Between)],

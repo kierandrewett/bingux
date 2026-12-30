@@ -34,16 +34,22 @@ pub fn card_look(_: &Appearance, _: &Caps) -> Look {
 
 /// The card of a display of `output`'s size: where it is and how big. The compact card is 420 wide (or the display less 40) and
 /// sits 4% of the height below the middle, whatever the bar reserves (`KioskScreen.qml:148`).
-pub fn place(output: &OutputInfo) -> (KioskMetrics, Size, Margin) {
+pub fn place(output: &OutputInfo, footer: bool) -> (KioskMetrics, Size, Margin) {
     let metrics = KioskMetrics::compact(
         (output.width as f32, output.height as f32),
         0.0,
         BODY_HEIGHT,
-    );
+    )
+    .with_footer(footer);
+    let (size, margin) = placement(&metrics);
+    (metrics, size, margin)
+}
+
+/// The size of the card's surface and its margin from the top left corner of the display.
+fn placement(metrics: &KioskMetrics) -> (Size, Margin) {
     let (width, height) = metrics.frame();
     let (x, y) = metrics.origin();
     (
-        metrics,
         Size {
             width: width as u32,
             height: height as u32,
@@ -61,6 +67,8 @@ pub struct CardContent {
     inner: EmbedContent,
     handle: Handle,
     surface: Rc<Cell<Option<SurfaceId>>>,
+    /// The card's frame as the surface was last given it: the card is shorter on the pages that have no button in the footer.
+    placed: (f32, f32),
 }
 
 impl CardContent {
@@ -73,7 +81,8 @@ impl CardContent {
             let core = core.borrow();
             (core.view.clone(), core.bus.clone())
         };
-        let (metrics, size, margin) = place(&attach.output);
+        let footer = core.borrow().metrics().has_footer();
+        let (metrics, size, margin) = place(&attach.output, footer);
         core.borrow_mut().set_look(metrics, false, false);
         let mut inner = ui::card_for(&view, &bus, metrics.frame(), attach.output.scale);
         inner.follow_look(card_look);
@@ -86,6 +95,25 @@ impl CardContent {
             inner,
             handle: attach.handle.clone(),
             surface,
+            placed: metrics.frame(),
+        }
+    }
+}
+
+impl CardContent {
+    /// The card is as tall as the page on show makes it. Its surface follows, tight to the card, and stays centred.
+    fn follow_pages(&mut self) {
+        let Ok(core) = self.core.try_borrow() else {
+            return;
+        };
+        let metrics = core.metrics();
+        if metrics.frame() == self.placed {
+            return;
+        }
+        self.placed = metrics.frame();
+        let (size, margin) = placement(&metrics);
+        if let Some(id) = self.surface.get() {
+            self.handle.set_surface(id, Some(size), Some(margin));
         }
     }
 }
@@ -116,6 +144,7 @@ impl Content for CardContent {
         if pump(&self.core) {
             self.inner.tick(now);
         }
+        self.follow_pages();
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -138,10 +167,16 @@ impl Content for CardContent {
     }
 
     fn output_changed(&mut self, output: &OutputInfo) {
-        let (metrics, size, margin) = place(output);
+        let footer = self
+            .core
+            .try_borrow()
+            .ok()
+            .is_none_or(|core| core.metrics().has_footer());
+        let (metrics, size, margin) = place(output, footer);
         if let Ok(mut core) = self.core.try_borrow_mut() {
             core.set_look(metrics, false, false);
         }
+        self.placed = metrics.frame();
         if let Some(id) = self.surface.get() {
             self.handle.set_surface(id, Some(size), Some(margin));
         }

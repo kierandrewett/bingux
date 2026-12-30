@@ -269,6 +269,12 @@ impl Greeter {
         }
     }
 
+    /// Whether the card's footer has a button to show: the account and session pages have none, and the card is shorter for it.
+    pub fn footer_shown(&self) -> bool {
+        let chrome = self.chrome();
+        chrome.primary_visible || chrome.secondary_visible
+    }
+
     // ---- What a person does ----------------------------------------------------------------------------------------------
 
     /// Takes `msg`, and answers what the caller must do for it.

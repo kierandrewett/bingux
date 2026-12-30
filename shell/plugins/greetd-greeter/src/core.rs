@@ -91,6 +91,7 @@ impl Core {
     /// The card's size or the renderer changed. `reduced` is whether motion is reduced.
     pub fn set_look(&mut self, metrics: KioskMetrics, flat: bool, reduced: bool) {
         self.reduced = reduced;
+        let metrics = metrics.with_footer(self.greeter.footer_shown());
         if metrics != self.metrics || flat != self.flat {
             self.metrics = metrics;
             self.flat = flat;
@@ -114,6 +115,7 @@ impl Core {
     }
 
     fn publish(&mut self) {
+        self.metrics = self.metrics.with_footer(self.greeter.footer_shown());
         self.serial += 1;
         self.view.set(View {
             serial: self.serial,

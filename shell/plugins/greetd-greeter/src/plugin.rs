@@ -127,7 +127,7 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, output:
         }),
     );
 
-    let (_, size, margin) = place(output);
+    let (_, size, margin) = place(output, true);
     let mut spec = SurfaceSpec::new(
         "bingux-greeter",
         Band::Bottom,
@@ -165,7 +165,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let config = Config::read(&g.config()?, std::env::var("GREETD_SOCK").ok());
     let late = LateWaker::new();
     let output = primary_of(&read_outputs(g.host()));
-    let (metrics, _, _) = place(&output);
+    let (metrics, _, _) = place(&output, true);
     let host = g.host().clone();
     host.say(
         LogLevel::Info,
