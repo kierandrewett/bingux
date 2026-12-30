@@ -1650,10 +1650,8 @@ impl<S: Stage> Shell<S> {
             "press" => {
                 self.pressed_outside.insert(event.button);
             }
-            "release" => {
-                if self.pressed_outside.remove(&event.button) {
-                    self.dismiss_all(now);
-                }
+            "release" if self.pressed_outside.remove(&event.button) => {
+                self.dismiss_all(now);
             }
             _ => {}
         }

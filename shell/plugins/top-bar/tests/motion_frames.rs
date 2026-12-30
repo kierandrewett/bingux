@@ -4,6 +4,9 @@
 //! `MOTIONFRAME` lines. `BINGUX_MEASURE_SCALE` sets the scale of the output the popup is drawn for (1 by default); with
 //! `BINGUX_ANIM_LOG=FILE` the animation clock's steps go to `FILE` beside it, on the same clock as `mono_us`.
 
+// The lines are this measurement's output, read from a terminal under `--nocapture`.
+#![allow(clippy::disallowed_macros)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
