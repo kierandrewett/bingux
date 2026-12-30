@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from bxdesktop import Session, wlinput
-from bxdesktop.kdl import SessionConfig, native_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -64,10 +64,11 @@ def tools(plugin_stack):
 def start(request, plugin_stack, artifact_root, capture_binary, tools, tmp_path):
     sessions: list[Session] = []
 
-    def start(name: str = "", client: str | None = None) -> tuple[Session, Path]:
+    def start(name: str = "", client: str | None = None, reduced: bool = False) -> tuple[Session, Path]:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             plugins=(native_plugin("bingux-capture", capture_binary),),
+            blocks=(Block("appearance", (("reduced-motion", True),)),) if reduced else (),
         )
         label = f"capture-{request.node.name}{name}"
         session = Session(
@@ -320,19 +321,20 @@ def test_the_hover_pick_follows_the_stacking_order_of_overlapping_windows(start)
         session.click(*outside, settle=0.6)
         session.wait_until(lambda: window_named(session, window["title"]).get("focused"), 10, "the click to focus it")
 
-    def picked_after_raising(window: dict, outside: tuple[int, int]) -> int | None:
+    def picked_after_raising(window: dict, outside: tuple[int, int]) -> str | None:
         raise_window(window, outside)
         open_tool(session)
         session.click(1059, 936)
         time.sleep(0.5)
         assert status(session)["target"] == "window"
         session.move(*overlap, settle=0.5)
-        picked = status(session)["window"]
+        # The tool names a window by its node's number, which is not the id `gnoblinctl window list` gives: the app id tells them apart.
+        picked = status(session)["windowApp"]
         session.key("Escape", settle=0.5)
         return picked
 
-    assert picked_after_raising(one, (250, 250)) == one["id"], "the window raised last is the one picked"
-    assert picked_after_raising(two, (1050, 650)) == two["id"], "and so is the other once it is raised"
+    assert picked_after_raising(one, (250, 250)) == "stack-a", "the window raised last is the one picked"
+    assert picked_after_raising(two, (1050, 650)) == "stack-b", "and so is the other once it is raised"
 
 
 # -- Captures -------------------------------------------------------------------------------------------------------------------
@@ -342,7 +344,10 @@ SHOTS = "/tmp/shots"
 
 def configure(session: Session, **changes) -> dict:
     answer = session.gnoblinctl("--json", "plugin", "call", "capture::configure", json.dumps(changes)).strip()
-    assert "error" not in answer.lower() or 'error":null' in answer, answer
+    # The reply's own `error` field, not the word anywhere in it: a status message may say "(os error 2)".
+    reply = json.loads(answer)
+    body = json.loads(reply["answer"]) if isinstance(reply.get("answer"), str) else reply
+    assert not reply.get("error") and not body.get("error"), answer
     return status(session)
 
 

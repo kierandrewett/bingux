@@ -235,7 +235,11 @@ fn tree_order(host: &gnoblin::Host) -> Vec<u64> {
         .map(|nodes| nodes.iter().map(|node| node.id().0).collect())
         .unwrap_or_default();
     unparented.sort_unstable();
-    order.extend(unparented.into_iter().filter(|id| !order.contains(id)));
+    let placed: Vec<u64> = unparented
+        .into_iter()
+        .filter(|id| !order.contains(id))
+        .collect();
+    order.extend(placed);
     order.reverse();
     order
 }

@@ -304,7 +304,8 @@ impl Component for Card {
         let full = (width() - 2.0 * PAD).max(SMALL_ART);
         let art_side = SMALL_ART + (full - SMALL_ART) * open;
         let art = rect()
-            .position(Position::new_absolute().left(PAD).top(PAD))
+            // An absolute child is placed from the card's padded content box, so the art goes back up by the padding the open art adds.
+            .position(Position::new_absolute().left(0.0).top(-(full + 8.0) * open))
             .width(Size::px(art_side))
             .height(Size::px(art_side))
             .layer(Layer::Relative(2))

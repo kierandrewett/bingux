@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
+use freya_testing::prelude::{PlatformEvent, WheelEventName};
 
 use super::Tile;
 use super::*;
@@ -2095,9 +2096,11 @@ fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
 }
 
 /// How far the history's list has gone, as a share of where one wheel notch takes it, after each 16 ms step of the animation clock,
-/// with the most motion (`hi`) and the least (`lo`) the clock can have played by then: a step moves a motion by the time since its last
-/// tick, capped at 34 ms, and the first tick of a motion counts as nothing.
+/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of real time, and a motion plays the time
+/// between two ticks with no cap, so on a loaded machine `hi` is the real time since the notch, a tenth of it: the list is never
+/// ahead of that, and a step that took a second of real time still leaves it on its way.
 fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
+    const SPEED: f32 = 0.1;
     let mut shot = render(
         "history-wheel",
         || history_long(220.0),
@@ -2106,24 +2109,30 @@ fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
         Scheme::PreferDark,
         flat,
     );
+    shot.shot.runner().animation_clock().set_speed(SPEED);
     let top = |shot: &mut Shot| area_of(&shot.tree(), None, Some("Download finished")).min_y();
     let start = top(&mut shot);
     let at = (M + 100.0) * shot.scale;
-    shot.shot.scroll(at, at, -100.0);
-    let (mut hi, mut moved) = (0.0_f32, Vec::new());
-    for _ in 0..8 {
-        let began = std::time::Instant::now();
+    // A notched wheel (`Line`) glides; the harness's own `scroll` is a touchpad's pixel delta, which jumps.
+    let began = std::time::Instant::now();
+    shot.shot.platform_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: CursorPoint::new(0.0, -100.0),
+        cursor: CursorPoint::new(f64::from(at), f64::from(at)),
+        source: WheelSource::Line,
+    });
+    let mut moved = Vec::new();
+    for _ in 0..24 {
         shot.shot.settle(Duration::from_millis(16));
         let y = top(&mut shot);
-        hi += (began.elapsed().as_secs_f32() * 1000.0).min(34.0);
-        moved.push((start - y, hi, (hi - 34.0).max(0.0)));
+        moved.push((start - y, began.elapsed().as_secs_f32() * 1000.0 * SPEED));
     }
-    shot.shot.settle(Duration::from_millis(600));
+    shot.shot.settle(Duration::from_millis(3000));
     let end = start - top(&mut shot);
     assert!(end > 40.0, "a wheel notch moves the list: {end}");
     moved
         .into_iter()
-        .map(|(by, hi, lo)| (by / end, hi, lo))
+        .map(|(by, hi)| (by / end, hi, 0.0))
         .collect()
 }
 
@@ -3908,25 +3917,176 @@ fn half_red_square() -> Element {
 }
 
 /// `Dock.qml:2286`: `MultiEffect { saturation: -1 }`: what is inside an element that desaturates by 1 is the grey of its Rec. 601
-/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it.
+/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it, at either scale, with either palette.
 #[test]
 fn desaturating_what_is_inside_an_element_greys_it_by_the_amount() {
+    const SIZE: (f32, f32) = (20.0 + 2.0 * M, 20.0 + 2.0 * M);
     for (scheme, flat, scale) in LOOKS {
-        let mut grey = render_bare("desaturated", red_square, (40.0, 40.0), scheme);
-        let _ = (flat, scale);
-        let got = grey.at(10.0, 10.0);
+        let mut grey = render("desaturated", red_square, SIZE, scale, scheme, flat);
+        let got = grey.at(M + 10.0, M + 10.0);
         let want = Color::from_rgb(88, 88, 88);
         assert!(
             close(got, want, 3),
-            "{scheme:?}: fully desaturated: {got:?}, want about {want:?}"
+            "{scheme:?} x{scale} flat {flat}: fully desaturated: {got:?}, want about {want:?}"
         );
-        let mut half = render_bare("half-desaturated", half_red_square, (40.0, 40.0), scheme);
-        let got = half.at(10.0, 10.0);
+        let mut half = render(
+            "half-desaturated",
+            half_red_square,
+            SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let got = half.at(M + 10.0, M + 10.0);
         let want = Color::from_rgb(144, 64, 64);
         assert!(
             close(got, want, 3),
-            "{scheme:?}: half desaturated: {got:?}, want about {want:?}"
+            "{scheme:?} x{scale} flat {flat}: half desaturated: {got:?}, want about {want:?}"
         );
+    }
+}
+
+/// A ground, and over it a red square in an element that is scaled by 1.5 about its middle, with a rounded rectangle cut out of the
+/// square (the dock's tiles are scaled while they are dragged, and a badge's ring is cut out of the icon inside them).
+fn scaled_cut_out() -> Element {
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(
+            rect()
+                .width(Size::px(40.0))
+                .height(Size::px(40.0))
+                .scale(1.5)
+                .child(
+                    rect()
+                        .width(Size::px(40.0))
+                        .height(Size::px(40.0))
+                        .background(Color::from_rgb(200, 40, 40))
+                        .cut_outs(vec![CutOut {
+                            x: 5.0,
+                            y: 5.0,
+                            width: 10.0,
+                            height: 10.0,
+                            radius: 2.0,
+                            strength: 1.0,
+                        }]),
+                ),
+        )
+        .into_element()
+}
+
+/// The same ground and square with the cut-out on the element that is scaled (the dock's tile is scaled and the icon's cut-outs are
+/// inside it; here the owner carries the scale itself).
+fn owner_scaled_cut_out() -> Element {
+    cut_specimen(|owner| owner.scale(1.5), |parent| parent)
+}
+
+/// The owner of the cut-out turned a quarter, about its middle.
+fn rotated_cut_out() -> Element {
+    cut_specimen(|owner| owner.rotation(90.0), |parent| parent)
+}
+
+/// A tile as it is while dragged, scaled by 1.06 about its middle.
+fn dragged_tile_cut_out() -> Element {
+    cut_specimen(|owner| owner, |parent| parent.scale(1.06))
+}
+
+/// A 60 px ground with a 40 px red square at 10, 10 whose owner is changed by `owner` and whose parent by `parent`, with a 10 px
+/// square cut out of it at 5, 5.
+fn cut_specimen(owner: fn(Rect) -> Rect, parent: fn(Rect) -> Rect) -> Element {
+    let square = owner(
+        rect()
+            .width(Size::px(40.0))
+            .height(Size::px(40.0))
+            .background(Color::from_rgb(200, 40, 40))
+            .cut_outs(vec![CutOut {
+                x: 5.0,
+                y: 5.0,
+                width: 10.0,
+                height: 10.0,
+                radius: 2.0,
+                strength: 1.0,
+            }]),
+    );
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(parent(rect().width(Size::px(40.0)).height(Size::px(40.0))).child(square))
+        .into_element()
+}
+
+/// A cut-out is drawn with the owner's own transform and once: the square is 40 px at 10, 10 (middle 30, 30) and the cut-out is
+/// 10 px square at 15, 15 of the picture before any transform. Scaled by 1.5 it is 15 px square at 7.5, 7.5 (scaled twice it came out
+/// at -7.5, a hole where the square's corner is); scaled by 1.06 (a dragged tile) it is at 14.1; turned a quarter about the middle
+/// it is at 35..45, 15..25. Each case is checked at device scales 1 and 2, in both schemes.
+#[test]
+fn a_cut_out_is_drawn_with_its_owners_transform_once() {
+    type Case = (
+        &'static str,
+        fn() -> Element,
+        &'static [(f32, f32)],
+        &'static [(f32, f32)],
+    );
+    // Points that are clear, and points of the square that are whole.
+    let cases: [Case; 4] = [
+        (
+            "parent scaled by 1.5",
+            scaled_cut_out,
+            &[(15.0, 15.0), (20.0, 20.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "owner scaled by 1.5",
+            owner_scaled_cut_out,
+            &[(15.0, 15.0), (20.0, 20.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "tile scaled by 1.06",
+            dragged_tile_cut_out,
+            &[(19.0, 19.0), (22.0, 22.0)],
+            &[(10.0, 10.0), (27.0, 27.0), (30.0, 40.0)],
+        ),
+        (
+            "owner turned a quarter",
+            rotated_cut_out,
+            &[(40.0, 20.0)],
+            &[(20.0, 20.0), (20.0, 40.0), (40.0, 40.0)],
+        ),
+    ];
+    let ground = Color::from_rgb(20, 60, 200);
+    let square = Color::from_rgb(200, 40, 40);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            for (name, build, clear, whole) in cases {
+                let mut shot = render(
+                    "cut-out-transform",
+                    build,
+                    (60.0 + 2.0 * M, 60.0 + 2.0 * M),
+                    scale,
+                    scheme,
+                    false,
+                );
+                for (x, y) in clear {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, ground, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is clear: {got:?}"
+                    );
+                }
+                for (x, y) in whole {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, square, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is whole: {got:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -4078,6 +4238,86 @@ fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
                 12
             ),
             "{scheme:?} x{scale}: the badge itself is drawn over its ring"
+        );
+    }
+}
+
+fn docked_failed_badged(effects: bool) -> Element {
+    effects_strip(
+        effects,
+        true,
+        Badges {
+            notifications: (7, 1.0),
+            failure: 1.0,
+            ..Badges::default()
+        },
+    )
+}
+
+fn docked_failed_with_effects() -> Element {
+    docked_failed_badged(true)
+}
+
+fn docked_failed_without_effects() -> Element {
+    docked_failed_badged(false)
+}
+
+/// `Dock.qml:2276-2288`: a failed launch puts the opacity and the `MultiEffect { saturation: -1 }` on the `AppIcon` item, which holds
+/// the icon and its notification, audio and Steam badges, so they go grey and half strong together; the failure badge and the pin
+/// preview are `additionalBadges` the dock holds itself (`Dock.qml:2309-2328`), and keep their colours. Without effects (the
+/// QML's software rendering) the icon is faded and not grey.
+#[test]
+fn a_failed_launch_greys_and_fades_the_icon_with_its_badges_but_not_the_failure_badge() {
+    crate::app_icon::resolve("application-x-executable", 112);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_whole(
+            "docked-failed",
+            docked_failed_with_effects,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let (tile_x, tile_y) = (M + 8.0, M + 8.0);
+        let behind = shot.at(tile_x + 2.0, tile_y + 2.0);
+        // The notification badge, at the top of its circle where no digit is: its colour desaturated, half strong over the ground.
+        let badge = DeskPaint::NotificationBadge.color(&tokens);
+        let grey = luminance(badge) as u8;
+        let half = |ground: u8| ((i32::from(ground) + i32::from(grey)) / 2) as u8;
+        let want = Color::from_rgb(half(behind.r()), half(behind.g()), half(behind.b()));
+        let got = shot.at(tile_x + 56.0, tile_y + 16.0 - 11.0);
+        assert!(
+            close(got, want, 16),
+            "{scheme:?} x{scale} flat {flat}: the notification badge is grey and half strong: {got:?}, want about {want:?}"
+        );
+        // The failure badge's circle, 3 px in from its left side and level with its middle, is its own colour at full strength.
+        let danger = DeskPaint::Danger.color(&tokens);
+        let got = shot.at(tile_x + 8.0 + 3.0, tile_y + 40.0 + 12.0);
+        assert!(
+            close(got, danger, 12),
+            "{scheme:?} x{scale} flat {flat}: the failure badge keeps its colour: {got:?}, want about {danger:?}"
+        );
+        // Without effects the badge is faded and keeps its colour.
+        let mut plain = render_whole(
+            "docked-failed-flat-icon",
+            docked_failed_without_effects,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let behind = plain.at(tile_x + 2.0, tile_y + 2.0);
+        let half_colour = |ground: u8, ink: u8| ((i32::from(ground) + i32::from(ink)) / 2) as u8;
+        let want = Color::from_rgb(
+            half_colour(behind.r(), badge.r()),
+            half_colour(behind.g(), badge.g()),
+            half_colour(behind.b(), badge.b()),
+        );
+        let got = plain.at(tile_x + 56.0, tile_y + 16.0 - 11.0);
+        assert!(
+            close(got, want, 16),
+            "{scheme:?} x{scale} flat {flat}: with no effects the badge is faded and not grey: {got:?}, want about {want:?}"
         );
     }
 }
@@ -7583,16 +7823,18 @@ fn solid_png(path: &std::path::Path, side: u32, rgb: [u8; 3]) {
 #[derive(PartialEq)]
 struct CoverSwap;
 
+const COVER_NAMES: [&str; 3] = ["red", "blue", "green"];
+
 impl Component for CoverSwap {
     fn render(&self) -> impl IntoElement {
-        let mut next = use_state(|| false);
+        let mut step = use_state(|| 0_usize);
         let dir = std::env::temp_dir();
-        let name = if next() { "blue" } else { "red" };
+        let name = COVER_NAMES[step().min(COVER_NAMES.len() - 1)];
         let path = dir.join(format!("bingux-cover-{}-{name}.png", std::process::id()));
         rect()
             .width(Size::px(200.0))
             .height(Size::px(200.0))
-            .on_press(move |_| next.set(true))
+            .on_press(move |_| step.set(step() + 1))
             .child(
                 crate::media::artwork(Some(path), "A song")
                     .cross_fade(true)
@@ -7605,21 +7847,29 @@ fn cover_swap() -> Element {
     CoverSwap.into_element()
 }
 
+/// The three covers, each one colour, written where [`CoverSwap`] reads them.
+fn write_covers() {
+    let dir = std::env::temp_dir();
+    let id = std::process::id();
+    for (name, rgb) in COVER_NAMES
+        .iter()
+        .zip([[230, 30, 30], [30, 30, 230], [30, 230, 30]])
+    {
+        solid_png(&dir.join(format!("bingux-cover-{id}-{name}.png")), 8, rgb);
+    }
+}
+
+/// A press on the picture that moves [`CoverSwap`] to its next cover and lets no time pass: [`Shot::press`] and [`Shot::release`]
+/// settle for 400 ms each, longer than the whole fade.
+fn next_cover(shot: &mut Shot) {
+    shot.shot.press((48.0, 48.0));
+    shot.shot.release((48.0, 48.0));
+}
+
 /// `AlbumArtwork.qml`: a new cover fades in over the old one along a straight line in 220 ms; half way both show.
 #[test]
 fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
-    let dir = std::env::temp_dir();
-    let id = std::process::id();
-    solid_png(
-        &dir.join(format!("bingux-cover-{id}-red.png")),
-        8,
-        [230, 30, 30],
-    );
-    solid_png(
-        &dir.join(format!("bingux-cover-{id}-blue.png")),
-        8,
-        [30, 30, 230],
-    );
+    write_covers();
     let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
     shot.shot.settle(Duration::from_millis(400));
     let at = |shot: &mut Shot| shot.at(48.0, 48.0);
@@ -7629,8 +7879,13 @@ fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
         "the red cover: {}",
         colour_to_hex(first)
     );
-    shot.press(48.0, 48.0);
-    shot.release(48.0, 48.0);
+    next_cover(&mut shot);
+    let start = at(&mut shot);
+    assert!(
+        start.r() > 200 && start.b() < 80,
+        "the old cover is still up on the frame the new one comes: {}",
+        colour_to_hex(start)
+    );
     shot.shot.settle(Duration::from_millis(110));
     let middle = at(&mut shot);
     assert!(
@@ -7643,6 +7898,57 @@ fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
     assert!(
         end.b() > 200 && end.r() < 80,
         "the blue cover: {}",
+        colour_to_hex(end)
+    );
+}
+
+/// A cover that comes while the last one is still fading in is no jump: on the frame it comes the picture is what it was, the
+/// fade of the layers under it turns round from where they are, and the new cover comes in over them.
+#[test]
+fn a_cover_that_comes_mid_fade_carries_on_from_what_is_on_screen() {
+    write_covers();
+    let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
+    shot.shot.settle(Duration::from_millis(400));
+    let at = |shot: &mut Shot| shot.at(48.0, 48.0);
+    next_cover(&mut shot);
+    shot.shot.settle(Duration::from_millis(110));
+    // A crawl for the two frames that are compared: the press and the sample take wall time, in which a fade would move on.
+    shot.shot.runner().animation_clock().set_speed(0.02);
+    let before = at(&mut shot);
+    assert!(
+        before.r() > 60 && before.b() > 60,
+        "red and blue both show half way: {}",
+        colour_to_hex(before)
+    );
+    next_cover(&mut shot);
+    // Two frames, so the third cover is mounted and drawn; on the crawling clock they move the fade by about a millisecond.
+    shot.shot.settle(Duration::from_millis(32));
+    let after = at(&mut shot);
+    shot.shot.runner().animation_clock().set_speed(1.0);
+    for (name, was, is) in [
+        ("red", before.r(), after.r()),
+        ("green", before.g(), after.g()),
+        ("blue", before.b(), after.b()),
+    ] {
+        assert!(
+            was.abs_diff(is) <= 12,
+            "the {name} of the picture holds on the frame the third cover comes: {} then {}",
+            colour_to_hex(before),
+            colour_to_hex(after)
+        );
+    }
+    shot.shot.settle(Duration::from_millis(110));
+    let later = at(&mut shot);
+    assert!(
+        later.g() > 60,
+        "the third cover is coming in: {}",
+        colour_to_hex(later)
+    );
+    shot.shot.settle(Duration::from_millis(500));
+    let end = at(&mut shot);
+    assert!(
+        end.g() > 200 && end.r() < 80 && end.b() < 80,
+        "the green cover: {}",
         colour_to_hex(end)
     );
 }

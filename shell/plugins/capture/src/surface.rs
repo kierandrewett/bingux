@@ -1849,6 +1849,7 @@ impl Core {
             "dragging": tool.dragging(),
             "dimmed": self.dimmed.get(),
             "window": tool.selected_window().map(|w| w.id),
+            "windowApp": tool.selected_window().map(|w| w.app_id.clone()),
             "toolbar": card.map(|r| serde_json::json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height})),
             "activations": self.activations.get(),
             "countdown": self.progress.borrow().countdown,

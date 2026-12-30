@@ -16,12 +16,12 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 # The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md).
-gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "4ec043661df6364a85e90e21c934051a3c2c9064", default-features = false, features = ["stdlib"] }
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "1e3d93b5f93d6f3b8d25e8881f8e47c1cddccfcd", default-features = false, features = ["stdlib"] }
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
-gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "4ec043661df6364a85e90e21c934051a3c2c9064" }
-gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "4ec043661df6364a85e90e21c934051a3c2c9064" }
-gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "4ec043661df6364a85e90e21c934051a3c2c9064" }
-gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "4ec043661df6364a85e90e21c934051a3c2c9064" }
+gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "1e3d93b5f93d6f3b8d25e8881f8e47c1cddccfcd" }
+gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "1e3d93b5f93d6f3b8d25e8881f8e47c1cddccfcd" }
+gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "1e3d93b5f93d6f3b8d25e8881f8e47c1cddccfcd" }
+gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "1e3d93b5f93d6f3b8d25e8881f8e47c1cddccfcd" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -51,7 +51,3 @@ freya-animation = { path = "../vendor/freya-animation" }
 freya-components = { path = "../vendor/freya-components" }
 torin = { path = "../vendor/torin" }
 winit = { path = "../vendor/winit" }
-# The engine of the web view (`bingux-ui` lists it as an optional dependency, which the lockfile still resolves), from the
-# repository next to this one.
-vivarium = { path = "../../vivarium/bindings/rust/vivarium" }
-vivarium-sys = { path = "../../vivarium/bindings/rust/vivarium-sys" }

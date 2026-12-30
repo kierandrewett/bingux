@@ -354,10 +354,11 @@ impl Component for PageView {
             .iter()
             .map(|row| self.menu.row_height_of(row))
             .collect();
+        let scroll_heights = heights.clone();
         use_side_effect_with_deps(&lit_row, move |&row: &Option<usize>| {
             let Some(row) = row else { return };
-            let top: f32 = heights.iter().take(row).map(|h| h + dim::GAP).sum();
-            let bottom = top + heights.get(row).copied().unwrap_or(0.0);
+            let top: f32 = scroll_heights.iter().take(row).map(|h| h + dim::GAP).sum();
+            let bottom = top + scroll_heights.get(row).copied().unwrap_or(0.0);
             let mut scroll = seek;
             let shown = -(<(i32, i32)>::from(scroll).1 as f32);
             let want = if top < shown {
