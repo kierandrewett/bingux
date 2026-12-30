@@ -614,7 +614,7 @@ def layout_rig(start_lock, plugin_stack):
     binary = plugin_stack.shell_plugin(TOP_BAR)
     if binary is None:
         pytest.skip("bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`")
-    layouts = Block("input-sources", children=tuple(Block("source", (("id", id), ("type", "xkb"))) for id in LAYOUTS))
+    layouts = Block("input-sources", children=tuple(Block(f'source "{id}"', (("type", "xkb"),)) for id in LAYOUTS))
     session = start_lock(plugins=(native_plugin("top-bar", binary, metrics=False),), blocks=(layouts,))
     session.wait_until(lambda: bool(exports_of(session, "top-bar")), 30, "the top-bar plugin to run")
     if "top-bar::keyboard" not in exports_of(session, "top-bar"):
