@@ -702,8 +702,9 @@ def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig
     rig.feed()
     rig.lock()
     left, top, width, height = desktop.size
-    # The right zone, before the layout selector and the bell: the pill is about 140 px wide, the selector about 50.
-    bar = (left + width - 420, top, left + width - 90, top + 32)
+    # The right zone, up to the bell: the pill is about 140 px wide. A seat that tells no layouts draws no selector, as here, so
+    # the pill sits beside the bell.
+    bar = (left + width - 420, top, left + width - 40, top + 32)
     desktop.wait_until(
         lambda: desktop.capture().find_text("42%", box=bar) is not None, 30, "the processor's reading in the bar"
     )
