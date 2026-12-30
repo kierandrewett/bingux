@@ -721,7 +721,6 @@ def test_super_space_holds_the_layout_menu_open_while_super_is_down_and_closes_i
             lambda: lit_layout_row(session) == "French", 10, "the light to move to French after the second Space"
         )
         session.wait_until(lambda: layout_differs(session, german), 10, "the label to change to French")
-        french = layout_bar(session)
         session.screenshot("layout-menu-held")
         assert lit_layout_row(session) == "French", "the menu is still up while Super is down"
     finally:
@@ -731,7 +730,9 @@ def test_super_space_holds_the_layout_menu_open_while_super_is_down_and_closes_i
         10,
         "the menu to close when Super is let go",
     )
-    assert not layout_differs(session, french), "the layout reached stays when Super is let go"
+    # The selector's pill is lit while the menu is held and unlit after it, so the layout in use is read from the seat.
+    assert current_layout(session) == "fr", "the layout reached stays when Super is let go"
+    assert layout_differs(session, first), "the label is not the first layout's"
     session.log_report().assert_clean()
 
 
