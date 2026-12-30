@@ -7912,6 +7912,8 @@ fn a_cover_that_comes_mid_fade_carries_on_from_what_is_on_screen() {
     let at = |shot: &mut Shot| shot.at(48.0, 48.0);
     next_cover(&mut shot);
     shot.shot.settle(Duration::from_millis(110));
+    // A crawl for the two frames that are compared: the press and the sample take wall time, in which a fade would move on.
+    shot.shot.runner().animation_clock().set_speed(0.02);
     let before = at(&mut shot);
     assert!(
         before.r() > 60 && before.b() > 60,
@@ -7920,6 +7922,7 @@ fn a_cover_that_comes_mid_fade_carries_on_from_what_is_on_screen() {
     );
     next_cover(&mut shot);
     let after = at(&mut shot);
+    shot.shot.runner().animation_clock().set_speed(1.0);
     for (name, was, is) in [
         ("red", before.r(), after.r()),
         ("green", before.g(), after.g()),
