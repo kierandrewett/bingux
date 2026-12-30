@@ -7921,6 +7921,8 @@ fn a_cover_that_comes_mid_fade_carries_on_from_what_is_on_screen() {
         colour_to_hex(before)
     );
     next_cover(&mut shot);
+    // Two frames, so the third cover is mounted and drawn; on the crawling clock they move the fade by about a millisecond.
+    shot.shot.settle(Duration::from_millis(32));
     let after = at(&mut shot);
     shot.shot.runner().animation_clock().set_speed(1.0);
     for (name, was, is) in [
