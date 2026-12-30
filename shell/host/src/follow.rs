@@ -212,10 +212,10 @@ pub fn on_config_touched(host: &Host, look: impl Fn() + 'static) -> gnoblin::Res
 ///
 /// The event was refused.
 pub fn on_touched(host: &Host, heard: impl Fn() + 'static) -> gnoblin::Result<Subscription> {
-    host.on_event(TOUCHED, move |_| {
+    Ok(host.on_event(TOUCHED, move |_| {
         heard();
         Ok(())
-    })
+    })?)
 }
 
 /// The text [`EXPORT`] answers for `appearance`.
