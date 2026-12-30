@@ -607,7 +607,7 @@ on the box. They skip, naming what is missing, when Quickshell is not found. Kno
 
 ### Gnoblin gaps found
 
-Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 12); none is worked around except where said.
+Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 13); none is worked around except where said.
 
 1. A plugin crate cannot run its plugin in-process against `FakeCompositor`: `gnoblin-core-impl` says nothing outside its
    own tests may depend on it (`src/lib.rs`, `impl-sealed`), and the `gnoblin-fixture-launcher` scenarios are fixed. The
@@ -636,6 +636,10 @@ output, and this build serves no method on it`, although `--help` lists them. Th
 12. On llvmpipe the 8-pass blur program costs 88 ms a frame for a 400x600 node, and the compositor switches it off for that
     node after three frames over its 50 ms budget. The effect is correct and the renderer cannot afford it, so the blur is
     untestable without a GPU.
+13. The `presentation_time` of an `ext-image-copy-capture-v1` frame is the compositor's loop iteration count written as
+    milliseconds, not a time on `CLOCK_MONOTONIC` (`capture_image_copy.rs`, `complete_image_copy`; Gnoblin issue 918). A
+    test that records frames (`bxdesktop/frames.py`) can tell frames apart and order them, and brackets when each was
+    presented by its own request and ready times, which is as wide as one turn of the compositor's loop on a busy machine.
 
 ## What it needs
 
@@ -655,6 +659,13 @@ Compiled pieces (Quickshell, the QML plugins, the Rust programs) come from whate
 older than the checkout: read `stack.json`. A missing piece skips the desktop tests and names itself and the
 variable that sets it; `--require-desktop` (CI sets it) turns the skip into a failure. A session that does not
 start with a complete stack is always a failure.
+
+The Gnoblin prefix of a native-plugin session (`desktop="plugins"`) must be built from the Gnoblin rev pinned in
+`shell/Cargo.toml` or a newer one. A prefix from before the node pivot (`pivot_x` and `pivot_y`, which every popup card
+sets) refuses the card with `class buffer has no such member pivot_x`, the host drops the card, and each test that
+opens a popup waits for it until it times out. `Stack.discover` reads the prefix's core library for those member names
+and names the prefix when they are missing, so the run stops at once with the reason. When the shell starts writing a
+member of a newer Gnoblin, add its name to `REQUIRED_NODE_MEMBERS` in `bxdesktop/stack.py`.
 
 A busy machine needs longer waits, not different tests: `BINGUX_TEST_TIMEOUT_SCALE=3` triples every
 `wait_until`.
@@ -732,6 +743,7 @@ def test_a_terminal_gets_a_dock_icon(desktop):
 | Ask the shell           | `desktop.shell_json("shell", "panel", "search", "status")` (Quickshell IPC, `binguxctl list` names the targets)                          |
 | Keys and pointer        | `key("Alt_L", "Tab")`, `type("text")`, `click(x, y)`, `move`, `scroll`, `hover`, `wait_focused`                                          |
 | Look                    | `screenshot(name)` keeps a PNG, `capture()` does not; `Screenshot.changed_fraction`, `is_blank`, `distinct_colours`, `find_text`, `text` |
+| Every frame of a motion | `frame_recorder()`: `start()`, act, `stop()` returns each presented frame with a bracket of when (`bxdesktop/frames.py`)                 |
 | Wait                    | `wait_until(check, timeout, what)`, `settled(region)`; never `sleep` for a result                                                        |
 | Logs                    | `log_report(since=cursor).assert_clean()`; add expected lines to `bxdesktop/logs.py` with a reason                                       |
 
@@ -758,7 +770,39 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   is on show, or how soon it comes up, takes captures of its region back to back from a loop inside the session that stamps each
   with its start and end (`Watch` in `session/test_osd.py`), and reasons with the bounds those stamps give: it was on show at
   least from the end of the first capture that has it to the start of the last, and at most from the start of the capture before
-  to the end of the first without it.
+  to the end of the first without it. A motion of a few hundred milliseconds (a window going into the dock) is too short for
+  `grim` at all: `frame_recorder()` is a client in the session that asks the compositor for its latest frame again and again
+  (`tests/lib/frame-recorder.c`, ext-image-copy-capture-v1), keeps each frame that differs from the one before and brackets
+  when it was presented by its own request and ready times (the protocol's own timestamp is not a time, gap 13 below). It
+  sees every frame the compositor draws, which on a busy machine is one every 50 to 100 ms, so a test of a motion holds
+  every frame to the curve over its bracket and repeats the motion until enough frames fell inside it
+  (`session/test_window_motion.py`, `seen_in_time`).
+
+A card is right in a frame only when the picture on its node was drawn for the node's size, because the compositor stretches a
+picture over its node. Two switches let a test see that. With `BINGUX_SHELL_PROBE=1` the host stamps four pixels near the top left
+of every picture it writes with the picture's own width and height (`shell/host/src/probe.rs`); `bxdesktop/smoothness.py` reads
+the stamp out of a recorded frame and compares it with the card's rectangle in the same frame, so a frame that shows a picture
+drawn for another size is found by what is on screen. With `BINGUX_SHELL_TIMING=1` the host logs each size and picture it writes as
+`shell-write turn=N mono_us=T node=ID size=WxH` or `picture=WxH scale=S` (the clock is `CLOCK_MONOTONIC`, the same as the frames'
+brackets), and each popup it makes as `shell-popup`. Everything one turn writes leaves in one transaction, so the writes of a turn
+are the node as the compositor has it after that turn. `session/test_smoothness.py` runs both over the typing, Control Centre and
+dock hover scenarios, writes the numbers to `smoothness-<scenario>.json` in the session's artefacts, and fails on a frame or a turn
+where a card's size and picture disagree. Run it with both variables set, `--renderer software|gles`, and
+`BINGUX_SMOOTHNESS_SCALE` for the output's scale.
+
+How the numbers are read:
+
+- A frame agrees when the picture's own rectangle, as its stamp places it, lies inside the card's rectangle with the same margin on
+  opposite sides. The card's rectangle is everything that differs from the empty screen, so it includes what the compositor draws
+  around a node (nothing on GLES, a few pixels on each side in software): the check is on how the margins compare, not on the card's
+  rectangle being the picture's.
+- A card that fades or scales in its own motion blurs the stamp (at the start of a fade only the stamp shows), so the frames in the
+  second after a recorded `note()` are not judged (`frames_in_motion`); a card with no readable stamp at any other time
+  (`frames_unreadable_at_rest`) is a picture stretched over its node.
+- `turns_out_of_step` counts the turns after which the node's size and picture disagree, over the whole log: a turn that writes a
+  picture alone keeps the size an earlier turn gave, so the log is read from the start and the recording's turns are picked after.
+- `turn_gap_ms` is the gap between the turns that wrote to the card, pauses included; `burst_gap_ms` is the gaps of 100 ms or less,
+  the rhythm of one motion (its median, 90th percentile and spread).
 
 ## Log policy
 

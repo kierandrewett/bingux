@@ -9,7 +9,13 @@
 # It lists the ELF files of each package with the package manager of the system (rpm, dpkg or
 # pacman), runs ldd on them and fails when a library is "not found". Libraries a program opens with
 # dlopen are not visible to ldd; the lists in pkgsmith/apps.star name those.
+#
+# ALLOW_MISSING is an extended regular expression for libraries that may be absent: the install check
+# sets it for the Gnoblin libraries while the `gnoblin` package it installs is a stand-in with no files.
 set -euo pipefail
+
+# Libraries that may be absent (an extended regular expression); the default matches no line.
+allow="${ALLOW_MISSING:-^$}"
 
 if [ $# -eq 0 ]; then
     echo "usage: scripts/check-package-libs.sh PACKAGE..." >&2
@@ -33,7 +39,7 @@ for package in "$@"; do
         [ -f "$file" ] && [ ! -L "$file" ] || continue
         [ "$(head -c4 "$file" | od -An -c | tr -d ' ')" = '177ELF' ] || continue
         checked=$((checked + 1))
-        missing="$(ldd "$file" 2>&1 | grep -E 'not found' || true)"
+        missing="$(ldd "$file" 2>&1 | grep -E 'not found' | grep -Ev "$allow" || true)"
         if [ -n "$missing" ]; then
             echo "$package: $file"
             echo "$missing" | sed 's/^/    /'

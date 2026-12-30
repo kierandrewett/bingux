@@ -13,8 +13,9 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use futures_util::StreamExt;
+use zbus::{Connection, Proxy, block_on};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{Fix, Source};
 
@@ -42,7 +43,7 @@ pub(super) fn locate(timeout: Duration) -> Result<Fix, Failure> {
     let spawned = std::thread::Builder::new()
         .name("bingux-location-portal".into())
         .spawn(move || {
-            let _ = send.send(exchange());
+            let _ = send.send(block_on(exchange()));
         });
     if spawned.is_err() {
         return Err(Failure::Unavailable);
@@ -52,12 +53,17 @@ pub(super) fn locate(timeout: Duration) -> Result<Fix, Failure> {
         .unwrap_or(Err(Failure::Unavailable))
 }
 
-fn exchange() -> Result<Fix, Failure> {
+async fn exchange() -> Result<Fix, Failure> {
     let unavailable = |_| Failure::Unavailable;
-    let connection = Connection::session().map_err(unavailable)?;
-    let location = Proxy::new(&connection, DESTINATION, PATH, LOCATION).map_err(unavailable)?;
+    let connection = Connection::session().await.map_err(unavailable)?;
+    let location = Proxy::new(&connection, DESTINATION, PATH, LOCATION)
+        .await
+        .map_err(unavailable)?;
     // The interface's version: a quick failure on a system with no portal.
-    let _version: u32 = location.get_property("version").map_err(unavailable)?;
+    let _version: u32 = location
+        .get_property("version")
+        .await
+        .map_err(unavailable)?;
 
     let sender = connection
         .unique_name()
@@ -70,51 +76,69 @@ fn exchange() -> Result<Fix, Failure> {
     // Subscribe before the calls that cause the signals.
     let updates = location
         .receive_signal("LocationUpdated")
+        .await
         .map_err(unavailable)?;
-    let request =
-        Proxy::new(&connection, DESTINATION, request_path, REQUEST).map_err(unavailable)?;
-    let responses = request.receive_signal("Response").map_err(unavailable)?;
+    let request = Proxy::new(&connection, DESTINATION, request_path, REQUEST)
+        .await
+        .map_err(unavailable)?;
+    let responses = request
+        .receive_signal("Response")
+        .await
+        .map_err(unavailable)?;
 
-    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
     options.insert(
         "session_handle_token",
-        Value::from(format!("bingux_session_{pid}")),
+        Variant::from(format!("bingux_session_{pid}")),
     );
-    options.insert("accuracy", Value::from(ACCURACY_CITY));
+    options.insert("accuracy", Variant::from(ACCURACY_CITY));
     let session: OwnedObjectPath = location
         .call("CreateSession", &(options,))
+        .await
         .map_err(unavailable)?;
 
-    let mut start: HashMap<&str, Value<'_>> = HashMap::new();
-    start.insert("handle_token", Value::from(request_token));
-    let started: Result<OwnedObjectPath, _> = location.call("Start", &(&session, "", start));
-    let outcome = started.map_err(unavailable).and_then(|_| {
-        // The first answer: 0 is "allowed". Then the first position.
-        let mut responses = responses;
-        let response = responses.next().ok_or(Failure::Unavailable)?;
-        let body = response.body();
-        let (code, _results): (u32, HashMap<String, OwnedValue>) =
-            body.deserialize().map_err(unavailable)?;
-        if code != 0 {
-            return Err(Failure::Denied);
+    let mut start: HashMap<&str, Variant<'_>> = HashMap::new();
+    start.insert("handle_token", Variant::from(request_token));
+    let started: Result<OwnedObjectPath, _> = location.call("Start", &(&session, "", start)).await;
+    let outcome = match started {
+        Err(error) => Err(unavailable(error)),
+        Ok(_) => {
+            // The first answer: 0 is "allowed". Then the first position.
+            let mut responses = responses;
+            let mut updates = updates;
+            read_fix(&mut responses, &mut updates).await
         }
-        let mut updates = updates;
-        let update = updates.next().ok_or(Failure::Unavailable)?;
-        let body = update.body();
-        let (_, fields): (OwnedObjectPath, HashMap<String, OwnedValue>) =
-            body.deserialize().map_err(unavailable)?;
-        fix_from(&fields).ok_or(Failure::Unavailable)
-    });
+    };
 
     // Close the session whatever happened.
-    if let Ok(session) = Proxy::new(&connection, DESTINATION, session.as_str(), SESSION) {
-        let _ = session.call_method("Close", &());
+    if let Ok(session) = Proxy::new(&connection, DESTINATION, session.as_str(), SESSION).await {
+        let _ = session.call_method("Close", &()).await;
     }
     outcome
 }
 
+/// The first `Response` of the request, then the first `LocationUpdated`.
+async fn read_fix(
+    responses: &mut zbus::proxy::SignalStream<'_>,
+    updates: &mut zbus::proxy::SignalStream<'_>,
+) -> Result<Fix, Failure> {
+    let unavailable = |_| Failure::Unavailable;
+    let response = responses.next().await.ok_or(Failure::Unavailable)?;
+    let body = response.body();
+    let (code, _results): (u32, HashMap<String, OwnedVariant>) =
+        body.deserialize().map_err(unavailable)?;
+    if code != 0 {
+        return Err(Failure::Denied);
+    }
+    let update = updates.next().await.ok_or(Failure::Unavailable)?;
+    let body = update.body();
+    let (_, fields): (OwnedObjectPath, HashMap<String, OwnedVariant>) =
+        body.deserialize().map_err(unavailable)?;
+    fix_from(&fields).ok_or(Failure::Unavailable)
+}
+
 /// The position in a `LocationUpdated` dictionary.
-fn fix_from(fields: &HashMap<String, OwnedValue>) -> Option<Fix> {
+fn fix_from(fields: &HashMap<String, OwnedVariant>) -> Option<Fix> {
     let number = |key: &str| fields.get(key).and_then(|value| f64::try_from(value).ok());
     let latitude = number("Latitude")?;
     let longitude = number("Longitude")?;
@@ -144,13 +168,13 @@ fn fix_from(fields: &HashMap<String, OwnedValue>) -> Option<Fix> {
 mod tests {
     use super::*;
 
-    fn dictionary(entries: &[(&str, Value<'_>)]) -> HashMap<String, OwnedValue> {
+    fn dictionary(entries: &[(&str, Variant<'_>)]) -> HashMap<String, OwnedVariant> {
         entries
             .iter()
             .map(|(key, value)| {
                 (
                     (*key).to_string(),
-                    OwnedValue::try_from(value.clone()).expect("a plain value"),
+                    OwnedVariant::try_from(value.clone()).expect("a plain value"),
                 )
             })
             .collect()
@@ -159,10 +183,10 @@ mod tests {
     #[test]
     fn a_location_update_becomes_a_fix() {
         let fix = fix_from(&dictionary(&[
-            ("Latitude", Value::from(53.8)),
-            ("Longitude", Value::from(-1.55)),
-            ("Accuracy", Value::from(1200.0)),
-            ("Description", Value::from("Leeds")),
+            ("Latitude", Variant::from(53.8)),
+            ("Longitude", Variant::from(-1.55)),
+            ("Accuracy", Variant::from(1200.0)),
+            ("Description", Variant::from("Leeds")),
         ]))
         .unwrap();
         assert_eq!(fix.source, Source::Portal);
@@ -172,11 +196,11 @@ mod tests {
 
     #[test]
     fn an_update_without_coordinates_is_nothing() {
-        assert!(fix_from(&dictionary(&[("Latitude", Value::from(1.0))])).is_none());
+        assert!(fix_from(&dictionary(&[("Latitude", Variant::from(1.0))])).is_none());
         assert!(
             fix_from(&dictionary(&[
-                ("Latitude", Value::from(91.0)),
-                ("Longitude", Value::from(0.0)),
+                ("Latitude", Variant::from(91.0)),
+                ("Longitude", Variant::from(0.0)),
             ]))
             .is_none()
         );

@@ -1,15 +1,15 @@
-//! A blocking connection to a D-Bus bus, the property helpers every backend
-//! uses, and [`Watch`]: a change notification that needs no async runtime.
+//! A connection to a D-Bus bus whose calls block the calling thread, the
+//! property helpers every backend uses, and [`Watch`]: a change notification
+//! that needs no async runtime of its own.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use zbus::blocking::Connection;
-use zbus::blocking::connection::Builder;
+use zbus::connection::Builder;
 use zbus::message::Type as MessageType;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{MatchRule, MessageStream};
+use zbus::{Connection, MatchRule, MessageStream, block_on};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 use crate::error::{Error, Result};
 
@@ -20,11 +20,11 @@ pub const METHOD_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The properties of one D-Bus interface, as `GetAll` returns them.
 #[derive(Clone, Debug, Default)]
-pub struct Props(pub HashMap<String, OwnedValue>);
+pub struct Props(pub HashMap<String, OwnedVariant>);
 
 impl Props {
     /// The property as `T`, or `None` when it is missing or has another type.
-    pub fn get<T: TryFrom<OwnedValue>>(&self, key: &str) -> Option<T> {
+    pub fn get<T: TryFrom<OwnedVariant>>(&self, key: &str) -> Option<T> {
         T::try_from(self.0.get(key)?.try_clone().ok()?).ok()
     }
 
@@ -70,13 +70,13 @@ enum Target {
 }
 
 impl Target {
-    fn builder<'a>(&self) -> Result<Builder<'a>> {
+    fn builder<'a>(&self) -> Builder<'a> {
         let builder = match self {
-            Self::System => Builder::system()?,
-            Self::Session => Builder::session()?,
-            Self::Address(address) => Builder::address(address.as_str())?,
+            Self::System => Builder::system(),
+            Self::Session => Builder::session(),
+            Self::Address(address) => Builder::address(address.as_str()),
         };
-        Ok(builder.method_timeout(METHOD_TIMEOUT))
+        builder.method_timeout(METHOD_TIMEOUT)
     }
 }
 
@@ -96,7 +96,7 @@ impl Bus {
     }
 
     fn open(target: Target) -> Result<Self> {
-        let connection = target.builder()?.build()?;
+        let connection = block_on(target.builder().build())?;
         Ok(Self { connection, target })
     }
 
@@ -118,14 +118,15 @@ impl Bus {
         interface: I,
         name: &str,
     ) -> Result<Option<Self>> {
-        let built = self
-            .target
-            .builder()?
-            .serve_at(path, interface)?
-            .name(name)?
-            .replace_existing_names(false)
-            .allow_name_replacements(false)
-            .build();
+        let built = block_on(
+            self.target
+                .builder()
+                .serve_at(path, interface)
+                .name(name)
+                .replace_existing_names(false)
+                .allow_name_replacements(false)
+                .build(),
+        );
         match built {
             Ok(connection) => Ok(Some(Self {
                 connection,
@@ -151,12 +152,16 @@ impl Bus {
         args: &A,
     ) -> Result<R>
     where
-        A: serde::Serialize + zbus::zvariant::DynamicType,
-        R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
+        A: serde::Serialize + zbus::DynamicType,
+        R: for<'d> zbus::wire::DynamicDeserialize<'d>,
     {
-        let reply =
-            self.connection
-                .call_method(Some(destination), path, Some(interface), method, args)?;
+        let reply = block_on(self.connection.call_method(
+            Some(destination),
+            path,
+            Some(interface),
+            method,
+            args,
+        ))?;
         Ok(reply.body().deserialize::<R>()?)
     }
 
@@ -170,15 +175,20 @@ impl Bus {
         args: &A,
     ) -> Result<()>
     where
-        A: serde::Serialize + zbus::zvariant::DynamicType,
+        A: serde::Serialize + zbus::DynamicType,
     {
-        self.connection
-            .call_method(Some(destination), path, Some(interface), method, args)?;
+        block_on(self.connection.call_method(
+            Some(destination),
+            path,
+            Some(interface),
+            method,
+            args,
+        ))?;
         Ok(())
     }
 
     pub fn get_all(&self, destination: &str, path: &str, interface: &str) -> Result<Props> {
-        let all: HashMap<String, OwnedValue> = self.call(
+        let all: HashMap<String, OwnedVariant> = self.call(
             destination,
             path,
             "org.freedesktop.DBus.Properties",
@@ -188,14 +198,14 @@ impl Bus {
         Ok(Props(all))
     }
 
-    pub fn get_property<T: TryFrom<OwnedValue>>(
+    pub fn get_property<T: TryFrom<OwnedVariant>>(
         &self,
         destination: &str,
         path: &str,
         interface: &str,
         name: &str,
     ) -> Result<T> {
-        let value: OwnedValue = self.call(
+        let value: OwnedVariant = self.call(
             destination,
             path,
             "org.freedesktop.DBus.Properties",
@@ -215,9 +225,9 @@ impl Bus {
         value: T,
     ) -> Result<()>
     where
-        T: Into<zbus::zvariant::Value<'static>>,
+        T: Into<zbus::Variant<'static>>,
     {
-        let value: zbus::zvariant::Value<'static> = value.into();
+        let value: zbus::Variant<'static> = value.into();
         self.call_unit(
             destination,
             path,
@@ -246,8 +256,12 @@ impl Bus {
         use zbus::fdo::RequestNameFlags;
         let well_known = zbus::names::WellKnownName::try_from(name.to_string())
             .map_err(|error| Error::invalid(error.to_string()))?;
-        let reply = zbus::blocking::fdo::DBusProxy::new(&self.connection)?
-            .request_name(well_known, RequestNameFlags::DoNotQueue.into())?;
+        let reply = block_on(async {
+            zbus::fdo::DBusProxy::new(&self.connection)
+                .await?
+                .request_name(well_known, RequestNameFlags::DO_NOT_QUEUE)
+                .await
+        })?;
         Ok(matches!(
             reply,
             zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner
@@ -296,24 +310,24 @@ impl SignalRule {
     fn to_rule(&self) -> Result<MatchRule<'static>> {
         let mut builder = MatchRule::builder().msg_type(MessageType::Signal);
         if let Some(sender) = &self.sender {
-            builder = builder.sender(sender.clone())?;
+            builder = builder.sender(sender.clone());
         }
         if let Some(namespace) = &self.path_namespace {
-            builder = builder.path_namespace(namespace.clone())?;
+            builder = builder.path_namespace(namespace.clone());
         }
         if let Some(path) = &self.path {
-            builder = builder.path(path.clone())?;
+            builder = builder.path(path.clone());
         }
         if let Some(interface) = &self.interface {
-            builder = builder.interface(interface.clone())?;
+            builder = builder.interface(interface.clone());
         }
         if let Some(member) = &self.member {
-            builder = builder.member(member.clone())?;
+            builder = builder.member(member.clone());
         }
         if let Some(arg0) = &self.arg0 {
-            builder = builder.arg(0, arg0.clone())?;
+            builder = builder.arg(0, arg0.clone());
         }
-        Ok(builder.build())
+        Ok(builder.build()?)
     }
 }
 
@@ -331,12 +345,10 @@ impl Watch {
     fn start(connection: &Connection, rules: &[SignalRule]) -> Result<Self> {
         let (send, changed) = channel::<()>();
         let (stop, stopped) = async_channel::bounded::<()>(1);
-        let async_connection: zbus::Connection = connection.clone().into();
         let mut streams = Vec::new();
         for rule in rules {
             let rule = rule.to_rule()?;
-            let stream =
-                async_io::block_on(MessageStream::for_match_rule(rule, &async_connection, None))?;
+            let stream = block_on(MessageStream::for_match_rule(rule, connection, None))?;
             streams.push(stream);
         }
         std::thread::Builder::new()
@@ -398,7 +410,7 @@ impl Watch {
 fn forward(streams: Vec<MessageStream>, send: Sender<()>, stopped: async_channel::Receiver<()>) {
     use futures_lite::StreamExt;
     use futures_lite::future::or;
-    async_io::block_on(async move {
+    block_on(async move {
         let mut merged: std::pin::Pin<Box<dyn futures_lite::Stream<Item = ()> + Send>> =
             Box::pin(futures_lite::stream::pending());
         for stream in streams {
