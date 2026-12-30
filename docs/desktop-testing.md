@@ -813,7 +813,6 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   stays at (`shown_where_it_stays`): a frame part of the way through the fade in is read with the difference that counts scaled
   by how much of itself the window shows, so a faint window at its place and a whole one are the same box.
 
-
 A card is right in a frame only when the picture on its node was drawn for the node's size, because the compositor stretches a
 picture over its node. Two switches let a test see that. With `BINGUX_SHELL_PROBE=1` the host stamps four pixels near the top left
 of every picture it writes with the picture's own width and height (`shell/host/src/probe.rs`); `bxdesktop/smoothness.py` reads
