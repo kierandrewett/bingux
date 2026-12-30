@@ -106,6 +106,8 @@ WALL = re.compile(r"\bwall_us=(\d+)")
 # looks, so a callback it saw asleep for less than half the limit did not wait that long.
 WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
 SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
+# The most voluntary switches a callback may have had for its asleep time to be put down to the machine (see `asleep_finding`).
+MACHINE_SWITCHES = 2
 # The compositor's strike on a plugin callback that ran past its budget, and the host's line for that callback when it ended.
 STRIKE = re.compile(
     r"the plugin (?P<plugin>\S+): the callback \S+ of generation (?P<generation>\d+) ran past its 2s budget"
@@ -118,8 +120,6 @@ CPU_US = re.compile(r"\bcpu_us=(\d+)\b")
 RUNNABLE_WAIT_US = re.compile(r"\brunnable_wait_us=(\d+)\b")
 # How many lines after a strike the line of the callback it struck can be: the compositor's own lines and the host's turn line come between.
 STRIKE_LOOKAHEAD = 40
-# The most voluntary switches a callback may have had for its asleep time to be put down to the machine (see `asleep_finding`).
-MACHINE_SWITCHES = 2
 
 KNOWN_DEFECTS: list[tuple[re.Pattern, str]] = [
     (
