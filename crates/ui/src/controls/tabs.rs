@@ -192,6 +192,26 @@ const MARKER_LAYER: i16 = HELD_LAYER + 1;
 /// How faint a held tab is drawn once going on would tear it off the strip.
 const ARMED_OPACITY: f32 = 0.7;
 
+/// The time on the animation clock since a strip mounted, which the rapid-closure widths are held and grown back by. It reads the
+/// same clock as every motion, so a slowed or manual clock moves it with them.
+#[derive(Clone)]
+struct Since {
+    clock: AnimationClock,
+    at: Instant,
+}
+
+impl Since {
+    fn new() -> Self {
+        let clock = AnimationClock::get();
+        let at = clock.now();
+        Self { clock, at }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.clock.now().saturating_duration_since(self.at)
+    }
+}
+
 /// What a tab is doing, shown on the tab itself. A tab has at most one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabStatus {
@@ -611,6 +631,9 @@ enum Life {
 struct Entry {
     item: TabItem,
     life: Life,
+    /// How much of its width the tab had, 0 to 1, when the motion it is in began: what a tab that was still arriving or leaving
+    /// when another tab came or went goes on from.
+    base: f32,
 }
 
 impl Entry {
@@ -619,8 +642,8 @@ impl Entry {
     fn presence(&self, progress: f32) -> f32 {
         match self.life {
             Life::Live => 1.0,
-            Life::Entering => progress,
-            Life::Leaving => 1.0 - progress,
+            Life::Entering => self.base + (1.0 - self.base) * progress,
+            Life::Leaving => self.base * (1.0 - progress),
         }
     }
 }
@@ -628,9 +651,9 @@ impl Entry {
 /// Merge the host's `tabs` into what is on screen. A tab the host removed
 /// stays as a [`Life::Leaving`] entry where it was and a new one comes in as
 /// [`Life::Entering`], so the widths can move. Returns whether any tab
-/// entered or left, which starts a new motion: tabs still arriving from the
-/// last one are then settled, and tabs still leaving are gone.
-fn merge(entries: &mut Vec<Entry>, tabs: &[TabItem], animate: bool) -> bool {
+/// entered or left, which starts a new motion. `drawn` is how far the motion that was running had gone when it was last drawn:
+/// the tabs still arriving or leaving take it from the width they had then, so no tab changes width when the new motion starts.
+fn merge(entries: &mut Vec<Entry>, tabs: &[TabItem], animate: bool, drawn: f32) -> bool {
     let previous = std::mem::take(entries);
     let mut changed = false;
     let mut merged: Vec<Entry> = tabs
@@ -643,12 +666,14 @@ fn merge(entries: &mut Vec<Entry>, tabs: &[TabItem], animate: bool) -> bool {
                 Some(entry) => Entry {
                     item: tab.clone(),
                     life: entry.life,
+                    base: entry.base,
                 },
                 None => {
                     changed |= animate;
                     Entry {
                         item: tab.clone(),
                         life: if animate { Life::Entering } else { Life::Live },
+                        base: 0.0,
                     }
                 }
             }
@@ -662,22 +687,22 @@ fn merge(entries: &mut Vec<Entry>, tabs: &[TabItem], animate: bool) -> bool {
         }
     }
     if changed {
-        // A new motion: what was still arriving has arrived, what was still
-        // leaving is gone.
-        let arriving: Vec<u64> = merged
-            .iter()
-            .filter(|entry| {
-                entry.life == Life::Entering
-                    && previous.iter().any(|old| old.item.id == entry.item.id)
-            })
-            .map(|entry| entry.item.id)
-            .collect();
+        // A new motion: every tab goes on from the width it was drawn at.
         for entry in &mut merged {
-            if arriving.contains(&entry.item.id) {
-                entry.life = Life::Live;
+            if let Some(old) = previous
+                .iter()
+                .find(|old| old.item.id == entry.item.id && old.life != Life::Leaving)
+            {
+                entry.base = old.presence(drawn);
+                if entry.life == Life::Entering && entry.base >= 1.0 {
+                    entry.life = Life::Live;
+                }
             }
         }
-        leaving.retain(|(_, entry)| entry.life != Life::Leaving);
+        for (_, entry) in &mut leaving {
+            entry.base = entry.presence(drawn);
+        }
+        leaving.retain(|(_, entry)| entry.base > 0.0);
     }
     for (index, mut entry) in leaving {
         entry.life = Life::Leaving;
@@ -693,6 +718,8 @@ struct Memory {
     entries: Vec<Entry>,
     /// Counts the motions; 0 until a tab has entered or left.
     epoch: u64,
+    /// How far the motion had gone when the strip was last drawn.
+    drawn: f32,
     /// Whether the strip has drawn once, so its first tabs do not grow in.
     mounted: bool,
 }
@@ -1304,7 +1331,7 @@ impl Component for TabStrip {
         // strip reads (the machine reads none), and the animation that
         // redraws the strip while they grow back.
         let rapid = use_hook(|| Rc::new(RefCell::new(RapidClose::default())));
-        let started = use_hook(crate::clock::now);
+        let started = use_hook(Since::new);
         // The tab the host was last told the pointer is on, and what the
         // scroll-into-view last did, so each change is reported once.
         let told = use_hook(|| Rc::new(Cell::new(None::<u64>)));
@@ -1351,7 +1378,8 @@ impl Component for TabStrip {
             let mut memory = memory.borrow_mut();
             let animate = memory.mounted;
             memory.mounted = true;
-            if merge(&mut memory.entries, &self.tabs, animate) {
+            let drawn = memory.drawn;
+            if merge(&mut memory.entries, &self.tabs, animate, drawn) {
                 memory.epoch += 1;
             }
             memory.entries.clone()
@@ -1419,14 +1447,14 @@ impl Component for TabStrip {
         } else {
             0.0
         };
+        memory.borrow_mut().drawn = progress;
         // The entries settle when the motion of their epoch has ended: the
         // leaving tabs go and the arriving ones are live. The end of the motion
-        // decides, not a timer: every frame moves the motion by at most one
-        // capped tick (freya-animation's MAX_TICK), so on a starved machine the
-        // motion takes longer than its time on the wall clock, and a timer of
-        // that time took a leaving tab away while it still had width, which
-        // made the tabs after it jump. A finished clock stands at exactly 1:
-        // it stops only when its value is its destination.
+        // decides, not a timer: a slowed animation clock takes a motion longer
+        // than its time on the wall clock, and a timer of that time took a
+        // leaving tab away while it still had width, which made the tabs
+        // after it jump. A finished clock stands at exactly 1: it stops only
+        // when its value is its destination.
         let settled = seen() == epoch && !clock.is_running()() && progress >= 1.0;
         {
             let memory = memory.clone();
@@ -2168,6 +2196,7 @@ impl Component for TabStrip {
         };
         let enter = {
             let rapid = rapid.clone();
+            let started = started.clone();
             move |_: Event<PointerEventData>| {
                 rapid
                     .borrow_mut()
@@ -2177,6 +2206,7 @@ impl Component for TabStrip {
         let leave = {
             let rapid = rapid.clone();
             let env = env.clone();
+            let started = started.clone();
             let mut growing = growing;
             let mut tick = tick;
             move |_: Event<PointerEventData>| {
@@ -2189,12 +2219,18 @@ impl Component for TabStrip {
                 if rapid.borrow().is_growing(now, reaction) {
                     growing.start();
                     let rapid = rapid.clone();
+                    let started = started.clone();
+                    let ticker = RenderingTicker::get();
+                    let window = Platform::get().current_window();
                     spawn(async move {
-                        timer(reaction + Duration::from_millis(40)).await;
-                        if rapid
-                            .borrow_mut()
-                            .settle(crate::clock::elapsed(started), reaction)
-                        {
+                        // The widths are grown back `reaction` after the pointer left, on the animation clock: a frame comes
+                        // until then, and one more to draw them settled.
+                        let until = now + reaction;
+                        while started.elapsed() < until {
+                            window.request_redraw();
+                            ticker.tick().await;
+                        }
+                        if rapid.borrow_mut().settle(started.elapsed(), reaction) {
                             let next = tick.peek().wrapping_add(1);
                             tick.set(next);
                         }
@@ -2984,6 +3020,7 @@ mod tests {
         let entry = |id: u64, title: &str| Entry {
             item: TabItem::new(id, title).icon(Icon::Folder),
             life: Life::Live,
+            base: 1.0,
         };
         let natural = |entries: &[Entry]| natural_width(entries, geometry, &measure);
         let short = natural(&[entry(1, "Home"), entry(2, "Pics")]);
@@ -3056,30 +3093,59 @@ mod tests {
         let tabs = |ids: &[u64]| ids.iter().map(|id| item(*id)).collect::<Vec<_>>();
         let mut entries = Vec::new();
         assert!(
-            !merge(&mut entries, &tabs(&[1, 2]), false),
+            !merge(&mut entries, &tabs(&[1, 2]), false, 0.0),
             "the first tabs do not grow in"
         );
         assert!(entries.iter().all(|entry| entry.life == Life::Live));
-        assert!(merge(&mut entries, &tabs(&[1, 2, 3]), true));
+        assert!(merge(&mut entries, &tabs(&[1, 2, 3]), true, 0.0));
         assert_eq!(entries[2].life, Life::Entering);
-        assert!(merge(&mut entries, &tabs(&[1, 3]), true));
+        // Tab 2 closes when tab 3 has come 40% of the way in: tab 3 goes on from there, and does not start again at nothing.
+        assert!(merge(&mut entries, &tabs(&[1, 3]), true, 0.4));
         let lives: Vec<(u64, Life)> = entries
             .iter()
             .map(|entry| (entry.item.id, entry.life))
             .collect();
         assert_eq!(
             lives,
-            [(1, Life::Live), (2, Life::Leaving), (3, Life::Live)]
+            [(1, Life::Live), (2, Life::Leaving), (3, Life::Entering)]
         );
         assert_eq!(entries[1].presence(0.25), 0.75);
+        assert_eq!(
+            entries[2].presence(0.0),
+            0.4,
+            "no jump at the start of the new motion"
+        );
+        assert!((entries[2].presence(0.5) - 0.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_tab_still_leaving_when_another_goes_keeps_going_from_the_width_it_had() {
+        let tabs = |ids: &[u64]| ids.iter().map(|id| item(*id)).collect::<Vec<_>>();
+        let mut entries = Vec::new();
+        merge(&mut entries, &tabs(&[1, 2, 3]), false, 0.0);
+        assert!(merge(&mut entries, &tabs(&[1, 3]), true, 0.0));
+        // Half way through its shrinking, tab 3 closes too.
+        assert!(merge(&mut entries, &tabs(&[1]), true, 0.5));
+        let two = entries
+            .iter()
+            .find(|entry| entry.item.id == 2)
+            .expect("still on its way out");
+        assert_eq!(two.life, Life::Leaving);
+        assert_eq!(two.presence(0.0), 0.5, "it is as wide as it was drawn");
+        let three = entries
+            .iter()
+            .find(|entry| entry.item.id == 3)
+            .expect("on its way out");
+        assert_eq!(three.presence(0.0), 1.0);
+        assert_eq!(three.presence(1.0), 0.0);
     }
 
     #[test]
     fn reordering_is_not_a_motion() {
         let tabs = |ids: &[u64]| ids.iter().map(|id| item(*id)).collect::<Vec<_>>();
         let mut entries = Vec::new();
-        merge(&mut entries, &tabs(&[1, 2, 3]), false);
-        assert!(!merge(&mut entries, &tabs(&[3, 1, 2]), true));
+        merge(&mut entries, &tabs(&[1, 2, 3]), false, 0.0);
+        assert!(!merge(&mut entries, &tabs(&[3, 1, 2]), true, 0.0));
         let ids: Vec<u64> = entries.iter().map(|entry| entry.item.id).collect();
         assert_eq!(ids, [3, 1, 2]);
     }

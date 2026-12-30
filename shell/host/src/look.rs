@@ -4,8 +4,8 @@
 //! effects, which keeps hit tests on the card and lets the blur run on the GPU. [`Look`] is data a plugin builds from the
 //! design tokens; [`Look::apply`] writes it to a node.
 
-use crate::blur::{self, Blur};
 use crate::stage::{Fx, Nid, Result, Rgba, Stage, Val};
+use gnoblin::blur::{self, Settings as Blur};
 
 /// The most outer shadows, inset shadows and borders a node takes.
 const MOST_EACH: usize = 8;
@@ -117,7 +117,7 @@ impl Look {
             );
         }
         if caps.program {
-            effects.extend(self.blur.as_ref().and_then(blur::effect));
+            effects.extend(self.blur.as_ref().and_then(blur::plan).map(Fx::Blur));
         }
         if caps.background {
             effects.extend(self.background.map(|colour| Fx::Background { colour }));
@@ -212,7 +212,7 @@ mod tests {
                 Fx::Shadow { inset: true, .. } => "inset",
                 Fx::Border { .. } => "border",
                 Fx::Background { .. } => "background",
-                Fx::Program { .. } => "program",
+                Fx::Blur(_) => "program",
             })
             .collect()
     }

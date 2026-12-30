@@ -299,10 +299,10 @@ impl SmoothDamp {
         }
     }
 
-    fn adaptive_omega(&self) -> f32 {
-        let idle = self
-            .last_event
-            .map_or(f32::MAX, |event| freya_core::clock::elapsed(event).as_secs_f32());
+    fn adaptive_omega(&self, now: Instant) -> f32 {
+        let idle = self.last_event.map_or(f32::MAX, |event| {
+            now.saturating_duration_since(event).as_secs_f32()
+        });
         let omega = if idle > SETTLE_AFTER {
             SETTLE_OMEGA
         } else if self.motion_begin {
@@ -313,10 +313,10 @@ impl SmoothDamp {
         omega * speed_scale()
     }
 
-    /// Returns whether it has settled onto `target`.
-    fn advance(&mut self, target: Point2D, elapsed_seconds: f32) -> bool {
+    /// Returns whether it has settled onto `target`. `now` is the animation clock's time.
+    fn advance(&mut self, target: Point2D, elapsed_seconds: f32, now: Instant) -> bool {
         let omega = if self.adaptive {
-            self.adaptive_omega()
+            self.adaptive_omega(now)
         } else {
             2.0 / self.smooth_time
         };
@@ -399,16 +399,18 @@ impl ScrollController {
 
     fn start(&mut self, current: Point2D, velocity: Option<Vector2D>, smooth_time: f32) {
         let is_animating = self.task.read().is_some();
+        let animation_clock = AnimationClock::get();
         {
             let mut damp = self.damp.write();
             damp.smooth_time = smooth_time;
             damp.adaptive = velocity.is_none();
             if damp.adaptive {
-                let gap = damp
-                    .last_event
-                    .map_or(f32::MAX, |event| freya_core::clock::elapsed(event).as_secs_f32());
+                let now = animation_clock.now();
+                let gap = damp.last_event.map_or(f32::MAX, |event| {
+                    now.saturating_duration_since(event).as_secs_f32()
+                });
                 damp.motion_begin = !is_animating || gap > CONTINUOUS_WITHIN;
-                damp.last_event = Some(freya_core::clock::now());
+                damp.last_event = Some(now);
             }
             if let Some(velocity) = velocity {
                 damp.velocity = velocity;
@@ -423,25 +425,25 @@ impl ScrollController {
 
         let ticker = RenderingTicker::get();
         let platform = Platform::get().current_window();
-        let animation_clock = AnimationClock::get();
         let scroll_controller = *self;
         let mut damp = self.damp;
         let mut task = self.task;
 
         let animation_task = spawn(async move {
             platform.send(UserEvent::RequestRedraw);
-            let mut previous_frame = freya_core::clock::now();
+            let mut previous_frame = animation_clock.now();
 
             loop {
                 ticker.tick().await;
 
+                let now = animation_clock.now();
                 let elapsed_seconds = animation_clock
-                    .correct_elapsed_duration(freya_core::clock::elapsed(previous_frame))
+                    .correct_elapsed_duration(now.saturating_duration_since(previous_frame))
                     .as_secs_f32();
-                previous_frame = freya_core::clock::now();
+                previous_frame = now;
 
                 let target = scroll_controller.position();
-                let settled = damp.write().advance(target, elapsed_seconds);
+                let settled = damp.write().advance(target, elapsed_seconds, now);
                 if std::env::var_os("BINGUX_SCROLL_DEBUG").is_some() {
                     let d = damp.read();
                     eprintln!(

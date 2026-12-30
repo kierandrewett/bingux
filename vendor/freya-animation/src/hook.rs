@@ -1,12 +1,33 @@
 use std::{
     ops::Deref,
+    sync::OnceLock,
     time::Duration,
 };
 
 use freya_core::prelude::*;
 
-/// Bingux patch: the most one tick may add to an animation's clock, two frames at 60 Hz.
-const MAX_TICK: Duration = Duration::from_millis(34);
+/// Bingux patch: one step of an animation's clock, as a probe sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct Tick {
+    /// How many times the animation has been run (`UseAnimation::runs`), so the steps of two runs are told apart.
+    pub run: usize,
+    /// The time since the animation's last step (since it was run, for the first step, which counts for nothing).
+    pub wall: Duration,
+    /// What the step added to the animation's clock: `wall` (nothing for the first step), scaled by the animation clock's speed.
+    pub counted: Duration,
+    /// The animation's clock after the step, in milliseconds.
+    pub index: u128,
+    /// Whether this step ended the animation.
+    pub finished: bool,
+}
+
+static PROBE: OnceLock<fn(&Tick)> = OnceLock::new();
+
+/// Bingux patch: calls `probe` at every step of every animation of the process (once; a second call changes nothing). Off, a
+/// step costs one load.
+pub fn set_probe(probe: fn(&Tick)) {
+    let _ = PROBE.set(probe);
+}
 
 #[derive(Default, PartialEq, Clone, Debug)]
 pub struct AnimConfiguration {
@@ -270,30 +291,35 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
         let animation_task = spawn(async move {
             platform.send(UserEvent::RequestRedraw);
 
-            let mut index = 0u128;
-            let mut prev_frame = freya_core::clock::now();
+            let run_number = *runs.peek();
+            let mut elapsed_us = 0u128;
+            let mut prev_frame = animation_clock.now();
             let mut first_tick = true;
 
             loop {
                 // Wait for the event loop to tick
                 ticker.tick().await;
 
-                // Bingux patch: time between ticks is capped, and the first
-                // tick counts for nothing. The first tick comes after the frame
-                // that started the animation, which is often the heaviest (a
-                // page mounting), and an uncapped delta let one slow frame eat
-                // most of a 320 ms slide: the page jumped to its end. A hitch
-                // now delays the animation by a frame or two instead.
-                let measured = freya_core::clock::elapsed(prev_frame);
+                // Bingux patch: the animation follows the animation clock, not the frames. Every step adds the time that went by
+                // since the last one, however long the frame took, so a frame that took 170 ms lands the motion where its curve is
+                // 170 ms later instead of one tick further. The first tick counts for nothing: it comes after the frame that
+                // started the animation, which is often the heaviest (a page mounting), and the motion starts from the first
+                // frame that shows it.
+                let tick_at = animation_clock.now();
+                let wall = tick_at.saturating_duration_since(prev_frame);
+                prev_frame = tick_at;
                 let measured = if first_tick {
                     first_tick = false;
                     Duration::ZERO
                 } else {
-                    measured.min(MAX_TICK)
+                    wall
                 };
                 let elapsed = animation_clock.correct_elapsed_duration(measured);
 
-                index += elapsed.as_millis();
+                // Bingux patch: the clock is kept in microseconds and cut to milliseconds only to read it. Adding each tick cut to
+                // whole milliseconds lost the fraction of every frame (16 of 16.7 ms: a motion 4% too slow at 60 Hz, 14% at 144 Hz).
+                elapsed_us += elapsed.as_micros();
+                let index = elapsed_us / 1000;
 
                 let is_finished = {
                     let mut animated_value = animated_value.write();
@@ -303,6 +329,16 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
 
                     is_finished
                 };
+
+                if let Some(probe) = PROBE.get() {
+                    probe(&Tick {
+                        run: run_number,
+                        wall,
+                        counted: elapsed,
+                        index,
+                        finished: is_finished,
+                    });
+                }
 
                 if is_finished {
                     let delay = match on_finish {
@@ -322,7 +358,9 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
                         timer(delay).await;
                     }
 
-                    index = 0;
+                    elapsed_us = 0;
+                    // A delay before the next run is not time of the motion.
+                    prev_frame = animation_clock.now();
 
                     // Restart/reverse the animation
                     animated_value.write().prepare(direction);
@@ -330,8 +368,6 @@ impl<Animated: AnimatedValue> UseAnimation<Animated> {
 
                 // Request another redraw to move the animation forward
                 platform.send(UserEvent::RequestRedraw);
-
-                prev_frame = freya_core::clock::now();
             }
 
             is_running.set(false);

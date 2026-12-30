@@ -21,7 +21,8 @@ use freya_components::cache::AssetCacher;
 use freya_components::integration::integration;
 use freya_testing::TestingRunner;
 use freya_testing::prelude::{
-    KeyboardEventName, MouseEventName, PlatformEvent, TouchEventName, TouchPhase,
+    KeyboardEventName, MouseEventName, PlatformEvent, TouchEventName, TouchPhase, WheelEventName,
+    WheelSource,
 };
 
 use crate::nav::Location;
@@ -155,16 +156,16 @@ impl Snapshot {
     /// the test clock moves 16 ms. Nothing sleeps. With frames on, the step is recorded.
     ///
     /// Everything the app does with time reads that clock, so a step moves every animation, every hover delay and
-    /// every toast timeout by exactly 16 ms, the same on an idle machine as on a loaded one. An animation's tick is
-    /// capped at 34 ms (freya-animation's `MAX_TICK`): a step never gets near it.
+    /// every toast timeout by exactly 16 ms, the same on an idle machine as on a loaded one. An animation takes the
+    /// time that went by since its last tick (it is not capped), so a step of any length moves it by that length.
     pub fn step(&mut self) -> &mut Self {
         self.poll_n(FRAME, 1)
     }
 
     /// `times` turns of the app, the test clock moving `step` after each: what `TestingRunner::poll_n` does, with the
-    /// time that `poll_n` waits for passing on the test clock instead of the wall. A `step` longer than the animation
-    /// tick cap (34 ms) is how a test with a slowed [`animation_clock`](TestingRunner::animation_clock) makes every
-    /// frame the same length of motion. With frames on, every turn is recorded.
+    /// time that `poll_n` waits for passing on the test clock instead of the wall. A `step` other than 16 ms is how a test
+    /// with a slowed [`animation_clock`](TestingRunner::animation_clock) makes every frame the same length of motion.
+    /// With frames on, every turn is recorded.
     pub fn poll_n(&mut self, step: Duration, times: u32) -> &mut Self {
         for _ in 0..times {
             if self.wall {
@@ -184,17 +185,6 @@ impl Snapshot {
     pub fn poll(&mut self, step: Duration, duration: Duration) -> &mut Self {
         let turns = duration.as_nanos().div_ceil(step.as_nanos().max(1)).max(1);
         self.poll_n(step, turns as u32)
-    }
-
-    /// Lets `by` pass on the test clock with no turn of the app: what a test that sleeps for the clock to run out
-    /// does. The next turn runs whatever came due.
-    pub fn advance(&mut self, by: Duration) -> &mut Self {
-        if self.wall {
-            std::thread::sleep(by);
-        } else {
-            crate::clock::advance(by);
-        }
-        self
     }
 
     /// Whether work the window under test has handed to another thread is still out: a job of the task pool it
@@ -261,6 +251,38 @@ impl Snapshot {
             taken += 1;
         }
         self.drain_workers(duration.max(Duration::from_millis(50)));
+        self
+    }
+
+    /// One poll that took `by` on the test clock: the clock moves on and the app takes a turn, so the animations take the tick that
+    /// ended the last frame. The tick that ends this one is taken by the next. With no turn after it, `by` is how long a test
+    /// that sleeps for the clock to run out waits.
+    pub fn advance(&mut self, by: Duration) -> &mut Self {
+        if self.wall && !self.runner.animation_clock().is_manual() {
+            std::thread::sleep(by);
+        } else {
+            self.runner.animation_clock().advance(by);
+        }
+        self.runner.poll_n(Duration::ZERO, 1);
+        self
+    }
+
+    /// One frame that took `by` on the test clock: [`Snapshot::advance`], then the tick that ended it is taken too and the tree
+    /// is drawn again, so the frame shows every tick so far. A frame longer than a motion's frames skips ahead on its curve, as
+    /// it does on screen.
+    pub fn frame(&mut self, by: Duration) -> &mut Self {
+        self.advance(by);
+        self.runner.handle_events_immediately();
+        self.runner.sync_and_update();
+        self
+    }
+
+    /// Measurement only (the wall-clock harness): puts the app on the test clock, as every snapshot is without it. A snapshot
+    /// that is not on the wall clock is there already.
+    pub fn use_manual_time(&mut self) -> &mut Self {
+        if self.wall {
+            self.runner.animation_clock().use_manual_time();
+        }
         self
     }
 
@@ -544,6 +566,22 @@ impl Snapshot {
     pub fn scroll(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
         self.input(format!("scroll {x},{y},{dy}"));
         self.runner.scroll((x as f64, y as f64), (0.0, dy as f64));
+        self.runner.sync_and_update();
+        self.capture_frame();
+        self
+    }
+
+    /// One notch of a mouse wheel over a point: a line event of `dy` logical pixels (negative moves the content up).
+    /// A scroll view glides to where a notch sends it, on its spring; [`Snapshot::scroll`] sends the pixel deltas of a touchpad,
+    /// which a scroll view applies at once.
+    pub fn wheel_notch(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
+        self.input(format!("wheel_notch {x},{y},{dy}"));
+        self.runner.send_event(PlatformEvent::Wheel {
+            name: WheelEventName::Wheel,
+            scroll: (0.0, dy as f64).into(),
+            cursor: (x as f64, y as f64).into(),
+            source: WheelSource::Line,
+        });
         self.runner.sync_and_update();
         self.capture_frame();
         self

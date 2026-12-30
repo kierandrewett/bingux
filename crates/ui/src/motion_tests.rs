@@ -1,7 +1,8 @@
 //! Reveal, frame by frame: the height of a revealed block through an open, a
-//! close and a close that is turned around half way. Each test steps the
-//! headless app one frame of 16 ms of motion at a time and reads where the box
-//! below the reveal sits.
+//! close and a close that is turned around half way. Each test drives the
+//! headless app on the animation clock's manual time, one frame of motion at a
+//! time, and reads where the box below the reveal sits. The machine's load
+//! decides nothing: a frame is as long as the test says.
 
 use std::time::Duration;
 
@@ -11,14 +12,8 @@ use super::*;
 use crate::snapshot::Snapshot;
 use crate::theme::provide_tokens;
 
-const FRAME: Duration = Duration::from_millis(16);
-/// What one step of the animation clock moves every animation by, in milliseconds: the animation
-/// counts whole milliseconds, so this is the 34 ms tick cap at [`SPEED`], 16.5 ms, cut to 16.
-const SPEED: f32 = 0.4853;
-/// The wall time of a frame: longer than the 34 ms tick cap, so the cap decides how far an
-/// animation moves, not the load of the machine (a frame that took 50 ms moves it as far as one
-/// that took 40).
-const WALL: Duration = Duration::from_millis(40);
+/// A frame at 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
 const SIZE: (f32, f32) = (400.0, 500.0);
 /// The header that toggles the reveal.
 const HEADER: f32 = 40.0;
@@ -65,7 +60,7 @@ impl Component for Scene {
 fn shot(start_open: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || Scene { start_open }.into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
@@ -85,19 +80,15 @@ fn click_header(shot: &mut Snapshot) {
     shot.click(50.0, HEADER / 2.0);
 }
 
-/// The marker's top edge after each of `frames` frames of 16 ms of motion, whatever the load of
-/// the machine.
+/// One frame that took `by` on the manual clock. Returns the marker's top edge.
+fn frame(shot: &mut Snapshot, by: Duration) -> f32 {
+    shot.frame(by);
+    marker_top(shot)
+}
+
+/// The marker's top edge after each of `frames` frames of 60 Hz motion.
 fn run(shot: &mut Snapshot, frames: usize) -> Vec<f32> {
-    (0..frames)
-        .map(|_| {
-            shot.poll_n(WALL, 1);
-            // The tick that `poll_n` ended with is taken by the animations on the next poll: run
-            // it, so the frame shows every tick so far.
-            shot.runner().handle_events_immediately();
-            shot.runner().sync_and_update();
-            marker_top(shot)
-        })
-        .collect()
+    (0..frames).map(|_| frame(shot, FRAME)).collect()
 }
 
 #[test]
@@ -257,7 +248,7 @@ impl Component for ExpanderScene {
 fn expander(start_open: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || ExpanderScene { start_open }.into(), SIZE);
     shot.settle(Duration::from_millis(100));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
@@ -469,5 +460,318 @@ mod strips {
                 None,
             );
         }
+    }
+}
+
+/// A crossfade whose child is swapped while it is still fading: every child goes on from the opacity it was drawn at.
+mod crossfades {
+    use super::*;
+
+    fn child(width: f32) -> Element {
+        rect().width(Size::px(width)).height(Size::px(10.0)).into()
+    }
+
+    /// The opacities of the shown child and of the leaving ones at `progress`, and what that leaves for the next swap.
+    fn at(fades: &mut Fades, progress: f32) -> (f32, Vec<f32>) {
+        let (shown, leaving) = fades.drawn_at(progress);
+        (
+            shown,
+            leaving.into_iter().map(|(_, opacity)| opacity).collect(),
+        )
+    }
+
+    fn fades(first: &Element) -> Fades {
+        Fades {
+            shown: first.clone(),
+            leaving: Vec::new(),
+            drawn_shown: 1.0,
+            drawn_leaving: Vec::new(),
+            swaps: 0,
+            hold: (0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn a_swap_fades_the_old_child_out_as_the_new_one_comes_in() {
+        let (a, b) = (child(10.0), child(20.0));
+        let mut fades = fades(&a);
+        fades.swap(&b, (10.0, 10.0));
+        assert_eq!(at(&mut fades, 0.0), (0.0, vec![1.0]));
+        assert_eq!(at(&mut fades, 0.25), (0.25, vec![0.75]));
+        assert_eq!(at(&mut fades, 1.0), (1.0, vec![]));
+        assert_eq!(fades.hold, (0.0, 0.0), "the held size is let go at the end");
+    }
+
+    #[test]
+    fn a_child_that_comes_mid_swap_goes_on_from_every_opacity_on_screen() {
+        let (a, b, c) = (child(10.0), child(20.0), child(30.0));
+        let mut fades = fades(&a);
+        fades.swap(&b, (10.0, 10.0));
+        // Drawn 40% of the way: b at 0.4, a at 0.6.
+        let before = at(&mut fades, 0.4);
+        assert_eq!(before.0, 0.4);
+        fades.swap(&c, (20.0, 10.0));
+        // The instant c comes: c is nothing, b is as drawn, a is as drawn.
+        let after = at(&mut fades, 0.0);
+        assert_eq!(after.0, 0.0);
+        assert_eq!(after.1.len(), 2);
+        assert!(
+            (after.1[0] - 0.6).abs() < 1e-6,
+            "a goes on from 0.6: {after:?}"
+        );
+        assert!(
+            (after.1[1] - 0.4).abs() < 1e-6,
+            "b goes on from 0.4: {after:?}"
+        );
+        // Both go down from where they were, c comes up, and the sum of what is drawn never jumps.
+        let half = at(&mut fades, 0.5);
+        assert!((half.1[0] - 0.3).abs() < 1e-6 && (half.1[1] - 0.2).abs() < 1e-6);
+        assert_eq!(half.0, 0.5);
+        assert_eq!(at(&mut fades, 1.0), (1.0, vec![]));
+    }
+
+    #[test]
+    fn a_child_that_goes_back_while_it_fades_in_comes_in_from_where_it_was() {
+        let (a, b) = (child(10.0), child(20.0));
+        let mut fades = fades(&a);
+        fades.swap(&b, (10.0, 10.0));
+        at(&mut fades, 0.5);
+        // a is asked for again at half: it fades in from nothing, b leaves from its 0.5, and nothing already drawn jumps (a's own
+        // 0.5 leaves with it).
+        fades.swap(&a, (20.0, 10.0));
+        let now = at(&mut fades, 0.0);
+        assert_eq!(now.0, 0.0);
+        assert!(
+            now.1.iter().all(|opacity| *opacity <= 0.5 + 1e-6),
+            "{now:?}"
+        );
+    }
+}
+
+/// What is inside an element with an opacity is faded as one picture: where two children overlap, the one over the other shows
+/// the other through the fade only once.
+mod group_opacity {
+    use super::*;
+    use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
+
+    #[derive(PartialEq, Clone, Copy)]
+    struct Cards;
+
+    impl Component for Cards {
+        fn render(&self) -> impl IntoElement {
+            let _tokens = provide_tokens();
+            rect().expanded().background(Color::WHITE).child(
+                rect()
+                    .width(Size::px(100.0))
+                    .height(Size::px(100.0))
+                    .opacity(0.5)
+                    .child(
+                        rect()
+                            .width(Size::px(100.0))
+                            .height(Size::px(100.0))
+                            .background(Color::from_rgb(255, 0, 0)),
+                    )
+                    .child(
+                        rect()
+                            .position(Position::new_absolute().top(25.0).left(25.0))
+                            .width(Size::px(50.0))
+                            .height(Size::px(50.0))
+                            .background(Color::from_rgb(0, 0, 255)),
+                    ),
+            )
+        }
+    }
+
+    /// A card that fades with a shadow around what is inside it, which reaches out past the card.
+    #[derive(PartialEq, Clone, Copy)]
+    struct Shadowed;
+
+    impl Component for Shadowed {
+        fn render(&self) -> impl IntoElement {
+            let _tokens = provide_tokens();
+            rect()
+                .expanded()
+                .background(Color::WHITE)
+                .padding(60.0)
+                .child(
+                    rect()
+                        .width(Size::px(40.0))
+                        .height(Size::px(40.0))
+                        .opacity(0.5)
+                        .child(
+                            rect()
+                                .width(Size::px(40.0))
+                                .height(Size::px(40.0))
+                                .background(Color::BLACK)
+                                .shadow(
+                                    Shadow::new()
+                                        .position(ShadowPosition::Normal)
+                                        .blur(0.0)
+                                        .spread(20.0)
+                                        .color(Color::BLACK),
+                                ),
+                        ),
+                )
+        }
+    }
+
+    fn pixel(png: &[u8], x: usize, y: usize) -> [u8; 3] {
+        let image = SkImage::from_encoded(SkData::new_copy(png)).expect("the frame decodes");
+        let mut surface =
+            raster_n32_premul((image.width(), image.height())).expect("a surface to read from");
+        surface.canvas().draw_image(&image, (0, 0), None);
+        let info = surface.canvas().image_info();
+        let row = info.min_row_bytes();
+        let mut bytes = vec![0u8; info.compute_byte_size(row)];
+        assert!(surface.canvas().read_pixels(&info, &mut bytes, row, (0, 0)));
+        let at = y * row + x * 4;
+        [bytes[at + 2], bytes[at + 1], bytes[at]]
+    }
+
+    #[test]
+    fn a_child_over_another_in_a_faded_card_is_faded_once() {
+        let mut shot = Snapshot::new(|| Cards.into(), (200.0, 200.0));
+        shot.settle(Duration::from_millis(100));
+        let png = shot.runner().render();
+        let near =
+            |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 3);
+        assert!(
+            near(pixel(&png, 10, 10), [255, 127, 127]),
+            "red at half: {:?}",
+            pixel(&png, 10, 10)
+        );
+        // Blue over red, the whole card at half over white: half blue and half white. Faded one by one, the blue would show a
+        // quarter of the red through it.
+        assert!(
+            near(pixel(&png, 50, 50), [127, 127, 255]),
+            "blue at half: {:?}",
+            pixel(&png, 50, 50)
+        );
+    }
+
+    #[test]
+    fn a_shadow_that_reaches_past_a_faded_card_is_in_the_group() {
+        let mut shot = Snapshot::new(|| Shadowed.into(), (200.0, 200.0));
+        shot.settle(Duration::from_millis(100));
+        let png = shot.runner().render();
+        let near =
+            |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 3);
+        // The card is (60, 60) to (100, 100); the shadow goes 20 px past it. Ten pixels outside the card is shadow at half.
+        assert!(
+            near(pixel(&png, 50, 80), [127, 127, 127]),
+            "shadow outside the card, at half: {:?}",
+            pixel(&png, 50, 80)
+        );
+        assert!(
+            near(pixel(&png, 80, 80), [127, 127, 127]),
+            "inside the card, at half: {:?}",
+            pixel(&png, 80, 80)
+        );
+        assert!(
+            near(pixel(&png, 30, 80), [255, 255, 255]),
+            "past the shadow: {:?}",
+            pixel(&png, 30, 80)
+        );
+    }
+}
+
+/// The motion runs on time, not on frames: a frame that takes longer than the others lands where the curve is at the time it
+/// ends, and a motion lasts its time on the clock however many frames it is drawn in.
+mod time_true {
+    use super::*;
+
+    /// How long the reveal takes (`MOVE_MS`, before reduced motion).
+    const MOTION_MS: f32 = MOVE_MS as f32;
+
+    /// The share of the reveal's height at `elapsed` of its motion: the quad out curve.
+    fn share(elapsed: Duration) -> f32 {
+        let done = (elapsed.as_secs_f32() * 1000.0 / MOTION_MS).min(1.0);
+        1.0 - (1.0 - done) * (1.0 - done)
+    }
+
+    /// Presses the header of a closed reveal and draws frames until it has moved: the frame the motion counts from is the one
+    /// before, so the motion has gone on for one frame now. Returns what it has gone on for.
+    fn begin(shot: &mut Snapshot) -> Duration {
+        click_header(shot);
+        for _ in 0..8 {
+            if frame(shot, FRAME) > HEADER + 0.01 {
+                return FRAME;
+            }
+        }
+        panic!("the reveal did not start to open");
+    }
+
+    fn assert_near(top: f32, elapsed: Duration, what: &str) {
+        let want = HEADER + BODY * share(elapsed);
+        assert!(
+            (top - want).abs() < 1.5,
+            "{what}: the edge is at {top}, the curve says {want} at {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_of_60_hz_lands_on_the_curve() {
+        let mut shot = shot(false);
+        let mut elapsed = begin(&mut shot);
+        for number in 0..4 {
+            elapsed += FRAME;
+            assert_near(frame(&mut shot, FRAME), elapsed, &format!("frame {number}"));
+        }
+    }
+
+    #[test]
+    fn a_slow_frame_skips_ahead_to_the_curve_at_the_time_it_ends() {
+        let mut shot = shot(false);
+        let mut elapsed = begin(&mut shot);
+        // 60 ms is longer than any one tick may count in a capped clock: the edge must still be where 60 ms more puts it.
+        elapsed += Duration::from_millis(60);
+        assert_near(
+            frame(&mut shot, Duration::from_millis(60)),
+            elapsed,
+            "a frame of 60 ms",
+        );
+        elapsed += Duration::from_millis(30);
+        assert_near(
+            frame(&mut shot, Duration::from_millis(30)),
+            elapsed,
+            "a frame of 30 ms",
+        );
+    }
+
+    #[test]
+    fn a_frame_of_170_ms_ends_the_motion() {
+        let mut shot = shot(false);
+        begin(&mut shot);
+        let top = frame(&mut shot, Duration::from_millis(170));
+        assert_eq!(top, HEADER + BODY, "170 ms is longer than the motion");
+    }
+
+    #[test]
+    fn a_motion_lasts_its_time_on_the_clock_whatever_the_frames() {
+        // 50 ms frames: the motion is 160 ms long and has counted one frame of 60 Hz already, so three more end it.
+        let mut shot = shot(false);
+        begin(&mut shot);
+        let tops: Vec<f32> = (0..3)
+            .map(|_| frame(&mut shot, Duration::from_millis(50)))
+            .collect();
+        assert_eq!(
+            *tops.last().unwrap(),
+            HEADER + BODY,
+            "three frames of 50 ms end a motion of 160 ms: {tops:?}"
+        );
+    }
+
+    #[test]
+    fn the_speed_of_the_clock_scales_the_time_and_skipping_ahead_keeps_it_true() {
+        // A clock at half speed: a frame of 60 ms is 30 ms of motion, and is not cut to the frame of a fast clock.
+        let mut shot = shot(false);
+        let mut elapsed = begin(&mut shot);
+        shot.runner().animation_clock().set_speed(0.5);
+        elapsed += Duration::from_millis(30);
+        assert_near(
+            frame(&mut shot, Duration::from_millis(60)),
+            elapsed,
+            "a frame of 60 ms at half speed",
+        );
     }
 }

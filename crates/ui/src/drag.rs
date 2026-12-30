@@ -26,14 +26,8 @@ use freya::prelude::*;
 /// A point in window coordinates, in logical pixels.
 pub type Point = (f32, f32);
 
-/// The longest a frame is taken to last: 34 ms, the cap freya-animation
-/// puts on a tick (its `MAX_TICK`). A frame that took longer (a loaded
-/// machine, a stalled window, a debugger) advances an animation by this much
-/// and no more, so a drag's settle and every other motion of the app move
-/// alike when frames come late.
-const LONGEST_FRAME: Duration = Duration::from_millis(34);
-/// Frames are asked for this often. Freya has no per-frame callback for a
-/// component, so this is a timer a little under a 60 Hz frame.
+/// The longest step a drag's physics is given at once, a frame at 60 Hz: a frame that took longer (a loaded machine, a stalled
+/// window, a debugger) is run as several steps of this length, so the settle keeps up with the clock and a spring stays stable.
 pub const FRAME: Duration = Duration::from_millis(16);
 
 /// A drag in progress, or not. Clone it into each handler.
@@ -181,6 +175,18 @@ impl PointerDrag {
     }
 }
 
+/// The animation clock's time now, to be kept as the zero of a gesture's clock (`use_hook(clock_now)`).
+pub(crate) fn clock_now() -> Instant {
+    AnimationClock::get().now()
+}
+
+/// How long the animation clock has run since `epoch`: the time a gesture's pointer events happened at, from which its speed is
+/// taken. It is the system's time in a window and the manual time in a test, so a gesture that a test drives frame by frame has
+/// the speed the frames say. Call it from an event handler or during render.
+pub(crate) fn clock_since(epoch: Instant) -> Duration {
+    clock_now().saturating_duration_since(epoch)
+}
+
 /// A frame clock for what a drag animates. Clone it into each handler.
 #[derive(Clone)]
 pub struct Frames {
@@ -198,27 +204,39 @@ pub fn use_frames() -> Frames {
 }
 
 impl Frames {
-    /// Call `tick` with the seconds of motion the last frame stands for,
-    /// about every [`FRAME`], until it returns false: the time the frame took,
-    /// at most [`LONGEST_FRAME`], at the speed of the animation clock. Does
-    /// nothing when the clock is already running: the running `tick` stays,
-    /// so call it with the same work each time. The loop stops with the
-    /// component.
+    /// Call `tick` with the seconds of motion each frame stands for, once a frame, until it returns false: the time the frame took
+    /// on the animation clock, at the speed of the clock. A frame that took longer than [`FRAME`] calls `tick` several times in a
+    /// row, each with at most [`FRAME`], so the motion keeps up with the clock instead of slowing with the frames, and a spring
+    /// is never stepped by more than it is stable for. Does nothing when the clock is already running: the running `tick` stays,
+    /// so call it with the same work each time. The loop stops with the component.
     pub fn run(&self, mut tick: impl FnMut(f32) -> bool + 'static) {
         if self.running.replace(true) {
             return;
         }
         let running = self.running.clone();
         let clock = self.clock.clone();
+        let ticker = RenderingTicker::get();
+        let window = Platform::get().current_window();
         spawn(async move {
-            let mut last = crate::clock::now();
+            let mut last = clock.now();
             loop {
-                timer(FRAME).await;
-                let now = crate::clock::now();
-                let took = now.duration_since(last).min(LONGEST_FRAME);
-                let seconds = clock.correct_elapsed_duration(took).as_secs_f32();
+                // A frame must come even if the last one changed nothing.
+                window.request_redraw();
+                ticker.tick().await;
+                let now = clock.now();
+                let took = now.saturating_duration_since(last);
                 last = now;
-                if !tick(seconds) {
+                let mut left = clock.correct_elapsed_duration(took).as_secs_f32();
+                let step = clock.correct_elapsed_duration(FRAME).as_secs_f32();
+                let going = loop {
+                    let seconds = left.min(step);
+                    left -= seconds;
+                    let going = tick(seconds);
+                    if !going || left <= 0.0 {
+                        break going;
+                    }
+                };
+                if !going {
                     break;
                 }
             }

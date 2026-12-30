@@ -23,12 +23,6 @@ use crate::window::WindowHost;
 
 const NAMES: [&str; 4] = ["Sound", "Network", "Power", "Keyboard"];
 const FRAME: Duration = Duration::from_millis(16);
-/// What one step of the animation clock moves every animation by, in milliseconds: the animation
-/// counts whole milliseconds, so this is the 34 ms tick cap at [`SPEED`], 16.5 ms, cut to 16.
-const SPEED: f32 = 0.4853;
-/// The wall time of a [`steady`] frame: longer than the 34 ms tick cap, so the cap decides how far
-/// an animation moves, not the load of the machine.
-const WALL: Duration = Duration::from_millis(40);
 const DESKTOP: (f32, f32) = (900.0, 560.0);
 const PHONE: (f32, f32) = (390.0, 800.0);
 const AFTER: &str = "After the list";
@@ -240,24 +234,20 @@ fn grip(shot: &mut Snapshot, name: &str) -> Grip {
 }
 
 fn frames(shot: &mut Snapshot, count: u32) {
-    if shot.runner().animation_clock().speed() < 1.0 {
+    if shot.runner().animation_clock().is_manual() {
         for _ in 0..count {
-            shot.poll_n(WALL, 1);
-            // The tick that `poll_n` ended with is taken by the animations on the next poll: run
-            // it, so the frame shows every tick so far.
-            shot.runner().handle_events_immediately();
-            shot.runner().sync_and_update();
+            shot.frame(FRAME);
         }
     } else {
         shot.poll_n(FRAME, count);
     }
 }
 
-/// From here on [`frames`] are steps of the animation clock, each one 16 ms of motion whatever the
-/// load of the machine: a drag moves the row by the time since the last frame (capped at 34 ms),
-/// so frames of the load's making are not the frames a test that reads each one is about.
+/// From here on [`frames`] are frames of 16 ms on the animation clock's manual time, whatever the load of the machine: a drag
+/// moves the row by the time since the last frame, so frames of the load's making are not the frames a test that reads each one
+/// is about.
 fn steady(shot: &mut Snapshot) {
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
 }
 
 /// The accent drop line: a 2 px band wider than 100 px below the list's first row.

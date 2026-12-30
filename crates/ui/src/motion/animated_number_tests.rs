@@ -16,11 +16,8 @@ use crate::snapshot::Snapshot;
 use crate::theme::{Scheme, SharedTokens, Tokens};
 use crate::typography::{CAPTION, HERO};
 
-/// The wall time of a frame, longer than the clock's 34 ms tick cap.
-const STEP: Duration = Duration::from_millis(40);
-/// The clock's speed that makes a capped 34 ms tick 16.5 ms, cut to 16: every
-/// frame moves every animation by exactly 16 ms.
-const SPEED: f32 = 0.4853;
+/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+const STEP: Duration = Duration::from_millis(16);
 const SIZE: (f32, f32) = (420.0, 90.0);
 /// The frames a roll of [`ROLL_MS`] needs, and a couple more.
 const ROLL_FRAMES: usize = (ROLL_MS as usize).div_ceil(16) + 3;
@@ -106,14 +103,13 @@ fn shot(scene: Scene) -> Snapshot {
 fn shot_sized(scene: Scene, size: (f32, f32)) -> Snapshot {
     let mut shot = Snapshot::new(move || scene.clone().into(), size);
     shot.settle(Duration::from_millis(200));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
-/// One frame: a wait past the tick cap, so the animation clock moves by the
-/// same 16 ms every time, whatever else the machine is doing.
+/// One frame: the same 16 ms of animation every time, whatever else the machine is doing.
 fn frame(shot: &mut Snapshot) {
-    shot.poll_n(STEP, 1);
+    shot.advance(STEP);
 }
 
 /// Enough frames for every roll to have finished.

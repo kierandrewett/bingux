@@ -136,6 +136,8 @@ pub struct Plugin {
     dock: RefCell<Dock>,
     backend: Rc<dyn Backend>,
     host: Host,
+    /// The `minimise_target` last written to each window, so a window is written when its tile moved.
+    targets: RefCell<std::collections::BTreeMap<u64, [f64; 4]>>,
     strip: State<DockStrip>,
     /// Whether the strip is drawn in the flat palette: the renderer has no blur, as under the QML's software rendering.
     flat: State<bool>,
@@ -162,6 +164,8 @@ pub struct Plugin {
     ready: Option<Ready>,
     /// The dock's top edge as the other plugins read it (`bingux_shell_host::dock_edge`), once the plugin runs.
     edge: RefCell<Option<Publisher>>,
+    /// Whether starting the publisher was refused (a core that predates exports): it is not tried, and not logged, on every change.
+    edge_refused: Cell<bool>,
 }
 
 thread_local! {
@@ -235,6 +239,7 @@ impl Plugin {
             dock: RefCell::new(dock),
             backend,
             host: host.clone(),
+            targets: RefCell::default(),
             strip,
             flat: State::create_global(false),
             surfaces: RefCell::new(Surfaces {
@@ -261,6 +266,7 @@ impl Plugin {
             last_turn: Cell::new(Instant::now()),
             ready,
             edge: RefCell::new(None),
+            edge_refused: Cell::new(false),
         })
     }
 
@@ -794,6 +800,35 @@ impl Plugin {
         lap("folder");
         self.sync_drag_icon(now);
         lap("drag");
+        self.publish_minimise_targets(now);
+    }
+
+    /// Tells each window where its tile is (`minimise_target`), so a window that minimises shrinks toward its item and one that is
+    /// restored grows from it. A window is written when its tile moved, and a window whose group has no tile has its target cleared.
+    fn publish_minimise_targets(&self, now: Instant) {
+        let wanted: std::collections::BTreeMap<u64, [f64; 4]> = self
+            .dock
+            .borrow()
+            .minimise_targets(now)
+            .into_iter()
+            .map(|(window, rect)| (window.0, rect))
+            .collect();
+        let mut held = self.targets.borrow_mut();
+        for (window, rect) in &wanted {
+            if held.get(window) != Some(rect) {
+                let _ = self
+                    .host
+                    .node(gnoblin::tree::NodeId(*window))
+                    .set("minimise_target", rect.to_vec());
+            }
+        }
+        for window in held.keys().filter(|window| !wanted.contains_key(window)) {
+            let _ = self
+                .host
+                .node(gnoblin::tree::NodeId(*window))
+                .set("minimise_target", Vec::<f64>::new());
+        }
+        *held = wanted;
     }
 
     fn carry_out(self: &Rc<Self>, effect: Effect, now: Instant) {
@@ -1029,12 +1064,16 @@ impl Plugin {
         let mut published = self.edge.borrow_mut();
         match published.as_ref() {
             Some(publisher) => publisher.set(edge),
+            None if self.edge_refused.get() => {}
             None => match Publisher::start(&self.host, edge) {
                 Ok(publisher) => *published = Some(publisher),
-                Err(error) => self.host.say(
-                    LogLevel::Warn,
-                    &format!("dock: the edge of the dock cannot be published: {error}"),
-                ),
+                Err(error) => {
+                    self.edge_refused.set(true);
+                    self.host.say(
+                        LogLevel::Warn,
+                        &format!("dock: the edge of the dock cannot be published: {error}"),
+                    );
+                }
             },
         }
     }

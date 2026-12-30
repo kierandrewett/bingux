@@ -1,8 +1,7 @@
 //! A popup sheet on a phone, rendered frame by frame.
 //!
-//! The animation clock runs slow and each step waits longer than the
-//! animation's 34 ms tick cap, so every step moves the animation by the same
-//! fixed 16 ms whatever the machine's load, and the table of where the sheet
+//! The animation clock stands on its manual time and each step is a frame of 16 ms on it, so every step moves the animation by the
+//! same 16 ms whatever the machine's load, and the table of where the sheet
 //! is at each step is the same on every run. The sheet's place is the top of
 //! its title, in pixels from where it rests; the scrim is the opacity of the
 //! box that covers the window.
@@ -24,10 +23,8 @@ use crate::window::{
 };
 
 const PHONE: (f32, f32) = (390.0, 800.0);
-/// What the animation moves each step, in milliseconds (the 34 ms tick cap at
-/// the clock's speed, cut to whole milliseconds).
+/// What the animation moves each step, in milliseconds: a frame at 60 Hz on the manual time.
 const STEP_MS: u64 = 16;
-const SPEED: f32 = 0.4853;
 const TITLE: &str = "Wi-Fi";
 
 #[derive(PartialEq)]
@@ -79,13 +76,13 @@ impl Component for Body {
 fn start() -> Snapshot {
     let mut shot = Snapshot::new(|| Root.into_element(), PHONE);
     shot.settle(Duration::from_millis(900));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
-/// One step of the animation clock.
+/// One step of the animation clock: a frame of [`STEP_MS`] on the manual time.
 fn step(shot: &mut Snapshot) {
-    shot.poll_n(Duration::from_millis(40), 1);
+    shot.advance(Duration::from_millis(STEP_MS));
 }
 
 /// The top of the sheet's title, `NAN` when there is none.
@@ -648,12 +645,12 @@ fn closing_a_sheet_half_way_up_turns_round_where_it_is() {
         before <= fastest_up + 0.01,
         "{before} at the turn, {fastest_up} on the way up"
     );
-    // It retraces the same path down: the open's mirror, at the same speed.
-    let mirror = if path[turn + 1] == path[turn] {
-        turn + 1
-    } else {
-        turn
-    };
+    // It retraces the same path down: the open's mirror, at the same speed. The close starts as the open did, with the frames its
+    // first tick counts for nothing and the tick that comes a step late: the sheet holds where it turned for as many frames.
+    let mut mirror = turn;
+    while path[mirror + 1] == path[turn] {
+        mirror += 1;
+    }
     for j in 1..=6 {
         let (down, up) = (path[mirror + j], path[turn - j]);
         assert!(

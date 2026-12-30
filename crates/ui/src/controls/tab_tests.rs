@@ -1476,38 +1476,39 @@ fn selected(shot: &mut Snapshot) -> String {
         .unwrap_or_default()
 }
 
-/// Lets every motion and timer of the strip end: 15 [`frame`]s, 600 ms of wall time and 510 ms of
-/// motion at the normal speed. A wait of wall time alone is not enough on a loaded machine: every
-/// frame moves a motion by at most the capped tick, so 500 ms of a machine that draws a frame in
-/// 150 ms moves a motion by about 100 ms, short of the 160 ms of a tab's. Counted frames give the
-/// motion its time on any machine, and each takes at least its wall time, so every timer ends too.
+/// Lets every motion of the strip end: 15 [`frame`]s are 240 ms of the manual time, longer than the 160 ms of a tab's motion,
+/// whatever the machine does.
 fn rest(shot: &mut Snapshot) {
     for _ in 0..15 {
         frame(shot);
     }
 }
 
-/// What one step of the animation clock moves every animation by, in milliseconds: the animation
-/// counts whole milliseconds, so this is the 34 ms tick cap at [`SPEED`], 16.5 ms, cut to 16.
-const SPEED: f32 = 0.4853;
-/// The wall time of a [`frame`]: longer than the 34 ms tick cap, so the cap decides how far an
-/// animation moves, not the load of the machine (a frame that took 50 ms moves it as far as one
-/// that took 40).
-const WALL: Duration = Duration::from_millis(40);
+/// A frame at 60 Hz, nearly: 16 ms of motion at the clock's normal speed.
+const STEP: Duration = Duration::from_millis(16);
 
-/// A slow animation clock: one [`frame`] is 3 ms of motion, so the 160 ms motion of a tab takes
-/// about 50 frames, 2 s of wall time. A starved machine runs the motion like this: every frame
-/// moves it by at most the capped tick, so the motion takes longer than its time on the wall clock.
+/// A slow animation clock: one [`slow_frame`] is 3.4 ms of motion, so the 160 ms motion of a tab takes about 50 frames. A
+/// tab's motion runs like this when the animation clock is slowed down.
 const SLOW: f32 = 0.1;
+/// The length of a [`slow_frame`] on the manual time.
+const SLOW_STEP: Duration = Duration::from_millis(34);
 
-/// One frame of 16 ms of motion whatever the load of the machine, once the animation clock is at
-/// [`SPEED`]: a test that limits the size of a step needs the step not to be the load's.
+/// One frame of [`STEP`] on the manual time, whatever the load of the machine: a test that limits the size of a step needs the
+/// step not to be the load's.
 fn frame(shot: &mut Snapshot) {
-    shot.poll_n(WALL, 1);
-    // The tick that `poll_n` ended with is taken by the animations on the next poll: run it, so
-    // the frame shows every tick so far.
-    shot.runner().handle_events_immediately();
-    shot.runner().sync_and_update();
+    frame_of(shot, STEP);
+}
+
+/// One frame of [`SLOW_STEP`], which at [`SLOW`] moves a motion by 3.4 ms.
+fn slow_frame(shot: &mut Snapshot) {
+    frame_of(shot, SLOW_STEP);
+}
+
+fn frame_of(shot: &mut Snapshot, by: Duration) {
+    if !shot.runner().animation_clock().is_manual() {
+        shot.use_manual_time();
+    }
+    shot.frame(by);
 }
 
 fn centre(area: &Area) -> (f32, f32) {
@@ -2203,7 +2204,7 @@ fn closing_a_tab_with_its_button_shrinks_it_away_and_the_others_widen() {
     // The selected tab shows its close button.
     let close = close_buttons(&mut shot)[0];
     let before = named(&mut shot, "Tab")[1].width();
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot.click(
         close.min_x() + close.width() / 2.0,
         close.min_y() + close.height() / 2.0,
@@ -2242,6 +2243,7 @@ fn closing_a_tab_with_its_button_shrinks_it_away_and_the_others_widen() {
 fn a_closing_tab_shrinks_all_the_way_away_when_the_motion_runs_slower_than_the_wall_clock() {
     let mut shot = live(600.0);
     let close = close_buttons(&mut shot)[0];
+    shot.use_manual_time();
     shot.runner().animation_clock().set_speed(SLOW);
     shot.click(
         close.min_x() + close.width() / 2.0,
@@ -2250,7 +2252,7 @@ fn a_closing_tab_shrinks_all_the_way_away_when_the_motion_runs_slower_than_the_w
     let mut widest_gap = 0.0_f32;
     let mut last_end: Option<f32> = None;
     for _ in 0..80 {
-        frame(&mut shot);
+        slow_frame(&mut shot);
         let end = named(&mut shot, "Tab").last().unwrap().max_x();
         if let Some(last) = last_end {
             widest_gap = widest_gap.max((end - last).abs());

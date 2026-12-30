@@ -202,9 +202,32 @@ you can see. The rule for an application: **nothing on the UI thread waits.**
   moment the data lands. Put any element that contains a hook (a focus stop, a
   card, a swatch) in a `Component` of its own, not in a plain function called
   from a page's `render`.
-- Animations are paced by frames: a tick adds at most 34 ms to an animation's
-  clock (the vendored `freya-animation`), so a slow frame delays a slide by a
-  frame instead of skipping it.
+- Animations follow the clock, not the frames: every tick adds the time that went by since the last one, however long the frame
+  took (the vendored `freya-animation`), so a frame that took 170 ms lands a motion where its curve is 170 ms later and a motion
+  lasts its time on a loaded machine as on an idle one. The first tick of a run counts for nothing (it follows the frame that
+  mounted the thing that moves, often the heaviest), so a motion is timed from the first frame that shows it. The clock is kept in
+  microseconds (a 16.7 ms frame counts 16.7 ms, not 16) and every animation reads its frame times from `AnimationClock::now`,
+  which a test puts on a manual time (`use_manual_time`, `advance`; `Snapshot::use_manual_time` and `Snapshot::frame` for a
+  headless window, `EmbedRoot::animation_clock` for a root): a frame of motion is then exactly the time the test gives it,
+  whatever the machine is doing. Physics that is stepped (a drag's settle, `drag::Frames`) is given a long frame as several steps
+  of at most 16 ms, so it keeps up with the clock and stays stable; the scroll spring is solved exactly for any step. A test sends a
+  mouse wheel's notch with `Snapshot::wheel_notch` (a line event, which a scroll view glides to on that spring) and a touchpad's
+  delta with `Snapshot::scroll` (a pixel event, which a scroll view applies at once): only the notch goes through the spring.
+- A shell plugin's frames are painted at the start of the compositor's refreshes, not on a timer of their own
+  (`design/shell.md`, "Frame pacing").
+- An element's opacity fades what is inside it as one picture: the renderer opens one layer for the element and composes it once
+  (`render_pipeline.rs`, group opacity), where it used to draw every node inside into a layer of its own. A card with 600 nodes
+  that slides and fades took 600 layers a frame on the CPU. The layer is bounded to what is inside the element (the nodes' areas
+  and their shadows' outsets): a layer of the whole picture for each faded element cleared and composed a bitmap of the picture
+  each, and the calendar has dozens of dimmed cells inside a page that fades (a month-switch frame cost 85-92 ms at scale 1 that
+  way, 5-10 ms bounded). An element with a rotation inside it takes the whole canvas. A node with a backdrop blur still takes its
+  opacity itself, as the blur samples what is under it. `BINGUX_UI_GROUP_OPACITY=0` goes back to a layer for each node, to compare.
+- **Every motion can be interrupted, from what is on screen.** A new target that comes while a value moves sends it on from
+  where it is drawn: `use_tween*` and `use_presence` retarget from the drawn value, `slide_pages` and `crossfade` take every page
+  or child on screen on from its place and opacity, the tab strip keeps each tab's width as the base of its next motion, and a
+  sheet's clock turns round where it is. Never ease with `use_animation_transition` (it starts from the state's last value, not
+  the one on screen): `scripts/ui-lint.py` fails it. A motion that only plays once for an event (a shake, a pulse, a chart drawing
+  in on mount) has no target to change and starts over by design.
 - Icons are looked up, never rasterised, in `render`. `icons::icon` (and
   `icon_scaled`, `app_icon` and the file views' glyphs) draw an `SvgViewer`
   that finds its raster in the asset cache, keyed by the icon, its size in
@@ -5049,9 +5072,8 @@ a card reads because the height depends on how the text wraps. Their facts are i
   "Workspace N: name".
 
 `marquee_text` and the two sliders take their text and fills from the same tokens as the
-rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one),
-the capture tool's `capture-*.svg` glyphs and the search engine logo, which belong to the capture
-and search surfaces.
+rest. Not ported here: the avatar image of `IconButton.qml` (`controls::avatar` draws one).
+The capture tool and the search rows draw icons of the set like every other surface; no surface keeps its own icon files.
 
 The tokens, by file: `style/desktop.rs` holds `DeskPaint`, `DeskMotion`, `Curve`, `Desk` (the
 fixed numbers), `POPUP_SHADOW`, `CONTENT_SHADOW`, the desktop spaces and the type styles;
@@ -5213,8 +5235,8 @@ probes that watch a running app move (`motion-check`, `stability-check`, `focus-
 `tooltip-check.py`). `design/ui-motion-coverage.md` has the control-by-control matrix: what is held
 on every frame today, what is not, and the findings the suite made.
 
-**The rig** (`motion_stress/mod.rs`). A headless window steps the animation clock at a fixed speed
-with a wall wait longer than the animation's 34 ms tick cap, so every step moves every animation by
+**The rig** (`motion_stress/mod.rs`). A headless window puts the animation clock on its manual time and
+steps it one frame of 16 ms at a time, so every step moves every animation by
 exactly 16 ms whatever the load of the machine. Every frame is kept as the inspector's tree (boxes,
 fills, text, opacity) and the checks run over the whole run, not over the end: a failing test lists
 every frame that broke an invariant, in every condition. Each test runs at scale 1 and 2, in the
