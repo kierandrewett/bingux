@@ -309,6 +309,11 @@ impl Timing {
     pub fn budget(&self) -> Duration {
         self.budget
     }
+
+    /// Whether every turn that painted is logged (`BINGUX_SHELL_TIMING=1`).
+    pub fn every(&self) -> bool {
+        self.mode == Mode::Every
+    }
 }
 
 /// The first picture a node was given.
@@ -340,6 +345,13 @@ impl FirstPaint {
 pub fn thread_cpu() -> Duration {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
     Duration::new(now.tv_sec.unsigned_abs(), now.tv_nsec.unsigned_abs() as u32)
+}
+
+/// The monotonic clock in microseconds (`CLOCK_MONOTONIC`, which `time.monotonic()` reads in a test), for lines that a test sets
+/// beside the times of the frames the compositor presented.
+pub fn mono_us() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    now.tv_sec.unsigned_abs() * 1_000_000 + now.tv_nsec.unsigned_abs() / 1000
 }
 
 /// A callback that holds the plugin thread for this long in wall time is logged, whatever it spent its CPU time on: the thread

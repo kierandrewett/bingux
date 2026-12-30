@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::bus::{self, BusError, Target};
 
@@ -156,23 +156,23 @@ impl Notification {
 
     /// The call's arguments, as the specification orders them.
     fn wire(&self) -> Wire {
-        let mut hints: HashMap<String, Value<'static>> = HashMap::new();
+        let mut hints: HashMap<String, Variant<'static>> = HashMap::new();
         hints.insert(
             "urgency".into(),
-            Value::from(match self.urgency {
+            Variant::from(match self.urgency {
                 Urgency::Low => 0_u8,
                 Urgency::Normal => 1,
                 Urgency::Critical => 2,
             }),
         );
         if let Some(id) = &self.desktop_entry {
-            hints.insert("desktop-entry".into(), Value::from(id.clone()));
+            hints.insert("desktop-entry".into(), Variant::from(id.clone()));
         }
         if let Some(category) = &self.category {
-            hints.insert("category".into(), Value::from(category.clone()));
+            hints.insert("category".into(), Variant::from(category.clone()));
         }
         if self.transient {
-            hints.insert("transient".into(), Value::from(true));
+            hints.insert("transient".into(), Variant::from(true));
         }
         (
             self.app_name.clone(),
@@ -203,7 +203,7 @@ type Wire = (
     String,
     String,
     Vec<String>,
-    HashMap<String, Value<'static>>,
+    HashMap<String, Variant<'static>>,
     i32,
 );
 
@@ -259,16 +259,16 @@ mod tests {
         assert_eq!(body, "report.pdf is in Downloads.");
         assert_eq!(actions, ["default", "", "open", "Open Folder"]);
         assert_eq!(timeout, 5000);
-        assert_eq!(hints["urgency"], Value::from(0_u8));
+        assert_eq!(hints["urgency"], Variant::from(0_u8));
         assert_eq!(
             hints["desktop-entry"],
-            Value::from("bingux-files".to_owned())
+            Variant::from("bingux-files".to_owned())
         );
         assert_eq!(
             hints["category"],
-            Value::from("transfer.complete".to_owned())
+            Variant::from("transfer.complete".to_owned())
         );
-        assert_eq!(hints["transient"], Value::from(true));
+        assert_eq!(hints["transient"], Variant::from(true));
     }
 
     #[test]
@@ -282,7 +282,7 @@ mod tests {
         assert!(actions.is_empty());
         assert_eq!(timeout, -1, "the daemon decides how long");
         assert_eq!(hints.len(), 1, "only the urgency is stated");
-        assert_eq!(hints["urgency"], Value::from(1_u8));
+        assert_eq!(hints["urgency"], Variant::from(1_u8));
     }
 
     #[test]
@@ -321,7 +321,7 @@ mod tests {
             summary: String,
             _body: String,
             actions: Vec<String>,
-            hints: HashMap<String, zbus::zvariant::OwnedValue>,
+            hints: HashMap<String, zbus::OwnedVariant>,
             expire_timeout: i32,
         ) -> u32 {
             let mut keys: Vec<String> = hints.keys().cloned().collect();

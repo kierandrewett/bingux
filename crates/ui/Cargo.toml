@@ -2,7 +2,7 @@
 name = "bingux-ui"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "GPL-3.0-or-later"
 description = "Bingux design system for Freya applications"
 
@@ -12,6 +12,10 @@ path = "src/lib.rs"
 # Measures the whole process's memory, so it is the only test in a binary of its own.
 [[test]]
 name = "embed_leak"
+required-features = ["embed"]
+
+[[test]]
+name = "emoji_glyphs"
 required-features = ["embed"]
 
 [[test]]
@@ -31,6 +35,40 @@ required-features = ["embed"]
 [[test]]
 name = "dock_paint_cost"
 required-features = ["embed"]
+
+# An example that opens a window needs `winit` (`Application::run`); one that draws snapshots needs `testing`. A build of
+# bingux-ui with other features (an embed-only dependant in the same `cargo test`) skips them instead of failing.
+[[example]]
+name = "file_chooser"
+required-features = ["winit", "testing"]
+
+[[example]]
+name = "frame_view"
+required-features = ["winit"]
+
+[[example]]
+name = "title_only"
+required-features = ["winit"]
+
+[[example]]
+name = "scroll_probe"
+required-features = ["winit"]
+
+[[example]]
+name = "files_bench"
+required-features = ["testing"]
+
+[[example]]
+name = "files_view_capture"
+required-features = ["testing"]
+
+[[example]]
+name = "focus_ring_sheet"
+required-features = ["testing"]
+
+[[example]]
+name = "icon_sheet"
+required-features = ["testing"]
 
 [features]
 default = ["winit"]
@@ -92,6 +130,11 @@ web-view-dynamic-load = ["web-view", "dep:vivarium", "dep:vivarium-sys", "vivari
 # and `borderless`).
 freya = { version = "0.5.0-rc.10", default-features = false, features = ["titlebar", "engine", "gif"] }
 freya-core = "0.5.0-rc.10"
+# Skia with its own FreeType. The prebuilt Skia that `freya-engine` downloads is built against a FreeType without the
+# `COLRv1` API, so it draws no glyph of a `COLRv1` font (Noto Color Emoji on Fedora and Arch is one). The feature turns up
+# here so that cargo's feature unification gives every shell plugin and app the same Skia; no prebuilt exists for it, so
+# the first build compiles Skia from source.
+freya-skia-bindings = { version = "=0.104.0", default-features = false, features = ["embed-freetype"] }
 torin = "0.5.0-rc.10"
 freya-winit = { version = "0.5.0-rc.10", optional = true, default-features = false }
 freya-testing = { version = "0.5.0-rc.10", optional = true }
@@ -117,7 +160,7 @@ toml = "1"
 # The session bus for `platform`: portal Settings, OpenURI and Inhibit,
 # Notifications, ScreenSaver, logind. Blocking calls, on worker threads, each
 # with its own time limit. Already in the build through Freya's accessibility.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = "6.9"
 # Locale data and formatters behind bingux_ui::format (numbers, dates, lists,
 # plurals, relative time, currency): ICU4X, Unicode licence.
 icu = "2.4"

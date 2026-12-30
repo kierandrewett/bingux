@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zbus::fdo;
 use zbus::message::Header;
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{Connection, interface};
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 use crate::binguxctl::{Ctl, parse_request_reply};
 use crate::identity::{self, Identity};
@@ -40,7 +40,7 @@ const MAX_SHORTCUTS: usize = 64;
 const MAX_TEXT: usize = 256;
 
 /// The `a(sa{sv})` list that the portal interfaces use.
-pub type ShortcutList = Vec<(String, HashMap<String, OwnedValue>)>;
+pub type ShortcutList = Vec<(String, HashMap<String, OwnedVariant>)>;
 
 /// One accelerator the user has allowed for one application's shortcut.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +115,7 @@ fn check_text(text: &str, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn text_option(options: &HashMap<String, OwnedValue>, key: &str) -> Result<String, String> {
+fn text_option(options: &HashMap<String, OwnedVariant>, key: &str) -> Result<String, String> {
     match options.get(key) {
         None => Ok(String::new()),
         Some(value) => {
@@ -233,18 +233,18 @@ pub fn results_for(
             description.clone()
         };
         if !label.is_empty() {
-            options.insert("description".to_owned(), owned(Value::from(label))?);
+            options.insert("description".to_owned(), owned(Variant::from(label))?);
         }
         let accelerators: Vec<String> =
             mine.iter().map(|grant| grant.accelerator.clone()).collect();
-        options.insert("shortcuts".to_owned(), owned(Value::from(accelerators))?);
+        options.insert("shortcuts".to_owned(), owned(Variant::from(accelerators))?);
         results.push((id.clone(), options));
     }
     Ok(results)
 }
 
-fn owned(value: Value<'_>) -> fdo::Result<OwnedValue> {
-    OwnedValue::try_from(value).map_err(|error| fdo::Error::Failed(error.to_string()))
+fn owned(value: Variant<'_>) -> fdo::Result<OwnedVariant> {
+    OwnedVariant::try_from(value).map_err(|error| fdo::Error::Failed(error.to_string()))
 }
 
 /// Parses the shell's `requestResult` reply.
@@ -580,16 +580,16 @@ mod tests {
         }
     }
 
-    fn entry(id: &str, trigger: Option<&str>) -> (String, HashMap<String, OwnedValue>) {
+    fn entry(id: &str, trigger: Option<&str>) -> (String, HashMap<String, OwnedVariant>) {
         let mut options = HashMap::new();
         options.insert(
             "description".to_owned(),
-            owned(Value::from(format!("{id} label"))).unwrap(),
+            owned(Variant::from(format!("{id} label"))).unwrap(),
         );
         if let Some(trigger) = trigger {
             options.insert(
                 "preferred_trigger".to_owned(),
-                owned(Value::from(trigger.to_owned())).unwrap(),
+                owned(Variant::from(trigger.to_owned())).unwrap(),
             );
         }
         (id.to_owned(), options)
@@ -694,7 +694,7 @@ mod tests {
         .unwrap();
         assert_eq!(results.len(), 2);
         let accelerators = |index: usize| -> Vec<String> {
-            let value: &Value = &results[index].1["shortcuts"];
+            let value: &Variant = &results[index].1["shortcuts"];
             Vec::<String>::try_from(value.clone()).unwrap()
         };
         assert_eq!(
@@ -702,7 +702,7 @@ mod tests {
             vec!["<Super>o".to_owned(), "<Alt>o".to_owned()]
         );
         assert!(accelerators(1).is_empty());
-        let description: &Value = &results[0].1["description"];
+        let description: &Variant = &results[0].1["description"];
         assert_eq!(String::try_from(description).unwrap(), "open label");
     }
 

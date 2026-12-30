@@ -156,15 +156,9 @@ fn the_card_opens_at_740_215_on_a_1080p_output_and_takes_the_keyboard() {
         Some(card),
         "the card has the keyboard"
     );
-    // The card sits in its popup's frame, which carries the place: the card sits half the frame's band below the frame's top.
-    let frame = s.rig.comp.parent_of(card.0).expect("the card's frame");
-    let place = |key: &str| {
-        let own = |id: u64| match s.rig.comp.value(id, key) {
-            Some(MirrorValue::Double(value)) => value,
-            None => 0.0,
-            other => panic!("{key} of node {id} is {other:?}"),
-        };
-        own(frame) + own(card.0)
+    let place = |key: &str| match s.rig.comp.value(card.0, key) {
+        Some(MirrorValue::Double(value)) => value,
+        other => panic!("{key} of {card:?} is {other:?}"),
     };
     assert_eq!(place("x"), 740.0);
     assert_eq!(place("y"), 215.0);
@@ -322,8 +316,18 @@ fn an_idle_card_writes_no_pixels() {
     s.core.open();
     s.rig.advance(Duration::from_millis(600));
     let card = open_card(&s.rig);
+    // A field that has the keyboard blinks its caret on the machine's clock for as long as it has it, which is a repaint by design:
+    // a card with the keyboard in the field is idle only between two blinks, and which of the two a stretch of turns falls in depends
+    // on how much real time they took. Tab moves the keyboard to the tone button and takes it from the field; the test then takes
+    // turns until the card has nothing left to paint.
+    s.rig.comp.key(card.0, "Tab", "", true);
+    s.rig.comp.key(card.0, "Tab", "", false);
+    assert!(
+        s.rig.rest(Duration::from_secs(10)),
+        "the card keeps asking for frames"
+    );
     let before = s.rig.stage().picture_writes(card);
-    assert!(before > 0, "the first frame was written");
+    assert!(before > 0, "the card painted its first frame");
     for _ in 0..5 {
         s.rig.advance(Duration::from_millis(200));
     }
