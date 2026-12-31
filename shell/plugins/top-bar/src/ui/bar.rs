@@ -18,7 +18,6 @@ use bingux_ui::style::{
     h, items, p,
 };
 use bingux_ui::surface::{provide_enabled, tokens_now};
-use bingux_ui::typography::TextStyle;
 
 use super::widths;
 use super::{Actions, Ctx, Slot, TrayClick};
