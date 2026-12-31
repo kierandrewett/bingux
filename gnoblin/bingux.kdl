@@ -130,6 +130,21 @@ bingux-window-frames {
     resize-reach 20
 }
 
+// Snap assist: drag a window and a drop on an edge of the screen tiles it (a half, a quarter, or the top edge maximises it), a small bar
+// below the top bar opens a card of layouts, Control shows the last layout over the work area, and `key` opens the card for the focused
+// window. Its layouts and the layout used last are in `bingux/snapping.ini` of the config directory. `inner-gap` is the space between two
+// tiles and `outer-gap` the space between a tile and the edge of the work area, in logical pixels. Gnoblin's own tiling of a drop on an
+// edge is off, since this plugin's edges are the ones a drop uses.
+window-state {
+    edge-tiling false
+}
+snap-zones {
+    path "/usr/lib/bingux/plugins/libbingux_shell_snap_zones.so"
+    inner-gap 8
+    outer-gap 8
+    key "Super+z"
+}
+
 // Search, opened by a tap on Super. `bar-height` is the room in logical pixels the top bar takes; the room the dock takes is the
 // dock's published edge.
 search {
