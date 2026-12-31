@@ -214,6 +214,10 @@ impl Component for MediaCard {
                     .enabled(view.can_seek)
                     .accent_colour(accent)
                     .on_hold(move |held: bool| on_hold.call(MediaAction::Scrub(held)))
+                    .wheel(
+                        super::slider::MEDIA_SEEK_WHEEL,
+                        super::slider::MEDIA_SEEK_SECONDS,
+                    )
                     .label(words::POSITION),
                 )
             });

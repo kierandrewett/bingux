@@ -74,16 +74,16 @@ is on the primary output, else the first; the QML used `Quickshell.screens[0]`.
 `bingux_ui::desktop::emoji_picker` on `popup_card(..).draw(ChromeDraw::Host)` (taxonomy: Containers, Desktop surfaces, "Emoji picker").
 Content 408x376 inside the 16 px padding, 8 px between the rows.
 
-| Part        | Value                                                                                                                                                    | QML                      |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Card        | radius 20, `popupSurface` fill, 1 px `outline` inside and 1 px `panelOuterOutline` outside, blur 20, no shadow                                           | `ShellPopup.qml:257-277` |
-| Field       | fills the row, 40 high, padding 12, radius 8, `elevated`, a 1 px `outline` while focused, 14 px `text`, placeholder "Search emoji…" in `muted`           | `:503-540`               |
-| Tone button | 40x40, `ControlCentreButtonSurface` radius 8, the hand in the chosen tone at 24 px, selected while the row is open                                       | `:541-626`               |
-| Tone row    | 4 px under the button, right edge on the button's, padding 6, `elevated`, radius 10, 1 px `outline`; six 36x38 buttons 2 px apart, radius 6, glyph 24 px | `:577-625`               |
-| Categories  | eleven buttons of equal width, 32 high, 2 px apart, radius 8; "All emoji" and "Recently used" are 16 px symbolic icons, the rest 18 px glyphs            | `:628-684`               |
-| Grid        | 8 columns of width/8, rows of 48; the button is the cell less 2 px each way; glyph 28 px; selection layer on the chosen one                              | `:685-733`               |
-| Empty grid  | centred 14 px `muted`: the error, else "Your recent emoji will appear here" (Recently used, empty query), else "No matching emoji"                       | `:719-731`               |
-| Footer      | 12 px: the chosen name (or the error in #ff737d) elided at the left, "Enter to insert" at the right, both `muted`                                        | `:734-750`               |
+| Part        | Value                                                                                                                                                                                                                      | QML                      |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Card        | radius 20, `popupSurface` fill, 1 px `outline` inside and 1 px `panelOuterOutline` outside, blur 20, no shadow                                                                                                             | `ShellPopup.qml:257-277` |
+| Field       | fills the row, 40 high, padding 12, radius 8, `elevated`, a 1 px `outline` while focused, 14 px `text`, placeholder "Search emoji…" in `muted`                                                                             | `:503-540`               |
+| Tone button | 40x40, `ControlCentreButtonSurface` radius 8, the hand in the chosen tone at 24 px, selected while the row is open                                                                                                         | `:541-626`               |
+| Tone row    | 4 px under the button, right edge on the button's, padding 6, the popover surface (opaque), radius 10, 1 px `outline`, the raised shadow, on a paint layer of its own; six 36x38 buttons 2 px apart, radius 6, glyph 24 px | `:577-625`               |
+| Categories  | eleven buttons of equal width, 32 high, 2 px apart, radius 8; "All emoji" and "Recently used" are 16 px symbolic icons, the rest 18 px glyphs                                                                              | `:628-684`               |
+| Grid        | 8 columns of width/8, rows of 48; the button is the cell less 2 px each way; glyph 28 px; selection layer on the chosen one                                                                                                | `:685-733`               |
+| Empty grid  | centred 14 px `muted`: the error, else "Your recent emoji will appear here" (Recently used, empty query), else "No matching emoji"                                                                                         | `:719-731`               |
+| Footer      | 12 px: the chosen name (or the error in #ff737d) elided at the left, "Enter to insert" at the right, both `muted`                                                                                                          | `:734-750`               |
 
 The glyphs are `Noto Color Emoji` (`:588,712`), as the QML names it.
 
@@ -97,8 +97,17 @@ The glyphs are `Noto Color Emoji` (`:588,712`), as the QML names it.
 | Selection scroll | grid offset  | now  | the chosen row in view | 140 ms   | OutCubic | a key moved the choice (not a hover) | `EmojiPicker.qml:309-333` |
 
 All are 0 under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's setting) and on a renderer with no `program` effects, which
-also takes the flat palette. The open and the close are compositor-side timed writes on the popup's node (`Handle::zoom_popup` is new
-for the scale); the scroll is repainted by the grid.
+also takes the flat palette. The open and the close are compositor-side timed writes on the popup's node (`PopupSpec::zoom_from` with
+`zoom_origin` (0.5, 0.5) for the scale, which the host starts with the card's first picture); the scroll is `DeskMotion::GridScroll` through `ScrollController::glide_to_y` (the vendored controller's timed glide:
+the duration and the curve are the theme's), from where the content is drawn. The list has one scroll position: a wheel turn, a drag or
+another key takes the content over from the glide where it is drawn and at the speed it has (the QML stops its animation on
+`onMovementStarted`), and a key under reduced motion jumps. The scroll bar shows while the content moves and fades out at rest, as the
+QML's `ScrollBar.vertical` does.
+
+**Where the tone row differs from the QML, on purpose (owner defect E7).** `EmojiPicker.qml:577-625` fills the row with `Theme.elevated`,
+which is translucent in the glass look, so the grid and the categories showed through it and the owner saw "no proper background". The
+port draws the popover surface, which is opaque in every look, with a raised shadow (`Elevation::Raised`, as the library's other
+popovers have) on a paint layer of its own. The QML has no shadow. A parity pass must not put the translucent fill back.
 
 ## Keys
 
@@ -134,7 +143,8 @@ then shorter names. "smile" finds only "cat with wry smile", as the reference sh
 | Recents   | `$XDG_STATE_HOME/bingux/emoji/recent.json`    | up to 32 strings under 64 UTF-16 units, newest first; mode 700 directory, atomic writes |
 | Skin tone | `$XDG_STATE_HOME/bingux/emoji/skin-tone.json` | an integer 0 to 5                                                                       |
 
-The QML kept them under Quickshell's state directory, in a folder named by a hash of the shell's path; the plugin starts with no recents.
+The QML kept them under Quickshell's state directory, in a folder named by a hash of the shell's path. Until the plugin has a file of its
+own, it reads the recents and the skin tone the QML wrote from `<state>/quickshell/*/<shell id>/emoji/` (`EmojiHost.qml:27`); it checks each folder and uses the newest.
 The first-login card (`window-tools`) already looks at `emoji/recent.json` in the new place.
 
 ## Exports and events
@@ -142,11 +152,16 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 `emoji::open`, `emoji::close`, `emoji::status` (JSON; the QML's `emoji status` fields that still mean something, plus the card's rectangle),
 `bingux.emoji.chosen` (the text, announced as the program starts), and `bingux.panel.opened` / `closed` with `"emoji"`. Another panel opening closes the picker, as `closePanelsExcept` did.
 
+## Tooltips
+
+The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`), drawn by the picker's own
+tree (`hover_tip`), inside the card and below the control. **Differs from the QML**, whose tips are popups above the control and outside the
+card: a card cannot draw outside its own surface. The tone button's tip is held back while the tone row is open (`!tonePopup.opened`).
+
 ## Not done
 
-- The tooltips of the tone button and the categories (`ShellTooltip`): the shell has one tooltip card, in the top bar plugin, and no shared one yet.
 - Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
-- A recents file written by the QML is not read: its folder name depends on where Quickshell ran.
+- Caret placement of the QML's 220 ms anchor wait (`EmojiPicker.qml:177-195`) is not kept: the card takes its place from the seat's caret when it opens.
 
 ## Tests
 
@@ -154,6 +169,7 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 - `tests/contract.rs`: the card against Gnoblin's test compositor: position and size, the keyboard, the motion and its curves, a flat renderer, toggling,
   a choice kept, announced and typed and closing the card, a typing program that cannot start, Escape in the tone row, no writes while idle.
 - `shell/tools/client` (`src/input.rs`) and `shell/tools/test-client`: the worker that types and the window with a text field that the session test types into.
-- `crates/ui/src/desktop/tests.rs`: the component at 1x and 2x in both schemes and the flat palette.
+- `crates/ui/src/desktop/emoji_tests.rs`: the component at 1x and 2x in both schemes and the flat palette, with a host that keeps the model's state the way the plugin does: the wheel and the keys scroll the grid, the tone row is a popover nothing shows through, it takes a press on a tone and closes with a press outside.
 - `tests/desktop/session/test_emoji.py`: the plugin loaded by a headless Gnoblin with real input and screenshots; a choice is typed into the test
-  client's text field twice, and a choice with no field says so in a notification read off the session bus.
+  client's text field twice, and a choice with no field says so in a notification read off the session bus; the wheel runs the grid to its ends and back, the keys scroll it, and the tone row is up, opaque and
+  closed by a press outside, on both renderers at 1x and 2x.

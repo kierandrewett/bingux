@@ -620,6 +620,8 @@ pub(crate) struct Core {
     events_sender: UnboundedSender<EventsChunk>,
     platform: PlatformWindow,
     ticker: RenderingTickerSender,
+    /// The clock every animation of this root reads.
+    pub(crate) animation_clock: AnimationClock,
     fonts: Fonts,
     /// The text engine was empty when the root was mounted, because the process's warm-up was still running: the root has built
     /// nothing and draws nothing until [`Core::fonts_ready`] finds the warm-up over, which wakes the host.
@@ -644,10 +646,14 @@ pub(crate) struct Core {
     pointer: Option<CursorPoint>,
     /// A wheel moved the content: the hover is refreshed once the layout is.
     refresh_hover: bool,
+    /// Tab or Shift+Tab wrapped the focus round to the other end of the tree: `true` past the last node, `false` past the first.
+    pub(crate) focus_left: Option<bool>,
     pressed_keys: Vec<(Key, Code)>,
     /// What the buffer held after the last frame, for the damage.
     last: Vec<u8>,
     last_render: Option<Instant>,
+    /// The shortest time between the start of one frame and the start of the next ([`FRAME`] until the host says the refresh).
+    frame: std::time::Duration,
     clock: Instant,
     /// The background the buffer is cleared to; transparent for a shell surface.
     clear: Color,
@@ -679,6 +685,7 @@ impl Core {
         // mounts, which is what a start-up is for. The thread is the UI thread from the end of this function on.
         let began = Instant::now();
         crate::resilience::install();
+        crate::motion::install_probe();
         ensure_globals();
         super::pump_stage(7, began);
 
@@ -699,7 +706,7 @@ impl Core {
         runner.provide_root_context(ScreenReader::new);
         let (ticker, rendering_ticker) = RenderingTicker::new();
         runner.provide_root_context(|| rendering_ticker);
-        runner.provide_root_context(AnimationClock::new);
+        let animation_clock = runner.provide_root_context(AnimationClock::new);
         runner.provide_root_context(AssetCacher::create);
         runner.provide_root_context(TargetPlatform::detect);
 
@@ -754,6 +761,7 @@ impl Core {
             events_sender,
             platform,
             ticker,
+            animation_clock,
             fonts,
             pending,
             held: Vec::new(),
@@ -767,9 +775,11 @@ impl Core {
             full_damage: true,
             pointer: None,
             refresh_hover: false,
+            focus_left: None,
             pressed_keys: Vec::new(),
             last: Vec::new(),
             last_render: None,
+            frame: FRAME,
             clock: Instant::now(),
             // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
             clear: Color::TRANSPARENT,
@@ -831,6 +841,11 @@ impl Core {
 
     pub(crate) fn clock(&mut self, now: Instant) {
         self.clock = now;
+    }
+
+    /// How soon a frame may follow the start of the last: `None` for the default, 60 a second.
+    pub(crate) fn set_frame_interval(&mut self, interval: Option<std::time::Duration>) {
+        self.frame = interval.unwrap_or(FRAME);
     }
 
     /// Asks for a frame of everything: the buffer may no longer hold what was drawn.
@@ -1332,11 +1347,16 @@ impl Core {
     }
 
     fn commit_accessibility(&mut self) {
+        // A wrap was noted by this root's own turn (a focus move past the last or first node, or a popup trap sending the focus
+        // round): every root takes it in the pass that made it, so it is this root's.
         let update = self.accessibility.process_updates(
             &mut self.tree.borrow_mut(),
             &self.events_sender,
             "",
         );
+        if let Some(forward) = freya_core::bingux_input::take_focus_wrap() {
+            self.focus_left = Some(forward);
+        }
         self.platform
             .focused_accessibility_id
             .set_if_modified(update.focus);
@@ -1367,12 +1387,15 @@ impl Core {
             return None;
         }
         if self.frame_wanted() {
-            Some(self.last_render.map_or(self.clock, |last| last + FRAME))
+            Some(
+                self.last_render
+                    .map_or(self.clock, |last| last + self.frame),
+            )
         } else if self.work_pending {
             let since = self
                 .last_render
                 .map_or(self.clock, |last| last.max(self.clock));
-            Some(since + FRAME)
+            Some(since + self.frame)
         } else {
             None
         }
@@ -1401,6 +1424,9 @@ impl Core {
             return Vec::new();
         }
         self.render_needed = false;
+        // The next frame is due a frame interval after this one began, not after it ended: a frame that takes 8 ms does not make
+        // the next one 8 ms late, and with the host's frames moved to the start of a refresh each one lands in its own refresh.
+        let frame_began = Instant::now();
         let pixels = &mut pixels[..w * h * 4];
 
         let started = freya_core::bingux_frame::enabled().then(Instant::now);
@@ -1443,7 +1469,7 @@ impl Core {
             self.ticker.notify();
         }
         self.work_pending = self.runner.has_pending_work();
-        self.last_render = Some(Instant::now());
+        self.last_render = Some(frame_began);
 
         let full = std::mem::take(&mut self.full_damage);
         let compare_started = freya_core::bingux_frame::enabled().then(Instant::now);

@@ -24,7 +24,7 @@ use bingux_ui::embed::{
     resolve_popup,
 };
 
-use crate::blur::Blur;
+use crate::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
@@ -34,9 +34,6 @@ use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
 use crate::stage::{Nid, OutputInfo, Rgba};
 use crate::worker::Worker;
-
-/// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
-const SCROLL_PER_NOTCH: f64 = 15.0;
 
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
@@ -296,11 +293,17 @@ impl EmbedContent {
     }
 
     /// Makes the look of the node this content draws in a function of the appearance: the host writes it when the content is
-    /// attached ([`Content::attached`]: a popup's content is attached by the host, a surface's by its factory) and writes it again,
+    /// attached ([`Content::attached`], which the host calls for every surface and popup) and writes it again,
     /// in the turn that gives the root the new scheme or accent, whenever the look it gives has changed. The content hands the
     /// node's look to nobody else: a plugin never keeps an appearance of its own to draw a look from.
     pub fn follow_look(&mut self, look: impl Fn(&Appearance, &Caps) -> Look + 'static) {
         self.follow_look_of(Rc::new(look));
+    }
+
+    /// What Tab or Shift+Tab did at the end of the tree since the last call: `Some(true)` past the last focusable node,
+    /// `Some(false)` past the first (see `EmbedRoot::take_focus_left`). Look after a frame is drawn: the wrap happens in a turn.
+    pub fn take_focus_left(&mut self) -> Option<bool> {
+        self.root.take_focus_left()
     }
 
     fn follow_look_of(&mut self, of: LookOf) {
@@ -415,6 +418,13 @@ impl Content for EmbedContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, _caps: &Caps) {
         self.root.resize((width as f32, height as f32));
         self.root.set_scale(scale);
+        // The host calls this for every buffer it makes for the content, and owes the compositor the whole of it. A root that
+        // is shown again in a new buffer of the size and scale it had reports no change from either call above, and its next
+        // frame would be empty: the new buffer would stay blank. A kept popup root with a frame saved for it puts that frame
+        // in the buffer instead (`render`).
+        if self.restore.is_none() {
+            self.root.invalidate();
+        }
     }
 
     fn input(&mut self, input: &Input) {
@@ -444,8 +454,8 @@ impl Content for EmbedContent {
                 self.root.scroll(
                     *x as f32,
                     *y as f32,
-                    -dx / SCROLL_PER_NOTCH,
-                    -dy / SCROLL_PER_NOTCH,
+                    -crate::content::notches(*dx),
+                    -crate::content::notches(*dy),
                     ScrollUnit::Notches,
                     ScrollPhase::None,
                 );
@@ -479,6 +489,9 @@ impl Content for EmbedContent {
 
     fn tick(&mut self, now: Instant) {
         self.take_appearance();
+        // A frame a refresh after the last, a little less so that one that began late in its refresh still gets the next.
+        self.root
+            .set_frame_interval(crate::pace::thread_refresh().map(|refresh| refresh * 3 / 4));
         self.root.tick(now);
         if let Some(popups) = &self.popups {
             popups.inner.prune(now);
@@ -900,6 +913,18 @@ impl Inner {
         spec.rect = Some(rect);
         spec.motion = self.motion;
         spec.zoom_from = self.zoom_from.get();
+        // A card the toolkit says how to reveal (a menu: `ShellPopup`'s scale from 0.9 about the point it names) grows as it says;
+        // any other (a dropdown's list) keeps the backend's own zoom, if it set one, or fades in place.
+        if let (Some(motion), Some(reveal)) = (&mut spec.motion, request.placement().reveal) {
+            motion.seconds = reveal.open_ms as f64 / 1000.0;
+            if reveal.open_ms > 0 && reveal.from_scale != 1.0 {
+                spec.zoom_from = Some(f64::from(reveal.from_scale));
+                spec.zoom_origin = Some((
+                    f64::from(reveal.origin.0).clamp(0.0, 1.0),
+                    f64::from(reveal.origin.1).clamp(0.0, 1.0),
+                ));
+            }
+        }
         // The opener handles Escape and everything else: it keeps the keyboard and closes the menu through the backend.
         spec.close_on_escape = false;
         spec.keyboard = request.takes_keyboard();
@@ -1294,6 +1319,7 @@ mod tests {
             adjust,
             size: (220.0, 275.0),
             keep_clear,
+            reveal: None,
         }
     }
 

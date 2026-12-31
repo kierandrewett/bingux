@@ -190,7 +190,9 @@ fn arm(running: &mut Running) {
         return;
     };
     let wait = at.saturating_duration_since(Instant::now());
-    let ms = u32::try_from(wait.as_millis().saturating_add(1))
+    // Whole milliseconds, rounded up: the timer fires at `at`, or up to a millisecond after it, never before. A frame's time is
+    // held to a refresh by `Pace::align`, so a millisecond of rounding is all the timer adds.
+    let ms = u32::try_from(wait.as_micros().div_ceil(1000))
         .unwrap_or(u32::MAX)
         .max(SHORTEST_WAIT_MS);
     let fired = running.host.after(ms, |_| {

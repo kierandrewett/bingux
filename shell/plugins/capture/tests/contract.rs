@@ -412,6 +412,116 @@ fn drawing_on_the_selector_makes_the_region_and_a_held_press_dims_the_toolbar() 
 }
 
 #[test]
+fn tab_past_the_toolbars_last_button_reaches_the_close_button_and_tab_from_it_comes_back() {
+    // The QML's close button is one more Tab stop of the toolbar's window.
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    let nodes = cards(&s.rig);
+    let (toolbar, close) = (nodes[1], nodes[2]);
+    assert_eq!(s.rig.stage().focus(), Some(toolbar));
+    let mut reached = false;
+    for _ in 0..40 {
+        tap(&s.rig, toolbar, "Tab");
+        s.rig.advance(Duration::from_millis(40));
+        if s.rig.stage().focus() == Some(close) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "Tab walked off the last button onto the close card"
+    );
+    tap(&s.rig, close, "Tab");
+    s.rig.advance(Duration::from_millis(40));
+    assert_eq!(
+        s.rig.stage().focus(),
+        Some(toolbar),
+        "Tab from the close card goes back to the toolbar"
+    );
+    tap(&s.rig, toolbar, "Tab");
+    s.rig.advance(Duration::from_millis(40));
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn each_selector_is_drawn_at_the_scale_of_its_own_output() {
+    // Two outputs at fractional scales that differ: a picture has the pixels of its output, not of the other's.
+    let mut s = setup(
+        &GPU_KINDS,
+        &[
+            (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.25),
+            (TWO, "DP-2", (1920.0, 0.0, 1280.0, 720.0), 1.5),
+        ],
+    );
+    s.core.open();
+    for _ in 0..10 {
+        s.rig.advance(Duration::from_millis(40));
+    }
+    let nodes = cards(&s.rig);
+    let mut seen = Vec::new();
+    for node in nodes {
+        let logical = number(&s.rig, node, "width");
+        let height = number(&s.rig, node, "height");
+        let (scale, name) = if logical == 1920.0 {
+            (1.25, "DP-1")
+        } else if logical == 1280.0 {
+            (1.5, "DP-2")
+        } else {
+            continue;
+        };
+        let picture = s
+            .rig
+            .stage()
+            .picture(node)
+            .unwrap_or_else(|| panic!("the selector of {name} was drawn"));
+        assert_eq!(
+            (f64::from(picture.width), f64::from(picture.height)),
+            ((logical * scale).round(), (height * scale).round()),
+            "the selector of {name} has the pixels of its own scale {scale}"
+        );
+        seen.push(name);
+    }
+    assert_eq!(seen.len(), 2, "a selector on each output: {seen:?}");
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn escape_on_the_close_card_goes_back_from_the_settings_page_and_closes_from_the_toolbar() {
+    // `CaptureTool.qml:214-219,705` `backOrClose`: the same handler whichever button has the keyboard.
+    let mut s = one_output();
+    assert_eq!(s.core.open_options(), Ok(()));
+    for _ in 0..30 {
+        s.rig.advance(Duration::from_millis(20));
+    }
+    assert_eq!(status(&s)["optionsOpen"], true);
+    let nodes = cards(&s.rig);
+    let (toolbar, close) = (nodes[1], nodes[2]);
+    let mut reached = false;
+    for _ in 0..60 {
+        tap(&s.rig, toolbar, "Tab");
+        s.rig.advance(Duration::from_millis(40));
+        if s.rig.stage().focus() == Some(close) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab walked onto the close card");
+    tap(&s.rig, close, "Escape");
+    s.rig.advance(Duration::from_millis(40));
+    assert!(s.core.is_open(), "Escape on the card left the tool open");
+    assert_eq!(
+        status(&s)["optionsOpen"],
+        false,
+        "and went back from the settings page to the toolbar"
+    );
+    tap(&s.rig, close, "Escape");
+    s.rig.advance(Duration::from_millis(40));
+    assert!(!s.core.is_open(), "Escape on the toolbar's page closes it");
+}
+
+#[test]
 fn the_card_grows_to_the_settings_page_over_180_ms_and_the_close_button_follows() {
     let mut s = one_output();
     s.core.open();
@@ -1617,6 +1727,17 @@ fn walk(
     (0..count)
         .map(|step| {
             s.rig.advance(Duration::from_millis(16));
+            // A root paces its frames on the machine's clock, which the rig's hand-moved clock is not: a turn can end with the
+            // tool's card a frame ahead of the one the compositor took. Turns at the same time let the compositor catch up
+            // without moving the motion.
+            for _ in 0..8 {
+                let held = s.core.card_rect().expect("the toolbar is up");
+                let held = (held.x, held.y, held.width, held.height);
+                if held == rect(&s.rig, toolbar) {
+                    break;
+                }
+                s.rig.turn();
+            }
             let picture = s
                 .rig
                 .stage()

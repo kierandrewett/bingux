@@ -1,6 +1,6 @@
 use freya_engine::prelude::{
     Canvas, ClipOp, Colors, FontCollection, FontMgr, Gradient, Interpolation, SaveLayerRec, Shader,
-    SkColor4f, SkMatrix, SkPoint, TileMode, blur, shaders,
+    SkColor4f, SkMatrix, SkPoint, SkRect, TileMode, blur, shaders,
 };
 use rustc_hash::FxHashMap;
 use torin::prelude::Area;
@@ -14,6 +14,13 @@ use crate::{
     style::shadow::ShadowPosition,
     tree::Tree,
 };
+
+/// Whether what is inside an element with an opacity is drawn as one group (`BINGUX_UI_GROUP_OPACITY=0` draws each node into a layer of
+/// its own, as before).
+fn group_opacity() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BINGUX_UI_GROUP_OPACITY").map_or(true, |value| value != "0"))
+}
 
 /// How many steps of the smoothstep each end of an [`EdgeFade`] is drawn in.
 const FADE_STEPS: usize = 8;
@@ -31,7 +38,27 @@ fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Sh
         x * x * (3.0 - 2.0 * x)
     };
     let top_end = (fade.top * scale_factor / height).clamp(0.0, 0.5);
-    let bottom_start = (1.0 - fade.bottom * scale_factor / height).clamp(0.5, 1.0);
+    // The bottom ramp, in offsets of the element's height: it ends `bottom_shift` above the element's edge (below it for a negative
+    // shift, so its end can lie past `1.0`) and is `bottom` long. Only the part of it inside the element is laid in, with the mask
+    // the whole ramp has there. An element's own edge (no shift) keeps the ramp inside the lower half.
+    let ramp_end = 1.0 - fade.bottom_shift * scale_factor / height;
+    let ramp_len = fade.bottom * scale_factor / height;
+    let (ramp_start, shown_from, shown_to) = if fade.bottom_shift == 0.0 {
+        let start = (ramp_end - ramp_len).clamp(0.5, 1.0);
+        (start, start, 1.0)
+    } else {
+        let start = ramp_end - ramp_len;
+        (start, start.max(top_end), ramp_end.min(1.0))
+    };
+    let ramp_end = if fade.bottom_shift == 0.0 {
+        1.0
+    } else {
+        ramp_end
+    };
+    let bottom_shown = fade.bottom_strength > 0.0 && shown_from < shown_to && ramp_end > ramp_start;
+    if fade.top_strength <= 0.0 && !bottom_shown {
+        return None;
+    }
     let mut colours = Vec::with_capacity(2 * (FADE_STEPS + 1));
     let mut offsets = Vec::with_capacity(2 * (FADE_STEPS + 1));
     for step in 0..=FADE_STEPS {
@@ -40,11 +67,14 @@ fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Sh
         colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
         offsets.push(top_end * t);
     }
-    for step in 0..=FADE_STEPS {
-        let t = step as f32 / FADE_STEPS as f32;
-        let mask = 1.0 - fade.bottom_strength * t;
-        colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
-        offsets.push(bottom_start + (1.0 - bottom_start) * t);
+    if bottom_shown {
+        for step in 0..=FADE_STEPS {
+            let at = shown_from + (shown_to - shown_from) * step as f32 / FADE_STEPS as f32;
+            let t = (at - ramp_start) / (ramp_end - ramp_start);
+            let mask = 1.0 - fade.bottom_strength * t;
+            colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
+            offsets.push(at);
+        }
     }
     let gradient = Gradient::new(
         Colors::new(&colours, Some(&offsets), TileMode::Clamp, None),
@@ -86,6 +116,49 @@ impl RenderPipeline<'_> {
         area
     }
 
+    /// The rectangle an opacity group is drawn in, in device pixels: what the nodes from `from` on that are inside the element `owner` (in
+    /// the order they are drawn, as far as the group stays open) cover, with the outsets of their shadows, as each node's own layer was
+    /// bounded. `None` when a node turns the canvas (the rectangle would not be the device's): the group then takes the whole canvas.
+    fn group_bounds(&self, nodes: &[NodeId], from: usize, owner: NodeId) -> Option<SkRect> {
+        let scale_factor = self.scale_factor as f32;
+        let mut bounds: Option<(f32, f32, f32, f32)> = None;
+        for node_id in &nodes[from..] {
+            let Some(effect_state) = self.tree.effect_state.get(node_id) else {
+                break;
+            };
+            if !effect_state.opacity_owners.contains(&owner) || effect_state.blur.is_some() {
+                break;
+            }
+            let layout_node = self.tree.layout.get(node_id)?;
+            if layout_node.hidden {
+                continue;
+            }
+            if !effect_state.rotations.is_empty() {
+                return None;
+            }
+            let area = self.scale_transformed_area(layout_node.visible_area(), &effect_state.scales);
+            let (mut left, mut top, mut right, mut bottom) =
+                (area.min_x(), area.min_y(), area.max_x(), area.max_y());
+            if let Some(element) = self.tree.elements.get(node_id) {
+                for shadow in element.style().shadows.iter() {
+                    if shadow.position == ShadowPosition::Normal {
+                        let outset = (shadow.x.abs().max(shadow.y.abs()) + shadow.spread + shadow.blur)
+                            * scale_factor;
+                        left -= outset;
+                        top -= outset;
+                        right += outset;
+                        bottom += outset;
+                    }
+                }
+            }
+            bounds = Some(match bounds {
+                None => (left, top, right, bottom),
+                Some((l, t, r, b)) => (l.min(left), t.min(top), r.max(right), b.max(bottom)),
+            });
+        }
+        bounds.map(|(left, top, right, bottom)| SkRect::new(left, top, right, bottom))
+    }
+
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn render(self) {
         self.canvas.clear(self.background);
@@ -93,10 +166,14 @@ impl RenderPipeline<'_> {
         // Clip areas are deterministic no matter what node inherits them
         let mut clip_areas: FxHashMap<NodeId, Area> = FxHashMap::default();
 
+        let grouped = group_opacity();
+
         // TODO: Use incremental rendering
         for i16 in itertools::sorted(self.tree.layers.keys()) {
             let nodes = self.tree.layers.get(i16).unwrap();
-            'rendering: for node_id in nodes {
+            // The elements whose opacity group is open, and the canvas's save count before each one's layer.
+            let mut open: Vec<(NodeId, usize)> = Vec::new();
+            'rendering: for (index, node_id) in nodes.iter().enumerate() {
                 let layout_node = self.tree.layout.get(node_id).unwrap();
 
                 if layout_node.hidden {
@@ -123,6 +200,44 @@ impl RenderPipeline<'_> {
 
                         if !visible_area.intersects(&clip_area) {
                             continue 'rendering;
+                        }
+                    }
+                }
+
+                // Bingux patch: group opacity. What is inside an element with an opacity is drawn into one layer of that element's, which
+                // is composed once, and not each node into a layer of its own with the product of the opacities above it: a card
+                // sliding with 600 nodes inside it took 600 layers a frame, each a bitmap to clear and compose. The groups that
+                // the node is inside are kept open from one node to the next, in the order the nodes are drawn: the layers that the
+                // next node shares with the last stay, the others are composed and the new ones opened.
+                // A node with a backdrop blur takes its opacity by itself: the blur samples what is under it, which a group's layer
+                // does not hold yet.
+                let per_node = !grouped || effect_state.is_some_and(|state| state.blur.is_some());
+                {
+                    let owners: &[NodeId] = match effect_state {
+                        Some(state) if !per_node => &state.opacity_owners,
+                        _ => &[],
+                    };
+                    let keep = open
+                        .iter()
+                        .zip(owners)
+                        .take_while(|((open, _), owner)| open == *owner)
+                        .count();
+                    while open.len() > keep {
+                        if let Some((_, count)) = open.pop() {
+                            self.canvas.restore_to_count(count);
+                        }
+                    }
+                    if let Some(state) = effect_state {
+                        for (owner, opacity) in owners.iter().zip(state.opacities.iter()).skip(keep)
+                        {
+                            let count = self.canvas.save();
+                            open.push((*owner, count));
+                            if *opacity < 1. {
+                                // Bounded to what is inside, as each node's own layer was: a layer of the whole canvas is a bitmap of
+                                // the picture to clear and compose for each faded element, and a calendar has dozens of them.
+                                let bounds = self.group_bounds(nodes, index, *owner);
+                                self.canvas.save_layer_alpha_f(bounds, *opacity);
+                            }
                         }
                     }
                 }
@@ -245,10 +360,16 @@ impl RenderPipeline<'_> {
                         }
                     }
 
-                    let opacity = effect_state
-                        .opacities
-                        .iter()
-                        .fold(1., |acc, opacity| acc * opacity);
+                    // Inside a group the opacity was applied once for the whole of what is inside its element, above; a node that
+                    // is not in one takes the product of the opacities above it.
+                    let opacity = if per_node {
+                        effect_state
+                            .opacities
+                            .iter()
+                            .fold(1., |acc, opacity| acc * opacity)
+                    } else {
+                        1.
+                    };
                     if opacity < 1. {
                         self.canvas.save_layer_alpha_f(layer_bounds, opacity);
                     }
@@ -343,6 +464,9 @@ impl RenderPipeline<'_> {
                 }
 
                 self.canvas.restore_to_count(layer);
+            }
+            while let Some((_, count)) = open.pop() {
+                self.canvas.restore_to_count(count);
             }
         }
     }

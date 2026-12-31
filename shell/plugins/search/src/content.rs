@@ -15,7 +15,7 @@ use bingux_shell_host::{
 };
 use bingux_ui::embed::Appearance;
 
-use crate::core::Core;
+use crate::core::{Core, ZOOM_WHEEL};
 use crate::early::Early;
 use crate::look;
 use crate::model::Key;
@@ -25,8 +25,11 @@ use bingux_ui::access::{self, Access};
 use bingux_ui::desktop::RowIcon;
 use bingux_ui::embed::Shared;
 
-/// A wheel notch as the host reports it (libinput's 15 per click).
-const SCROLL_PER_NOTCH: f64 = 15.0;
+/// The zoom steps of a compositor scroll axis value over the card with Ctrl held (the axis is positive down; zooming in is
+/// the wheel turned away from the person).
+fn zoom_steps(axis: f64) -> f64 {
+    ZOOM_WHEEL.units_for_notches(-bingux_shell_host::content::notches(axis))
+}
 
 /// The keys of the card, from what the host says a key is.
 fn card_key(key: &str, modifiers: Modifiers) -> Option<Key> {
@@ -267,7 +270,7 @@ impl CardContent {
             }
             Input::Scroll { dy, .. } if self.ctrl => {
                 if let Ok(core) = self.core.try_borrow() {
-                    core.bus.push(Msg::Zoom(-*dy / SCROLL_PER_NOTCH));
+                    core.bus.push(Msg::Zoom(zoom_steps(*dy)));
                 }
                 return;
             }
@@ -278,7 +281,7 @@ impl CardContent {
                     .is_ok_and(|core| core.over_list((*x, *y)));
                 if over_list {
                     if let Ok(mut core) = self.core.try_borrow_mut() {
-                        core.wheel_at((*x, *y), *dy / SCROLL_PER_NOTCH, now);
+                        core.wheel_at((*x, *y), bingux_shell_host::content::notches(*dy), now);
                     }
                     return;
                 }
@@ -431,7 +434,7 @@ impl Content for PaneContent {
         match input {
             Input::Key { modifiers, .. } => self.ctrl = modifiers.ctrl,
             Input::Scroll { dy, .. } if self.ctrl => {
-                self.bus.push(Msg::Zoom(-*dy / SCROLL_PER_NOTCH));
+                self.bus.push(Msg::Zoom(zoom_steps(*dy)));
                 return;
             }
             _ => {}

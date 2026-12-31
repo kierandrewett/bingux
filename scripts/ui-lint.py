@@ -157,6 +157,12 @@ SKIP_FILES = {
     ROOT / "crates/ui/src/shell/menu_over_dialog_tests.rs",
     ROOT / "crates/ui/src/preview/behaviour_tests.rs",
     ROOT / "crates/ui/src/inspector/state_checks/tests.rs",
+    # The motion tests draw boxes of exact sizes and raw probe colours so a position or an opacity
+    # can be read back from the frame: the numbers are the fixture.
+    ROOT / "crates/ui/src/motion_tests.rs",
+    ROOT / "crates/ui/src/motion_interrupt_tests.rs",
+    ROOT / "crates/ui/src/motion/slide_frames.rs",
+    ROOT / "crates/ui/examples/motion_probe.rs",
     ROOT / "crates/ui/src/charts/svg.rs",
     # The sky gradients, scale colours and weather pictures are art, not interface.
     ROOT / "apps/weather/src/sky.rs",
@@ -383,6 +389,7 @@ BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/files/search_tests.rs": "test fixtures: a folder tree written before the headless window mounts, no window thread",
     "crates/ui/src/files/preview_step_tests.rs": "test fixtures: a folder of small files written before the headless window mounts, no window thread",
     "crates/ui/src/files/colour_tests.rs": "test: writes the tones JSON to a path the test run names (BINGUX_COLOUR_TONES), no window thread",
+    "crates/ui/src/motion_stress/mod.rs": "test rig (cfg(test)): waits a frame of real time per step so timers that count real time run, headless runner, no window thread",
     "crates/ui/src/files/file_icon_surfaces.rs": 'test (cfg(all(test, feature = "testing"))): deletes the probe PNG it wrote to a path of its own, headless runner, no window thread',
     "crates/ui/src/about/details.rs": "reads os-release, the kernel release and sysfs once, in Application::run before the window exists; never in render",
     "crates/ui/src/about/link.rs": "the xdg-open child, started from a press handler and reaped on a thread of its own, and the licence-file read, run by use_resource on a worker",
@@ -703,6 +710,13 @@ LOOP = re.compile(r"\bOnFinish::(?:[Rr]estart|[Rr]everse)")
 LOOP_HOME = ROOT / "crates/ui/src/motion.rs"
 
 
+# `use_animation_transition` eases from the value a state had before, not from the value on screen, so a change that comes while it
+# moves jumps back to the old target first. Every value that eases to a target is `motion::use_tween*`, which continues from what is
+# drawn. The page navigation uses the hook only as a clock for motion it keeps the start of itself.
+TRANSITION = re.compile(r"\buse_animation_transition\b")
+TRANSITION_HOMES = (LOOP_HOME, ROOT / "crates/ui/src/shell/navigation.rs")
+
+
 def loop_problems() -> list[str]:
     found = []
     for source in SOURCES:
@@ -714,6 +728,14 @@ def loop_problems() -> list[str]:
                 found.append(
                     f"{path.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}: a looping animation "
                     'of its own; loop on motion::use_cycle(ms) (docs/bingux-ui.md, "Progress bars and spinners")'
+                )
+            if path in TRANSITION_HOMES:
+                continue
+            for match in TRANSITION.finditer(text):
+                found.append(
+                    f"{path.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}: a value eased with "
+                    "use_animation_transition jumps back to its old target when its target changes while it moves; "
+                    "use motion::use_tween_with, which continues from what is drawn"
                 )
     return found
 

@@ -29,6 +29,7 @@ WIDTH, HEIGHT = 1280, 720
 BAR = 32
 DOCK = 104  # the room the dock reserves along the bottom edge (design/surfaces/dock.md)
 PINNED = ("alpha", "beta")
+SHELL_PLUGINS = ("top-bar", "dock", "window-tools", "search")
 
 DESKTOP_ENTRY = (
     "[Desktop Entry]\nType=Application\nName={title}\nExec=foot -a {name} -T {name} sleep 600\n"
@@ -60,10 +61,10 @@ def start(request, plugin_stack, artifact_root):
     """A function that starts the desktop; every session it made is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(existing_user: bool, safe_areas: bool = True) -> Session:
+    def start(existing_user: bool, safe_areas: bool = True, osd: bool = False) -> Session:
         libraries = {
             name: plugin_stack.shell_plugin(f"bingux-shell-{name}")
-            for name in ("top-bar", "dock", "window-tools", "search")
+            for name in (*SHELL_PLUGINS, *(("osd",) if osd else ()))
         }
         missing = [name for name, library in libraries.items() if library is None]
         if missing:
@@ -96,7 +97,10 @@ def start(request, plugin_stack, artifact_root):
         session.gnoblinctl("output", "call", str(output), "apply", f"mode={WIDTH}x{HEIGHT}@60.000", "scale=1")
         session.relayout()
         session.wait_until(
-            lambda: len(plugins_of(session)) == 5 and all(row["state"] == "running" for row in plugins_of(session)),
+            lambda: (
+                len(plugins_of(session)) == len(libraries) + 1
+                and all(row["state"] == "running" for row in plugins_of(session))
+            ),
             30,
             "the plugins of the shell to run",
         )
@@ -109,7 +113,7 @@ def start(request, plugin_stack, artifact_root):
 
 
 def plugins_of(session: Session) -> list[dict]:
-    names = {"top-bar", "dock", "window-tools", "search", "wallpaper"}
+    names = {*SHELL_PLUGINS, "osd", "wallpaper"}
     return [row for row in session._gnoblin_json("plugin", "list") if row["name"] in names]
 
 
@@ -197,16 +201,21 @@ def test_a_new_person_sees_the_introduction_card_once_the_desktop_is_up(start):
 
 # ---- a fullscreen window ---------------------------------------------------------------------------------------------------
 #
-# What the plugins desktop does with a fullscreen window, which the QML shell's `test_fullscreen_chrome.py` handled by a reveal:
-# the QML shell put its bar and dock under the window and raised them (and a surface to take the dismissing click) on a Super tap.
-# Here the bar and the dock are layer-shell surfaces of the `top` band, which Gnoblin keeps above a fullscreen window (design/surfaces/
-# search.md, "Not ported": "Gnoblin orders them by band"), so there is nothing to reveal and nothing to dismiss:
+# What the plugins desktop does with a fullscreen window: it covers the panel level of its output. The bar and the dock are surfaces
+# of the `top` band, which Gnoblin leaves out of an output while a fullscreen window is the topmost one on it, so they are under the
+# window. The OSD, search and the other cards are at the `overlay` band and stay over it:
 #
-# * the bar and the dock stay drawn over a fullscreen window, always;
-# * search opens over it on a Super tap and closes on Escape, and the bar and the dock stay as they were;
-# * no press is taken to end a reveal: a click into the window reaches it the first time.
+# * the bar and the dock are not shown over a fullscreen window, and the OSD is;
+# * they are back when the window leaves fullscreen, and when another window of the output has the keyboard;
+# * search opens over the window on a Super tap and closes on Escape, and the bar and the dock stay under the window throughout;
+# * a click into the window reaches it the first time.
 #
-# The client is foot with mouse tracking on, so a press that reaches the window shows up in a file.
+# What the QML shell did on a Super tap, raising the bar and the dock over the window and taking the press that dismissed them, is not
+# ported (design/surfaces/search.md, "Not ported").
+#
+# The client is foot with mouse tracking on, so a press that reaches the window shows up in a file. Its window is white, and what is
+# drawn is read from the frames the session shows: where the bar and the dock are, a frame shows the window's white when they are under
+# it. The tests run on the renderer of the run (`--renderer software`, `--renderer gles`).
 
 CLICK_TARGET = (640, 400)
 # foot writes a mouse press as `ESC [ < button ; column ; row M` once an application turns tracking on.
@@ -214,6 +223,8 @@ PRESS = re.compile(r"\x1b\[<0;\d+;\d+M")
 TRACK_AND_LOG = "printf '\\033[?1000h\\033[?1006h'; stty raw -echo; cat >> /tmp/{name}.clicks"
 BAR_BOX = (200, 2, 400, BAR - 2)
 DOCK_BOX = (WIDTH // 2 - 60, HEIGHT - 80, WIDTH // 2 + 60, HEIGHT - 30)
+# Where the volume card of the OSD can be: over the dock, in the middle, whether the dock is up or its place is read as a gap.
+OSD_BOX = (WIDTH // 2 - 200, HEIGHT - 320, WIDTH // 2 + 200, HEIGHT - 100)
 
 
 def launch_foot(session: Session, name: str, *, fullscreen: bool):
@@ -237,23 +248,65 @@ def clicks(session: Session, name: str) -> str:
     return path.read_text(errors="replace") if path.exists() else ""
 
 
-def chrome_over(session: Session):
-    """A screenshot, and whether the bar and the dock show over the window: the window is white, they are not."""
-    shot = session.capture()
-    return shot, all(max(shot.mean_colour(box)) < 200 for box in (BAR_BOX, DOCK_BOX))
+def chrome_under(shot) -> bool:
+    """Whether the bar and the dock are under the window in a frame: their places show the window's white, which neither draws."""
+    return all(min(shot.mean_colour(box)) > 240 for box in (BAR_BOX, DOCK_BOX))
 
 
-def test_the_bar_and_the_dock_stay_drawn_over_a_fullscreen_window(start):
-    session = start(existing_user=True)
+def record(session: Session, seconds: float) -> list:
+    """The frames the session shows for `seconds`, copied one after the other."""
+    frames = []
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        frames.append(session.capture())
+    return frames
+
+
+def show_volume(session: Session) -> None:
+    """Asks the OSD for a volume card, as the audio service or a shortcut does."""
+    session.gnoblinctl("plugin", "call", "osd::show", "audio-volume-medium-symbolic", "Speakers", "0.63", "1.0")
+
+
+def test_a_fullscreen_window_covers_the_bar_and_the_dock_and_the_osd_stays_over_it(start):
+    session = start(existing_user=True, osd=True)
     session.wait_until(lambda: not session.capture().is_blank((0, 0, WIDTH, BAR)), 30, "the bar to be drawn")
-    launch_foot(session, "fs-chrome", fullscreen=True)
+    assert not chrome_under(session.capture()), "the control: the bar and the dock are drawn with no window"
+    client = launch_foot(session, "fs-chrome", fullscreen=True)
+    session.wait_until(lambda: chrome_under(session.capture()), 10, "the window to cover the bar and the dock")
     shot = session.screenshot("fullscreen")
     assert min(shot.mean_colour((560, 300, 720, 400))) > 240, "the window fills the middle of the output"
-    assert chrome_over(session)[1], "the bar or the dock is under the fullscreen window"
+
+    show_volume(session)
+    frames = record(session, 1.0)
+    assert len(frames) >= 3, f"only {len(frames)} frames were copied"
+    assert all(chrome_under(frame) for frame in frames), "the bar or the dock was drawn over the window in a frame"
+    assert any(not frame.is_blank(OSD_BOX) for frame in frames), "the OSD's card is not over the fullscreen window"
+
+    # Leaving fullscreen (foot's own key) brings the bar and the dock back, and going in again covers them.
+    session.wait_focused(client)
+    session.key("F11")
+    session.wait_until(lambda: not chrome_under(session.capture()), 10, "the bar and the dock to be back")
+    session.key("F11")
+    session.wait_until(lambda: chrome_under(session.capture()), 10, "the window to cover the bar and the dock again")
     session.log_report().assert_clean()
 
 
-def test_search_opens_over_a_fullscreen_window_and_the_bar_and_the_dock_stay(start):
+def test_another_window_with_the_keyboard_brings_the_bar_and_the_dock_back(start):
+    session = start(existing_user=True)
+    session.wait_until(lambda: not session.capture().is_blank((0, 0, WIDTH, BAR)), 30, "the bar to be drawn")
+    launch_foot(session, "fs-behind", fullscreen=True)
+    session.wait_until(lambda: chrome_under(session.capture()), 10, "the window to cover the bar and the dock")
+    other = launch_foot(session, "fs-other", fullscreen=False)
+    session.wait_focused(other)
+    session.wait_until(
+        lambda: not chrome_under(session.capture()),
+        10,
+        "the bar and the dock to be back while another window has the keyboard",
+    )
+    session.log_report().assert_clean()
+
+
+def test_search_opens_over_a_fullscreen_window_and_the_bar_and_the_dock_stay_under_it(start):
     session = start(existing_user=True)
     session.wait_until(lambda: not session.capture().is_blank((0, 0, WIDTH, BAR)), 30, "the bar to be drawn")
     launch_foot(session, "fs-search", fullscreen=True)
@@ -264,16 +317,16 @@ def test_search_opens_over_a_fullscreen_window_and_the_bar_and_the_dock_stay(sta
     session.wait_until(
         lambda: session.capture().changed_fraction(before, card) > 0.2, 10, "search to open over the window"
     )
-    assert chrome_over(session)[1], "opening search put the bar or the dock under the window"
+    assert chrome_under(session.capture()), "opening search uncovered the bar or the dock"
     session.screenshot("fullscreen-search")
     session.key("Escape")
     session.wait_until(lambda: session.capture().changed_fraction(before, card) < 0.01, 10, "search to close")
-    assert chrome_over(session)[1], "closing search put the bar or the dock under the window"
+    assert chrome_under(session.capture()), "closing search uncovered the bar or the dock"
     assert not PRESS.search(clicks(session, "fs-search")), "a key reached the window as a mouse press"
     session.log_report().assert_clean()
 
 
-def test_a_click_into_a_fullscreen_window_reaches_it_the_first_time_and_the_chrome_stays(start):
+def test_a_click_into_a_fullscreen_window_reaches_it_the_first_time_and_the_chrome_stays_under_it(start):
     session = start(existing_user=True)
     session.wait_until(lambda: not session.capture().is_blank((0, 0, WIDTH, BAR)), 30, "the bar to be drawn")
     launch_foot(session, "fs-click", fullscreen=True)
@@ -284,7 +337,7 @@ def test_a_click_into_a_fullscreen_window_reaches_it_the_first_time_and_the_chro
     session.move(*CLICK_TARGET)
     session.click(settle=0.3)
     session.wait_until(lambda: PRESS.search(clicks(session, "fs-click")), 5, "the first click to reach the window")
-    assert chrome_over(session)[1]
+    assert chrome_under(session.capture()), "a click into the window uncovered the bar or the dock"
     session.screenshot("fullscreen-clicked")
 
 

@@ -66,6 +66,12 @@ pub fn icon_accent(name: &str, card: Color, fallback: Color) -> IconAccent {
     }
 }
 
+/// Whether the palette of the icon `name` has been read: [`icon_accent`] then answers the icon's colour and not the fallback. A host
+/// asks this of an icon it prefetched, to know the next draw has the colour.
+pub fn icon_accent_read(name: &str) -> bool {
+    PALETTES.lock().is_ok_and(|all| all.done.contains_key(name))
+}
+
 /// Starts reading the palette of the icon `name` on a worker, once. The draw that comes after it is done has the icon's colour;
 /// the one before it has the fallback.
 pub fn prefetch_icon_accent(name: &str) {

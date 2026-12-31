@@ -94,8 +94,11 @@ next one reaches the desktop while that card still fades out and opens the menu 
 the plugin turn that starts the fade (a fading card's catcher lets presses through). The catcher is a node of the plugin, so a
 press that the compositor routes before the plugin has handled the release before it still lands on the catcher and opens
 nothing; that is one plugin turn, far shorter than the time between two clicks of a person. A right press that reaches the
-desktop while the menu is still being opened closes it. The small root that asks for the menu is made at the first right press
-and kept, so the card it drew is kept between opens too.
+desktop while the menu is still being opened closes it. The card opens with its corner under the pointer, so a click at the same
+place lands on the card's own rectangle, at the corner its rounding cuts away: the host takes a press or release there as an
+outside click (`Shell::on_cut_corner`, for every menu card), so the second click at one place closes the menu and the third
+opens it again. The small root that asks for the menu is made at the first right press and kept, so the card it drew is kept
+between opens too.
 
 The menu goes when another plugin's panel opens (`bingux.panel.opened`; `design/shell.md`, "Decisions"): each output's catcher
 dismisses its menu on its next turn, as an outside press does. The desktop menu emits no panel event itself. The QML's
@@ -108,12 +111,13 @@ outside press for that card.
 | Fill      | rgb 48 at 0.8 over the blurred picture; opaque rgb 44 with no blur on a renderer without `program` effects                                                                                                                                                     | `ShellPopup.qml:93`, `Theme.qml:98,101`                |
 | Edges     | 20 px corners, a 1 px outline inside the edge (rgb 80 at 0.75), a 1 px stroke outside it (black at 0.5), no shadow                                                                                                                                             | `ShellPopup.qml:94-95`, `PanelOutline.qml:8-27`        |
 | Row fill  | the hover fill under the pointer, and on the row the keyboard is on: Down and Up walk the rows and wrap, Enter and Space start the row, Escape closes; nothing is lit on opening                                                                               | `TrayMenu.qml:233,309-328`, `MenuNavigator.qml:75-129` |
-| Motion    | the card fades in over 160 ms and out over 120 ms, both out cubic, and opens from 0.9 about the middle of its top edge; none with reduced motion or on a renderer without `program` effects                                                                    | `ShellPopup.qml:121-169`                               |
+| Motion    | the card fades in over 160 ms and out over 120 ms, both out cubic, while it grows from 0.9 about the origin its menu names (its top left corner, as `DesktopMenu` does); none with reduced motion or on a renderer without `program` effects                   | `ShellPopup.qml:121-169`                               |
 | Placement | the card's corner is at the pointer; it is kept inside the output with 8 px at the sides, 40 px at the top (the bar and its gap) and 112 px at the bottom (the dock's room and its gap), slides along an edge and never flips to the other side of the pointer | `ShellPopup.qml:243-246`, `DesktopMenu.qml:15-16`      |
 
-The card grows from 0.9 to 1 about the middle of its top edge while it fades in (`ShellPopup.qml:97-98,121-129`): `card_style` gives the
-backend `zoom_from`, the host sets the card's `pivot_x` 0.5 and `pivot_y` 0, and the compositor plays one scale track beside the fade.
-Closing only fades. The opener's root takes
+The card grows from 0.9 to 1 while it fades in (`ShellPopup.qml:97-98,121-129`). A menu's own request names the origin and the time
+and the host scales the card's node about that pivot (`design/motion.md`). A card whose request names none grows about the middle of
+its top edge: `card_style` gives the backend `zoom_from`, the host sets the card's `pivot_x` 0.5 and `pivot_y` 0, and the compositor
+plays one scale track beside the fade. Closing only fades. The opener's root takes
 its transparency from the process's preferences, so a renderer without `program` effects asks bingux-ui for the flat palette once,
 before the first menu opens.
 

@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    AnchorRect, MetricReadout, MetricScale, activity_indicator, metric_readouts,
+    AnchorRect, MetricReadout, MetricScale, TRAY_WHEEL, activity_indicator, metric_readouts,
     notification_badge, pill, status_indicator, symbolic_icon,
 };
 use bingux_ui::embed::view::*;
@@ -18,7 +18,6 @@ use bingux_ui::style::{
     h, items, p,
 };
 use bingux_ui::surface::tokens_now;
-use bingux_ui::typography::TextStyle;
 
 use super::widths;
 use super::{Actions, Ctx, Slot, TrayClick};
@@ -147,7 +146,10 @@ fn clock(
             &format!("{} {}", clock.date, clock.time),
             "x-office-calendar-symbolic",
         )],
-        None => vec![rolling(&clock.date, style), rolling(&clock.time, style)],
+        None => vec![
+            bingux_ui::desktop::rolling_text(&clock.date, style),
+            bingux_ui::desktop::rolling_text(&clock.time, style),
+        ],
     };
     pill(content)
         .horizontal_padding(primary())
@@ -283,7 +285,8 @@ fn controls_pill(
     let sound = rect()
         .on_wheel(move |event: Event<WheelEventData>| {
             event.stop_propagation();
-            wheel.volume(if event.delta_y < 0.0 { 0.05 } else { -0.05 });
+            // `SystemIndicators.qml:291`: 0.05 for a wheel turned away from the person, whatever its distance.
+            wheel.volume(if event.delta_y > 0.0 { 0.05 } else { -0.05 });
         })
         .child(slot(
             indicators.sound.icon(),
@@ -984,46 +987,6 @@ fn decoration(
     row.into_element()
 }
 
-/// Text whose digits roll (`RollingNumber.qml`): each run of digits is a number that rolls where it changes, the rest is
-/// plain text.
-fn rolling(text: &str, style: TextStyle) -> bingux_ui::embed::view::Element {
-    let tokens = tokens_now();
-    let mut row = rect().tw(&tokens, &[flex_row(), items(Align::Center)]);
-    let mut rest = text;
-    while !rest.is_empty() {
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if digits > 0 {
-            let (run, tail) = rest.split_at(digits);
-            let value: f64 = run.parse().unwrap_or(0.0);
-            row = row.child(
-                bingux_ui::motion::animated_number(value)
-                    .min_digits(digits)
-                    .style(style)
-                    .silent(),
-            );
-            rest = tail;
-        } else {
-            let other = rest
-                .chars()
-                .take_while(|c| !c.is_ascii_digit())
-                .map(char::len_utf8)
-                .sum();
-            let (run, tail) = rest.split_at(other);
-            row = row.child(style.label(&tokens, keep_trailing_space(run)));
-            rest = tail;
-        }
-    }
-    row.into_element()
-}
-
-/// A run of text with its trailing spaces made unbreakable: a line's width stops before a trailing space, so the gap between
-/// "Mon " and the number after it would close up.
-fn keep_trailing_space(run: &str) -> String {
-    let kept = run.trim_end_matches(' ');
-    let spaces = run.len() - kept.len();
-    format!("{kept}{}", "\u{a0}".repeat(spaces))
-}
-
 /// The built-in glyph of a Tailscale item that names no icon: a 16 px square holding a stem, a bar and three dots in the accent
 /// (`Tray.qml`), as the rectangles it is drawn from, `(x, y, width, height, radius)`.
 fn tray_glyph() -> bingux_ui::embed::view::Element {
@@ -1094,7 +1057,7 @@ fn tray_item(
         .on_hover(hover(&actions, Slot::Tray(key)))
         .on_secondary(move |()| secondary.tray_click(&k3, TrayClick::Secondary))
         .on_middle(move |()| middle.tray_click(&k2, TrayClick::Middle))
-        .on_wheel(move |delta: f64| wheel.tray_scroll(&k4, delta))
+        .on_wheel(TRAY_WHEEL, move |delta: f64| wheel.tray_scroll(&k4, delta))
         .on_press(item.name.clone(), move |()| {
             press.tray_click(&k1, TrayClick::Primary)
         })

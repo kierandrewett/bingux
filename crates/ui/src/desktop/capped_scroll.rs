@@ -73,6 +73,7 @@ impl Component for CappedScroll {
                 top_strength: top,
                 bottom: BOTTOM_FADE,
                 bottom_strength: bottom,
+                bottom_shift: 0.0,
             });
         rect()
             .component("CappedScroll")
