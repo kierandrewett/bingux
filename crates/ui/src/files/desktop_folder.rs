@@ -79,7 +79,7 @@ fn read_launchers(
 ) -> Result<Vec<(PathBuf, Launcher)>, String> {
     let mut found = Vec::new();
     for (path, _) in files {
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::runtime::read_to_string(&path) else {
             continue;
         };
         let id = path
