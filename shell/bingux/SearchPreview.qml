@@ -7,7 +7,7 @@ Item {
     id: root
     property string path: ""
     property string title: ""
-    readonly property var helperCommand: Quickshell.env("BINGUX_PREVIEW_HELPER") ? [Quickshell.env("BINGUX_PREVIEW_HELPER")] : [Python.python, Python.helper("preview-document.py")]
+    readonly property var helperCommand: Quickshell.env("BINGUX_PREVIEW_HELPER") ? [Quickshell.env("BINGUX_PREVIEW_HELPER")] : Helper.command("preview-document")
     function zoomBy(steps) {
         if (document.item && document.item.details && !switching)
             document.item.setZoom(document.item.targetZoom * Math.pow(1.1, steps));
@@ -48,7 +48,7 @@ Item {
         anchors.fill: parent
         active: false
         opacity: root.switching ? 0 : 1
-        Behavior on opacity {
+        Behavior on opacity  {
             NumberAnimation {
                 duration: Theme.reducedMotion ? 0 : (Theme.previewCloseMotion)
                 easing.type: Easing.OutCubic
@@ -64,17 +64,17 @@ Item {
             property real zoom: targetZoom
             property real zoomFocusX: 0
             property real zoomFocusY: 0
-            Behavior on zoom {
+            Behavior on zoom  {
                 NumberAnimation {
                     duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                     easing.type: Easing.OutCubic
                 }
             }
             onZoomChanged: Qt.callLater(() => {
-                const view = body.textDocument ? textView : pages;
-                view.contentX = Math.max(0, Math.min(zoomFocusX * zoom - view.width / 2, view.contentWidth - view.width));
-                view.contentY = Math.max(0, Math.min(zoomFocusY * zoom - view.height / 2, view.contentHeight - view.height));
-            })
+                    const view = body.textDocument ? textView : pages;
+                    view.contentX = Math.max(0, Math.min(zoomFocusX * zoom - view.width / 2, view.contentWidth - view.width));
+                    view.contentY = Math.max(0, Math.min(zoomFocusY * zoom - view.height / 2, view.contentHeight - view.height));
+                })
             property bool showInformation: root.showInformation
             onShowInformationChanged: root.showInformation = showInformation
             property real entrance: 0
@@ -83,7 +83,7 @@ Item {
             transform: Translate {
                 x: (1 - body.entrance) * 10
             }
-            Behavior on entrance {
+            Behavior on entrance  {
                 NumberAnimation {
                     duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                     easing.type: Easing.OutCubic
@@ -115,81 +115,81 @@ Item {
                 const rows = [];
                 if (details.file.created)
                     rows.push({
-                        label: "Created",
-                        value: Qt.formatDateTime(new Date(details.file.created), "dd MMM yyyy, HH:mm")
-                    });
+                            "label": "Created",
+                            "value": Qt.formatDateTime(new Date(details.file.created), "dd MMM yyyy, HH:mm")
+                        });
                 rows.push({
-                    label: "Modified",
-                    value: Qt.formatDateTime(new Date(details.file.modified), "dd MMM yyyy, HH:mm")
-                });
+                        "label": "Modified",
+                        "value": Qt.formatDateTime(new Date(details.file.modified), "dd MMM yyyy, HH:mm")
+                    });
                 if (details.image && details.image.contentCreated)
                     rows.push({
-                        label: "Content created",
-                        value: Qt.formatDateTime(new Date(details.image.contentCreated), "dd MMM yyyy, HH:mm")
-                    });
+                            "label": "Content created",
+                            "value": Qt.formatDateTime(new Date(details.image.contentCreated), "dd MMM yyyy, HH:mm")
+                        });
                 if (imageDocument)
                     rows.push({
-                        label: "Dimensions",
-                        value: details.pages[0].width + " × " + details.pages[0].height
-                    });
+                            "label": "Dimensions",
+                            "value": details.pages[0].width + " × " + details.pages[0].height
+                        });
                 else if (details.kind === "pdf")
                     rows.push({
-                        label: "Pages",
-                        value: String(details.pages.length)
-                    });
+                            "label": "Pages",
+                            "value": String(details.pages.length)
+                        });
                 if (details.duration !== undefined)
                     rows.push({
-                        label: "Duration",
-                        value: Math.floor(details.duration / 60) + ":" + String(Math.floor(details.duration % 60)).padStart(2, "0")
-                    });
+                            "label": "Duration",
+                            "value": Math.floor(details.duration / 60) + ":" + String(Math.floor(details.duration % 60)).padStart(2, "0")
+                        });
                 if (details.width)
                     rows.push({
-                        label: "Dimensions",
-                        value: details.width + " × " + details.height
-                    });
+                            "label": "Dimensions",
+                            "value": details.width + " × " + details.height
+                        });
                 if (details.codec)
                     rows.push({
-                        label: "Codec",
-                        value: details.codec
-                    });
+                            "label": "Codec",
+                            "value": details.codec
+                        });
                 if (details.tables)
                     rows.push({
-                        label: "Tables",
-                        value: String(details.tables.length)
-                    });
+                            "label": "Tables",
+                            "value": String(details.tables.length)
+                        });
                 if (details.image) {
                     if (details.image.resolution)
                         rows.push({
-                            label: "Resolution",
-                            value: details.image.resolution
-                        });
+                                "label": "Resolution",
+                                "value": details.image.resolution
+                            });
                     if (details.image.colourSpace)
                         rows.push({
-                            label: "Colour space",
-                            value: details.image.colourSpace
-                        });
+                                "label": "Colour space",
+                                "value": details.image.colourSpace
+                            });
                     if (details.image.colourProfile)
                         rows.push({
-                            label: "Colour profile",
-                            value: details.image.colourProfile
-                        });
+                                "label": "Colour profile",
+                                "value": details.image.colourProfile
+                            });
                 }
                 if (details.frontmatter) {
                     for (const key of Object.keys(details.frontmatter))
                         rows.push({
-                            label: key,
-                            value: String(details.frontmatter[key])
-                        });
+                                "label": key,
+                                "value": String(details.frontmatter[key])
+                            });
                 }
                 if (details.frontmatterWarning)
                     rows.push({
-                        label: "Frontmatter",
-                        value: details.frontmatterWarning
-                    });
+                            "label": "Frontmatter",
+                            "value": details.frontmatterWarning
+                        });
                 rows.push({
-                    label: "Where",
-                    value: root.displayedPath.substring(0, root.displayedPath.lastIndexOf("/")) || "/"
-                });
+                        "label": "Where",
+                        "value": root.displayedPath.substring(0, root.displayedPath.lastIndexOf("/")) || "/"
+                    });
                 return rows;
             }
             function setZoom(value) {
@@ -262,7 +262,7 @@ Item {
                         source: Qt.resolvedUrl("preview-assets/imagedoc-darknoise.png")
                         fillMode: Image.Tile
                         opacity: body.lightBackground ? 0 : 1
-                        Behavior on opacity {
+                        Behavior on opacity  {
                             NumberAnimation {
                                 duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                             }
@@ -273,7 +273,7 @@ Item {
                         source: Qt.resolvedUrl("preview-assets/imagedoc-lightnoise.png")
                         fillMode: Image.Tile
                         opacity: body.lightBackground ? 1 : 0
-                        Behavior on opacity {
+                        Behavior on opacity  {
                             NumberAnimation {
                                 duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                             }
@@ -291,11 +291,13 @@ Item {
                         boundsBehavior: Flickable.StopAtBounds
                         spacing: 12
                         cacheBuffer: Math.max(0, height)
-                        ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.vertical: ScrollBar {
+                        }
                         HorizontalWheelScroll {
                             viewport: pages
                         }
-                        ScrollBar.horizontal: ScrollBar {}
+                        ScrollBar.horizontal: ScrollBar {
+                        }
                         delegate: Item {
                             id: page
                             required property int index
@@ -328,7 +330,7 @@ Item {
                                     onStatusChanged: if (status === Image.Ready)
                                         revealed = true
                                     opacity: revealed ? 1 : 0
-                                    Behavior on opacity {
+                                    Behavior on opacity  {
                                         NumberAnimation {
                                             duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                                             easing.type: Easing.OutCubic
@@ -363,7 +365,7 @@ Item {
                         anchors.margins: 16
                         visible: body.textDocument
                         opacity: visible ? 1 : 0
-                        Behavior on opacity {
+                        Behavior on opacity  {
                             NumberAnimation {
                                 duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                                 easing.type: Easing.OutCubic
@@ -372,7 +374,8 @@ Item {
                         contentWidth: width
                         contentHeight: textContent.implicitHeight
                         boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.vertical: ScrollBar {
+                        }
                         Text {
                             id: textContent
                             width: textView.width
@@ -494,13 +497,13 @@ Item {
                     property int rowCount: body.metadataRows.length
                     onRowCountChanged: if (rowCount > 0)
                         reveal = 1
-                    Behavior on reveal {
+                    Behavior on reveal  {
                         NumberAnimation {
                             duration: Theme.reducedMotion ? 0 : 260
                             easing.type: Easing.OutCubic
                         }
                     }
-                    Behavior on expansion {
+                    Behavior on expansion  {
                         NumberAnimation {
                             duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                             easing.type: Easing.OutCubic
@@ -562,7 +565,7 @@ Item {
                                         transform: Translate {
                                             y: (1 - factRow.opacity) * 5
                                         }
-                                        Behavior on opacity {
+                                        Behavior on opacity  {
                                             NumberAnimation {
                                                 duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                                                 easing.type: Easing.OutCubic
@@ -626,7 +629,7 @@ Item {
         horizontalPadding: 4
         verticalPadding: 4
         scale: down ? 0.9 : 1
-        Behavior on scale {
+        Behavior on scale  {
             NumberAnimation {
                 duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                 easing.type: Easing.OutCubic
@@ -643,7 +646,7 @@ Item {
                 width: Theme.iconSize
                 height: Theme.iconSize
                 rotation: previewControl.iconRotation
-                Behavior on rotation {
+                Behavior on rotation  {
                     NumberAnimation {
                         duration: Theme.reducedMotion ? 0 : (Theme.previewMotion)
                         easing.type: Easing.OutCubic

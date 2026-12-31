@@ -119,10 +119,15 @@ pub fn date_text(seconds: f64) -> String {
 }
 
 impl Controller {
-    /// A pane with no file, over the worker `helper_dir` names (or `$BINGUX_PREVIEW_HELPER`).
-    pub fn new(helper_dir: Option<&str>, waker: LateWaker) -> Self {
+    /// A pane with no file, over the preview worker (`helper_command`).
+    pub fn new(waker: LateWaker) -> Self {
+        Self::with_command(Some(helper_command()), waker)
+    }
+
+    /// A pane with no file, over the worker `command` starts; with none every request fails at once.
+    pub fn with_command(command: Option<Vec<String>>, waker: LateWaker) -> Self {
         Self {
-            worker: Worker::start(helper_command(helper_dir), waker),
+            worker: Worker::start(command, waker),
             shown: None,
             zoom: 1.0,
             light: false,
@@ -613,7 +618,7 @@ mod tests {
 
     #[test]
     fn the_zoom_stays_between_half_and_four_and_steps_by_a_quarter_more() {
-        let mut controller = Controller::new(None, LateWaker::new());
+        let mut controller = Controller::with_command(None, LateWaker::new());
         controller.shown = Some(Shown {
             path: "/x/a.txt".to_owned(),
             title: "a.txt".to_owned(),
@@ -637,7 +642,7 @@ mod tests {
     }
     #[test]
     fn another_file_waits_for_the_fade_and_the_same_file_cancels_it() {
-        let mut controller = Controller::new(None, LateWaker::new());
+        let mut controller = Controller::with_command(None, LateWaker::new());
         controller.shown = Some(Shown {
             path: "/x/a.txt".to_owned(),
             title: "a.txt".to_owned(),

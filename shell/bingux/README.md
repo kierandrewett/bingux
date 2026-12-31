@@ -145,7 +145,7 @@ session compatibility keeps its existing insertion behavior.
 
 `qs ipc -p shell/bingux call emoji open` is also available. The bundled Unicode
 17.0 catalogue works offline; regenerate it with `scripts/generate-emoji-data.py`
-using Unicode's `emoji-test.txt`. Its licence is `emoji-data.LICENSE`.
+using Unicode's `emoji-test.txt`. The data and its licence are in `shell/plugins/emoji/data`.
 
 ## Dock media controls and badges
 
