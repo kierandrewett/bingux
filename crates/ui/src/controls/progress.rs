@@ -7,7 +7,7 @@ use freya::animation::*;
 use freya::prelude::*;
 
 use crate::component::ComponentName;
-use crate::motion::use_cycle;
+use crate::motion::{use_cycle, use_tween_with};
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::typography::CAPTION;
@@ -64,14 +64,9 @@ impl Component for ProgressBar {
         let tokens = use_tokens();
         let fraction = self.fraction;
         let motion = tokens.motion(160);
-        let fill =
-            use_animation_transition(fraction.unwrap_or(0.0) as f32 * 100.0, move |from, to| {
-                AnimNum::new(from, to)
-                    .time(motion)
-                    .function(Function::Cubic)
-                    .ease(Ease::Out)
-            });
-        let percent = fill.get().value();
+        // A fraction that changes while the fill moves sends it on from where it is.
+        let share = fraction.unwrap_or(0.0) as f32 * 100.0;
+        let percent = use_tween_with(share, share, motion, Function::Cubic);
 
         // The filled share is a run-time percentage, so a raw `Size::percent`.
         // The indeterminate bar is its own component: its loop runs only

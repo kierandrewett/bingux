@@ -1617,6 +1617,17 @@ fn walk(
     (0..count)
         .map(|step| {
             s.rig.advance(Duration::from_millis(16));
+            // A root paces its frames on the machine's clock, which the rig's hand-moved clock is not: a turn can end with the
+            // tool's card a frame ahead of the one the compositor took. Turns at the same time let the compositor catch up
+            // without moving the motion.
+            for _ in 0..8 {
+                let held = s.core.card_rect().expect("the toolbar is up");
+                let held = (held.x, held.y, held.width, held.height);
+                if held == rect(&s.rig, toolbar) {
+                    break;
+                }
+                s.rig.turn();
+            }
             let picture = s
                 .rig
                 .stage()

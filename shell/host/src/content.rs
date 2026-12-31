@@ -10,6 +10,16 @@ use std::time::Instant;
 use crate::look::Caps;
 use crate::stage::Nid;
 
+/// How many units of the compositor's scroll axis are one wheel notch (libinput's 15 per click). The one place the host
+/// knows it: [`notches`] turns an axis value into notches for every surface.
+pub const SCROLL_PER_NOTCH: f64 = 15.0;
+
+/// The notches a compositor scroll axis value is worth (positive down, as the axis is). A surface multiplies them by its
+/// own wheel rule (`bingux_ui::wheel::WheelStep::units_for_notches`).
+pub fn notches(axis: f64) -> f64 {
+    axis / SCROLL_PER_NOTCH
+}
+
 /// A picture the host owns and a content paints into: premultiplied RGBA8, rows packed at `width * 4`, top-left first.
 #[derive(Clone, Debug)]
 pub struct Frame {
@@ -301,8 +311,10 @@ pub trait Content {
         let _ = (property, completed);
     }
 
-    /// A popup's content is told where its node is, once, before its first paint: what a content needs to bind the popups it
-    /// opens itself ([`crate::embed::EmbedPopups::bind`]). A surface's factory is given the same [`Attach`] instead.
+    /// A content is told where its node is, once, before its first paint, whether it is a surface's or a popup's: the host
+    /// calls it right after the factory (or the popup's make) returns the content. It is what a content needs to bind the popups it
+    /// opens itself ([`crate::embed::EmbedPopups::bind`]) and to write its followed look ([`crate::embed::EmbedContent::follow_look`]).
+    /// A content that wraps another passes the call on.
     fn attached(&mut self, attach: &Attach) {
         let _ = attach;
     }

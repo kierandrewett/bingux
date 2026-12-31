@@ -361,6 +361,8 @@ pub struct EffectState {
     pub transform_origin: TransformOrigin,
 
     pub opacities: Rc<[f32]>,
+    /// Bingux patch: the element each of `opacities` belongs to, so what is inside it can be drawn as one group.
+    pub opacity_owners: Rc<[NodeId]>,
 
     pub fades: Rc<[NodeId]>,
 
@@ -466,6 +468,11 @@ impl EffectState {
                 opacities.push(opacity);
                 if self.opacities.as_ref() != opacities {
                     self.opacities = Rc::from(opacities);
+                }
+                let mut owners = parent_effect_state.opacity_owners.to_vec();
+                owners.push(node_id);
+                if self.opacity_owners.as_ref() != owners {
+                    self.opacity_owners = Rc::from(owners);
                 }
             }
 

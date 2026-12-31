@@ -60,6 +60,7 @@ fn value(value: Val) -> MirrorValue {
         Val::Text(value) => MirrorValue::Text(value),
         Val::Node(value) => MirrorValue::Node(value.0),
         Val::List(value) => MirrorValue::List(value),
+        Val::Texts(value) => MirrorValue::Texts(value),
     }
 }
 
@@ -98,7 +99,9 @@ impl Fake {
         );
         for (index, (id, name, rect, scale)) in outputs.iter().enumerate() {
             comp.add_screen(*id, name, *rect, index == 0);
+            // No supersampling here: both scales are the one given.
             comp.preset(*id, "output_scale", MirrorValue::Double(*scale));
+            comp.preset(*id, "effective_scale", MirrorValue::Double(*scale));
         }
         comp.preset(
             SEAT,
@@ -357,7 +360,7 @@ impl Stage for Fake {
                 y: num("y", 0.0),
                 width: num("width", 0.0),
                 height: num("height", 0.0),
-                scale: num("output_scale", 1.0),
+                scale: num("effective_scale", 1.0),
                 enabled: !matches!(
                     self.session.get(id, "enabled"),
                     Some(MirrorValue::Bool(false))
@@ -676,14 +679,15 @@ fn effect_properties(fx: &Fx) -> gnoblin_tree_client::tree_mirror::effect::Prope
             colour: colour.hex(),
             ..Properties::default()
         },
-        Fx::Program { passes, pad } => Properties {
+        Fx::Blur(plan) => Properties {
             kind: "program".to_owned(),
-            pad: *pad,
-            program: passes
+            pad: plan.pad,
+            program: plan
+                .passes
                 .iter()
                 .map(|pass| gnoblin_proto::tree::effect_pass::Properties {
                     source: pass.source.clone(),
-                    first: pass.first.clone(),
+                    first: pass.first.spelling(),
                     downscale: u64::from(pass.downscale),
                     params: pass.params.clone(),
                     ..Default::default()

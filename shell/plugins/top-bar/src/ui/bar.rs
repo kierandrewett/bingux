@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use bingux_ui::desktop::{
-    AnchorRect, MetricReadout, MetricScale, activity_indicator, metric_readouts,
+    AnchorRect, MetricReadout, MetricScale, TRAY_WHEEL, activity_indicator, metric_readouts,
     notification_badge, pill, status_indicator, symbolic_icon,
 };
 use bingux_ui::embed::view::*;
@@ -283,7 +283,8 @@ fn controls_pill(
     let sound = rect()
         .on_wheel(move |event: Event<WheelEventData>| {
             event.stop_propagation();
-            wheel.volume(if event.delta_y < 0.0 { 0.05 } else { -0.05 });
+            // `SystemIndicators.qml:291`: 0.05 for a wheel turned away from the person, whatever its distance.
+            wheel.volume(if event.delta_y > 0.0 { 0.05 } else { -0.05 });
         })
         .child(slot(
             indicators.sound.icon(),
@@ -1094,7 +1095,7 @@ fn tray_item(
         .on_hover(hover(&actions, Slot::Tray(key)))
         .on_secondary(move |()| secondary.tray_click(&k3, TrayClick::Secondary))
         .on_middle(move |()| middle.tray_click(&k2, TrayClick::Middle))
-        .on_wheel(move |delta: f64| wheel.tray_scroll(&k4, delta))
+        .on_wheel(TRAY_WHEEL, move |delta: f64| wheel.tray_scroll(&k4, delta))
         .on_press(item.name.clone(), move |()| {
             press.tray_click(&k1, TrayClick::Primary)
         })
