@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use bingux_sni::{MenuEvent, MenuItem};
 use bingux_ui::desktop::{
-    DeskMenuAt, DeskMenuItem, desk_menu, desk_menu_content, desk_menu_item, desk_menu_separator,
-    desk_submenu,
+    DeskMenuAt, DeskMenuItem, desk_button, desk_menu, desk_menu_content, desk_menu_item,
+    desk_menu_separator, desk_submenu,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_overlays;
@@ -177,4 +177,41 @@ pub fn keyboard_menu(
         Some(current) => menu.choice(current + 1),
         None => menu,
     }
+}
+
+/// How wide the workspace list is (`popupWidth: 240`, `WorkspaceWidget.qml:67`).
+pub const WORKSPACE_LIST_WIDTH: f32 = 240.0;
+/// The most the list's rows are tall before it scrolls (`Math.min(480, ...)`, `WorkspaceWidget.qml:68,76`).
+pub const WORKSPACE_LIST_MOST: f32 = 480.0;
+/// A row (`ActionButton.qml:30`) and the gap between rows (`spacing: 2`, `WorkspaceWidget.qml:83`).
+const ROW: f32 = 36.0;
+const ROW_GAP: f32 = 2.0;
+
+/// The card's size for `count` workspaces: the rows, 480 px at most, and the popup's 16 px of padding round them.
+pub fn workspace_list_size(count: usize) -> (f64, f64) {
+    let rows = count as f32 * ROW + count.saturating_sub(1) as f32 * ROW_GAP;
+    (
+        f64::from(WORKSPACE_LIST_WIDTH),
+        f64::from(rows.min(WORKSPACE_LIST_MOST) + 32.0),
+    )
+}
+
+/// The workspace list (`WorkspaceWidget.qml:66-107`): a column of buttons 2 px apart, "N  Name" with the grid icon at the left of
+/// each, flat except the active workspace's, which has the button surface; a row shows that workspace and closes the list. The
+/// column scrolls past 480 px.
+pub fn workspace_list(ctx: &Ctx) -> Element {
+    let rows = ctx.model().workspaces.read().clone();
+    let mut column = rect().width(Size::fill()).spacing(ROW_GAP);
+    for row in &rows {
+        let (actions, id) = (Rc::clone(ctx.actions()), row.id.clone());
+        let mut button = desk_button(row.row_label(), move |()| actions.select_workspace(&id))
+            .icon("view-grid-symbolic")
+            .align_left()
+            .fill_width();
+        if !row.active {
+            button = button.flat();
+        }
+        column = column.child(button);
+    }
+    bingux_ui::desktop::capped_scroll(column, WORKSPACE_LIST_MOST).into_element()
 }

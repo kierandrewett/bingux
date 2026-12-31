@@ -80,8 +80,8 @@ fn case() {
     let Ok(name) = std::env::var("IMPORT_CASE") else {
         return;
     };
-    let order = std::fs::read_to_string(import::bar_order_path())
-        .map(|text| import::bar_order(&text))
+    let order = std::fs::read_to_string(bingux_config::bar_order_path())
+        .map(|text| bingux_config::bar_order(&text))
         .expect("the bar's order");
     let shown = Shown::default();
     let load = || bingux_config::load().expect("a readable file");
