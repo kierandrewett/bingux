@@ -101,17 +101,30 @@ def plugin_state(session: Session) -> str | None:
     return next((row for row in rows if row["name"] == "bingux-window-frames"), {}).get("state")
 
 
-def status(session: Session) -> dict:
-    """What the plugin reads back: every frame's bar and handles as the compositor holds them, and its buttons as the bar's layout has them."""
-    answer = session.gnoblinctl("--json", "plugin", "call", "window-frames::status").strip()
+def plugin_answer(session: Session, export: str) -> dict:
+    """What the plugin's export `export` answers, as the JSON it holds."""
+    answer = session.gnoblinctl("--json", "plugin", "call", export).strip()
     value = json.loads(answer)
     if isinstance(value, dict):
         value = next((inner for inner in value.values() if isinstance(inner, str)), answer)
     return json.loads(value) if isinstance(value, str) else value
 
 
+def status(session: Session) -> dict:
+    """What the plugin reads back: every frame's bar and handles as the compositor holds them, and its buttons as the bar's layout has them."""
+    return plugin_answer(session, "window-frames::status")
+
+
 def frame_of(session: Session, client) -> dict | None:
     return next((frame for frame in status(session)["frames"] if frame["app_id"] == client.window["app_id"]), None)
+
+
+def history_of(session: Session, client) -> list[dict]:
+    """Every state the window of `client` went through as its frame saw it, oldest first: its size, whether it is maximised or
+    minimised, and when (`at`, milliseconds since the Unix epoch). A poll of `status` sees the states it lands on, which a busy
+    machine decides; this list has all of them, so a motion is read from it after it has ended."""
+    frames = plugin_answer(session, "window-frames::history")["frames"]
+    return next((frame["states"] for frame in frames if frame["app_id"] == client.window["app_id"]), [])
 
 
 def placed(frame: dict | None) -> bool:
@@ -121,6 +134,16 @@ def placed(frame: dict | None) -> bool:
         return False
     chrome, bar = frame["chrome"], frame["bar"]
     return chrome > 0 and bar["y"] == -chrome and bar["height"] == chrome
+
+
+def on_the_edges(frame: dict | None, window: dict) -> bool:
+    """Whether a frame's right and bottom handles are on the right and bottom edges of `window` as `gnoblinctl window list` has it. The
+    compositor puts a handle on the edges of the size its window shows, which is the size the client has drawn: that trails the size
+    the plugin wrote until the client has drawn it, so a handle read before then is where the window was."""
+    if frame is None or len(frame["handles"]) != 8:
+        return False
+    bottom, right = frame["handles"][1], frame["handles"][3]
+    return bool(right["x"] == window["width"] and bottom["y"] == window["height"])
 
 
 def add_rule(session: Session, name: str, x: int, y: int, width: int, height: int) -> None:
@@ -154,6 +177,16 @@ def open_terminal(
         f"{name} to take focus",
     )
     session.wait_until(lambda: placed(frame_of(session, client)), 60, f"{name} to have a frame")
+    session.wait_until(
+        lambda: (
+            on_the_edges(
+                frame_of(session, client), next(w for w in session.windows() if w["id"] == client.window["id"])
+            )
+            or None
+        ),
+        60,
+        f"{name}'s handles to be on its edges",
+    )
     time.sleep(0.4)
     return client
 
@@ -600,14 +633,14 @@ def test_a_window_with_decoration_none_stays_bare(start):
 
 def test_a_new_title_is_drawn_and_labelled_and_the_bar_keeps_its_places(start):
     session = start()
-    script = r"""printf '\033]2;first\007'; sleep 2; printf '\033]2;a much longer second title\007'; sleep 600"""
+    script = r"""printf '\033]2;first\007'; sleep 12; printf '\033]2;a much longer second title\007'; sleep 600"""
     client = open_terminal(session, "first", "sh", "-c", script, at=(300, 250))
     window = window_now(session, client)
     session.wait_until(lambda: frame_of(session, client)["title"] == "first" or None, 10, "the first title")
     before = session.screenshot("title-first")
     buttons = frame_of(session, client)["buttons"]
     session.wait_until(
-        lambda: frame_of(session, client)["title"] == "a much longer second title" or None, 15, "the second title"
+        lambda: frame_of(session, client)["title"] == "a much longer second title" or None, 30, "the second title"
     )
     time.sleep(0.4)
     after = session.screenshot("title-second")

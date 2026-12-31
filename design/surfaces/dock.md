@@ -56,17 +56,23 @@ All numbers are logical pixels.
   an export and an event as `bingux.notifications.apps`, each reader listens first and asks second). `visible` is the QML's
   `dock.visible`: the first data is in and `desktop.dock` is on. The value is in logical pixels, so the output's scale does not change
   it, and it applies to every output, as the QML's one number did. It is the settled edge: the QML's value moved with the 360 ms slide-in
-  (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report gives the
-  readers the QML's defaults (`Edge::absent`: 96, shown, which is the 104 every `dockSafeInset` property of the QML started with).
-  What each reader keeps clear of:
+  (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report (the plugin
+  is not loaded, has not answered yet, or has gone) lays out as the QML with `desktop.dock` off, the only no-dock state the QML had
+  (`Edge::absent`: 96, not visible). There `Dock` is not visible (`shell.qml:1324`: `visible: dock.startupReady &&
+profileSettings.dockEnabled`), and `dockTopFromBottom` (`Dock.qml:446`) keeps the value of a settled dock of the default size
+  (a 104 px window with the 88 px surface centred in it: 96 over the bottom), so each reader's own formula gives the QML's number:
+  104 for the cards (`shell.qml:334`), `max(104, 96)` = 104 for the popups (`shell.qml:541,574`), and 0 for search
+  (`shell.qml:209`, `dock.visible ? .. : 0`). Before the QML dock had started, `dockTopFromBottom` was near 0 while the surface slid in
+  (`enterOffset`, `Dock.qml:274`): a slide-in and not a layout, which the plugin's settled edge does not follow. What each reader keeps
+  clear of:
 
-    | Reader                                             | Room it keeps under it                          | QML                                  |
-    | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------ |
-    | OSD card (16 over it)                              | `top + 8` (`dockTopFromBottom + dockPadding`)   | `shell.qml:354`, `OsdSurface.qml:60` |
-    | Control centre, notification centre (history list) | `max(104, top)`                                 | `shell.qml:565,598`                  |
-    | Search                                             | `max(104, top)` while the dock is shown, else 0 | `shell.qml:211`                      |
+    | Reader                                             | Room it keeps under it                          | QML                                            |
+    | -------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------- |
+    | OSD card (16 over it)                              | `top + 8` (`dockTopFromBottom + dockPadding`)   | `OsdSurface.qml:60` (removed with the QML OSD) |
+    | Control centre, notification centre (history list) | `max(104, top)`                                 | `shell.qml:541,574`                            |
+    | Search (an open card follows it)                   | `max(104, top)` while the dock is shown, else 0 | `shell.qml:209`                                |
 
-    The workspace label stands over it as the OSD does (`shell.qml:355`). The sidebar does not read it: the QML's sidebar kept a constant
+    The workspace label stands over it as the OSD does (`shell.qml:334`). The sidebar does not read it: the QML's sidebar kept a constant
     `Theme.dockExclusiveHeight` while `desktop.dock` is on (`TerminalSidebar.qml:241`, `SidebarPanelWidget.qml:38`), and so does the
     plugin (`DOCK_CLEARANCE`, `bingux_shell_host::dock_edge::EXCLUSIVE_HEIGHT`). The plugins' `dock-clearance` settings are gone.
 
@@ -86,7 +92,8 @@ All numbers are logical pixels.
   (`BADGE_LAYER` in `crates/ui/src/desktop/dock.rs`, pinned by `the_notification_badge_is_a_24_px_circle_...`).
 - **Window dots** (`DockWindowIndicators.qml`): at most four 6 px dots, the focused one a 16 px accent pill; with more windows
   the strip scrolls (240 ms out quart) and marks the hidden side. While a launch waits it is a 16 x 6 pill with a bar that
-  sweeps (750 ms); when the window comes the pill fills and the dots grow in (240 ms out back).
+  sweeps (750 ms); when the window comes the pill fills and the dots grow in (240 ms out back). A minimised window keeps its
+  dot, and the dot is the narrow muted one: see "A minimised window".
 - **Folder tile**: a rounded tile in the folder's colour (28 % over the popup surface, 38 % while its card is open) with a
   1 px edge, a 2 x 2 grid of its apps' icons (3 x 3 from five apps on an icon of 44 or more; the last cell "+N"), the focused
   app's plate, and a badge at the corner for a focused app the grid does not show. It pulses 1, 0.68, 1 (170 ms legs) under a
@@ -222,6 +229,41 @@ has lasted 250 ms. A sink input that is on but silent leaves its monitor without
   session. The meter as a child makes that a dead child, which the worker starts again three seconds later.
 - Dropping the owner's `Sound` kills the child (the worker's wake-up), joins the thread, gives up the export and tells the
   readers, so a reload leaves no meter behind and a reader takes it over (`sound.rs`).
+
+## A minimised window
+
+What the QML does with one (`DockWindowIndicators.qml`, `Dock.qml`): nothing of its own. A tile has one dot per window, minimised or
+not (`windows: dockButton.currentGroup.windows`, `Dock.qml:2334`; `onMinimizedChanged` only refreshes the groups, `:403-406`). A dot is
+the 16 px accent pill when its window is `activated`, a 6 px muted dot otherwise (width and colour animate over 220 ms out cubic and
+180 ms in-out sine; the strip is `windowCount * 8` wide, plus 10 when a window is in front). So for an app whose windows are all
+minimised the QML shows narrow muted dots, but only because the compositor takes the keyboard from a window it minimises; the dock never
+reads `minimized` for a dot, and the tile's plate (`Dock.qml:2141-2147`) and `folderAppState` (`:132-137`) use `activated` alone.
+
+What the plugin did: the same, from the window's `focused` flag. The dock minimised a window by writing its `minimised` flag
+(`Client::set_minimised`), which hides the window and leaves the keyboard with it, so a minimised window went on being `focused` and its
+dot stayed the accent pill, the plate stayed lit, and nothing animated. A button on the title bar and the minimise key go through
+Gnoblin's window state (`window_state.minimise`), which hands the keyboard to the topmost window still showing, or to nobody, so a
+minimise from there changed the dot and the dock's own did not: two ways to ask for one change, and only one of them complete.
+
+What it does now, and why:
+
+- **One way to ask.** The dock minimises, restores, maximises and makes a window fullscreen through the window state (`Live::state`),
+  the call every other caller makes (a title bar button, a key, the window menu). The keyboard moves on when the window that had it is
+  minimised, a maximise keeps its restore rectangle and plays its motion. No dot or plate comes from what the dock last asked.
+- **One place to read.** The dock never remembers what it asked. A window is **in front** when the compositor says it has the keyboard
+  and is not minimised (`Window::in_front`, read from the tree's `focused` and `minimised`, and again on each change of either). The
+  dot's pill, the tile's plate and a folder's app state use that, not `focused` alone, so a window that is hidden is never shown as the
+  one in front, however a change of it arrived and whatever the keyboard still says for a turn.
+- The dots are the same in every other respect: a minimised window keeps its dot, in its place in the strip, narrow and muted (6 px, the
+  muted colour), and the strip is 18 px wide for one window with none in front (28 px with one in front). An app whose windows are
+  all minimised has narrow muted dots, an app with some minimised has the pill on the one in front, and a window brought back and
+  focused takes the pill again; each change animates as the dots always do (220 ms out cubic for the width, 180 ms in-out sine for the
+  colour; none under reduced motion).
+
+Tests: `scenarios.rs` (`a_minimised_window_is_never_the_one_in_front_even_while_it_still_has_the_keyboard`, and the one that has the
+keyboard move on); `test_window_state.py` clicks the real tile and the real title bar button of the same window and reads the dot's
+columns and colour from the pixels each time; `test_dock.py::test_the_dot_of_a_minimised_window_is_a_narrow_muted_one_and_the_restored_window_has_the_accent_pill_again`
+does the tile alone, on both renderers.
 
 ## Differences from the QML shell
 

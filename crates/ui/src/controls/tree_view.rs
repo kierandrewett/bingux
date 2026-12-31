@@ -451,10 +451,11 @@ impl Component for TreeView {
 
         // Keeps the selected row in view when the selection changes from
         // outside (a key, a find, a reveal). Decided here, from what render is
-        // given, and not in an effect: `scroll_to_y` reads the controller's
-        // bounds, so an effect that called it ran again after every wheel notch
-        // and snapped a user's scroll back to the selection. Render reads the
-        // offset from a plain cell it keeps current. Below one row the viewport
+        // given: an effect that called `scroll_to_y` ran again after every wheel
+        // notch while the controller listened to the bounds, and snapped a
+        // user's scroll back to the selection (the vendored controller now peeks,
+        // `vendor/README.md`). Render reads the offset from a plain cell it keeps
+        // current. Below one row the viewport
         // is not measured yet, so the reveal waits for a real height.
         let scroll_y = use_hook(|| Rc::new(Cell::new(0_i32)));
         scroll_y.set(<(i32, i32)>::from(scroll).1);

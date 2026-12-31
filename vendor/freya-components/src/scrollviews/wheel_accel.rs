@@ -348,7 +348,16 @@ pub struct Applied {
 
 /// The scroll views' wheel handlers call this with the movement they read
 /// from the event (already swapped for Shift), and scroll by what it returns.
-pub fn apply(state: &RefCell<State>, source: WheelSource, x: f32, y: f32) -> Applied {
+///
+/// `per_detent` is the pixels a line notch moves on each axis, `(x, y)`: the view's wheel rule's, which the event's
+/// distance has already been scaled to.
+pub fn apply(
+    state: &RefCell<State>,
+    source: WheelSource,
+    x: f32,
+    y: f32,
+    per_detent: (f64, f64),
+) -> Applied {
     let feel = feel();
     let line = source == WheelSource::Line;
     let (applied, delta) = match feel {
@@ -370,22 +379,27 @@ pub fn apply(state: &RefCell<State>, source: WheelSource, x: f32, y: f32) -> App
         ),
         WheelFeel::Accelerated => {
             let kind = if line { Kind::Line } else { Kind::Pixel };
-            // A line event arrives scaled by freya-winit; detents are what
-            // the rate is measured in.
-            let per_detent = px_per_detent();
+            // A line event arrives as the view's own pixels a notch; detents are
+            // what the rate is measured in.
             let (dx, dy) = if line {
-                (f64::from(x) / per_detent, f64::from(y) / per_detent)
+                (f64::from(x) / per_detent.0, f64::from(y) / per_detent.1)
             } else {
                 (f64::from(x), f64::from(y))
             };
             let mut state = state.borrow_mut();
-            state.px_per_detent = per_detent;
+            // `step` counts detents; the axes' own pixels are put back below.
+            state.px_per_detent = 1.0;
             let (delta, next) = step(state.clone(), WheelEvent { kind, dx, dy }, Instant::now());
             *state = next;
+            let (out_x, out_y) = if line {
+                (delta.x * per_detent.0, delta.y * per_detent.1)
+            } else {
+                (delta.x, delta.y)
+            };
             (
                 Applied {
-                    x: delta.x as f32,
-                    y: delta.y as f32,
+                    x: out_x as f32,
+                    y: out_y as f32,
                     animate: line,
                 },
                 Some(delta),

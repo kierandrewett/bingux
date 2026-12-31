@@ -190,7 +190,9 @@ fn arm(running: &mut Running) {
         return;
     };
     let wait = at.saturating_duration_since(Instant::now());
-    let ms = u32::try_from(wait.as_millis().saturating_add(1))
+    // Whole milliseconds, rounded up: the timer fires at `at`, or up to a millisecond after it, never before. A frame's time is
+    // held to a refresh by `Pace::align`, so a millisecond of rounding is all the timer adds.
+    let ms = u32::try_from(wait.as_micros().div_ceil(1000))
         .unwrap_or(u32::MAX)
         .max(SHORTEST_WAIT_MS);
     let fired = running.host.after(ms, |_| {
@@ -308,30 +310,37 @@ pub fn start<F>(g: &Gnoblin, build: F) -> gnoblin::Result<()>
 where
     F: FnOnce(&mut Shell<GnoblinStage>),
 {
+    let mut laps = timing::Laps::begin();
     crate::install::init(g);
     let host = g.host().clone();
     // Before anything logs from the plugin thread (see `log`).
     log::start(&host);
+    laps.lap("log");
     let _ = host.on_shutdown(|_| shutdown())?;
     let stage = GnoblinStage::new(g, Rc::new(turn))?;
     let mut shell = Shell::new(stage);
+    laps.lap("stage");
     // Before anything builds a root: a root made while this runs waits for it.
     let fonts = warm_fonts(&host);
+    laps.lap("fonts");
     let stall = stall::start(&host).map(|(gauge, worker)| {
         stall::install(gauge);
         worker
     });
+    laps.lap("stall");
     let poster = host.poster();
     shell.set_notify(Arc::new(move || {
         let _ = poster.post(|_| turn());
     }));
     #[cfg(feature = "embed")]
     crate::follow::start(shell.waker(), &host);
+    laps.lap("follow");
     build(&mut shell);
+    laps.lap("build");
     RUNNING.with(|running| {
         *running.borrow_mut() = Some(Running {
             shell,
-            host,
+            host: host.clone(),
             timer: None,
             prepared: Prepared::After(1),
             _fonts: fonts,
@@ -342,8 +351,16 @@ where
         let mut running = running.borrow_mut();
         if let Some(running) = running.as_mut() {
             running.shell.start(Instant::now());
+            laps.lap("shell");
             arm(running);
         }
     });
+    laps.lap("arm");
+    // The surfaces and the first frames are made in turns of their own: the entry is a turn that every plugin loading after this
+    // one waits for.
+    let _ = host.poster().post(|_| turn());
+    if let Some(line) = laps.line("shell-laps start", timing::LAPS_FLOOR) {
+        host.say(LogLevel::Info, &line);
+    }
     Ok(())
 }

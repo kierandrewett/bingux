@@ -11,6 +11,9 @@
 //! marker at the limit. The track runs between the handle's end centres, so the thumb never
 //! leaves the row.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use freya::prelude::*;
 
 use crate::component::ComponentName;
@@ -22,6 +25,7 @@ use crate::motion::{Focusable, use_tween_curve};
 use crate::style::*;
 use crate::surface::{over, use_enabled, use_tokens};
 use crate::typography::TextStyle;
+use crate::wheel::{WheelRemainder, WheelStep};
 
 /// The handle's side, `Theme.sliderHandleSize`: the thumb's travel stops half of it from each
 /// end of the row.
@@ -37,6 +41,16 @@ const DISABLED: f32 = 0.4;
 /// The limit marker's width and its opacity (`SeekSlider.qml:119-125`).
 const MARKER_WIDTH: f32 = 2.0;
 const MARKER_OPACITY: f32 = 0.7;
+
+/// The wheel over a volume slider: one step a notch, a step for each 40 px of a touchpad's delta, the rest kept
+/// (`AudioLevel.qml:93`: `angleDelta.y / 120` or `pixelDelta.y / 40`). A step is [`VOLUME_WHEEL_SIZE`] of the level.
+pub const VOLUME_WHEEL: WheelStep = WheelStep::steps(1.0, 40.0);
+/// What a volume slider's wheel step is: five percent of the level (`AudioLevel.qml:18`, `wheelStep`).
+pub const VOLUME_WHEEL_SIZE: f64 = 0.05;
+/// The wheel over a media position: the same step rule as a volume's (`MediaControls.qml:400`).
+pub const MEDIA_SEEK_WHEEL: WheelStep = WheelStep::steps(1.0, 40.0);
+/// What a media position's wheel step is: five seconds (`MediaControls.qml:407`: `start + steps * 5`).
+pub const MEDIA_SEEK_SECONDS: f64 = 5.0;
 
 /// A seek slider (`SeekSlider.qml`) at `value` between 0 and 1 until [`SeekSlider::range`]
 /// says otherwise. `on_moved` hears every value the person picks with the pointer or the keys;
@@ -56,6 +70,7 @@ pub fn seek_slider(value: f64, on_moved: impl Into<EventHandler<f64>>) -> SeekSl
         label: None,
         on_moved: on_moved.into(),
         on_hold: None,
+        wheel: None,
     }
 }
 
@@ -75,6 +90,7 @@ pub struct SeekSlider {
     label: Option<String>,
     on_moved: EventHandler<f64>,
     on_hold: Option<EventHandler<bool>>,
+    wheel: Option<(WheelStep, f64)>,
 }
 
 impl SeekSlider {
@@ -126,6 +142,14 @@ impl SeekSlider {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// The wheel over the slider moves the value by `size` for each whole unit of `step` (`AudioLevel.qml`'s
+    /// `WheelHandler`: five percent a notch; `MediaControls.qml`'s: five seconds), the rest of a turn kept for the
+    /// next, and reports it as a move. A slider without it does not take the wheel.
+    pub fn wheel(mut self, step: WheelStep, size: f64) -> Self {
+        self.wheel = Some((step, size));
         self
     }
 
@@ -191,6 +215,10 @@ impl Component for SeekSlider {
         let warning = self.warning_from.map(|point| self.fraction(point));
         let step = self.step.unwrap_or((to - from) / 10.0);
         let on_moved = self.on_moved.clone();
+        // What the wheel has not yet made a whole unit of (`remainder` of `AudioLevel.qml`).
+        let kept = use_hook(|| Rc::new(RefCell::new(WheelRemainder::default())));
+        let wheel = self.wheel;
+        let wheel_moved = on_moved.clone();
 
         let percent_at = move |x: f32| -> f64 {
             // The pointer's x in the row, to a fraction of the track between the handle's centres.
@@ -334,6 +362,27 @@ impl Component for SeekSlider {
                     .cursor(CursorIcon::Pointer)
                     .on_pointer_enter(move |_| hovering.set(true))
                     .on_pointer_leave(move |_| hovering.set(false))
+                    .maybe(wheel.is_some(), |element| {
+                        element.on_wheel(move |event: Event<WheelEventData>| {
+                            let Some((step, size)) = wheel else {
+                                return;
+                            };
+                            if event.phase.is_end() {
+                                return;
+                            }
+                            event.stop_propagation();
+                            // A held handle is the pointer's (`enabled: ... && !gain.pressed`).
+                            if pressing() {
+                                kept.borrow_mut().clear();
+                                return;
+                            }
+                            let units = step.units(event.source, event.delta_y);
+                            let whole = kept.borrow_mut().take(&step, units);
+                            if whole != 0.0 {
+                                wheel_moved.call((value + whole * size).clamp(from, to));
+                            }
+                        })
+                    })
                     .on_pointer_move(move |event: Event<PointerEventData>| {
                         hover_x.set_if_modified(event.element_location().x as f32);
                     })

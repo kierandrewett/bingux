@@ -1,7 +1,7 @@
 //! The calendar's month slide, drawn by the embed host frame by frame: when the month changes the old grid leaves sideways
 //! and dims while the new one arrives from the same side over 240 ms (`CalendarPopup.qml`: `monthMotion`, `calendarPageMotion`).
-//! The frames are taken one after the other from the embed root, so what is checked is the plugin's animation and not a
-//! compositor's pace, and the number of frames, not the time they took, says how long the slide is.
+//! The frames are taken one after the other from the embed root on the animation clock's manual time, so what is checked is the
+//! plugin's animation and not a compositor's pace, and the number of frames, not the time they took, says how long the slide is.
 
 use std::time::{Duration, Instant};
 
@@ -45,15 +45,16 @@ fn the_grid_slides_to_the_next_month_and_is_drawn_part_way_on_the_way() {
     let before = grid(&calendar);
     let mut view = calendar.model.calendar;
     view.write().shift_month(1);
-    // The animation's clock advances by the time between two frames and at most 34 ms (two frames at 60 Hz, the patch in
-    // `vendor/freya-animation`), and the first frame counts for nothing. Frames 40 ms apart therefore move it by the same 34 ms
-    // each, however busy the machine is, so what is counted is frames and not milliseconds.
+    // The animation's clock stands on manual time and moves one frame at 60 Hz for each frame drawn, so what is counted is frames
+    // and not milliseconds, however busy the machine is. The first frame counts for nothing.
+    let clock = calendar.root.animation_clock();
+    clock.use_manual_time();
     let mut frames = Vec::with_capacity(FRAMES);
     for _ in 0..FRAMES {
+        clock.advance(Duration::from_micros(16_667));
         calendar.root.tick(Instant::now());
         calendar.root.render(&mut calendar.pixels);
         frames.push(grid(&calendar));
-        std::thread::sleep(Duration::from_millis(40));
     }
     calendar.settle();
     let after = grid(&calendar);
@@ -82,12 +83,12 @@ fn the_grid_slides_to_the_next_month_and_is_drawn_part_way_on_the_way() {
         .filter(|frame| changed(&before, frame) > 0.03 && changed(&after, frame) > 0.03)
         .count();
     assert!(
-        part_way >= 4,
+        part_way >= 8,
         "frames drawn part way through the slide:\n{report}"
     );
-    // 240 ms is seven frames of 34 ms and a part: with the first frame that counts for nothing, the grid lands on the ninth.
+    // 240 ms is fourteen frames of 16.7 ms and a part: with the first frame that counts for nothing, the grid lands on the sixteenth.
     assert!(
-        (7..=11).contains(&landed),
-        "the grid landed on frame {landed}, not about the ninth (240 ms):\n{report}"
+        (14..=18).contains(&landed),
+        "the grid landed on frame {landed}, not about the sixteenth (240 ms):\n{report}"
     );
 }

@@ -1,8 +1,10 @@
 //! The application a window belongs to: its name and icon, from its desktop entry.
 //!
 //! `WindowSwitcher.qml:227-240` finds the entry with `DesktopEntries.byId(id)`, then `heuristicLookup(id)`, and takes its name and
-//! its icon (`application-x-executable` when it has none). The lookup reads files, so it runs on a thread of its own and the
-//! answer is posted back to the plugin's thread; until it arrives a window has the generic icon and its title.
+//! its icon (`application-x-executable` when it has none). The lookup reads files, so it runs on a thread of its own, which also
+//! finds the icon's file for the cards ([`SwitcherCard::warm_icon`]), and the answer is posted back to the plugin's thread. The
+//! plugin asks as windows come and change ([`Switcher::prefetch`](crate::switcher::Switcher::prefetch)), so a strip finds its
+//! windows' applications known; a window asked for a moment ago has the generic icon and its title until the answer arrives.
 
 use bingux_shell_host::{Say, Worker};
 use std::cell::RefCell;
@@ -11,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gnoblin::{Host, LogLevel};
 
+use bingux_ui::desktop::SwitcherCard;
 use bingux_ui::platform::apps::{DesktopEntry, Dirs, find_entry, scan};
 
 /// The icon of a window whose application has none (`WindowSwitcher.qml:239`).
@@ -135,8 +138,11 @@ fn spawn(
         || {},
         move |_| {
             let dirs = Dirs::from_env();
+            // The icon of a window with no entry, and of one not looked up yet, is the first a card may draw.
+            SwitcherCard::warm_icon(GENERIC_ICON);
             while let Ok(app_id) = requests.recv() {
                 let info = AppInfo::of(lookup(&dirs, &app_id));
+                SwitcherCard::warm_icon(&info.icon);
                 post(Box::new(move || answer(app_id, info)));
             }
         },

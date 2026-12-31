@@ -91,7 +91,8 @@ What the QML did that has no plugin form and is not ported:
   hand over the keys typed before it had the keyboard. The plugin has no second process, but it has the same gap: the input
   filter does what the handoff did (see "Keys typed before the card has the keyboard" above).
 - Revealing the bar and dock above a fullscreen window and the dismissal surface (`SearchHost.qml:84-109`, `:131-174`): search
-  does not close the plugins' chrome, and Gnoblin keeps panels above fullscreen windows by its own rule. See "Not ported".
+  does not close the plugins' chrome, and a fullscreen window covers the bar and the dock (Gnoblin leaves the `top` band out of
+  its output). Nothing raises them. See "Not ported".
 - The `ui-session` closing of the switcher, capture and emoji sessions (`SearchHost.qml:113-123`): other plugins close their popups
   on `bingux.panel.opened`.
 
@@ -162,13 +163,13 @@ applications, files, other groups by name, web last; inside a group the daemon's
 and the header "Commands", "Calculator", "Weather", "Assistant", "Applications", "Files" or "Web" (other ids title-cased, split at
 hyphens) at x 14, y 3, 12 px semibold `muted`.
 
-| Row                                               | Height | Layout                                                                                                                                                                                                                                                       |
-| ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Standard (applications, files, commands, actions) | 50     | icon 34 at left 14; text column 12 from the icon, right margin 34 (96 with a preview offered on the selected row); title 14 px medium `text`, subtitle 12 px `muted` (2 px apart), both marquees; selection chevron `go-next-symbolic` 16 px at `width - 30` |
-| Web                                               | 38     | icon 20 at left 21 (DuckDuckGo); the title alone, 19 px from the icon, right margin `engine label + 26`; the label "DuckDuckGo" 11 px `muted`, 14 px from the right; no chevron                                                                              |
-| Calculation                                       | 78     | symbolic icon 50, text 14 from it, right margin 16; title 23 px semibold in the accent, subtitle 12 px `muted`                                                                                                                                               |
-| Weather                                           | 84     | icon 46; title "Weather" 11 px semibold `muted`, subtitle 14 px `text` in two wrapped lines, provider label 11 px (accent when selected)                                                                                                                     |
-| Failed                                            | +28    | a line at x 14 under the row: `dialog-error-symbolic` 14 px in `danger` and the message, 12 px `text`, elided                                                                                                                                                |
+| Row                                               | Height | Layout                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Standard (applications, files, commands, actions) | 50     | icon 34 at left 14; text column 12 from the icon, right margin 34 (96 with a preview offered on the selected row); title 14 px medium `text`, subtitle 12 px `muted` (2 px apart), both marquees; selection chevron `go-next-symbolic` 16 px at `width - 30`              |
+| Web                                               | 38     | icon 20 at left 21 (the engine's full-colour mark, `bingux_ui::marks::mark("duckduckgo")`, untinted, as the QML draws it); the title alone, 19 px from the icon, right margin `engine label + 26`; the label "DuckDuckGo" 11 px `muted`, 14 px from the right; no chevron |
+| Calculation                                       | 78     | symbolic icon 50, text 14 from it, right margin 16; title 23 px semibold in the accent, subtitle 12 px `muted`                                                                                                                                                            |
+| Weather                                           | 84     | icon 46; title "Weather" 11 px semibold `muted`, subtitle 14 px `text` in two wrapped lines, provider label 11 px (accent when selected)                                                                                                                                  |
+| Failed                                            | +28    | a line at x 14 under the row: `dialog-error-symbolic` 14 px in `danger` and the message, 12 px `text`, elided                                                                                                                                                             |
 
 Surface: radius 12; selected rows are filled `selection` (accent at 0.28 over the popup surface) inside a 1 px `searchSelectionOutline`
 ring (a Qt `Rectangle` fills only inside its border, so the ring blends over what is behind the row, not over the fill; the row is a
@@ -330,7 +331,7 @@ overview false         // the bundled overview opens on the same bare Super tap
 | QML                                             | Reason                                                                                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | Chat transcript, quick chat                     | dead code in the QML (`quickChatEnabled: false`)                                                                                 |
-| Chrome reveal over a fullscreen window          | it depends on layer-shell ordering of other plugins' surfaces; Gnoblin orders them by band                                       |
+| Chrome reveal over a fullscreen window          | the QML raised the bar and the dock over the window on a Super tap; the plugins leave them under it, and search opens over it    |
 | Preview of audio and video (`PreviewMedia.qml`) | the pane draws the file's facts and a message in place of the player: bingux-ui has no playback component (see "The media pane") |
 | `metadata::custom-icon` of a file               | a GIO attribute that nothing in Bingux sets                                                                                      |
 | Selection colour of the text field              | the field's own selection colour                                                                                                 |

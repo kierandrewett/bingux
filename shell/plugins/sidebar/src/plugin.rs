@@ -397,7 +397,6 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
             );
             // The bar's glass: a blur behind it where the renderer draws one, kept in step with the desktop's appearance.
             inner.follow_look(panel_look);
-            inner.attached(attach);
             Box::new(PanelContent::new(inner, Rc::clone(&panel_core)))
         }),
     );

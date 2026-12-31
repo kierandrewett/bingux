@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bingux_ui::desktop::{FieldAction, FieldReading, RowKind};
 use bingux_ui::style::{DESK_CAPTION, DESK_TEXT_MEDIUM, SizeClass};
+use bingux_ui::wheel::WheelStep;
 
 use crate::daemon::{State as Connection, Wire};
 use crate::groups;
@@ -24,8 +25,6 @@ pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(3000);
 pub const PRELOAD_DELAY: Duration = Duration::from_millis(160);
 /// The most previews asked for in advance.
 const PRELOAD_AT_MOST: usize = 6;
-/// How far a wheel notch scrolls the list.
-const WHEEL_STEP: f64 = 50.0;
 
 /// The extensions of the files that have a preview (`SearchOverlay.canPreview`).
 const PREVIEW_EXTENSIONS: &[&str] = &[
@@ -1125,7 +1124,8 @@ impl Model {
         if self.pointer_blocked() {
             return;
         }
-        self.scroll_to(self.scroll + notches * WHEEL_STEP);
+        // The list is a plain `Flickable` in the QML (`SearchOverlay.qml:1334`), which sets no distance: the default one.
+        self.scroll_to(self.scroll + WheelStep::default().units_for_notches(notches));
     }
 
     /// The row whose path line is under `point`, when it has a path line (`rowMouse.onWheel`: the point is in `subtitleViewport`).

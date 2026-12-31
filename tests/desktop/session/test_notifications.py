@@ -741,7 +741,12 @@ def test_a_stack_of_one_application_shows_the_next_card_when_its_head_is_dragged
     assert held.changed_fraction(resting, (left, top, right, bottom), tolerance=12) > 0.03, (
         "dragging the head shows what is under it"
     )
+    # The pointer rests on the head after the release, which lays the hover layer over it: it leaves before the stack is compared.
+    session.move(left + 60, bottom + 400)
+    time.sleep(0.5)
     back = session.settled(COLUMN)
+    save(back, session, "stack-back")
+    assert history(session)["count"] == 3, "a drag that is not far enough dismisses nothing"
     assert back.changed_fraction(resting, COLUMN, tolerance=12) < 0.02, (
         "a drag that is not far enough puts the head back"
     )

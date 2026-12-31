@@ -1,9 +1,11 @@
 """The dock's top edge in a real Gnoblin session (design/surfaces/dock.md, "The dock's top edge").
 
 The dock publishes where its top edge is (the export `bingux.dock.edge`, `bingux_shell_host::dock_edge`) and the plugins that keep
-clear of it follow it, as the QML's `dockTopFromBottom` bindings did: the OSD stands 16 px over `edge + 8` (`shell.qml:354`), and
-search, the notification centre and the control centre keep to `max(104, edge)` (`shell.qml:211,565,598`), search to none while the
-dock is hidden. A session with no dock report gives them the QML's defaults, which every other session test relies on.
+clear of it follow it, as the QML's `dockTopFromBottom` bindings did: the OSD stands 16 px over `edge + 8` (`shell.qml:334`), and
+the notification centre and the control centre keep to `max(104, edge)` (`shell.qml:541,574`), search too while the dock is shown and
+to none while it is hidden (`shell.qml:209`). A session with no dock plugin lays out as the QML with `desktop.dock` off (the OSD and
+the cards as for a dock at 96, search with nothing kept clear), which every other session test relies on; `test_no_dock.py` measures
+it.
 
 The first test is the export's contract: the number follows the icon size and the dock being turned off and on, and a dock that is
 off draws nothing. The second changes the icon size and hides the dock under a session that runs the OSD, search, the notification
