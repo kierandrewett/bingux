@@ -457,8 +457,8 @@ impl Rig {
             self.shot.click(x, y);
         }
         self.shot.settle(self.motion_wait());
-        // The animation moves at most one tick cap a frame when the machine is busy, so a list
-        // can take more frames to open than the clock says: wait until its rows are drawn whole.
+        // The list opens by the clock, not by the frames: wait until its rows are drawn whole, in case the
+        // machine is slow to draw them.
         self.shot.settle_until(WAIT, rows_whole);
         // The list opens on the current choice, and a sheet that is still on its way up has no
         // row on screen yet: it is open when the choice can be seen.
@@ -506,8 +506,7 @@ impl Rig {
     }
 
     /// Long enough for the list to open or close: a phone's sheet takes
-    /// `SLIDE_MS`, a desktop's popover far less, and the animation moves at
-    /// most one tick cap a frame when the machine is busy.
+    /// `SLIDE_MS`, a desktop's popover far less, and a busy machine is slow to draw them.
     fn motion_wait(&self) -> Duration {
         Duration::from_millis(if self.phone { 1200 } else { 500 })
     }

@@ -40,6 +40,7 @@ impl Desktop for Focus {
             title: "Terminal".to_owned(),
             app_id: "terminal".to_owned(),
             facts: bingux_shell_window_tools::rows::Facts {
+                can: bingux_shell_window_tools::rows::Can::default(),
                 minimised: false,
                 maximised: false,
                 above: false,
@@ -394,7 +395,7 @@ fn the_card_stands_over_the_dock_edge_the_dock_reports() {
         "the card's bottom edge is 144 px up: {rect:?}"
     );
     h.hold_ends();
-    // An icon of 32 (edge 72): the card follows the dock down, 96 px up; and back to the QML's 120 when the dock is gone.
+    // An icon of 32 (edge 72): the card follows the dock down, 96 px up; and back to 120 (`dockTopFromBottom` 96 + 8 + 16, `shell.qml:334`) when the dock is gone, as in the QML with `desktop.dock` off.
     h.tools.follow_dock(&Edge {
         output: "DP-1".to_owned(),
         top: 72.0,

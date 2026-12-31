@@ -19,7 +19,10 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::{Button, Caps, Content, Frame, Input};
 use bingux_shell_window_frames::bar::{Bar, Sink};
-use bingux_shell_window_frames::model::{Facts, FrameModel, Handle, Part, Prop, Update, Write};
+use bingux_shell_window_frames::history::{History, MOST, Seen};
+use bingux_shell_window_frames::model::{
+    Facts, FrameModel, Handle, HandlePins, Part, Prop, Update, Write,
+};
 use bingux_ui::embed::view::{IntoElement, rect};
 use bingux_ui::embed::{Appearance, EmbedRoot, Scheme, TitlebarClick, WindowRequest};
 use bingux_ui::shell::{HeaderBar, Screen, WindowControls};
@@ -123,8 +126,8 @@ fn a_new_frame_writes_the_bar_size_the_inset_and_every_handle_once() {
             .collect();
         assert_eq!(
             keys,
-            ["x", "y", "width", "height", "visible"],
-            "handle {at}"
+            ["pin", "pin_offset", "x", "y", "width", "height", "visible"],
+            "handle {at}: its pins, its own place and size, and whether it shows"
         );
     }
     let quiet = model.update(&facts(500.0, 320.0, 33.0));
@@ -156,7 +159,9 @@ fn a_bar_that_gets_its_height_after_it_was_made_is_moved_above_the_content() {
 }
 
 #[test]
-fn a_resize_writes_places_and_the_bar_width_and_nothing_else() {
+fn a_resize_writes_the_bar_width_and_nothing_else() {
+    // The bar and the handles keep to the window's edges, so the compositor places them in the frame that shows the new size: a
+    // resize writes no place for any of them. The bar's root is given its new width to paint for.
     let mut model = FrameModel::new();
     model.update(&facts(500.0, 320.0, 33.0));
     let update = model.update(&facts(620.0, 320.0, 33.0));
@@ -166,32 +171,16 @@ fn a_resize_writes_places_and_the_bar_width_and_nothing_else() {
         "the inset does not change with the width"
     );
     assert!(
-        update
-            .writes
-            .iter()
-            .all(|write| matches!(write.part, Part::Handle(_))),
-        "only handles are placed"
-    );
-    assert_eq!(
-        num(&update, Part::Handle(3), "x"),
-        Some(620.0),
-        "the right handle follows the right edge"
-    );
-    assert_eq!(
-        num(&update, Part::Handle(2), "x"),
-        None,
-        "the left handle stays"
+        update.writes.is_empty(),
+        "no node is written for a new width"
     );
     let taller = model.update(&facts(620.0, 400.0, 33.0));
-    assert_eq!(
-        taller.bar, None,
-        "a change of height does not touch the bar"
-    );
+    assert_eq!(taller, Update::default(), "nor for a new height");
 }
 
 #[test]
-fn the_handles_are_where_the_chrome_says_the_frame_starts() {
-    // The same facts at a taller chrome: the frame starts higher, and the handles follow it. Nothing here names a height.
+fn the_handles_are_pinned_where_the_chrome_says_the_frame_starts() {
+    // The same facts at a taller chrome: the frame starts higher, and the pins of the handles follow it. Nothing here names a size.
     for chrome in [33.0, 65.0] {
         let mut model = FrameModel::new();
         let update = model.update(&facts(500.0, 320.0, chrome));
@@ -201,11 +190,75 @@ fn the_handles_are_where_the_chrome_says_the_frame_starts() {
             Some(-chrome - 20.0),
             "the top handle sits over the bar"
         );
+        let side = Handle::Right.pins(-chrome, 20.0);
+        assert_eq!(side.edges, ["right", "top", "bottom"]);
         assert_eq!(
-            num(&update, Part::Handle(3), "height"),
-            Some(320.0 + chrome),
-            "the side handles take in the bar"
+            side.offset,
+            [0.0, -chrome, -20.0, 0.0],
+            "the side handles start at the top of the bar and reach 20 outside the right edge"
         );
+        assert_eq!(
+            writes_of(&update, Part::Handle(3))[..2],
+            [
+                (
+                    "pin",
+                    Prop::Texts(vec!["right".into(), "top".into(), "bottom".into()])
+                ),
+                ("pin_offset", Prop::List(vec![0.0, -chrome, -20.0, 0.0]))
+            ]
+        );
+    }
+}
+
+/// Where the compositor puts a node pinned as `pins` says, in a window `width` by `height` (`pins.rs` of Gnoblin's compositor
+/// backend): on each axis two pinned edges fix the place and the size, one fixes the place and the size stays the node's own, and none
+/// leaves both.
+fn worked_out(pins: &HandlePins, width: f64, height: f64) -> [f64; 4] {
+    let has = |edge: &str| pins.edges.iter().any(|pinned| pinned == edge);
+    let axis =
+        |room: f64, near: (bool, f64), far: (bool, f64), own: (f64, f64)| match (near.0, far.0) {
+            (true, true) => (near.1, (room - near.1 - far.1).max(0.0)),
+            (true, false) => (near.1, own.1),
+            (false, true) => (room - far.1 - own.1, own.1),
+            (false, false) => own,
+        };
+    let (left, top, right, bottom) = (
+        pins.offset[0],
+        pins.offset[1],
+        pins.offset[2],
+        pins.offset[3],
+    );
+    let [x, y, own_width, own_height] = pins.own;
+    let (x, width) = axis(
+        width,
+        (has("left"), left),
+        (has("right"), right),
+        (x, own_width),
+    );
+    let (y, height) = axis(
+        height,
+        (has("top"), top),
+        (has("bottom"), bottom),
+        (y, own_height),
+    );
+    [x, y, width, height]
+}
+
+#[test]
+fn a_pinned_handle_is_where_the_window_size_puts_it_at_every_size() {
+    for handle in Handle::ALL {
+        for (width, height, chrome, reach) in [
+            (500.0, 320.0, 33.0, 20.0),
+            (1024.0, 740.0, 65.0, 6.0),
+            (64.0, 30.0, 33.0, 20.0),
+        ] {
+            let pins = handle.pins(-chrome, reach);
+            assert_eq!(
+                worked_out(&pins, width, height),
+                handle.rect(width, height, -chrome, reach),
+                "{handle:?} of a window {width} by {height}, chrome {chrome}, reach {reach}"
+            );
+        }
     }
 }
 
@@ -671,4 +724,51 @@ fn a_scale_change_draws_the_bar_again_at_the_new_scale() {
         (WIDTH * 2.0) as usize,
         "a scale change draws the bar as an app's header at the new scale",
     );
+}
+
+// ---- the history -----------------------------------------------------------------------------------------------------------
+
+fn seen(width: f64, minimised: bool) -> Seen {
+    Seen {
+        width,
+        height: 320.0,
+        maximised: false,
+        minimised,
+    }
+}
+
+#[test]
+fn the_history_lists_each_state_once_in_the_order_it_was_seen() {
+    let mut history = History::default();
+    history.note(10, seen(500.0, false));
+    history.note(20, seen(500.0, false));
+    history.note(30, seen(640.0, false));
+    history.note(40, seen(640.0, true));
+    history.note(50, seen(500.0, true));
+    let states: Vec<_> = history
+        .states()
+        .map(|(at, state)| (*at, state.width, state.minimised))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (10, 500.0, false),
+            (30, 640.0, false),
+            (40, 640.0, true),
+            (50, 500.0, true)
+        ],
+        "an equal state is not a new one, and a state's time is when it was first seen"
+    );
+}
+
+#[test]
+fn the_history_keeps_the_latest_states_and_drops_the_oldest() {
+    let mut history = History::default();
+    for step in 0..MOST + 10 {
+        history.note(step as u64, seen(step as f64, false));
+    }
+    let widths: Vec<f64> = history.states().map(|(_, state)| state.width).collect();
+    assert_eq!(widths.len(), MOST);
+    assert_eq!(widths.first(), Some(&10.0), "the ten oldest went");
+    assert_eq!(widths.last(), Some(&(MOST as f64 + 9.0)));
 }

@@ -24,7 +24,7 @@ use crate::controls::button::{action_button, icon_button, primary_button};
 use crate::focus::ScopeClosing;
 use crate::icons::Icon;
 use crate::layout::divider;
-use crate::motion::use_presence;
+use crate::motion::{use_presence, use_tween_with};
 use crate::nav::Location;
 use crate::shell::overlays::{OverlayLayers, OverlayStack, Overlays};
 use crate::shell::window::HeaderBar;
@@ -521,23 +521,18 @@ impl Component for PopupFrame {
         // The content's own height does not animate: the panel is simply as
         // tall as what it holds.
         let target = (requested_width, requested_height.unwrap_or(0.0));
-        let animated = use_animation_transition(target, move |from: (f32, f32), to: (f32, f32)| {
-            let time = if resize.peek().is_some() { 0 } else { motion };
-            // The first height asked for has nothing to ease from.
-            let from_height = if from.1 <= 0.0 { to.1 } else { from.1 };
-            (
-                AnimNum::new(from.0, to.0)
-                    .time(time)
-                    .function(Function::Quad)
-                    .ease(Ease::Out),
-                AnimNum::new(from_height, to.1)
-                    .time(time)
-                    .function(Function::Quad)
-                    .ease(Ease::Out),
-            )
-        })
-        .get()
-        .value();
+        let time = if resize.peek().is_some() { 0 } else { motion };
+        // The first height asked for has nothing to ease from. A size that changes while it eases goes on from where it is drawn.
+        let asked = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0.0_f32)));
+        let height_time = if asked.replace(target.1) <= 0.0 {
+            0
+        } else {
+            time
+        };
+        let animated = (
+            use_tween_with(target.0, target.0, time, Function::Quad),
+            use_tween_with(target.1, target.1, height_time, Function::Quad),
+        );
         let (width, eased_height) = if resize.read().is_some() {
             target
         } else {

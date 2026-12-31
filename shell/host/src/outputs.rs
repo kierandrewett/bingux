@@ -15,7 +15,7 @@ const SCREEN_PROPERTIES: [&str; 7] = [
     "y",
     "width",
     "height",
-    "output_scale",
+    "effective_scale",
     "enabled",
     "primary",
 ];
@@ -36,7 +36,7 @@ pub fn read(host: &Host) -> Result<Vec<OutputInfo>> {
             y: screen.get_f64("y").unwrap_or(0.0),
             width: screen.get_f64("width").unwrap_or(0.0),
             height: screen.get_f64("height").unwrap_or(0.0),
-            scale: screen.get_f64("output_scale").unwrap_or(1.0),
+            scale: screen.get_f64("effective_scale").unwrap_or(1.0),
             enabled: screen.get_bool("enabled").unwrap_or(true),
             primary: screen.get_bool("primary").unwrap_or(false),
         })

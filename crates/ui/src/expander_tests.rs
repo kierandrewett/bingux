@@ -565,7 +565,10 @@ fn check_motion(width: f32, case: Case) {
     let open = mount(Case { open: true, ..case }, width).pipe_frame();
     let grows = open.after.min_y() - closed.after.min_y();
     assert!(grows > 40.0, "{width}: the content is {grows} high");
+    // A frame of the opening is 16 ms of the animation clock's manual time: a real frame on a loaded machine takes 100 ms or
+    // more, and a motion lands where its curve is at the time the frame ends.
     let mut shot = mount(case, width);
+    shot.use_manual_time();
     let start = frame(&mut shot);
     let (from, to) = if case.open {
         (&open, &closed)

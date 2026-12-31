@@ -7,8 +7,9 @@ are from `shell/bingux`).
 
 ## What the Gnoblin SDK cannot do yet
 
-- **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer and modifiers) and a way to
-  offer snap targets. The SDK has neither.
+- **Snap assist** (`SnapAssist.qml`) needs window-drag events (start, update, end, with the pointer) and a call that tiles a
+  window into a region. Gnoblin #956 adds both; the plugin has no snap module until it merges. Holding Control to switch between the
+  layouts needs the modifier state on those events, which they do not carry.
 - **Pad help** (`PadHelpSurface.qml`) needs the request that a tablet pad's `help` button makes. Gnoblin's configuration has the
   action (`pad-button N { action "help" }`, "Ask the plugin to show pad help"), but no hook, event or signal of the SDK carries it
   to a plugin, and the DRM backend announces no pad at all (the toolkit's libinput source drops a pad's events). The request the
@@ -16,9 +17,21 @@ are from `shell/bingux`).
   plugin needs: an event (or a signal of the `seat`) naming the pad device (id, name, type), the output the pointer is on, its
   buttons with the actions the configuration gives them, its mode groups and its rings, strips and dials. That is new public
   API, so it is Gnoblin's owner's decision; the card waits for it.
-- **"Always on Visible Workspace"** in the window menu needs a per-window sticky flag. The SDK has none, so the row is left out.
-- The capability flags the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`) are not in the tree:
-  every row is as if the window allows it.
+- **"Always on Visible Workspace"** (`WindowMenu.qml:98`) is not offered. Evidence (Gnoblin `1e3d93b5f`, the revision `shell/Cargo.toml`
+  pins): the one sticky switch is the export `window-state::sticky` (`plugins/window-state/src/exports.rs:278`), which toggles the
+  window that has the keyboard (`on_focused`), not a window named by the caller, and nothing reads whether a window is sticky
+  (`grep -rn sticky crates/gnoblin/src` finds no `Client`, `ClientState` or `WindowState` member). `window-state::sticky-rule WINDOW
+true|false` names a window but only sets a rule's word, which the user's choice overrides, and it too cannot be read back. The menu
+  needs a window id and a checked state, so the row waits for a per-window sticky property on the SDK (Gnoblin issue #962). The row is not faked by
+  focusing the window and toggling blind: its check mark would be a guess.
+  Until then the plugin's menu is one row (36 px) shorter than the QML's, which has "Always on Visible Workspace" between "Always on Top"
+  and the rule above "Close".
+- **The capability flags** (accepted: `size_hints` and `kind` cover what the tree can say) the QML menu reads (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`;
+  `WindowMenu.qml:68-101,134-136`) are not in the tree (no such member in `crates/gnoblin/src/generated/model_api.rs`'s `Client`;
+  they were Mutter's `can_minimize` and the like, and only the QML tests' fake window list still sets them). `Facts::can` carries them
+  and the rows follow them as the QML did (Hide, Maximize and Close disabled, Move and Resize left out), and `live::can_of` fills the
+  two a size hint answers: a window whose least size is its most size cannot be resized or maximised. The other three stay allowed,
+  which is what `!== false` gave a window that stated nothing.
 
 ## The pieces
 
@@ -65,17 +78,17 @@ window-tools {
 ```
 
 The block takes no other key. The workspace change label stands 16 px over the dock's top edge and its padding of 8 (`dockTopFromBottom +
-dockPadding + gap * 2`, `shell.qml:355`): the dock publishes the edge (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry") and the
+dockPadding + gap * 2`, `shell.qml:334`): the dock publishes the edge (`bingux.dock.edge`, `design/surfaces/dock.md`, "Geometry") and the
 label follows it, so a dock of another height moves it; with no dock reporting it is 120 px up. A label that is up keeps its place until it goes.
 
-| Piece                | Trigger                                                                                                      | Drawn as                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window                   | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier                                |
-| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends                             | `desk_dialog` with no buttons, a free card 20 px from the output's corner                                            |
-| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                                        | `desk_dialog(..).danger()`, a free card that takes the keyboard                                                      |
-| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                                  | `display_label`, a free card in the middle of each named output                                                      |
-| Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, `dock-clearance` + 16 px up from the bottom of the output |
-| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                              |
+| Piece                | Trigger                                                                                                      | Drawn as                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Window menu          | the compositor's `menu` request (title bar right click), `Alt+space` on the focused window                   | `desk_menu` at `DeskMenuAt::Point`, compact, opened by a root of the output's carrier                                                     |
+| Move and resize hint | the menu's Move and Resize, `Alt+F7`, `Alt+F8`; goes when the keyboard mode ends                             | `desk_dialog` with no buttons, a free card 20 px from the output's corner                                                                 |
+| Not responding       | a window's `unresponsive` property; Force Quit is the client's `kill`                                        | `desk_dialog(..).danger()`, a free card that takes the keyboard                                                                           |
+| Display labels       | export `window-tools::identify` (JSON array of connectors), `identify-hide`                                  | `display_label`, a free card in the middle of each named output                                                                           |
+| Workspace change     | a workspace's `shown` signal (Gnoblin's `Workspace::on_shown`), those there are at start and those that join | `workspace_change_card`, a free popup that takes no input, the dock's top edge + 8 + 16 px up from the output's bottom (120 with no dock) |
+| First-login card     | once, a second after start; export `window-tools::intro` `show`, `dismiss`, `status`                         | `desk_dialog(..).rows(..)`, 480 px wide                                                                                                   |
 
 The window menu also opens for a request over the export `window-tools::menu` (a JSON payload: `menu_type` `wm`, `window_id` as text
 in the compositor's own id, the one `dock::windows` and `window-frames::status` give and the compositor's `menu` request carries, not
@@ -140,7 +153,7 @@ Hide from the output going flat black.
 | What                                   | QML reference (gpu, flat)                 | Plugin (gles, software; dark and light alike) |
 | -------------------------------------- | ----------------------------------------- | --------------------------------------------- |
 | Card width                             | 362 (360 and the 1 px outline each side)  | 360 (outline not counted)                     |
-| Card height                            | 73 (71 and the outline)                   | 70                                            |
+| Card height                            | 73 (71 and the outline)                   | 71                                            |
 | Centre against the output's centre     | 0                                         | 0                                             |
 | Bottom edge from the output's bottom   | 119 (120 and the outline)                 | 120                                           |
 | "Workspace N" left inset, top offset   | 17, 20                                    | 16, 19                                        |
@@ -148,8 +161,9 @@ Hide from the output going flat black.
 | Fill, flat                             | (44, 44, 44)                              | (44, 44, 44)                                  |
 | Fill, glass (over the wallpaper/black) | (42, 51, 55) over the reference wallpaper | (38, 38, 38) over black                       |
 
-Differences left: the card is 1 px shorter than the QML's, because the QML's `Text` items are whole pixel heights (15 and 20 for 12 and
-16 px text) where the desktop text styles' 1.21 leading gives 14.5 and 19.4. The glass fill differs only in what is behind it.
+Differences left: none in the card's size. The QML's `Text` items are whole pixel heights (15 and 20 for 12 and 16 px text), and the
+desktop text styles lay a line out by the same whole-pixel rule (`crates/ui/src/line_height.rs`), so the card is 71 tall in both; feat
+already drew it so before this branch (the earlier "70" here was an old measurement). The glass fill differs only in what is behind it.
 Not captured: 2x. The session's `output apply scale=2` leaves the capture unchanged and the script's capture sees no card, so the 2x
 pairs are not made; the component's own embed tests cover 1x and 2x in both schemes. The pairs are in
 `~/.cache/bingux-shell-port/parity/workspace-change/` (reference) and the box's `~/parity-wc/` (plugin).

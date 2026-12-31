@@ -718,7 +718,7 @@ def test_a_label_goes_by_itself_after_five_seconds(start):
 # ---- the workspace change label ------------------------------------------------------------------------------------------------
 
 # The card is 360 px wide (`Theme.osdWidth`) and stands 16 px over the dock's top edge and its padding (96 + 8 with the default dock,
-# and with no dock in these sessions): its bottom edge is 120 px up (`WorkspaceChangeSurface.qml`, `shell.qml:355`).
+# and with no dock in these sessions): its bottom edge is 120 px up (`WorkspaceChangeSurface.qml`, `shell.qml:334`).
 CHANGE_WIDTH = 360
 CHANGE_BOTTOM = 120
 
@@ -791,7 +791,7 @@ def test_changing_workspace_shows_a_label_over_the_bottom_of_the_output(start):
     assert abs((card.box[0] + card.box[2]) / 2 - width / 2) <= 2, f"the label is centred along the bottom: {card.box}"
     assert abs((card.box[2] - card.box[0]) - CHANGE_WIDTH) <= 4, f"the label is 360 px wide: {card.box}"
     assert abs(card.box[3] - (height - CHANGE_BOTTOM)) <= 2, (
-        f"its bottom edge is the dock's top (104) and 16 px up: {card.box} on {height}"
+        f"its bottom edge is the dock's top (96) and its 8 px of padding and 16 px up: {card.box} on {height}"
     )
     assert 60 <= card.box[3] - card.box[1] <= 90, f"two lines and 16 px of padding: {card.box}"
 

@@ -294,9 +294,10 @@ file icon. There is no custom PDF artwork.
 The background index skips dependency and cache directories such as node_modules.
 
 Web actions use compact 38px single-line rows: engine icon, query, and engine
-label. DuckDuckGo uses the OS icon if installed, otherwise its unmodified official
-SVG, bundled locally so opening search never fetches an icon over the network.
-The asset source is https://duckduckgo.com/assets/logo_header.v109.svg.
+label. The engine's mark is a full-colour, untinted picture that bingux-ui holds beside its symbolic set
+(`bingux_ui::marks::mark("duckduckgo")`, source `crates/ui/marks/duckduckgo.svg`, the unmodified official
+logo from https://duckduckgo.com/assets/logo_header.v109.svg), so opening search never fetches an icon over the
+network and the plugin bundles no icon file.
 
 ## Custom provider layouts
 

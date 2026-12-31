@@ -10,10 +10,10 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::Say;
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
 use bingux_shell_host::panels;
 use bingux_shell_host::{
-    Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
+    Anchor, Attach, Band, Blur, Content, Edge, LateWaker, Look, Outputs, Rect, Size, SurfaceSpec,
 };
 use bingux_shell_panes::calendar_state::View;
 use bingux_shell_panes::desk::{self, Desk};
@@ -21,7 +21,7 @@ use bingux_shell_panes::tooltip::{Place, Tooltips};
 use bingux_shell_panes::ui::{
     Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
 };
-use bingux_ui::desktop::{AnchorRect, desktop_scope};
+use bingux_ui::desktop::{AnchorRect, desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::view::*;
 use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::services::Val;
@@ -58,6 +58,10 @@ pub struct Plugin {
     bar_width: std::cell::Cell<f32>,
     /// What the bar's tree reads of its place: its width and what a sidebar beside it does to its divider.
     shape: RefCell<Option<Shared<Shape>>>,
+    /// The look at `bingux.toml` and `top-bar.ini`, which ends with the plugin.
+    layout_watch: RefCell<Option<bingux_config::Watch>>,
+    /// The compositor, for switching workspaces.
+    gnoblin: RefCell<Option<Gnoblin>>,
     tray: crate::tray::Handle,
 }
 
@@ -101,6 +105,8 @@ impl Plugin {
             ctx: RefCell::default(),
             bar_width: std::cell::Cell::default(),
             shape: RefCell::default(),
+            layout_watch: RefCell::default(),
+            gnoblin: RefCell::default(),
             tray: crate::tray::start(wake),
             areas: RefCell::default(),
             output: RefCell::default(),
@@ -382,6 +388,28 @@ impl Plugin {
                 );
                 return true;
             }
+            "workspaces" => {
+                let count = self.hub.model.workspaces.peek().len();
+                if count == 0 {
+                    // `onVisibleChanged: if (visible && !WorkspaceState.available) visible = false`.
+                    return true;
+                }
+                let list_ctx = ctx.clone();
+                Card {
+                    panel: Panel::Workspaces,
+                    name: "workspaces",
+                    anchor: global,
+                    size: crate::ui::menus::workspace_list_size(count),
+                    align: layout::Align::Right,
+                    root: Box::new(move || {
+                        popups::card(bingux_shell_panes::ui::calendar::padded(
+                            crate::ui::menus::workspace_list(&list_ctx),
+                        ))
+                    }),
+                    keyboard: true,
+                    on_escape: None,
+                }
+            }
             "calendar" => {
                 let now = now_ms();
                 let mut view = View::opened(now, self.hub.model.calendar.peek().source);
@@ -456,6 +484,7 @@ impl Actions for Plugin {
             Slot::Clock => self.request("calendar", &Slot::Clock),
             Slot::Keyboard => self.request("keyboard", &Slot::Keyboard),
             Slot::More => self.request("overflow", &Slot::More),
+            Slot::Workspaces => self.request("workspaces", &Slot::Workspaces),
             _ => {}
         }
     }
@@ -548,6 +577,22 @@ impl Actions for Plugin {
         );
     }
 
+    fn select_workspace(&self, id: &str) {
+        let Some(g) = self.gnoblin.borrow().clone() else {
+            return;
+        };
+        use gnoblin::stdlib::prelude::*;
+        if let Err(error) = g
+            .workspaces()
+            .and_then(|workspaces| workspaces.show_by_id(id))
+        {
+            self.host.say(
+                LogLevel::Warn,
+                &format!("top-bar: workspace {id} could not be shown: {error}"),
+            );
+        }
+    }
+
     fn tray_scroll(&self, key: &str, delta: f64) {
         self.tray.send(crate::tray::Command::Scroll {
             key: key.to_owned(),
@@ -623,6 +668,7 @@ fn panel_name(panel: Panel) -> &'static str {
         Panel::Notifications => "notifications",
         Panel::Controls => "controls",
         Panel::Tray(_) => "tray",
+        Panel::Workspaces => "workspaces",
     }
 }
 
@@ -648,7 +694,7 @@ fn place_output(popups: &Popups) -> Option<Rect> {
 fn is_own(name: &str) -> bool {
     matches!(
         name,
-        "calendar" | "metrics" | "keyboard" | "overflow" | "tray"
+        "calendar" | "metrics" | "keyboard" | "overflow" | "tray" | "workspaces"
     )
 }
 
@@ -675,6 +721,43 @@ fn tick_clock(host: &Host, hub: &Hub, seconds: bool) {
     }
 }
 
+/// What stands in each zone, from `desktop.layout` and `desktop.widget_options` of `bingux.toml` and the `order` of `top-bar.ini`
+/// (`StatusBar.qml:58-61`, `shell.qml:795-875`).
+///
+/// # Errors
+///
+/// `bingux.toml` cannot be read or is not valid.
+pub fn read_arrangement() -> Result<crate::layout::Arrangement, String> {
+    let loaded = bingux_config::load().map_err(|error| error.to_string())?;
+    let desktop = loaded.config.desktop;
+    let options = desktop
+        .widget_options
+        .into_iter()
+        .map(|(id, options)| {
+            (
+                id,
+                layout::Options {
+                    label: options.label,
+                    icon: options.icon,
+                    width: options.width,
+                    display: options.display,
+                },
+            )
+        })
+        .collect();
+    let containers = desktop
+        .containers
+        .into_iter()
+        .map(|(zone, container)| (zone, container.display))
+        .collect();
+    Ok(layout::arrange(
+        desktop.layout.as_ref(),
+        &options,
+        &containers,
+        &bingux_config::saved_bar_order(),
+    ))
+}
+
 /// Runs the plugin until the compositor stops it.
 ///
 /// # Errors
@@ -691,13 +774,48 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     if let Some(path) = &monitors_file {
         config.monitors = bingux_statusd_client::preferences::load(path);
     }
+    config.arrangement = read_arrangement().unwrap_or_else(|error| {
+        host.say(
+            LogLevel::Warn,
+            &format!("top-bar: the bar's layout could not be read from bingux.toml: {error}"),
+        );
+        layout::arrange(
+            None,
+            &Default::default(),
+            &Default::default(),
+            &bingux_config::saved_bar_order(),
+        )
+    });
     for problem in problems {
         host.say(LogLevel::Warn, &format!("top-bar: {problem}"));
     }
     let model = Model::new(&config);
     let wake = LateWaker::new();
+    // A change of `bingux.toml` or `top-bar.ini` while the bar runs (`BinguxPreferences.qml:259-266`): a thread looks at the files,
+    // reads them when they changed and queues what it made; the plugin thread applies it in the turn the wake asks for.
+    let (arrangements, changed) =
+        bingux_shell_panes::wire::channel::<Result<crate::layout::Arrangement, String>>(&wake);
+    let layout_watch = bingux_config::watch(
+        vec![
+            bingux_config::config_path(),
+            bingux_config::bar_order_path(),
+        ],
+        std::time::Duration::from_millis(500),
+        move || {
+            let _ = arrangements.send(read_arrangement());
+        },
+    );
+    if let Err(error) = &layout_watch {
+        host.say(
+            LogLevel::Warn,
+            &format!("top-bar: changes of bingux.toml are not followed: {error}"),
+        );
+    }
+    let layout_watch = layout_watch.ok();
     let hub = Hub::new(model, wake.clone());
     let plugin = Plugin::new(host.clone(), hub.clone(), monitors_file, &wake);
+    *plugin.layout_watch.borrow_mut() = layout_watch;
+    *plugin.gnoblin.borrow_mut() = Some(g.clone());
     let ctx = Ctx::new(model, plugin.clone() as Rc<dyn Actions>, config.clone());
     *plugin.ctx.borrow_mut() = Some(ctx.clone());
     tick_clock(&host, &hub, config.clock_seconds);
@@ -721,10 +839,31 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             crate::system::start(crate::system::Controls::from_names(&config.controls), &wake);
         let hub = hub.clone();
         let plugin = plugin.clone();
+        let host = host.clone();
+        let said = RefCell::new(None::<String>);
         // What the workers made is read when they wake the loop, never on a timer.
         move || {
             plugin.drain_tray();
             plugin.drain_desk();
+            // The newest layout the watch read; the bar redraws from the state. A file that cannot be read (half written, or not
+            // valid) leaves the bar as it is and is said once.
+            match changed.try_iter().last() {
+                Some(Ok(arrangement)) => {
+                    said.borrow_mut().take();
+                    let mut state = model.arrangement;
+                    if *state.peek() != arrangement {
+                        state.set(arrangement);
+                    }
+                }
+                Some(Err(error)) if said.borrow().as_deref() != Some(error.as_str()) => {
+                    host.say(
+                        LogLevel::Warn,
+                        &format!("top-bar: the layout in bingux.toml is not used: {error}"),
+                    );
+                    *said.borrow_mut() = Some(error);
+                }
+                Some(Err(_)) | None => {}
+            }
             for update in feed.drain() {
                 crate::sources::apply(&hub, update);
             }
@@ -844,6 +983,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             let shape = Shared::new(Shape {
                 width,
                 join: join_of(insets),
+                flat: !attach.handle.caps().program,
             });
             *plugin.shape.borrow_mut() = Some(shape.clone());
             let ctx = ctx.clone();
@@ -856,19 +996,25 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             let mut content = EmbedContent::new(
                 move || {
                     let shape = reader.use_value();
-                    desktop_scope(
-                        Bar {
-                            ctx: ctx.clone(),
-                            width: shape.width,
-                            join: shape.join,
-                        }
-                        .into_element(),
-                    )
+                    let bar = Bar {
+                        ctx: ctx.clone(),
+                        width: shape.width,
+                        join: shape.join,
+                    }
+                    .into_element();
+                    // Opaque surfaces when the renderer cannot blur: the QML bar turns the glass off with `softwareRendering`.
+                    if shape.flat {
+                        flat_desktop_scope(bar).into_element()
+                    } else {
+                        desktop_scope(bar).into_element()
+                    }
                 },
                 (width, BAR_HEIGHT as f32),
                 attach.output.scale,
                 Appearance::default(),
             );
+            // The blur behind the bar is a look of its node, kept in step with the appearance and the renderer.
+            content.follow_look(bar_look);
             // The tray items answer the middle and right buttons, and the metrics readout the right one.
             content.forward_secondary_buttons(true);
             popups.bind(content.id(), attach);
@@ -910,6 +1056,18 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
 struct Shape {
     width: f32,
     join: Join,
+    /// Whether the renderer cannot blur, so the bar is opaque.
+    flat: bool,
+}
+
+/// The look of the bar's node: square corners, and the blur behind it (`StatusBar.qml`: a `BackgroundEffect` on the bar's
+/// translucent fill, which the picture holds) unless the renderer cannot draw one or the user asked for opaque surfaces. It is the
+/// blur every card of the shell asks for.
+fn bar_look(appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Look {
+    Look {
+        blur: (!menu_tokens(appearance, caps).reduce_transparency).then(Blur::default),
+        ..Look::default()
+    }
 }
 
 /// The divider's ends: stopped short of a sidebar by its corner join, and hidden under a sidebar along the top.
@@ -934,9 +1092,14 @@ impl Content for Sized {
         self.plugin.bar_width.set(width as f32);
         self.shape.set(Shape {
             width: width as f32,
+            flat: !caps.program,
             ..self.shape.get()
         });
         self.inner.resize(width, height, scale, caps);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
     }
 
     fn input(&mut self, input: &bingux_shell_host::Input) {
@@ -989,6 +1152,7 @@ fn panel_named(name: &str) -> Option<Panel> {
         "overflow" => Some(Panel::Overflow),
         "notifications" => Some(Panel::Notifications),
         "controls" => Some(Panel::Controls),
+        "workspaces" => Some(Panel::Workspaces),
         _ => None,
     }
 }

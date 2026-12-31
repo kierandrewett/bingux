@@ -20,7 +20,8 @@ use freya::torin::prelude::Size2D;
 use freya_components::integration::integration;
 use freya_testing::TestingRunner;
 use freya_testing::prelude::{
-    KeyboardEventName, MouseEventName, PlatformEvent, TouchEventName, TouchPhase,
+    KeyboardEventName, MouseEventName, PlatformEvent, TouchEventName, TouchPhase, WheelEventName,
+    WheelSource,
 };
 
 use crate::nav::Location;
@@ -133,33 +134,61 @@ impl Snapshot {
     }
 
     /// Drive events, tasks and animations for `duration`: at least that much
-    /// wall time, and at least one 16 ms step for every 16 ms of it. With
-    /// frames on, every step is recorded.
+    /// time, and at least one 16 ms step for every 16 ms of it. With frames on,
+    /// every step is recorded.
     ///
-    /// The count of steps is what makes a settle the same on a loaded machine.
-    /// An animation moves by the time since its last tick, capped at 34 ms
-    /// (freya-animation's `MAX_TICK`), so a machine that takes 150 ms over a
-    /// step moves a motion by 34 ms in it: 500 ms of wall time alone was about
-    /// 100 ms of motion there, and a test that let a 160 ms motion end with a
-    /// 500 ms settle saw it half way. Each step sleeps 16 ms before its tick,
-    /// so at the animation clock's normal speed it moves every motion by at
-    /// least 16 ms. Under any load the steps give close to `duration` of
-    /// motion, but up to about three steps short of it: the count is rounded
-    /// down, the tick of the last step is only taken by the next poll, and an
+    /// An animation moves by the time since its last tick, so a step that
+    /// takes 150 ms of wall time moves a motion by 150 ms, as it does on
+    /// screen. Each step sleeps 16 ms before its tick, so a settle of
+    /// `duration` moves every motion by about `duration`: a little short of it,
+    /// since the tick of the last step is only taken by the next poll and an
     /// animation that starts during the settle counts its first tick as
     /// nothing. A slowed clock (`animation_clock().set_speed`) scales the
-    /// motion too.
+    /// motion too. On the manual time ([`Snapshot::use_manual_time`]) a step is
+    /// 16 ms of it and nothing sleeps: `duration` is the same however long the
+    /// machine takes.
     pub fn settle(&mut self, duration: Duration) -> &mut Self {
         let steps = (duration.as_millis() / FRAME.as_millis()).max(1);
+        let manual = self.runner.animation_clock().is_manual();
         let start = Instant::now();
         let mut taken = 0;
-        while taken < steps || start.elapsed() < duration {
-            self.runner.poll_n(FRAME, 1);
+        while taken < steps || (!manual && start.elapsed() < duration) {
+            if manual {
+                self.frame(FRAME);
+            } else {
+                self.runner.poll_n(FRAME, 1);
+            }
             if self.recorder.is_some() {
                 self.capture_frame();
             }
             taken += 1;
         }
+        self
+    }
+
+    /// Puts every animation of the app on the animation clock's manual time: it stands still until [`Snapshot::frame`] moves it,
+    /// so a motion's progress is what the test says it is, whatever the machine is doing.
+    pub fn use_manual_time(&mut self) -> &mut Self {
+        self.runner.animation_clock().use_manual_time();
+        self
+    }
+
+    /// One poll that took `by` on the manual time: the clock moves on, and the animations take the tick that ended the last poll.
+    /// The tick that ends this one is taken by the next. A step of the manual time, the way a poll of `by` of wall time is one of
+    /// the real time.
+    pub fn advance(&mut self, by: Duration) -> &mut Self {
+        self.runner.animation_clock().advance(by);
+        self.runner.poll_n(Duration::ZERO, 1);
+        self
+    }
+
+    /// One frame that took `by` on the manual time: [`Snapshot::advance`], then the tick that ended it is taken too and the tree
+    /// is drawn again, so the frame shows every tick so far. A frame longer than a motion's frames skips ahead on its curve, as
+    /// it does on screen.
+    pub fn frame(&mut self, by: Duration) -> &mut Self {
+        self.advance(by);
+        self.runner.handle_events_immediately();
+        self.runner.sync_and_update();
         self
     }
 
@@ -435,9 +464,31 @@ impl Snapshot {
 
     /// Scroll the wheel by `dy` logical pixels over a point; negative moves
     /// the content up.
+    ///
+    /// The pointer stays on the point, and whatever the content has moved under
+    /// it is hovered from then on: a control that ends up there is entered, and
+    /// its tooltip opens by itself once the content is still. A test that
+    /// hovers a control of its own turns the wheel over a point no control
+    /// reaches.
     pub fn scroll(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
         self.input(format!("scroll {x},{y},{dy}"));
         self.runner.scroll((x as f64, y as f64), (0.0, dy as f64));
+        self.runner.sync_and_update();
+        self.capture_frame();
+        self
+    }
+
+    /// One notch of a mouse wheel over a point: a line event of `dy` logical pixels (negative moves the content up).
+    /// A scroll view glides to where a notch sends it, on its spring; [`Snapshot::scroll`] sends the pixel deltas of a touchpad,
+    /// which a scroll view applies at once.
+    pub fn wheel_notch(&mut self, x: f32, y: f32, dy: f32) -> &mut Self {
+        self.input(format!("wheel_notch {x},{y},{dy}"));
+        self.runner.send_event(PlatformEvent::Wheel {
+            name: WheelEventName::Wheel,
+            scroll: (0.0, dy as f64).into(),
+            cursor: (x as f64, y as f64).into(),
+            source: WheelSource::Line,
+        });
         self.runner.sync_and_update();
         self.capture_frame();
         self

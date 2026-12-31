@@ -2,7 +2,8 @@
 //! opens the customise page, 12 px apart.
 //!
 //! The layout editor of the QML is not ported: it has no way to be turned on in the QML either (`DesktopEditing.editor` is never
-//! set), so the card keeps the default sections and the tile placement of `desktop.controlOrder`.
+//! set). What it saved is read: the sections and the header and volume members of `desktop.control_layout` and the tiles of
+//! `desktop.control_order` (`layout::Groups`). A widget the layout places in the bar or the sidebar (`desktop.layout`) is not.
 
 use std::rc::Rc;
 
@@ -17,36 +18,60 @@ use super::{Actions, failure, level_row, separator};
 use crate::layout::{self, Cell};
 use crate::model::{Data, Page, PowerModes};
 
-/// The overview's content.
+/// The overview's content: the sections `desktop.controlLayout` names, in its order (`ControlCentreOverview.qml:33-38`, each
+/// section at `sectionRow(id)`). The default layout is the header, the volume rows, the divider, the tiles, the media card and
+/// the customise button.
 pub fn overview(data: &Data, actions: &Rc<dyn Actions>) -> Element {
-    rect()
-        .width(Size::fill())
-        .spacing(12.0)
-        .child(header(data, actions))
-        .child(
-            rect()
-                .width(Size::fill())
-                .spacing(12.0)
-                .child(level_row(&data.output, false, true, actions))
-                .child(level_row(&data.input, true, true, actions)),
-        )
-        .child(separator(0.5))
-        .child(tiles(data, actions))
-        .maybe_child((!data.restricted).then(|| media(data, actions)))
-        .maybe_child((!data.restricted).then(|| customise(actions)))
+    let mut content = rect().width(Size::fill()).spacing(12.0);
+    for section in &data.groups.sections {
+        content = match section.as_str() {
+            "controls-header" => content.child(header(data, actions)),
+            "controls-audio" => content.maybe_child(audio(data, actions)),
+            "control-divider" => content.child(separator(0.5)),
+            "controls-tiles" => content.child(tiles(data, actions)),
+            "control-media" => content.maybe_child((!data.restricted).then(|| media(data, actions))),
+            "control-customise" => {
+                content.maybe_child((!data.restricted).then(|| customise(actions)))
+            }
+            // A name the card does not draw (an extension's widget) takes no row.
+            _ => content,
+        };
+    }
+    content
         .maybe_child((!data.error.is_empty()).then(|| failure(data.error.clone())))
         .into_element()
 }
 
-/// The account, the battery, Settings, Power options and Lock (`ControlCentreOverview.qml:213-297`).
+/// The two volume rows the layout keeps, in its order (`controls-audio`, `ControlCentreOverview.qml:317-346`).
+fn audio(data: &Data, actions: &Rc<dyn Actions>) -> Option<Element> {
+    let rows: Vec<Element> = data
+        .groups
+        .audio
+        .iter()
+        .filter_map(|id| match id.as_str() {
+            "control-volume" => Some(level_row(&data.output, false, true, actions)),
+            "control-microphone" => Some(level_row(&data.input, true, true, actions)),
+            _ => None,
+        })
+        .collect();
+    (!rows.is_empty()).then(|| {
+        rect()
+            .width(Size::fill())
+            .spacing(12.0)
+            .children(rows)
+            .into_element()
+    })
+}
+
+/// The account, the battery, Settings, Power options and Lock the layout keeps, in its order, with the flexible space where it
+/// stands (`ControlCentreOverview.qml:213-297`).
 fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
-    let (account, settings, session, lock, power) = (
-        Rc::clone(actions),
-        Rc::clone(actions),
-        Rc::clone(actions),
-        Rc::clone(actions),
-        Rc::clone(actions),
-    );
+    let members: Vec<Element> = data
+        .groups
+        .header
+        .iter()
+        .filter_map(|id| header_member(id, data, actions))
+        .collect();
     rect()
         .horizontal()
         .content(Content::Flex)
@@ -54,37 +79,57 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
         .height(Size::px(32.0))
         .cross_align(Alignment::Center)
         .spacing(8.0)
-        .maybe_child((!data.restricted).then(|| {
+        .children(members)
+        .into_element()
+}
+
+fn header_member(id: &str, data: &Data, actions: &Rc<dyn Actions>) -> Option<Element> {
+    let act = Rc::clone(actions);
+    // A restricted card (the greeter's) keeps no entry that opens the account, Settings or the lock.
+    if data.restricted && matches!(id, "control-account" | "control-settings" | "control-lock") {
+        return None;
+    }
+    Some(match id {
+        "control-account" => {
             desk_icon_button("avatar-default-symbolic", "User account", move |()| {
-                account.settings("users")
+                act.settings("users")
             })
             .picture(data.account_image.clone())
-        }))
-        .child(rect().width(Size::flex(1.0)).height(Size::px(32.0)))
-        .maybe_child(data.battery.present.then(|| {
+            .into_element()
+        }
+        "control-header-space" => rect()
+            .width(Size::flex(1.0))
+            .height(Size::px(32.0))
+            .into_element(),
+        "control-battery" => data.battery.present.then(|| {
             desk_button(data.battery.label(), move |()| {
-                power.page(Some(Page::Power), false)
+                act.page(Some(Page::Power), false)
             })
             .icon(data.battery.icon())
             .flat()
             .short()
-        }))
-        .maybe_child((!data.restricted).then(|| {
+            .into_element()
+        })?,
+        "control-settings" => {
             desk_icon_button("preferences-system-symbolic", "Settings", move |()| {
-                settings.settings("")
+                act.settings("")
             })
-        }))
-        .child(desk_icon_button(
-            "system-shutdown-symbolic",
-            "Power options",
-            move |()| session.page(Some(Page::Session), false),
-        ))
-        .maybe_child((!data.restricted).then(|| {
+            .into_element()
+        }
+        "control-session" => {
+            desk_icon_button("system-shutdown-symbolic", "Power options", move |()| {
+                act.page(Some(Page::Session), false)
+            })
+            .into_element()
+        }
+        "control-lock" => {
             desk_icon_button("network-wireless-encrypted-symbolic", "Lock", move |()| {
-                lock.lock()
+                act.lock()
             })
-        }))
-        .into_element()
+            .into_element()
+        }
+        _ => return None,
+    })
 }
 
 /// The tiles in their two columns.

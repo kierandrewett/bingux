@@ -1,8 +1,35 @@
 //! The switcher's session: which windows it lists and which one is chosen.
 //!
-//! The rules are those of `WindowSwitcher.qml` (`step`, `refresh`): the list is the focus history with the focused window
-//! first, so the first forward step chooses the window used before this one; a backward step chooses the oldest. Later steps wrap.
-//! While the session is open the list loses windows that closed, and the choice stays on its window.
+//! The list is the focus history, most recently focused first. A forward start chooses the window used before the current
+//! one: the second of the list when the first has the keyboard, else (nothing has it, a shell popup holds it) the first, which
+//! is the window used last. A backward start chooses the oldest. Later steps wrap. While the session is open the list loses
+//! windows that closed, and the choice stays on its window.
+
+/// Puts the window the switcher just focused first in `history` and marks it focused, until the compositor's own history says so.
+///
+/// Focusing a window takes a round trip through the compositor: for a moment the old window is still first and nothing has the
+/// keyboard, so a quick second tap would take the window just left for the one used last and go nowhere. Returns the history to
+/// use, and whether the compositor has not yet caught up (`switched` is still to be kept): it has when the window is first and
+/// focused, or when some other window has the keyboard (the user moved on), or when the window is gone.
+pub fn after_switch(mut history: Vec<Window>, switched: Option<u64>) -> (Vec<Window>, bool) {
+    let Some(id) = switched else {
+        return (history, false);
+    };
+    let Some(at) = history.iter().position(|window| window.id == id) else {
+        return (history, false);
+    };
+    if history
+        .iter()
+        .any(|window| window.focused && window.id != id)
+        || (at == 0 && history[0].focused)
+    {
+        return (history, false);
+    }
+    let mut window = history.remove(at);
+    window.focused = true;
+    history.insert(0, window);
+    (history, true)
+}
 
 /// A window the switcher can list.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,15 +54,14 @@ pub struct Session {
 }
 
 impl Session {
-    /// A session over `history` (the focused window first): the second window is chosen, or the last when `backwards`, or the
-    /// only one. `None` when there is no window.
+    /// A session over `history` (most recently focused first). A forward start chooses the window used before the current one:
+    /// the second when the first has the keyboard, the first when no listed window has it. A backward start chooses the last.
+    /// `None` when there is no window.
     pub fn start(history: Vec<Window>, backwards: bool) -> Option<Self> {
-        if history.is_empty() {
-            return None;
-        }
+        let first = history.first()?;
         let selected = if backwards {
             history.len() - 1
-        } else if history.len() > 1 {
+        } else if first.focused && history.len() > 1 {
             1
         } else {
             0
@@ -132,6 +158,51 @@ mod tests {
     fn one_window_is_chosen_whichever_way() {
         assert_eq!(Session::start(history(1), false).unwrap().selected(), 0);
         assert_eq!(Session::start(history(1), true).unwrap().selected(), 0);
+    }
+
+    /// A shell popup holds the keyboard: no window is focused, so the window used last is the one the first step goes to,
+    /// not the one before it.
+    #[test]
+    fn with_no_focused_window_a_forward_start_chooses_the_window_used_last() {
+        let mut unfocused = history(3);
+        unfocused[0].focused = false;
+        let session = Session::start(unfocused.clone(), false).unwrap();
+        assert_eq!(session.selected_window().unwrap().id, 1);
+        assert_eq!(
+            Session::start(unfocused, true).unwrap().selected(),
+            2,
+            "a backward start still chooses the oldest"
+        );
+    }
+
+    #[test]
+    fn a_window_just_switched_to_is_first_and_focused_until_the_compositor_agrees() {
+        // The old window is still first and nothing has the keyboard: the window switched to leads.
+        let mut lagging = history(3);
+        lagging[0].focused = false;
+        let (order, keep) = after_switch(lagging, Some(3));
+        assert!(keep);
+        assert_eq!(order.iter().map(|w| w.id).collect::<Vec<_>>(), [3, 1, 2]);
+        assert!(order[0].focused);
+        assert_eq!(
+            Session::start(order, false)
+                .unwrap()
+                .selected_window()
+                .unwrap()
+                .id,
+            1
+        );
+        // The compositor caught up.
+        let (order, keep) = after_switch(history(3), Some(1));
+        assert!(!keep);
+        assert_eq!(order, history(3));
+        // The user focused another window meanwhile.
+        let (order, keep) = after_switch(history(3), Some(3));
+        assert!(!keep);
+        assert_eq!(order, history(3));
+        // A window that is gone, or none switched to.
+        assert!(!after_switch(history(3), Some(9)).1);
+        assert!(!after_switch(history(3), None).1);
     }
 
     #[test]

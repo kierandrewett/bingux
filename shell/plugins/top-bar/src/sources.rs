@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_ui::embed::view::WritableUtils;
 use gnoblin::Gnoblin;
 use gnoblin::services::Listener;
@@ -16,6 +17,7 @@ use gnoblin::services::privacy::Privacy;
 
 use crate::model::{
     Battery, CaptureApp, Charge, Extra, Hub, Indicators, Privacy as PrivacyState, Sound,
+    WorkspaceRow,
 };
 
 /// What the sources keep alive: dropping it ends nothing (a listener lives for the generation), it only owns the bindings that
@@ -118,6 +120,63 @@ fn microphone_apps(audio: &Audio) -> Vec<CaptureApp> {
         .collect()
 }
 
+/// Reads the workspaces into the model (`WorkspaceState.qml`) and follows the list, and each workspace's showing and hiding.
+fn follow_workspaces(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<()> {
+    use gnoblin::stdlib::prelude::*;
+    let workspaces = g.workspaces()?;
+    let refresh = {
+        let (workspaces, hub) = (workspaces.clone(), hub.clone());
+        move || {
+            let rows: Vec<WorkspaceRow> = workspaces
+                .list()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|workspace| {
+                    Some(WorkspaceRow {
+                        id: workspace.id().ok()?,
+                        number: u32::try_from(workspace.index().ok()?).ok()? + 1,
+                        name: workspace.name().unwrap_or_default(),
+                        active: workspace.active().unwrap_or(false),
+                    })
+                })
+                .collect();
+            let mut state = hub.model.workspaces;
+            if rows != *state.peek() {
+                state.set(rows);
+                hub.wake();
+            }
+        }
+    };
+    refresh();
+    let watch = {
+        let refresh = refresh.clone();
+        move |workspace: &gnoblin::stdlib::Workspace| -> gnoblin::Result<()> {
+            let (shown, hidden) = (refresh.clone(), refresh.clone());
+            workspace.on_shown(move |_, _| shown())?.keep();
+            workspace.on_hidden(move |_| hidden())?.keep();
+            Ok(())
+        }
+    };
+    for workspace in workspaces.list()? {
+        watch(&workspace)?;
+    }
+    let host = g.host();
+    let (added, listed) = (refresh.clone(), refresh);
+    workspaces
+        .on_added(move |_, workspace| {
+            if let Err(error) = watch(&workspace) {
+                host.say(
+                    gnoblin::LogLevel::Warn,
+                    &format!("top-bar: a new workspace cannot be followed: {error}"),
+                );
+            }
+            added();
+        })?
+        .keep();
+    workspaces.on_list_changed(move |_, _| listed())?.keep();
+    Ok(())
+}
+
 /// Starts every source. A service that is missing leaves its part of the bar empty.
 ///
 /// # Errors
@@ -153,6 +212,12 @@ pub fn start(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<Sources> {
         if let Ok(privacy) = Privacy::get(&services) {
             privacy.on_changed(move |_| privacy_refresh())?.keep();
         }
+    }
+    if let Err(error) = follow_workspaces(g, hub) {
+        g.host().say(
+            gnoblin::LogLevel::Warn,
+            &format!("top-bar: the workspaces cannot be followed: {error}"),
+        );
     }
     Ok(Sources { _bound: bound })
 }

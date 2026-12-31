@@ -317,6 +317,8 @@ pub struct Data {
     pub shown: Shown,
     /// `desktop.controlOrder`.
     pub order: Vec<String>,
+    /// `desktop.controlLayout`: which sections and header and volume members show, and in which order.
+    pub groups: crate::layout::Groups,
     pub players: Vec<Player>,
     pub selected_player: Option<String>,
     pub account_image: Option<PathBuf>,
