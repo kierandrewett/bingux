@@ -508,7 +508,8 @@ fn pages() -> Element {
 }
 
 /// `KioskPage.qml:14-33`: the leaving page fades out over 120 ms and the entering one fades in; reduced motion (the flat palette)
-/// cuts. Read from a pixel of two solid pages part-way through and at the end.
+/// cuts. Read from a pixel of two solid pages frame by frame on the manual time: a frame of the real time takes as long as the
+/// machine takes over it, and a loaded machine needs more than the 120 ms of the fade for two.
 #[test]
 fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
     let red = Color::from_rgb(255, 0, 0);
@@ -523,16 +524,30 @@ fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
         false,
     );
     assert_near("the first page", shot.at(100.0, 60.0), red, 2);
+    shot.shot.use_manual_time();
     shot.shot.click(20.0, 175.0);
-    shot.shot.settle(Duration::from_millis(40));
-    let mid = shot.at(100.0, 60.0);
+    // The frames are 16 ms each: frame `n` is the picture after `n + 1` of them.
+    let frames: Vec<Color> = (0..16)
+        .map(|_| {
+            shot.shot.frame(Duration::from_millis(16));
+            shot.at(100.0, 60.0)
+        })
+        .collect();
+    let trace = || frames.iter().map(|c| colour_to_hex(*c)).collect::<Vec<_>>();
     assert!(
-        !close(mid, red, 4) && !close(mid, blue, 4),
-        "40 ms into the change the page is mid-fade: {}",
-        colour_to_hex(mid)
+        !close(frames[3], red, 4) && !close(frames[3], blue, 4),
+        "four frames (64 ms) into the change the page is mid-fade: {:?}",
+        trace()
     );
-    shot.shot.settle(Duration::from_millis(400));
-    assert_near("the second page", shot.at(100.0, 60.0), blue, 2);
+    let done = frames
+        .iter()
+        .position(|colour| close(*colour, blue, 2))
+        .expect("the second page comes in");
+    assert!(
+        (6..=10).contains(&done),
+        "the fade takes 120 ms, 7 to 8 frames of 16 ms, and the second page is whole at frame {done}: {:?}",
+        trace()
+    );
 
     // Flat: motion is off, the page is there at once.
     let mut flat = render_lock_bare(
