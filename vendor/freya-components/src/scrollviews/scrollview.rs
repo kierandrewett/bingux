@@ -63,6 +63,9 @@ pub struct ScrollView {
     scrollbar_inset_top: f32,
     scroll_controller: Option<ScrollController>,
     invert_scroll_wheel: bool,
+    /// Bingux patch: how far a wheel notch and a touchpad's delta move the content, see
+    /// [`ScrollView::wheel_steps`].
+    wheel_steps: freya_core::bingux_input::WheelSteps,
     drag_scrolling: bool,
     on_sized: Option<EventHandler<Event<SizedEventData>>>,
     scrollbar: Callback<ScrollBarContext, Element>,
@@ -98,6 +101,7 @@ impl Default for ScrollView {
             scrollbar_inset_top: 0.,
             scroll_controller: None,
             invert_scroll_wheel: false,
+            wheel_steps: freya_core::bingux_input::WheelSteps::default(),
             drag_scrolling: true,
             on_sized: None,
             scrollbar: ScrollBar::default_renderer(),
@@ -142,6 +146,13 @@ impl ScrollView {
     /// Sets the gap between children along the scroll direction.
     pub fn spacing(mut self, spacing: f32) -> Self {
         self.layout.spacing = Length::new(spacing);
+        self
+    }
+
+    /// Bingux patch: declares how far the wheel moves the content: a line notch and a touchpad's delta, for each
+    /// axis (`WheelSteps`). The default is the global `wheel_step()` px a notch and the touchpad's own pixels.
+    pub fn wheel_steps(mut self, wheel_steps: freya_core::bingux_input::WheelSteps) -> Self {
+        self.wheel_steps = wheel_steps;
         self
     }
 
@@ -222,6 +233,13 @@ impl Component for ScrollView {
                 super::wheel_accel::px_per_detent(),
             )))
         });
+        // Bingux patch: what each axis keeps of a turn that was not a whole unit yet.
+        let wheel_kept = use_hook(|| {
+            std::rc::Rc::new(std::cell::RefCell::new(
+                freya_core::bingux_input::WheelRemainders::default(),
+            ))
+        });
+        let wheel_steps = self.wheel_steps;
         let mut clicking_scrollbar = use_state::<Option<(Axis, f64)>>(|| None);
         let mut size = use_state(SizedEventData::default);
         let mut scroll_controller = self
@@ -335,9 +353,22 @@ impl Component for ScrollView {
                 && (!*pressing_shift.read() || !invert_scroll_wheel);
 
             let (x_movement, y_movement) = if invert_direction {
-                (e.delta_y as f32, e.delta_x as f32)
+                (e.delta_y, e.delta_x)
             } else {
-                (e.delta_x as f32, e.delta_y as f32)
+                (e.delta_x, e.delta_y)
+            };
+            // Bingux patch: the view's own wheel rule turns the event into pixels.
+            let (x_movement, y_movement) = wheel_kept.borrow_mut().pixels(
+                &wheel_steps,
+                e.source,
+                invert_direction,
+                x_movement,
+                y_movement,
+            );
+            let (x_movement, y_movement) = (x_movement as f32, y_movement as f32);
+            let per_detent = {
+                let (x, y) = wheel_steps.axes(invert_direction);
+                (x.line_pixels(), y.line_pixels())
             };
 
             // Bingux patch: the wheel feel (current, raw or accelerated) decides the
@@ -346,7 +377,13 @@ impl Component for ScrollView {
                 x: x_movement,
                 y: y_movement,
                 animate,
-            } = super::wheel_accel::apply(&wheel_state, e.source, x_movement, y_movement);
+            } = super::wheel_accel::apply(
+                &wheel_state,
+                e.source,
+                x_movement,
+                y_movement,
+                per_detent,
+            );
             if std::env::var_os("BINGUX_SCROLL_DEBUG").is_some() {
                 eprintln!(
                     "[scroll] t={:.0}ms wheel src={:?} dy={:.1} rendered_y={:.1} target_y={:.1}",

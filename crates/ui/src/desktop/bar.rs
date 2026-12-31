@@ -20,6 +20,11 @@ use crate::motion::use_tween_curve;
 use crate::style::desktop::space;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_enabled, use_tokens};
+use crate::wheel::WheelStep;
+
+/// The wheel over a tray icon: 120 units a notch, a touchpad's delta as it is, handed to the item as the QML's `angleDelta.y`
+/// (`Tray.qml:316`).
+pub const TRAY_WHEEL: WheelStep = WheelStep::pixels(120.0);
 
 /// The side of a person's picture in a control: the glyph's box (`IconButton.qml:62-77`), 24 px.
 const PICTURE_SIDE: f32 = 24.0;
@@ -175,7 +180,7 @@ pub struct Pill {
     on_hover: Option<EventHandler<Option<AnchorRect>>>,
     on_secondary: Option<EventHandler<()>>,
     on_middle: Option<EventHandler<()>>,
-    on_wheel: Option<EventHandler<f64>>,
+    on_wheel: Option<(WheelStep, EventHandler<f64>)>,
     on_area: Option<EventHandler<AnchorRect>>,
 }
 
@@ -251,10 +256,11 @@ impl Pill {
         self
     }
 
-    /// Told the vertical wheel delta (positive up, in pixels of the wheel's step) when the wheel
-    /// turns over the pill.
-    pub fn on_wheel(mut self, on_wheel: impl Into<EventHandler<f64>>) -> Self {
-        self.on_wheel = Some(on_wheel.into());
+    /// Told what the wheel is worth when it turns over the pill: the units of `step`, positive when the wheel turns
+    /// away from the person (the sign of the QML's `angleDelta.y`). `step` is the surface's own rule: the tray's is
+    /// [`TRAY_WHEEL`], 120 a notch as `Tray.qml` passes it to the item.
+    pub fn on_wheel(mut self, step: WheelStep, on_wheel: impl Into<EventHandler<f64>>) -> Self {
+        self.on_wheel = Some((step, on_wheel.into()));
         self
     }
 
@@ -339,8 +345,8 @@ impl Component for Pill {
             })
             .maybe(wheel.is_some(), |pill| {
                 pill.on_wheel(move |event: Event<WheelEventData>| {
-                    if let Some(wheel) = &wheel {
-                        wheel.call(-event.delta_y);
+                    if let Some((step, wheel)) = &wheel {
+                        wheel.call(step.units(event.source, event.delta_y));
                     }
                 })
             })

@@ -664,6 +664,8 @@ fn a_scroll_takes_the_tip_down_at_once_and_it_waits_for_the_content_to_be_still(
 
     // The content is still: after the 200 ms the window waits and the usual
     // 500 ms rest, the tip is back, on the control the pointer never left.
+    // The rest is a timer of real time, so it is real time that is measured: on a loaded machine a frame lasts longer than 16 ms.
+    let began = std::time::Instant::now();
     let mut quiet = 0;
     loop {
         frame(&mut shot);
@@ -674,9 +676,9 @@ fn a_scroll_takes_the_tip_down_at_once_and_it_waits_for_the_content_to_be_still(
         assert!(quiet < 150, "the tip never came back");
     }
     assert!(
-        quiet * 16 >= 500,
+        began.elapsed() >= Duration::from_millis(500),
         "the tip came back after only {} ms of stillness",
-        quiet * 16
+        began.elapsed().as_millis()
     );
     assert_eq!(until_shown(&mut shot, &["Copy"]).text, "Copy");
 }

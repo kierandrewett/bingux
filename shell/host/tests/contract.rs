@@ -916,7 +916,7 @@ fn a_burst_of_output_changes_moves_the_node_once() {
     rig.turn();
     rig.advance(Duration::from_millis(10));
     rig.comp
-        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+        .external_set(DP1, "effective_scale", MirrorValue::Double(2.0));
     rig.advance(Duration::from_millis(10));
     rig.comp.external_set(DP1, "x", MirrorValue::Double(100.0));
     rig.advance(Duration::from_millis(9));
@@ -964,7 +964,7 @@ fn a_content_is_told_once_when_its_output_changes_after_it_was_made() {
     rig.turn();
     rig.advance(Duration::from_millis(10));
     rig.comp
-        .external_set(DP1, "output_scale", MirrorValue::Double(2.0));
+        .external_set(DP1, "effective_scale", MirrorValue::Double(2.0));
     rig.advance(Duration::from_millis(9));
     assert!(
         seen.borrow().outputs.is_empty(),
@@ -994,6 +994,40 @@ fn a_content_is_told_once_when_its_output_changes_after_it_was_made() {
     assert!(
         seen.borrow().renders > renders,
         "the host asks for a frame after the news"
+    );
+}
+
+#[test]
+fn a_supersampled_output_is_drawn_at_the_scale_clients_are_told_not_the_users() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 800.0, 600.0), 2.0)]);
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    rig.shell.add_surface(bar_spec(), probe_factory(&seen));
+    rig.start();
+    let node = rig.node("bar DP-1");
+    assert_eq!(picture(&mut rig, node).width, 1600);
+
+    // The user's scale stays 2. A supersample factor of 2 composes the output at 4, which is what clients are told, so
+    // a picture made at 2 would be stretched to twice its size before the average-down and show soft.
+    rig.comp
+        .external_set(DP1, "supersample", MirrorValue::Double(2.0));
+    rig.comp
+        .external_set(DP1, "effective_scale", MirrorValue::Double(4.0));
+    rig.turn();
+    rig.advance(Duration::from_millis(31));
+    let after = picture(&mut rig, node);
+    assert_eq!(
+        (after.width, after.height),
+        (3200, 128),
+        "repainted at the scale the output composes at"
+    );
+    assert_eq!(
+        seen.borrow().resizes.last().map(|(_, _, scale, _)| *scale),
+        Some(4.0)
+    );
+    assert_eq!(
+        seen.borrow().outputs.last().map(|output| output.scale),
+        Some(4.0),
+        "a content hears the scale to draw at"
     );
 }
 
@@ -1105,15 +1139,11 @@ fn corners_shadows_borders_and_blur_are_node_effects_in_paint_order() {
     );
     assert_eq!(
         shape.last(),
-        Some(&("pass:6", 1)),
+        Some(&("pass:7", 1)),
         "the resolve is at full resolution"
     );
-    assert_eq!(
-        blur.program.len(),
-        8,
-        "the blur plugin's plan for its defaults"
-    );
-    assert_eq!(blur.pad, 51.0);
+    assert_eq!(blur.program.len(), 9, "gnoblin::blur plan for the defaults");
+    assert_eq!(blur.pad, 58.0);
     assert!(
         blur.program
             .last()
@@ -1676,6 +1706,63 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
     rig.turn();
     assert!(!rig.comp.exists(node.0));
     assert!(rig.comp.named("bingux-popups-catcher DP-1").is_none());
+}
+
+#[test]
+fn the_release_of_the_press_that_opened_a_popup_does_not_close_it() {
+    // A right click that asks for a menu is held while the card appears: its release ends over the catcher, and it is no click
+    // outside, since its press was not there.
+    let mut popups = with_popup(plain_popup);
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(rig, catcher, "release", 900.0, 500.0, 0x111);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "a release with no press on the catcher is not a click outside"
+    );
+
+    pointer(rig, catcher, "press", 900.0, 500.0, 0x111);
+    pointer(rig, catcher, "release", 900.0, 500.0, 0x111);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "a press and its release are one");
+}
+
+#[test]
+fn a_click_on_the_corner_a_card_is_rounded_away_from_is_an_outside_click() {
+    // A menu that opens with its corner at the pointer is under the pointer's next click at the same place: the compositor
+    // hit-tests the node's rectangle, so the corner the card is cut away from has to count as outside, or the click does nothing.
+    let mut popups = with_popup(|| {
+        let mut spec = plain_popup();
+        spec.look.radius = 20.0;
+        spec
+    });
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    pointer(rig, node, "press", 30.0, 30.0, 0x111);
+    pointer(rig, node, "release", 30.0, 30.0, 0x111);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "a click where the card is drawn is the card's"
+    );
+
+    pointer(rig, node, "press", 1.0, 1.0, 0x111);
+    rig.turn();
+    assert!(
+        rig.comp.exists(node.0),
+        "closing waits for the release, as it does for the catcher"
+    );
+    pointer(rig, node, "release", 1.0, 1.0, 0x111);
+    rig.turn();
+    assert!(
+        !rig.comp.exists(node.0),
+        "a click at the corner the rounding cuts away closes the menu"
+    );
 }
 
 #[test]
@@ -2337,17 +2424,18 @@ fn input_paints_only_what_the_content_says_changed() {
 }
 
 #[test]
-fn two_pictures_that_leave_in_one_transaction_each_reach_the_compositor_with_their_own_damage() {
+fn two_pictures_written_before_the_compositor_answers_both_go_each_naming_what_it_changed() {
     let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
     let seen = Rc::new(RefCell::new(Seen::default()));
     rig.shell.add_surface(bar_spec(), probe_factory(&seen));
     rig.start();
     rig.turn();
     let node = rig.node("bar DP-1");
-    let before = rig.stage().picture_damage(node).len();
+    let before = rig.stage().picture_writes(node);
 
-    // Two turns before the compositor takes a transaction: a picture's rows are whole but its damage is only what changed since
-    // the picture before it, so the compositor must see both writes, in order.
+    // Two turns before the compositor takes a transaction. A picture's rows are whole but its damage names only what changed since
+    // the picture before it, so the tree client keeps every picture and the compositor repaints the damage of each: the shell
+    // does not repeat the first picture's damage in the second.
     seen.borrow_mut().damage = Some(vec![[0, 0, 64, 8]]);
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
@@ -2355,12 +2443,22 @@ fn two_pictures_that_leave_in_one_transaction_each_reach_the_compositor_with_the
     rig.shell.handle().repaint(node);
     rig.shell.pump(rig.now);
     rig.stage().sync();
-    let damage = rig.stage().picture_damage(node);
     assert_eq!(
-        damage[before..],
-        [vec![[0, 0, 64, 8]], vec![[128, 16, 64, 8]]],
-        "both pictures went, each naming only what it changed"
+        rig.stage().picture_writes(node),
+        before + 2,
+        "the two pictures went as two writes"
     );
+    assert_eq!(
+        rig.stage().picture_damage(node)[before..],
+        [vec![[0, 0, 64, 8]], vec![[128, 16, 64, 8]]],
+        "each picture names what it changed, in the order they were written"
+    );
+
+    rig.turn();
+    seen.borrow_mut().damage = Some(vec![[300, 0, 10, 10]]);
+    rig.shell.handle().repaint(node);
+    rig.turn();
+    assert_eq!(picture(&mut rig, node).damage, [[300, 0, 10, 10]]);
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
 

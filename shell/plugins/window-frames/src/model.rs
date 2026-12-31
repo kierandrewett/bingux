@@ -19,6 +19,10 @@ pub enum Part {
 pub enum Prop {
     Num(f64),
     Bool(bool),
+    /// A list of numbers (`pin_offset`).
+    List(Vec<f64>),
+    /// A list of texts (`pin`).
+    Texts(Vec<String>),
 }
 
 /// One property of one node to write.
@@ -27,6 +31,17 @@ pub struct Write {
     pub part: Part,
     pub key: &'static str,
     pub value: Prop,
+}
+
+/// What keeps a handle on a window's edges: the compositor works its rectangle out from the window's size (`pin`, `pin_offset`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandlePins {
+    /// The window's edges the handle keeps to: `left`, `right`, `top` and `bottom`.
+    pub edges: Vec<String>,
+    /// How far each lies inside the window's edge, `[left, top, right, bottom]`.
+    pub offset: Vec<f64>,
+    /// The handle's own place and size along what no edge fixes, `[x, y, width, height]`.
+    pub own: [f64; 4],
 }
 
 /// The handles round a window.
@@ -53,6 +68,55 @@ impl Handle {
         Handle::BottomLeft,
         Handle::BottomRight,
     ];
+
+    /// What keeps the handle on the window's edges, for a frame that starts `top` above the content and a handle that reaches
+    /// `reach` logical pixels outside the window. The compositor works the handle's rectangle out from the window's size in the
+    /// frame that shows the size (`pin`, `pin_offset`), and it comes to [`Handle::rect`] at every size of the window.
+    pub fn pins(self, top: f64, reach: f64) -> HandlePins {
+        let (edges, offset, own): (&[&str], [f64; 4], [f64; 4]) = match self {
+            Handle::Top => (&["left", "right"], [0.0; 4], [0.0, top - reach, 0.0, reach]),
+            Handle::Bottom => (
+                &["left", "right", "bottom"],
+                [0.0, 0.0, 0.0, -reach],
+                [0.0, 0.0, 0.0, reach],
+            ),
+            Handle::Left => (
+                &["left", "top", "bottom"],
+                [-reach, top, 0.0, 0.0],
+                [0.0, 0.0, reach, 0.0],
+            ),
+            Handle::Right => (
+                &["right", "top", "bottom"],
+                [0.0, top, -reach, 0.0],
+                [0.0, 0.0, reach, 0.0],
+            ),
+            Handle::TopLeft => (
+                &["left", "top"],
+                [-reach, top - reach, 0.0, 0.0],
+                [0.0, 0.0, reach, reach],
+            ),
+            Handle::TopRight => (
+                &["right", "top"],
+                [0.0, top - reach, -reach, 0.0],
+                [0.0, 0.0, reach, reach],
+            ),
+            Handle::BottomLeft => (
+                &["left", "bottom"],
+                [-reach, 0.0, 0.0, -reach],
+                [0.0, 0.0, reach, reach],
+            ),
+            Handle::BottomRight => (
+                &["right", "bottom"],
+                [0.0, 0.0, -reach, -reach],
+                [0.0, 0.0, reach, reach],
+            ),
+        };
+        HandlePins {
+            edges: edges.iter().map(|edge| (*edge).to_owned()).collect(),
+            offset: offset.to_vec(),
+            own,
+        }
+    }
 
     /// The handle's rectangle in the window's coordinates, `[x, y, width, height]`: `top` is where the frame starts above the
     /// content, and the handle reaches `reach` logical pixels outside the window.
@@ -128,7 +192,6 @@ pub struct FrameModel {
 #[derive(Clone, Debug, PartialEq)]
 struct Placed {
     width: f64,
-    height: f64,
     chrome: f64,
     fullscreen: bool,
     sized: bool,
@@ -146,7 +209,6 @@ impl FrameModel {
         let mut update = Update::default();
         let now = Placed {
             width: facts.width,
-            height: facts.height,
             chrome: facts.chrome,
             fullscreen: facts.fullscreen,
             sized: facts.sized(),
@@ -168,14 +230,16 @@ impl FrameModel {
         if before.is_none_or(|before| before.chrome != now.chrome) {
             put(Part::Bar, "y", Prop::Num(-now.chrome));
         }
+        // A handle keeps to the window's edges, so a resize writes nothing for it: the pins change with the chrome and the reach only.
+        let pinned_again =
+            before.is_none_or(|before| before.chrome != now.chrome || before.reach != now.reach);
         for (at, handle) in Handle::ALL.into_iter().enumerate() {
-            let rect = handle.rect(now.width, now.height, -now.chrome, now.reach);
-            let was = before.map(|before| {
-                handle.rect(before.width, before.height, -before.chrome, before.reach)
-            });
-            for (index, key) in ["x", "y", "width", "height"].into_iter().enumerate() {
-                if was.is_none_or(|was| was[index] != rect[index]) {
-                    put(Part::Handle(at), key, Prop::Num(rect[index]));
+            if pinned_again {
+                let pins = handle.pins(-now.chrome, now.reach);
+                put(Part::Handle(at), "pin", Prop::Texts(pins.edges));
+                put(Part::Handle(at), "pin_offset", Prop::List(pins.offset));
+                for (index, key) in ["x", "y", "width", "height"].into_iter().enumerate() {
+                    put(Part::Handle(at), key, Prop::Num(pins.own[index]));
                 }
             }
             if before.is_none_or(|before| before.sized != now.sized) {

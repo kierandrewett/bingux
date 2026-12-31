@@ -49,27 +49,14 @@ pub mod gnoblin_desktop {
             Self { g: g.clone() }
         }
 
+        /// Every live window, most recently focused first: Gnoblin's focus history, which lists the windows that never had the
+        /// keyboard after the others.
         fn clients(&self) -> gnoblin::Result<Vec<Client>> {
-            let history = self.g.focus()?.history_with(&FocusFilter {
+            let mut clients = self.g.focus()?.history_with(&FocusFilter {
                 workspace_id: None,
                 monitor_id: None,
                 limit: Some(256),
             })?;
-            let mut ids: Vec<String> = history
-                .iter()
-                .filter_map(|client| client.id().ok())
-                .collect();
-            let mut clients = history;
-            for client in self.g.clients()?.to_list()? {
-                let Ok(id) = client.id() else {
-                    continue;
-                };
-                if ids.contains(&id) || !client.alive().unwrap_or(false) {
-                    continue;
-                }
-                ids.push(id);
-                clients.push(client);
-            }
             clients.retain(|client| client.alive().unwrap_or(false));
             Ok(clients)
         }

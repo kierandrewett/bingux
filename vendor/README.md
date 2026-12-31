@@ -78,6 +78,12 @@ task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream l
 - `freya-winit/src/bingux_scroll.rs` and `renderer.rs`: the wheel step is 64 px
   per notch (upstream 53) and touchpad movement is 1x (upstream 2x).
   `BINGUX_WHEEL_STEP` and `BINGUX_TOUCHPAD_FACTOR` override them.
+- `freya-core/src/bingux_input.rs` (`WheelStep`, `WheelSteps`, `WheelRemainder`) and
+  `freya-components/src/scrollviews/{scrollview,virtual_scrollview,wheel_accel}.rs`: a scroll view declares its own wheel rule
+  with `wheel_steps` (a line notch and a touchpad's delta per axis, whole rows or steps with the remainder kept, and the rule of
+  the Shift-swapped wheel). `BINGUX_WHEEL_STEP` is the distance of a view that declares none: a line delta still arrives scaled by
+  it and the rule divides it out. `wheel_accel::apply` takes the pixels a notch moves on each axis. Held by `bingux-ui`'s
+  `desktop::tests` (the table, notification list and slider wheel tests).
 - `freya-core/src/events/emittable.rs`: a wheel event of `WheelSource::Pixel` (a touchpad) is divided
   by the window's scale factor, as the cursor beside it already is. Its delta is in physical pixels and
   the scroll offset is logical, so on a display scaled 2x the content moved twice as far as the fingers.
@@ -88,6 +94,19 @@ task}.rs`: **a panic in app code never unwinds into the event loop.** Upstream l
   motion starts quickly, glides softly while wheel events keep coming and
   settles fast once they stop (upstream: one fixed 60 ms spring).
   `BINGUX_SCROLL_SPEED` scales it (1 default, 2 twice as quick).
+- `freya-components/src/scrollviews/use_scroll_controller.rs`: `scroll_to_x` and `scroll_to_y` no
+  longer listen to the layout bounds they clamp against, nor does `start` listen to the animation task.
+  Upstream read them with `read`, so an effect that scrolled (a "scroll to the top for a new list"
+  effect) ran again on every layout, with the position it had last been told, and put the content back
+  after the wheel had moved it. `offset()` reads the position without listening to it. `glide_to_y(to,
+ms, ease)` scrolls over a duration along a curve, from where the content is drawn; the animation
+  clock's frames drive it (`AnimationClock`, so a manual clock moves it in tests), and the spring that
+  a wheel, a key or a drag starts takes over from the glide's place and speed. This changes every
+  effect-based caller: `controls/segmented`, `desktop/search_preview` (a new file resets to the top
+  left once, not again after each layout), `desktop/menu` and the emoji picker. The files scroll
+  memory and the tree view keep their render-side rules. Held by `bingux-ui`'s
+  `desktop::tests::emoji_tests`, `files::scroll_tests`, `controls::segmented` and the emoji session
+  tests. It sits on top of the animation clock of `sp/ui-motion` (merged in).
 - `freya-components/src/scrollviews/scrollview.rs`: a wheel scroll can be
   interrupted. Turning the wheel the other way drops the pending travel and
   starts from the content's current position. `BINGUX_SCROLL_DEBUG=1` prints
