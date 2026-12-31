@@ -510,6 +510,7 @@ def test_a_button_shows_the_pointer_over_it_and_held_on_it_and_a_release_elsewhe
 
 
 HANDLES = ["top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"]
+CURSORS = ["n-resize", "s-resize", "w-resize", "e-resize", "nw-resize", "ne-resize", "sw-resize", "se-resize"]
 
 
 @pytest.mark.parametrize("which", range(8), ids=HANDLES)
@@ -616,9 +617,9 @@ def test_every_handle_of_a_window_in_front_of_a_large_window_takes_the_pointer_a
         session.move(*at)
         try:
             session.wait_until(
-                lambda: status(session)["cursor"] == f"{name}-resize" or None,
+                lambda: status(session)["cursor"] == CURSORS[which] or None,
                 3,
-                f"the {name}-resize cursor on the {name} handle",
+                f"the {CURSORS[which]} cursor on the {name} handle",
             )
         except TimeoutError:
             failed.append(f"{name}: the cursor over the handle is {status(session)['cursor']!r}")
