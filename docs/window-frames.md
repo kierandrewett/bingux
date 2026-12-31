@@ -31,7 +31,7 @@ A dialog that is not modal is an ordinary window with its own frame.
 | The title          | One line in the header's title type, centred on the bar, cut with an ellipsis where it would run under the buttons.                                                     |
 | Minimise, maximise | 24 px circles, 32 px to press. The pointer over one shows the hover layer; a button held down shows the pressed layer. Maximise is restore on a maximised window.       |
 | Close              | The same circle; it lights red under the pointer and darker while held. It fades the window out over 180 ms and asks it to close.                                       |
-| The handles        | Eight, round the window. They reach 20 px outside it (`resize-reach`) and give way to any window beside them.                                                           |
+| The handles        | Eight, round the window. They reach 20 px outside it (`resize-reach`), over any window behind it and under any window in front.                                         |
 
 A window that does not have the keyboard is drawn with its title and glyphs dimmed, as any bingux-ui window's header is. A maximised, tiled or fullscreen
 window has no handles, and a fullscreen window has no bar.

@@ -32,7 +32,7 @@ What the plugin does, from Gnoblin's `plugins/window-frames/src` (`lib.rs` unles
 | A double, middle or right click does what `WindowState.titlebar_double_click`, `titlebar_middle_click` and `titlebar_right_click` say                                                                                     | `on_bar`, `run_action` 899-925                                                   | `input.rs` `on_request`, `run_action`                                                                                            |
 | Minimise, maximise (restore on a maximised window), close                                                                                                                                                                 | `Button` 143-172, `on_button` 927-959                                            | `WindowControls`' own buttons ask `Minimize`, `ToggleMaximize`, `Close`; the glyph is Restore while `Bar::set_maximised` says so |
 | Close fades the window out over 180 ms to 0.92 of its size, then asks it to close, and fades it back in over 120 ms if it is still there 1.5 s later                                                                      | `close` 1006-1049, 55-59                                                         | `input.rs` `close`, `gesture.rs` `Closing`                                                                                       |
-| Eight handles, reaching `resize-reach` (20 px) outside the window, giving way to windows (`yield_to_windows`), each showing its resize cursor                                                                             | `ResizeHandle` 175-228, `build` 466-539                                          | `model.rs` `Handle`, `frame.rs` `build`, `input.rs` `on_handle`                                                                  |
+| Eight handles, reaching `resize-reach` (20 px) outside the window, over windows behind it and under windows in front of it, each showing its resize cursor                                                                | `ResizeHandle` 175-228, `build` 466-539                                          | `model.rs` `Handle`, `frame.rs` `build`, `input.rs` `on_handle`                                                                  |
 | No handles on a maximised, tiled or fullscreen window                                                                                                                                                                     | `write_places` 668-693                                                           | `model.rs`                                                                                                                       |
 | `resize-reach` (1 to 64) in the plugin's block, read at start and on a saved change; a mistake is reported with its line and keeps the default                                                                            | `config.rs`, `reconfigure` 355-374                                               | `config.rs`, `lib.rs` `reconfigure`                                                                                              |
 | A window with `kind` `modal` and a live `parent_window` is attached to its parent: centred on the parent's frame, kept inside its output, following the parent's `x`, `y`, `width` and `height`, with no frame of its own | not in Gnoblin's plugin (std `place_dialog` centres a dialog once, when it maps) | `attach.rs` `track`, `place`, `follow`; `frame.rs` `sync` leaves the dialog unframed                                             |
@@ -48,6 +48,8 @@ Differences from Gnoblin's plugin, each with its reason:
 - A button acts on a release only if its press began on it, as a header bar's button does; Gnoblin's acted on any release over it.
 - A button shows a held-down state that Gnoblin's did not draw; a header's button has one.
 - A press on a window button also takes the window (keyboard, raise), as a press on the rest of the bar does; Gnoblin's buttons did not.
+- The handles do not give way to other windows (Gnoblin's set `yield_to_windows`): a window's handles take the pointer over the
+  windows behind it, as its own edges would, and a window in front covers them.
 - The bar is 33 px (the slim header, `Dim::TitleBar` 32 px, and its hairline), not 28, because that is the header's own height; the
   plugin states no number, it reads the height from the layout of the root.
 - The accent and corner radius of Gnoblin's `appearance` object do not reach the bar. A bingux-ui header has no accent in it and its
@@ -111,7 +113,7 @@ none of the numbers below; each is the component's own.
 window                                  (the client's content, at the window's x y)
 ├─ buffer "titlebar"   placement=frame   x 0, y -33, width W, height 33; label = the window's title
 │                       painted by the bingux-ui root of the bar: the shell host's `Handle::mount`
-├─ node "resize-handle" ×8               input_mode=capture, yield_to_windows=true; places by Handle::rect
+├─ node "resize-handle" ×8               input_mode=capture; stacked with the window, so over the windows behind it; places by Handle::rect
 └─ buffer "attached-dim"                  only while a modal dialog is attached to this window: 1x1 black, over the frame, opacity 0.3
 ```
 
