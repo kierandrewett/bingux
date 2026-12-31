@@ -553,27 +553,148 @@ def test_the_pointer_shows_the_resize_cursor_of_the_handle_it_is_over(start):
     session.wait_until(lambda: status(session)["cursor"] != "e-resize" or None, 5, "the client's cursor back")
 
 
-def test_a_handle_over_the_window_beside_it_gives_way_and_over_the_desktop_still_resizes(start):
+def test_a_handle_over_the_window_beside_it_resizes_as_it_does_in_the_gap_and_over_the_desktop(start):
     session = start()
     below = open_terminal(session, "beside", at=(100, 300, 300, 240))
     near = window_now(session, below)
-    # The top window starts 10 px right of the other's content: its left handle reaches 10 px over the other window.
+    # The top window starts 10 px right of the other's content: its left handle reaches 10 px over the other window, which is behind.
     top_client = open_terminal(session, "top", at=(410, 300, 300, 240))
     top = window_now(session, top_client)
     inside = (int(near["x"] + near["width"]) - 6, int(near["y"]) + 120)
-    session.click(*inside, settle=0.5)
-    assert window_now(session, below).get("focused"), "a press over the neighbour's content is the neighbour's"
-    assert rect(window_now(session, top_client)) == rect(top), "and starts no resize of the top window"
-    # Raise the top window again, then press in the gap between the two and on the desktop beside it.
-    session.click(int(top["x"]) + 150, int(top["y"]) + 100, settle=0.5)
-    gap = (int(top["x"]) - 4, int(top["y"]) + 120)
-    session.drag(gap, (gap[0] + 40, gap[1]), steps=8)
+    session.drag(inside, (inside[0] + 40, inside[1]), steps=8)
     resized = wait_state(
-        session, top_client, lambda w: w["width"] != 300, "the left handle in the gap to resize the top window"
+        session,
+        top_client,
+        lambda w: w["width"] != 300,
+        "the left handle over the window beside it to resize the top window",
     )
     assert (resized["x"], resized["width"]) == (top["x"] + 40, 260), (
         f"dragged 40 px right from the left handle: {rect(resized)}"
     )
+    assert rect(window_now(session, below)) == rect(near), "the window beside it is not touched"
+    assert not window_now(session, below).get("focused"), "and does not take the press"
+    # In the gap between the two, a press is the handle's as well.
+    gap = (int(resized["x"]) - 4, int(resized["y"]) + 120)
+    session.drag(gap, (gap[0] - 40, gap[1]), steps=8)
+    wait_state(
+        session, top_client, lambda w: w["width"] == 300, "the left handle in the gap to widen the top window again"
+    )
+
+
+def screen_room(session: Session) -> tuple[int, int]:
+    """The size of the screen the windows of a handle test are placed on."""
+    _, _, width, height = session.size
+    assert width >= 1000 and height >= 640, (
+        f"the handle tests need a screen of 1000 x 640 or more, not {width} x {height}"
+    )
+    return width, height
+
+
+def test_every_handle_of_a_window_in_front_of_a_large_window_takes_the_pointer_and_resizes(start):
+    """With a large window behind, the front window's resize edges did nothing, because a handle gave way to any window under it.
+    Each of the eight handles lies over the window behind; the pointer comes from that window onto the handle, shows the handle's
+    cursor, and a press and drag there resizes the front window from that side or corner."""
+    session = start()
+    width, height = screen_room(session)
+    back = open_terminal(session, "back", at=(20, 70, width - 40, height - 110))
+    behind = rect(window_now(session, back))
+    front = open_terminal(session, "front", at=(width // 2 - 200, height // 2 - 110, 400, 240))
+    away = (behind[0] + 80, behind[1] + 80)
+    failed: list[str] = []
+    for which, name in enumerate(HANDLES):
+        now = window_now(session, front)
+        handle = frame_of(session, front)["handles"][which]
+        at = (
+            int(now["x"] + handle["x"] + handle["width"] / 2),
+            int(now["y"] + handle["y"] + handle["height"] / 2),
+        )
+        assert behind[0] < at[0] < behind[0] + behind[2] and behind[1] < at[1] < behind[1] + behind[3], (
+            f"the {name} handle lies over the window behind: {at} in {behind}"
+        )
+        # The pointer comes from the window behind, so that window has it before it reaches the handle.
+        session.move(*away)
+        session.move(*at)
+        try:
+            session.wait_until(
+                lambda: status(session)["cursor"] == f"{name}-resize" or None,
+                3,
+                f"the {name}-resize cursor on the {name} handle",
+            )
+        except TimeoutError:
+            failed.append(f"{name}: the cursor over the handle is {status(session)['cursor']!r}")
+        dx = -1 if "left" in name else 1 if "right" in name else 0
+        dy = -1 if "top" in name else 1 if "bottom" in name else 0
+        session.drag(at, (at[0] + 30 * dx, at[1] + 24 * dy), steps=6)
+        size = (int(now["width"]) + 30 * abs(dx), int(now["height"]) + 24 * abs(dy))
+        try:
+            wait_state(
+                session,
+                front,
+                lambda w: (int(w["width"]), int(w["height"])) == size,
+                f"the {name} handle to resize to {size}",
+                4,
+            )
+        except TimeoutError:
+            failed.append(f"{name}: the drag left the window at {rect(window_now(session, front))}, not {size}")
+    assert not failed, "the handles over the window behind did not take the pointer:\n" + "\n".join(failed)
+    assert rect(window_now(session, back)) == behind, "the window behind was not moved or resized by those drags"
+
+
+def test_a_handle_takes_the_pointer_neither_past_its_reach_nor_under_a_window_in_front_of_it(start):
+    """The handle is the front window's, not a claim on the whole screen: 26 px outside the right edge (the reach is 20) the window
+    behind has the pointer, and where a window in front of the framed one covers the handle that window has it. Raise the framed
+    window and its handle is over that window, and wins."""
+    session = start()
+    width, height = screen_room(session)
+    back = open_terminal(session, "back", at=(20, 70, width - 40, height - 110))
+    behind = rect(window_now(session, back))
+    cx, cy, cw, ch = width // 2 - 200, height // 2 - 110, 400, 240
+    middle = open_terminal(session, "middle", at=(cx, cy, cw, ch))
+    # The window in front starts 10 px right of the middle one's right edge and lies on its lower half: its content covers the
+    # handle's outer 10 px there, and its own left handle reaches over the middle window's content, not past it.
+    front = open_terminal(session, "over", at=(cx + cw + 10, cy + 100, 300, 120))
+    covered = (cx + cw + 14, cy + 160)
+    past = (cx + cw + REACH + 6, cy + 30)
+    over = rect(window_now(session, front))
+    own = rect(window_now(session, middle))
+    away = (behind[0] + 80, behind[1] + 80)
+
+    session.move(*away)
+    session.move(*covered)
+    time.sleep(0.4)
+    assert "resize" not in status(session)["cursor"], (
+        "where a window in front covers the handle, the pointer is that window's"
+    )
+    session.drag(covered, (covered[0] + 40, covered[1]), steps=6)
+    assert rect(window_now(session, middle)) == own, (
+        "a drag that starts on the window in front does not resize the window under it"
+    )
+    assert rect(window_now(session, front)) == over
+
+    session.move(*away)
+    session.move(*past)
+    time.sleep(0.4)
+    assert "resize" not in status(session)["cursor"], (
+        "26 px out is past the reach of 20: the window behind has the pointer"
+    )
+
+    # Raise the middle window: now its handle is over the window that was in front of it.
+    session.click(cx + 150, cy + 100, settle=0.5)
+    session.move(*away)
+    session.move(*covered)
+    session.wait_until(
+        lambda: status(session)["cursor"] == "e-resize" or None,
+        3,
+        "the raised window's right handle over the other window",
+    )
+    session.drag(covered, (covered[0] + 40, covered[1]), steps=6)
+    wait_state(session, middle, lambda w: int(w["width"]) == cw + 40, "the raised window's handle to resize it", 4)
+    assert rect(window_now(session, front)) == over, "the window it was over is not moved by the drag"
+
+    # Past the reach a press is still the window behind's, which takes the keyboard.
+    session.click(cx + cw + 40 + REACH + 6, cy + 30, settle=0.5)
+    assert window_now(session, middle)["width"] == cw + 40, "a press past the reach resizes nothing"
+    assert window_now(session, back).get("focused"), "and goes to the window behind"
 
 
 # ---- the frame follows the window ----------------------------------------------------------------------------------------------
