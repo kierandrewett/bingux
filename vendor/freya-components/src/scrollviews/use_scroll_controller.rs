@@ -190,7 +190,9 @@ impl ScrollController {
     }
 
     fn bounded_position(&self, position: i32, direction: Direction) -> i32 {
-        let Some((content_size, viewport_size)) = *self.bounds.read() else {
+        // Bingux patch: a write is not a reader. `read` here made every effect that scrolls (`scroll_to_y` in a side effect) listen
+        // to the bounds, which the scroll view sets on each layout, and run again with its old position after the wheel moved it.
+        let Some((content_size, viewport_size)) = *self.bounds.peek() else {
             return position;
         };
 
@@ -199,6 +201,40 @@ impl ScrollController {
             Direction::Vertical => (content_size.height, viewport_size.height),
         };
         get_corrected_scroll_position(content_size, viewport_size, position as f32) as i32
+    }
+
+    /// Bingux patch: the position the content is at, read without listening to it: `(x, y)` in pixels, as the tuple the controller
+    /// converts to. For an owner that moves the content from an effect or an event and must not run again when the wheel does.
+    pub fn offset(&self) -> (i32, i32) {
+        *self.scroll.peek()
+    }
+
+    /// Bingux patch: scrolls the vertical axis to `to` pixels over `duration_ms` along `ease` (progress from 0 to 1 at time 0 to 1),
+    /// a timed glide in place of the adaptive spring, for an owner whose design names a duration and a curve. The glide starts from
+    /// where the content is drawn now, and one that is under way carries on from its place. The scroll view's wheel, keys and drag take
+    /// the content over from the glide at the place and speed it has on screen. Returns whether the position
+    /// changed; asking for the place the content is already heading to leaves a glide that is under way alone.
+    pub fn glide_to_y(&mut self, to: i32, duration_ms: u64, ease: fn(f32) -> f32) -> bool {
+        let to = self.bounded_position(to, Direction::Vertical);
+        let (x, y) = self.offset();
+        if y == to {
+            return false;
+        }
+        let from = if self.task.peek().is_some() {
+            self.damp.peek().position
+        } else {
+            Point2D::new(x as f32, y as f32)
+        };
+        self.animate_from(from);
+        let changed = self.scroll_to_y(to);
+        self.damp.write().timed = Some(Timed {
+            from: from.y,
+            to: to as f32,
+            elapsed: 0.0,
+            seconds: (duration_ms as f32 / 1000.0).max(f32::EPSILON),
+            ease,
+        });
+        changed
     }
 
     /// Scrolls `scroll_direction` to `scroll_position`.
@@ -261,6 +297,19 @@ pub(crate) struct SmoothDamp {
     /// Whether this scroll started a new motion (no wheel event just before).
     motion_begin: bool,
     last_event: Option<std::time::Instant>,
+    /// Bingux patch: a timed glide that replaces the spring until it ends or the spring is asked for again.
+    timed: Option<Timed>,
+}
+
+/// Bingux patch: the vertical glide of [`ScrollController::glide_to_y`].
+#[derive(Clone, Copy)]
+struct Timed {
+    from: f32,
+    to: f32,
+    /// Seconds of animation time the glide has run, the frames' corrected durations summed.
+    elapsed: f32,
+    seconds: f32,
+    ease: fn(f32) -> f32,
 }
 
 /// Bingux patch: spring rates in 1/s, after Firefox's smooth wheel scrolling
@@ -296,13 +345,14 @@ impl SmoothDamp {
             adaptive: false,
             motion_begin: true,
             last_event: None,
+            timed: None,
         }
     }
 
-    fn adaptive_omega(&self) -> f32 {
-        let idle = self
-            .last_event
-            .map_or(f32::MAX, |event| event.elapsed().as_secs_f32());
+    fn adaptive_omega(&self, now: Instant) -> f32 {
+        let idle = self.last_event.map_or(f32::MAX, |event| {
+            now.saturating_duration_since(event).as_secs_f32()
+        });
         let omega = if idle > SETTLE_AFTER {
             SETTLE_OMEGA
         } else if self.motion_begin {
@@ -313,10 +363,27 @@ impl SmoothDamp {
         omega * speed_scale()
     }
 
-    /// Returns whether it has settled onto `target`.
-    fn advance(&mut self, target: Point2D, elapsed_seconds: f32) -> bool {
+    /// Returns whether it has settled onto `target`. `now` is the animation clock's time.
+    fn advance(&mut self, target: Point2D, elapsed_seconds: f32, now: Instant) -> bool {
+        if let Some(mut timed) = self.timed {
+            timed.elapsed += elapsed_seconds;
+            self.timed = Some(timed);
+            let t = (timed.elapsed / timed.seconds).min(1.0);
+            if t >= 1.0 {
+                self.timed = None;
+                self.position = target;
+                self.velocity = Vector2D::zero();
+                return true;
+            }
+            // The speed is kept as the curve has it, so a spring that takes over mid-glide carries on at the pace on screen.
+            let step = ((timed.ease)((t + 0.001).min(1.0)) - (timed.ease)(t)) / 0.001;
+            let y = timed.from + (timed.to - timed.from) * (timed.ease)(t);
+            self.velocity = Vector2D::new(0.0, (timed.to - timed.from) * step / timed.seconds);
+            self.position = Point2D::new(target.x, y);
+            return false;
+        }
         let omega = if self.adaptive {
-            self.adaptive_omega()
+            self.adaptive_omega(now)
         } else {
             2.0 / self.smooth_time
         };
@@ -398,17 +465,20 @@ impl ScrollController {
     }
 
     fn start(&mut self, current: Point2D, velocity: Option<Vector2D>, smooth_time: f32) {
-        let is_animating = self.task.read().is_some();
+        let is_animating = self.task.peek().is_some();
+        let animation_clock = AnimationClock::get();
         {
             let mut damp = self.damp.write();
             damp.smooth_time = smooth_time;
+            damp.timed = None;
             damp.adaptive = velocity.is_none();
             if damp.adaptive {
-                let gap = damp
-                    .last_event
-                    .map_or(f32::MAX, |event| event.elapsed().as_secs_f32());
+                let now = animation_clock.now();
+                let gap = damp.last_event.map_or(f32::MAX, |event| {
+                    now.saturating_duration_since(event).as_secs_f32()
+                });
                 damp.motion_begin = !is_animating || gap > CONTINUOUS_WITHIN;
-                damp.last_event = Some(std::time::Instant::now());
+                damp.last_event = Some(now);
             }
             if let Some(velocity) = velocity {
                 damp.velocity = velocity;
@@ -423,25 +493,25 @@ impl ScrollController {
 
         let ticker = RenderingTicker::get();
         let platform = Platform::get().current_window();
-        let animation_clock = AnimationClock::get();
         let scroll_controller = *self;
         let mut damp = self.damp;
         let mut task = self.task;
 
         let animation_task = spawn(async move {
             platform.send(UserEvent::RequestRedraw);
-            let mut previous_frame = Instant::now();
+            let mut previous_frame = animation_clock.now();
 
             loop {
                 ticker.tick().await;
 
+                let now = animation_clock.now();
                 let elapsed_seconds = animation_clock
-                    .correct_elapsed_duration(previous_frame.elapsed())
+                    .correct_elapsed_duration(now.saturating_duration_since(previous_frame))
                     .as_secs_f32();
-                previous_frame = Instant::now();
+                previous_frame = now;
 
                 let target = scroll_controller.position();
-                let settled = damp.write().advance(target, elapsed_seconds);
+                let settled = damp.write().advance(target, elapsed_seconds, now);
                 if std::env::var_os("BINGUX_SCROLL_DEBUG").is_some() {
                     let d = damp.read();
                     eprintln!(

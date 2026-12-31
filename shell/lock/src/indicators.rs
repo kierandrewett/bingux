@@ -29,13 +29,13 @@ fn network(root: &str) -> Option<&'static str> {
             continue;
         }
         if entry.path().join("wireless").exists() {
-            return Some("network-wireless-symbolic");
+            return Some("network-wireless-signal-excellent-symbolic");
         }
         wired = true;
     }
     match (any, wired) {
         (_, true) => Some("network-wired-symbolic"),
-        (true, false) => Some("network-wireless-offline-symbolic"),
+        (true, false) => Some("network-offline-symbolic"),
         (false, _) => None,
     }
 }
