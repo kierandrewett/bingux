@@ -234,8 +234,10 @@ def launch_local(args):
     except OSError as error:
         print(f"Could not reset inherited application priority: {error}", file=sys.stderr)
     identity = args.desktop_id
-    if "/" in identity or not identity:
-        raise ValueError("Expected a desktop entry ID")
+    # A launcher that is not installed (one on the desktop) is named by the absolute path of its file.
+    from_file = identity.startswith("/") and identity.endswith(".desktop")
+    if not identity or ("/" in identity and not from_file):
+        raise ValueError("Expected a desktop entry ID or the path of a desktop file")
     steam_game = re.fullmatch(r"steam_app_([0-9]+)", identity)
     if steam_game:
         if args.action is not None:
@@ -259,13 +261,13 @@ def launch_local(args):
         return 0
     # Quickshell removes the file extension, including when the application
     # ID itself ends in .desktop (for example org.telegram.desktop).
-    candidates = [identity + ".desktop"]
-    if identity.endswith(".desktop"):
+    candidates = [identity] if from_file else [identity + ".desktop"]
+    if identity.endswith(".desktop") and not from_file:
         candidates.insert(0, identity)
     entry = None
     for candidate in candidates:
         try:
-            entry = DesktopAppInfo.new(candidate)
+            entry = DesktopAppInfo.new_from_filename(candidate) if from_file else DesktopAppInfo.new(candidate)
         except TypeError:
             continue
         if entry is not None:
