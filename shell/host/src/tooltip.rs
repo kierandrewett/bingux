@@ -68,12 +68,15 @@ struct View {
 /// Where a card's top left goes in global logical pixels, given the output's rectangle and the bubble's size.
 pub type Placement = Rc<dyn Fn(Rect, (f32, f32)) -> (f64, f64)>;
 
+/// Told how big a bubble turned out.
+type SizeHook = Rc<dyn Fn((f32, f32))>;
+
 /// A content that reports how big its bubble turned out each time it paints.
 struct Measured {
     inner: EmbedContent,
     measured: Rc<Cell<(f32, f32)>>,
     reported: (f32, f32),
-    on_size: Option<Rc<dyn Fn((f32, f32))>>,
+    on_size: Option<SizeHook>,
 }
 
 impl Content for Measured {
@@ -220,7 +223,7 @@ impl TooltipCard {
         bubble: Bubble,
         flat: bool,
         placement: Placement,
-        on_size: Option<Rc<dyn Fn((f32, f32))>>,
+        on_size: Option<SizeHook>,
     ) {
         let mut view = *self
             .view
