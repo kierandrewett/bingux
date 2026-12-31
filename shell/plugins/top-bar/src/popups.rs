@@ -17,12 +17,13 @@ use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::space;
-use bingux_ui::style::{DeskPaint, Paint, Tw, bg, clip, p};
+use bingux_ui::style::{Desk, DeskPaint, Paint, Tw, bg, clip, p};
 
 use crate::layout::{self, Align};
 use crate::model::Panel;
 
-/// How a card appears and goes: it fades in over 160 ms and out over 120 ms, both along out cubic.
+/// How a card appears and goes: it fades in over 160 ms while it grows from 0.9 about the middle of its top edge, and fades out over
+/// 120 ms, all along out cubic (`ShellPopup.qml:141-169`, `Theme.popupOpenMotion`, `popupCloseMotion`, `popupInitialScale`).
 pub fn card_motion() -> PopupMotion {
     PopupMotion {
         seconds: 0.16,
@@ -158,6 +159,7 @@ impl Popups {
         let mut spec = PopupSpec::new("bingux-bar-popup", card.anchor, (rect.width, rect.height));
         spec.rect = Some(rect);
         spec.motion = Some(card_motion());
+        spec.zoom_from = Some(f64::from(Desk::POPUP_INITIAL_SCALE));
         spec.keyboard = card.keyboard;
         spec.close_on_escape = false;
         let panel = card.panel;

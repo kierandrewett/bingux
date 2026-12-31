@@ -55,29 +55,6 @@ pub fn needed(desktop: &Desktop) -> bool {
     desktop.layout_version != 1 || desktop.control_layout.is_none()
 }
 
-/// The bar's saved order of controls, the `order` of `bingux/top-bar.ini` in the configuration directory (`shell.qml:861-865`).
-pub fn bar_order_path() -> PathBuf {
-    bingux_config::config_dir().join("top-bar.ini")
-}
-
-/// The `order` key of a Qt settings file's `[General]` section: the controls' names joined by commas, quoted when Qt wrote them
-/// so. An absent key is empty.
-pub fn bar_order(ini: &str) -> String {
-    let mut general = true;
-    for line in ini.lines() {
-        let line = line.trim();
-        if let Some(section) = line
-            .strip_prefix('[')
-            .and_then(|rest| rest.strip_suffix(']'))
-        {
-            general = section == "General";
-        } else if general && let Some(value) = line.strip_prefix("order=") {
-            return value.trim().trim_matches('"').to_owned();
-        }
-    }
-    String::new()
-}
-
 /// The bar's right zone, in the order a person left it: the names of `order` that are controls of the zone, then the rest in the
 /// default order (`orderedControls`, `shell.qml:866-875`, less the controls the plugin session does not draw).
 fn bar_right(order: &str) -> Vec<&'static str> {
@@ -219,15 +196,9 @@ pub fn running_snapshot(host: &Host, state_dir: &Path) -> Result<Value, String> 
     Ok(snapshot(
         &loaded,
         crate::prefs::load(state_dir).shown,
-        &saved_bar_order(),
+        &bingux_config::saved_bar_order(),
         &gather(host).parts,
     ))
-}
-
-fn saved_bar_order() -> String {
-    std::fs::read_to_string(bar_order_path())
-        .map(|text| bar_order(&text))
-        .unwrap_or_default()
 }
 
 /// Writes the layout of `snapshot` into `bingux.toml` unless it is there already: `bingux-config import-layout`.
@@ -367,7 +338,7 @@ impl Importer {
         let snapshot = snapshot(
             &loaded,
             crate::prefs::load(&self.state_dir).shown,
-            &saved_bar_order(),
+            &bingux_config::saved_bar_order(),
             &gathered.parts,
         );
         // The write takes the preferences' lock and a file's time: it is not done on the plugin's thread.
@@ -383,17 +354,6 @@ impl Importer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_bar_s_order_is_read_from_the_general_section_with_or_without_quotes() {
-        assert_eq!(bar_order("[General]\norder=tray,capture\n"), "tray,capture");
-        assert_eq!(
-            bar_order("[General]\norder=\"tray,capture\"\n"),
-            "tray,capture"
-        );
-        assert_eq!(bar_order("[Other]\norder=tray\n"), "");
-        assert_eq!(bar_order(""), "");
-    }
 
     #[test]
     fn a_saved_order_comes_first_unknown_names_are_dropped_and_the_rest_follow() {

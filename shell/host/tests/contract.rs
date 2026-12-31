@@ -1495,6 +1495,32 @@ impl Popups {
 }
 
 #[test]
+fn the_keyboard_moves_to_another_popup_of_the_plugin_on_request_and_back_when_it_closes() {
+    // A toolbar's Tab reaches its close card: the card takes no keyboard of its own accord.
+    let mut popups = with_popup(plain_popup);
+    let (_, first) = popups.open();
+    let mut spec = plain_popup();
+    spec.keyboard = false;
+    let other = popups
+        .rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&popups.seen)));
+    popups.rig.turn();
+    let second = popups.rig.shell.popup_node(other).expect("the card's node");
+    assert_eq!(popups.rig.stage().focus(), Some(first), "the first has it");
+
+    popups.rig.shell.handle().focus_popup(other);
+    popups.rig.turn();
+    assert_eq!(popups.rig.stage().focus(), Some(second), "the card has it");
+
+    popups.rig.shell.handle().close_popup(other);
+    popups.rig.turn();
+    assert_ne!(popups.rig.stage().focus(), Some(second));
+    assert_eq!(popups.rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
 fn the_content_of_a_popup_can_keep_the_pointer_and_give_it_back() {
     let mut popups = with_popup(plain_popup);
     let (id, node) = popups.open();
@@ -1709,6 +1735,24 @@ fn a_click_outside_closes_every_popup_and_a_click_on_one_does_not() {
 }
 
 #[test]
+fn a_popup_that_asks_for_it_closes_on_the_press_outside() {
+    // `ShellPopup.qml:177-181`: `onPressed: root.visible = false`.
+    let mut popups = with_popup(|| PopupSpec {
+        dismiss_on_press: true,
+        ..plain_popup()
+    });
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    let catcher = Nid(rig
+        .comp
+        .named("bingux-popups-catcher DP-1")
+        .expect("the catcher"));
+    pointer(rig, catcher, "press", 900.0, 500.0, 0x110);
+    rig.turn();
+    assert!(!rig.comp.exists(node.0), "the press closed it");
+}
+
+#[test]
 fn the_release_of_the_press_that_opened_a_popup_does_not_close_it() {
     // A right click that asks for a menu is held while the card appears: its release ends over the catcher, and it is no click
     // outside, since its press was not there.
@@ -1913,6 +1957,193 @@ fn a_popup_grows_from_the_edge_it_hangs_from() {
 }
 
 #[test]
+fn a_popup_asked_for_again_while_it_fades_out_takes_the_fading_card_over_and_plays_on_from_where_it_is()
+ {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.12, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    assert!(rig.comp.exists(node.0), "the card fades out");
+
+    // The same card asked for again, 40 ms into its fade.
+    rig.comp.clear_sent();
+    rig.advance(Duration::from_millis(40));
+    pointer(rig, popups.bar, "press", 5.0, 5.0, 0x110);
+    rig.turn();
+    let again = popups.opened.borrow().expect("a popup id");
+    assert_ne!(again, id, "it is a new popup of the opener's");
+    assert_eq!(
+        rig.shell.popup_node(again),
+        Some(node),
+        "on the node that is on screen: no second card beside the fading one"
+    );
+    let ops = rig.comp.ops();
+    let instant = |key: &str| {
+        ops.iter().any(|op| {
+            matches!(op, TxOp::Set { node: n, key: k, seconds: None, value: MirrorValue::Double(_) | MirrorValue::List(_), .. }
+                if n == &node.0 && k == key)
+        })
+    };
+    assert!(
+        !instant("opacity") && !instant("scale"),
+        "neither the fade nor the scale is written first: the card goes on from what is on screen"
+    );
+    let fade = timed_sets(rig, node, "opacity");
+    assert_eq!(fade.len(), 1, "one fade, to full");
+    assert_eq!((fade[0].0, fade[0].1), (1.0, 0.16));
+    let grows = ops.iter().any(|op| {
+        matches!(op, TxOp::Set { node: n, key, value: MirrorValue::List(v), seconds: Some(s), .. }
+            if n == &node.0 && key == "scale" && *v == vec![1.0, 1.0, 1.0] && *s == 0.16)
+    });
+    assert!(grows, "and one scale track to 1");
+    assert_eq!(
+        rig.comp.flag(node.0, "input"),
+        Some(true),
+        "it takes input again"
+    );
+
+    // The end of the old fade, cut short by the new write, does not remove the card.
+    rig.comp.track_ended(node.0, "opacity", false, None);
+    rig.comp.track_ended(node.0, "opacity", true, None);
+    rig.advance(Duration::from_millis(600));
+    assert!(
+        rig.comp.exists(node.0),
+        "the card is up, not closed by the end of its old fade"
+    );
+    assert_eq!(rig.shell.open_popups(), [again]);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_card_that_is_somewhere_else_or_called_something_else_does_not_take_over_a_fading_one() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: Some((0.12, Curve::OutCubic)),
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        ..plain_popup()
+    });
+    let (id, node) = popups.open();
+    let rig = &mut popups.rig;
+    rig.shell.handle().close_popup(id);
+    rig.turn();
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut named = plain_popup();
+    named.name = "another".to_owned();
+    named.motion = Some(motion);
+    let mut moved = plain_popup();
+    moved.anchor = Rect::new(700.0, 4.0, 80.0, 24.0);
+    moved.motion = Some(motion);
+    for spec in [named, moved] {
+        let id = rig
+            .shell
+            .handle()
+            .open_popup(spec, Box::new(Probe::new(&seen)));
+        rig.turn();
+        let other = rig.shell.popup_node(id).expect("its own node");
+        assert_ne!(other, node, "a card of its own, the old one goes on fading");
+        rig.shell.handle().close_popup(id);
+        rig.turn();
+    }
+    assert!(rig.comp.exists(node.0));
+}
+
+#[test]
+fn a_card_whose_first_picture_the_compositor_refuses_is_written_again_without_anything_waking_the_shell()
+ {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 0.0,
+        close: None,
+    };
+    let mut popups = with_popup(plain_popup);
+    let rig = &mut popups.rig;
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut spec = plain_popup();
+    spec.motion = Some(motion);
+    spec.zoom_from = Some(0.9);
+    let id = rig
+        .shell
+        .handle()
+        .open_popup(spec, Box::new(Probe::new(&seen)));
+    // The compositor refuses every picture of this turn: the rig runs the shell twice at one moment, each time for up to four rounds.
+    rig.stage().refuse_pixels = usize::MAX;
+    rig.turn();
+    let node = rig.shell.popup_node(id).expect("the card's node");
+    assert!(
+        timed_sets(rig, node, "opacity").is_empty(),
+        "the motion waits for the picture it plays on"
+    );
+    assert_eq!(
+        rig.comp.number(node.0, "opacity"),
+        0.0,
+        "and the card is not shown yet"
+    );
+    assert!(
+        rig.shell.next_wake().is_some(),
+        "the shell asks to be woken to write the picture again"
+    );
+    rig.stage().refuse_pixels = 0;
+    rig.advance(Duration::from_millis(200));
+    assert_eq!(
+        timed_sets(rig, node, "opacity").len(),
+        1,
+        "the picture went out at the wake and the card's motion began"
+    );
+    assert_eq!(
+        rig.warnings().len(),
+        1,
+        "one refusal, one warning: {:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn a_card_whose_motion_the_compositor_cannot_play_is_shown_whole() {
+    let motion = PopupMotion {
+        seconds: 0.16,
+        curve: Curve::OutCubic,
+        slide: 8.0,
+        close: None,
+    };
+    let mut popups = with_popup(move || PopupSpec {
+        motion: Some(motion),
+        zoom_from: Some(0.9),
+        ..plain_popup()
+    });
+    popups.rig.stage().refuse_timed = true;
+    let (_, node) = popups.open();
+    let rig = &mut popups.rig;
+    assert_eq!(
+        rig.comp.number(node.0, "opacity"),
+        1.0,
+        "a card that was made invisible to wait for its motion is not left so"
+    );
+    let (_, y, _, _) = rect_of(rig, node);
+    assert_eq!(y, 32.0, "it is at its place");
+    assert_eq!(
+        rig.comp.value(node.0, "scale"),
+        Some(MirrorValue::List(vec![1.0, 1.0, 1.0])),
+        "at its size"
+    );
+}
+
+#[test]
 fn a_popups_opening_starts_with_its_first_picture_not_when_it_is_made() {
     let motion = PopupMotion {
         seconds: 0.16,
@@ -2086,8 +2317,22 @@ fn while_a_dismissed_popup_fades_out_its_catcher_lets_clicks_through_until_anoth
         "the layer's group takes no pointer"
     );
 
-    // That click opens the next card before the first has gone: the layer is the same, and its catcher takes clicks again.
-    let (_, second) = popups.open();
+    // That click opens another card before the first has gone: the layer is the same, and its catcher takes clicks again.
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let mut other = plain_popup();
+    other.name = "other menu".to_owned();
+    other.motion = Some(motion);
+    let second_id = popups
+        .rig
+        .shell
+        .handle()
+        .open_popup(other, Box::new(Probe::new(&seen)));
+    popups.rig.turn();
+    let second = popups
+        .rig
+        .shell
+        .popup_node(second_id)
+        .expect("the second card's node");
     assert_ne!(second, first);
     assert!(
         popups.rig.comp.exists(first.0),
@@ -3093,6 +3338,21 @@ fn a_clipped_card_sits_in_a_clipping_group_and_is_still_placed_in_global_pixels(
     popups.rig.turn();
     assert_eq!(card_of(&popups.rig, node).1, 60.0 - 40.0);
     assert_eq!(popups.rig.shell.popup_rect(id).map(|r| r.y), Some(60.0));
+}
+
+#[test]
+fn a_hidden_popup_is_neither_drawn_nor_hit_and_comes_back_where_it_was() {
+    let mut popups = with_popup(free_card);
+    let (id, node) = popups.open();
+    let place = card_of(&popups.rig, node);
+    assert!(visible_of(&popups.rig, node));
+    popups.rig.shell.handle().set_popup_visible(id, false);
+    popups.rig.turn();
+    assert!(!visible_of(&popups.rig, node));
+    popups.rig.shell.handle().set_popup_visible(id, true);
+    popups.rig.turn();
+    assert!(visible_of(&popups.rig, node));
+    assert_eq!(card_of(&popups.rig, node), place);
 }
 
 #[test]

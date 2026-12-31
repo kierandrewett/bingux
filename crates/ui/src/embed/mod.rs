@@ -83,7 +83,7 @@ pub use crate::platform::appearance::{
 };
 pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
 pub use crate::popup_windows::place::{
-    Adjust, Edge, Insets, PopupRequest, resolve as resolve_popup,
+    Adjust, Edge, Insets, PopupRequest, PopupReveal, resolve as resolve_popup,
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
@@ -719,6 +719,13 @@ impl EmbedRoot {
     /// The system took the finger's touch away.
     pub fn touch_cancel(&mut self, finger: u64, x: f32, y: f32) {
         self.core.touch(finger, x, y, TouchPhase::Cancelled);
+    }
+
+    /// Takes what Tab or Shift+Tab did at the end of the tree: `Some(true)` when the focus went past the last focusable node and
+    /// wrapped to the first, `Some(false)` past the first to the last. A host that has another surface to give the keyboard to
+    /// (a toolbar's Tab reaches its close card) hands it over on this. The tree's own focus is already at the other end.
+    pub fn take_focus_left(&mut self) -> Option<bool> {
+        self.core.focus_left.take()
     }
 
     /// A key went down or up. Its modifiers are also what pointer handlers read as held

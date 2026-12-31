@@ -288,7 +288,7 @@ impl Component for DeskMenuLayer {
                 &backend,
                 Want {
                     open: !closing,
-                    placement: at.request(size),
+                    placement: at.request(size).revealed(motion.reveal(size)),
                     parent: Parent::Window(u64::from(crate::host::window_id())),
                     origin: (0.0, 0.0),
                     on_dismiss: dismiss.clone(),

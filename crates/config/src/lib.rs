@@ -4,20 +4,24 @@
 //! this crate (or its `bingux-config` binary), so manual edits to
 //! `~/.config/bingux/bingux.toml` and graphical edits share the same rules.
 
+pub mod bar;
 pub mod legacy;
 pub mod schema;
 pub mod store;
 pub mod validate;
 pub mod wallpaper;
+pub mod watch;
 
 use std::path::Path;
 
+pub use bar::{bar_order, bar_order_path, saved_bar_order};
 pub use schema::Config;
 pub use store::{
     Loaded, config_dir, config_path, defaults_document, defaults_tree, get_value, import_layout,
     load, save_patch, save_tree_patch, set_value,
 };
 pub use wallpaper::wallpaper_uri;
+pub use watch::{Watch, watch};
 
 /// Every way loading or saving can fail. `Invalid` carries the dotted key
 /// path so `bingux-config check` can point at the offending line.
