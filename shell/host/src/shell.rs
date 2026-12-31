@@ -2432,7 +2432,9 @@ impl<S: Stage> Shell<S> {
             }
             Request::ResizePopup { id, size } => self.resize_popup(id, size),
             Request::PopupViews { id, views } => self.apply_views(id, &views),
-            Request::Animate { node, motion } => self.animate(node, &motion),
+            Request::Animate { node, motion } => {
+                self.animate(node, &motion);
+            }
             Request::SetLook { node, look } => {
                 if let Err(error) = look.apply(&mut self.stage, node, &self.caps) {
                     self.log(
