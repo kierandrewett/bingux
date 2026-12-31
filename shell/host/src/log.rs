@@ -8,7 +8,8 @@
 //!
 //! [`Say::say`] is `log_at` for the plugin thread: the line goes into a bounded queue and a thread of the plugin writes it
 //! ([`Poster::log_at`] is callable from any thread). A full queue drops the line and counts it, and the count is logged as one line
-//! once the thread gets to it, so a log that has stopped is seen in the log when it starts again, and nothing waits for it.
+//! once the thread gets to it, so a log that has stopped is seen in the log when it starts again, and nothing waits for it. The thread
+//! is started by the first line after a quiet time and ends when none has come for [`LINGER`]: a plugin that says nothing has none.
 //! `Host::log_at`, `Host::log`, `Gnoblin::log` and `Gnoblin::log_at` are refused by clippy in this workspace (`clippy.toml`): a
 //! plugin that needs the line in the log at once is on a thread that may wait, and has a [`Poster`] for it.
 //!
@@ -22,16 +23,16 @@
 //! quickly has two threads whose lines the core's log writes whole, one line at a time, and neither count is shared or lost.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use gnoblin::{Gnoblin, Host, LogLevel};
 
-use crate::worker::{Pending, Started, Worker};
+use crate::worker::{Pending, Started};
 
 /// How many lines wait for the log before the next is dropped. A burst of a few hundred lines (a plugin that starts) fits; a
 /// log that has stopped for good fills it and costs the plugin nothing more than the count.
@@ -52,12 +53,34 @@ struct Line {
     _written: Started,
 }
 
-/// A queue of lines and the thread that writes them.
+/// How long the thread that writes the lines stays when the queue is empty, for the line that follows the last: a plugin's lines come
+/// in bursts (a start, a slow turn), and a thread started for each would cost more than the one that waits. When the time is
+/// over it ends, so a quiet plugin has no thread: the shell has thirteen plugins and each had one that slept for the life of the
+/// compositor.
+pub const LINGER: Duration = Duration::from_secs(2);
+
+/// The queue and the sink, shared by the plugin's [`Log`] and the thread that writes.
+struct Shared {
+    state: Mutex<State>,
+    /// Told when a line is queued while the thread waits, and when the [`Log`] is dropped.
+    queued: Condvar,
+    /// Where each line goes. Held by the thread for as long as it runs, which is what keeps two threads from writing at once.
+    sink: Mutex<Sink>,
+    dropped: AtomicU64,
+}
+
+struct State {
+    lines: VecDeque<Line>,
+    /// Whether a thread is writing or waiting for the next line.
+    running: bool,
+    /// Whether the [`Log`] is gone: the thread writes what is left and ends.
+    closed: bool,
+}
+
+/// A queue of lines and the thread that writes them, which runs only while there are lines ([`LINGER`]).
 pub struct Log {
-    queue: SyncSender<Line>,
-    dropped: Arc<AtomicU64>,
+    shared: Arc<Shared>,
     pending: Pending,
-    _worker: Worker,
 }
 
 impl Log {
@@ -65,7 +88,7 @@ impl Log {
     ///
     /// # Errors
     ///
-    /// The thread could not be started.
+    /// Never, but kept so that a caller that could not start the queue says so.
     pub fn start(host: &Host) -> io::Result<Self> {
         let poster = host.poster();
         Self::start_with(Box::new(move |level, text| poster.log_at(level, text)))
@@ -75,36 +98,51 @@ impl Log {
     ///
     /// # Errors
     ///
-    /// The thread could not be started.
+    /// Never; the thread is started with the first line.
     pub fn start_with(sink: Sink) -> io::Result<Self> {
-        let (queue, lines) = sync_channel(CAPACITY);
-        let dropped = Arc::new(AtomicU64::new(0));
-        let counted = Arc::clone(&dropped);
-        let worker = Worker::spawn(
-            "bingux-log",
-            || {},
-            move |_| write_lines(&lines, &counted, sink),
-        )?;
         Ok(Self {
-            queue,
-            dropped,
+            shared: Arc::new(Shared {
+                state: Mutex::new(State {
+                    lines: VecDeque::new(),
+                    running: false,
+                    closed: false,
+                }),
+                queued: Condvar::new(),
+                sink: Mutex::new(sink),
+                dropped: AtomicU64::new(0),
+            }),
             pending: Pending::default(),
-            _worker: worker,
         })
     }
 
-    /// Queues `text` at `level` and returns at once.
+    /// Queues `text` at `level` and returns at once. The first line after a quiet time starts the thread that writes.
     pub fn say(&self, level: LogLevel, text: &str) {
         let line = Line {
             level,
             text: text.to_owned(),
             _written: self.pending.begin(),
         };
-        if let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) =
-            self.queue.try_send(line)
-        {
+        let mut state = lock(&self.shared.state);
+        if state.lines.len() >= CAPACITY {
             // The line is dropped here, which ends its write for `finished_within`.
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            drop(state);
+            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        state.lines.push_back(line);
+        if state.running {
+            self.shared.queued.notify_one();
+            return;
+        }
+        state.running = true;
+        let shared = Arc::clone(&self.shared);
+        if std::thread::Builder::new()
+            .name("bingux-log".to_owned())
+            .spawn(move || write_lines(&shared))
+            .is_err()
+        {
+            // No thread: the line waits in the queue for the next line to try again.
+            state.running = false;
         }
     }
 
@@ -117,19 +155,53 @@ impl Log {
     /// How many lines were dropped because the queue was full, since it was made.
     #[must_use]
     pub fn dropped(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
+        self.shared.dropped.load(Ordering::Relaxed)
     }
 }
 
-/// The body of the thread: writes each line, and says how many were dropped while the log was away.
-fn write_lines(lines: &Receiver<Line>, dropped: &AtomicU64, mut sink: Sink) {
+impl Drop for Log {
+    fn drop(&mut self) {
+        lock(&self.shared.state).closed = true;
+        self.shared.queued.notify_all();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The body of the thread: writes each line, and says how many were dropped while the log was away. Ends when the queue has been
+/// empty for [`LINGER`], or the [`Log`] is gone and the queue is empty.
+fn write_lines(shared: &Shared) {
+    let mut sink = lock(&shared.sink);
     let mut said = 0;
-    for line in lines {
-        sink(line.level, &line.text);
+    loop {
+        let line = {
+            let mut state = lock(&shared.state);
+            loop {
+                if let Some(line) = state.lines.pop_front() {
+                    break line;
+                }
+                if state.closed {
+                    state.running = false;
+                    return;
+                }
+                let (held, waited) = shared
+                    .queued
+                    .wait_timeout(state, LINGER)
+                    .unwrap_or_else(PoisonError::into_inner);
+                state = held;
+                if waited.timed_out() && state.lines.is_empty() {
+                    state.running = false;
+                    return;
+                }
+            }
+        };
+        (*sink)(line.level, &line.text);
         drop(line);
-        let total = dropped.load(Ordering::Relaxed);
+        let total = shared.dropped.load(Ordering::Relaxed);
         if total != said {
-            sink(
+            (*sink)(
                 LogLevel::Warn,
                 &format!(
                     "shell: {} log lines were dropped because the log did not take them in time",

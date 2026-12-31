@@ -67,4 +67,19 @@ impl NetworkManager {
     pub fn watch(&self) -> Result<Watch> {
         self.bus.watch(&[SignalRule::service(SERVICE, ROOT)])
     }
+
+    /// The signals that say the state of the link changed, and nothing else: a change of NetworkManager's own state or its list of
+    /// active connections, and a change of an active connection (a VPN that connects). [`NetworkManager::watch`] hears every
+    /// access point's signal strength too, which changes about every few seconds while the radio scans; a caller that shows only
+    /// whether and how the machine is connected needs no more than these.
+    pub fn link_signals() -> Vec<SignalRule> {
+        vec![
+            SignalRule {
+                sender: Some(SERVICE.into()),
+                path: Some(ROOT.into()),
+                ..SignalRule::default()
+            },
+            SignalRule::service(SERVICE, &format!("{ROOT}/ActiveConnection")),
+        ]
+    }
 }

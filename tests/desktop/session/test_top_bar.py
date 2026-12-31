@@ -37,6 +37,11 @@ LEFT = {"search": 24}
 DIFFERENCES: list[str] = []
 
 
+# The `nmcli` the bar reads the link with. It is in the session's PATH before the bar starts: the bar reads the link when it starts
+# and again only when NetworkManager signals a change or a minute has passed, so a program that appears later is not noticed in time.
+WIFI_NMCLI = "#!/bin/sh\necho wlan0:wifi:connected\n"
+
+
 @pytest.fixture(scope="module")
 def binaries(plugin_stack):
     bar = plugin_stack.shell_plugin("bingux-shell-top-bar")
@@ -81,7 +86,7 @@ class Launcher:
             ),
             services=(),
             home_files=files or {},
-            programs=programs or {},
+            programs={"nmcli": WIFI_NMCLI, **(programs or {})},
         )
         self.sessions.append(session)
         session.start()
@@ -90,7 +95,6 @@ class Launcher:
         feed.start()
         self.feeds.append(feed)
         session.feed = feed
-        fake_program(session, "nmcli", "echo wlan0:wifi:connected")
         session.wait_until(lambda: plugin_state(session, "top-bar") == "running", 30, "the top-bar plugin to run")
         session.wait_until(lambda: plugin_state(session, "panel-peer") == "running", 30, "the panel peer to run")
         # The reference geometry: 1920x1080 at the given scale.

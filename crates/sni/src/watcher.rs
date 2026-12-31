@@ -113,6 +113,10 @@ impl Interface {
     async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
+/// How long the thread that prunes the list waits for a signal before it looks at whether it was asked to end: a thread that
+/// looked four times a second was most of what the tray cost when nothing happened.
+const PRUNE_LOOK: Duration = Duration::from_secs(5);
+
 /// The watcher this process serves. Dropping it ends the thread that prunes
 /// the list and closes the watcher's connection, which gives the name up.
 pub(crate) struct Watcher {
@@ -152,7 +156,7 @@ fn prune_when_names_vanish(bus: Bus, state: Arc<Mutex<State>>) -> Result<Sender<
         .name("bingux-sni-prune".into())
         .spawn(move || {
             while stopped.try_recv() == Err(TryRecvError::Empty) {
-                if !watch.wait(Duration::from_millis(250)) {
+                if !watch.wait(PRUNE_LOOK) {
                     continue;
                 }
                 let items = state.lock().unwrap().items.clone();

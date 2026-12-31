@@ -217,6 +217,12 @@ the switcher. Whichever of the two plugins starts first owns it and tells the ot
 off, because a plugin that finds no owner becomes it (`design/shell.md`, "The audio meter", has the contract and the alternatives
 that were turned down; the code is `bingux_shell_host::sound`, shared with the switcher). The reasons for the rest:
 
+The meter is idle when nothing plays. Its loop wakes for what has a deadline (a stream in its attack or release, a monitor that may
+have gone stale, a retry, the five second sweep) and sleeps in `poll` otherwise, instead of a tick every 50 ms; a monitor stream
+delivers five peaks a second (it was twenty), and the freshness window is two periods and a margin, so a sound is still taken when it
+has lasted 250 ms. A sink input that is on but silent leaves its monitor without a sample; the monitor is made again after 2 s, then
+4 s, then 8 s while that goes on, and at once when the input changes. The list is printed once for each change.
+
 - The read blocks until the meter prints, which can be minutes. The plugin thread is shared by every native plugin and a turn
   over 5 ms is a test failure, so the read cannot be there; a `Worker` is the form the host gives a blocking read.
 - The sound server's client library would load into the compositor if the plugin listened itself: a fault in it ends the

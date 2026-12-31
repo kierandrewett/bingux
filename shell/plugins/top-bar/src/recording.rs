@@ -6,14 +6,14 @@
 //! by itself, as the QML's one-second timer did: the countdown goes down, the elapsed time `m:ss` goes up. A press on the indicator
 //! calls [`STOP_EXPORT`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::Say;
 use bingux_ui::embed::view::WritableUtils;
 use gnoblin::services::Val;
-use gnoblin::{Host, LogLevel};
+use gnoblin::{Host, LogLevel, Subscription};
 
 use crate::model::{Capture, Hub, StopHover};
 
@@ -107,31 +107,49 @@ pub fn hover(hub: &Hub, entered: bool) {
 /// A subscription to the compositor was refused.
 pub fn start(host: &Host, hub: &Hub) -> gnoblin::Result<()> {
     let began = Rc::new(Cell::new(0.0_f64));
-    {
-        let (hub, began) = (hub.clone(), Rc::clone(&began));
-        host.on_event(STATE_EVENT, move |args| {
-            if let Some(Val::Text(status)) = args.first()
-                && let Some((capture, started)) = read(status, now_seconds())
-            {
-                began.set(started);
-                write(&hub, capture);
+    // The one-second timer runs only while the indicator counts: a bar with no capture has no timer to wake the plugin thread
+    // for nothing once a second.
+    let ticking: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let (state_hub, state_began, state_host) = (hub.clone(), Rc::clone(&began), host.clone());
+    host.on_event(STATE_EVENT, move |args| {
+        if let Some(Val::Text(status)) = args.first()
+            && let Some((capture, started)) = read(status, now_seconds())
+        {
+            state_began.set(started);
+            let counting = counts(&capture.state);
+            write(&state_hub, capture);
+            let mut timer = ticking.borrow_mut();
+            if counting && timer.is_none() {
+                let (hub, began) = (state_hub.clone(), Rc::clone(&state_began));
+                // A state that counts nothing ends the timer in the event that brings it, below.
+                *timer = state_host
+                    .every(1000, move |_| {
+                        tick(&hub, &began);
+                    })
+                    .ok();
+            } else if !counting && let Some(timer) = timer.take() {
+                let _ = timer.unsubscribe();
             }
-            Ok(())
-        })?;
-    }
-    let hub = hub.clone();
-    host.every(1000, move |_| {
-        let mut next = hub.model.capture.peek().clone();
-        match next.state.as_str() {
-            "recording" => {
-                next.elapsed = elapsed_text((now_seconds() - began.get()).max(0.0) as u64)
-            }
-            "countdown" => next.countdown = next.countdown.saturating_sub(1),
-            _ => return,
         }
-        write(&hub, next);
+        Ok(())
     })?;
     Ok(())
+}
+
+/// Whether the indicator counts seconds in `state`.
+fn counts(state: &str) -> bool {
+    matches!(state, "recording" | "countdown")
+}
+
+/// One second of the indicator: the countdown goes down or the elapsed time goes up.
+fn tick(hub: &Hub, began: &Cell<f64>) {
+    let mut next = hub.model.capture.peek().clone();
+    match next.state.as_str() {
+        "recording" => next.elapsed = elapsed_text((now_seconds() - began.get()).max(0.0) as u64),
+        "countdown" => next.countdown = next.countdown.saturating_sub(1),
+        _ => return,
+    }
+    write(hub, next);
 }
 
 /// Asks the capture plugin to stop: `hovered_at` is when the pointer came onto the control, in milliseconds since the epoch.

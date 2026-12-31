@@ -423,6 +423,13 @@ has no `WAYLAND_DISPLAY` until the test calls `UpdateActivationEnvironment` as a
   `shell-turns.py --renderer software --scale 2 --mode 1920x1080 --out turns.json`.
 - `tests/desktop/shell-memory.py` adds the five plugins one at a time to a session and reads `smaps_rollup` of every process of the
   session, idle and after each surface has been used once.
+- `tests/desktop/shell-idle.py` starts a session with all thirteen shell plugins, lets it settle, and reads `/proc` twice, `--seconds`
+  (60) apart: for every Gnoblin process the threads by name, the CPU time and the context switches per second of each thread name
+  (how often it woke), `Rss`, `Anonymous`, `Private_Dirty`, `Pss` and the shared memory. The counts do not depend on how loaded the
+  machine is: `shell-idle.py --renderer software --out idle.json`. It turns the shell's watchdog thread off
+  (`BINGUX_SHELL_TIMING=0`), which a test run starts and a person's desktop does not.
+- `tests/desktop/program-idle.py -- PROGRAM` does the same for one program (`bingux-statusd`) in a runtime directory of its own;
+  with `--stubs` it finds a `pactl` and a `gnoblinctl` that report nothing, which is a desktop with no sound playing.
 
 ### The turn budget on an idle machine
 

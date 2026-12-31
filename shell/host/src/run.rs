@@ -333,7 +333,7 @@ where
         let _ = poster.post(|_| turn());
     }));
     #[cfg(feature = "embed")]
-    crate::follow::start(shell.waker());
+    crate::follow::start(shell.waker(), &host);
     laps.lap("follow");
     build(&mut shell);
     laps.lap("build");

@@ -184,11 +184,52 @@ fn affects_capture(event: &str) -> bool {
 }
 
 fn snapshot() -> Result<CaptureSnapshot, String> {
-    let sources = pactl_json("sources")?;
     let outputs = pactl_json("source-outputs")?;
+    // The streams that are not captures (the peak meters of the audio meter, monitors, corked streams) make most events of a quiet
+    // desktop; when none is a capture there is nothing to look up in the list of sources, which is a second program to start.
+    let sources = if has_candidate(&outputs) {
+        pactl_json("sources")?
+    } else {
+        "[]".to_owned()
+    };
     parse_snapshot(&sources, &outputs).map_err(str::to_owned)
+}
+
+/// Whether any stream of `outputs_json` could be a capture, as far as its own properties say. A text that is not a list says yes,
+/// so that [`parse_snapshot`] reports what is wrong with it.
+fn has_candidate(outputs_json: &str) -> bool {
+    let Ok(outputs) = serde_json::from_str::<Vec<Value>>(outputs_json) else {
+        return true;
+    };
+    outputs.iter().any(|stream| {
+        let properties = stream.get("properties").and_then(Value::as_object);
+        !(["stream.monitor", "stream.capture.sink", "resample.peaks"]
+            .iter()
+            .any(|key| property_is_true(properties, key))
+            || stream.get("corked").and_then(Value::as_bool) == Some(true))
+    })
 }
 
 fn pactl_json(kind: &str) -> Result<String, String> {
     run_command(&["-f", "json", "list", kind])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_candidate;
+
+    #[test]
+    fn meter_monitor_and_corked_streams_are_no_candidates_and_cost_no_source_list() {
+        assert!(!has_candidate("[]"));
+        assert!(!has_candidate(
+            r#"[{"corked":false,"properties":{"stream.monitor":"true"}},{"corked":false,"properties":{"resample.peaks":true}},{"corked":true,"properties":{"application.name":"Paused"}}]"#
+        ));
+        assert!(has_candidate(
+            r#"[{"corked":false,"properties":{"stream.monitor":"true"}},{"corked":false,"properties":{"application.name":"Recorder"}}]"#
+        ));
+        assert!(
+            has_candidate("not json"),
+            "a stranger is left to parse_snapshot to refuse"
+        );
+    }
 }
