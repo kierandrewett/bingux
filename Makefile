@@ -33,7 +33,7 @@ all: native shell shell-plugins daemons
 # libraries). GNOBLIN_PREFIX (the prefix that holds bin/gnoblin and lib/libgnoblin-core.so.1; GNOBLIN_LIB_DIR when they are
 # somewhere else, such as lib64) links the real libraries of that install instead.
 # The names are SHELL_PLUGINS in scripts/install-shell.py.
-SHELL_PLUGIN_CRATES ?= capture control-centre dock emoji notifications osd search sidebar switcher top-bar wallpaper window-frames window-tools
+SHELL_PLUGIN_CRATES ?= capture control-centre dock emoji notifications osd search sidebar switcher top-bar wallpaper window-frames window-motion window-tools
 GNOBLIN_LIB_DIR ?= $(if $(GNOBLIN_PREFIX),$(GNOBLIN_PREFIX)/lib)
 GNOBLIN_LINK_ENV = $(if $(GNOBLIN_LIB_DIR),GNOBLIN_CORE_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_STD_LIB_DIR='$(GNOBLIN_LIB_DIR)' GNOBLIN_SERVICES_LIB_DIR='$(GNOBLIN_LIB_DIR)')
 shell-plugins:

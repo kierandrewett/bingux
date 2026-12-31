@@ -25,6 +25,7 @@ window-menu false
 alerts false
 window-switcher false
 window-frames false
+window-fades false
 
 // The ported surfaces. A plugin has no process: all of them run on the compositor's one plugin thread.
 wallpaper {
@@ -53,6 +54,10 @@ control-centre {
 // The titlebar and resize handles of every window the compositor frames, drawn with bingux-ui like a bingux-ui window's own.
 bingux-window-frames {
     path "@DIR@/lib/libbingux_shell_window_frames.so"
+}
+// How a window opens and goes, on the curves of design/surfaces/window-motion.md.
+window-motion {
+    path "@DIR@/lib/libbingux_shell_window_motion.so"
 }
 
 shortcuts {

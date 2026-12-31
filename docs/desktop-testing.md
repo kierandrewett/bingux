@@ -24,7 +24,8 @@ this reaches your desktop, session bus, home directory or autostart programs.
 It does not prove anything that needs hardware or a service the sandbox does not have:
 
 - Rendering is in software on one virtual 1280x720 monitor. Animation smoothness, GPU paths, multiple monitors,
-  scaling and monitor hot-plug are not tested. (`--gpu` exposes `/dev/dri` to the session; no test depends on it.)
+  scaling and monitor hot-plug are not tested. (`--gpu` exposes `/dev/dri` to the session. Only the blur checks of
+  `session/test_blur.py` on `--renderer gles` and `--renderer vulkan` need it: see item 12 of "Gnoblin gaps found".)
 - There is no PipeWire, NetworkManager, BlueZ, UPower, logind or colord. Audio, networking, Bluetooth, battery,
   suspend and screen recording are not tested here. Settings pages that need them run on the fakes the app
   provides (`BINGUX_SETTINGS_FAKE_*`).
@@ -212,40 +213,49 @@ in 0.03%); a defect is slow again and again on the same kind of turn. The turn j
   that costs a stall's time every time; a stall alone, or a few spread over many kinds, does not.
 - A first picture and an entry happen once for each node and plugin of a session, with no fast siblings to excuse them, so each is a kind
   of its own (`first`, `entry`) and no steady-state turn is credited to it. A kind of few turns cannot use the deviations of the rule
-  above. The kinds of first pictures and entries may have as many slow turns as the stalls alone would give in more than 1% of runs:
-  the largest count whose Poisson tail, at the stalls expected for the kind, is over 1% (`once_allowance` in `logs.py`). More slow
-  turns than that fail the run. The allowance before it was `expected + 3*sqrt(expected) - 1`, never under 0. It allowed no slow turn
+  above. The kinds of first pictures and entries may have as many slow turns as the stalls alone would give in all but a share of runs: the
+  largest count whose tail, at the stalls expected for the kind, is over `ONCE_RUN_ALPHA` (2%) divided among the run's once kinds, a
+  negative binomial with the dispersion of the kind (`allowed_count` in `logs.py`; see "The false-fail target"). More slow turns than
+  that fail the run. The allowance before it was `expected + 3*sqrt(expected) - 1`, never under 0. It allowed no slow turn
   at an expectation under 0.31 stalls, so a kind that expected a few tenths of a stall was failed by a single stall in about
   `expected` of all runs. One run of the 18 OSD sessions at a load of 70 failed on a first picture of the wallpaper that was charged
   70.8 ms of CPU. The wallpaper had 3 first pictures that expected 0.12 stalls, and the OSD's 17 first pictures expected another 0.09,
   so the earlier allowance failed 19 runs in 100 that had no defect. The line of that slow picture shows the machine and not the
   code: the same picture, with the same pixels and the same 99 ms wait for the write, cost 5.9 ms of CPU in another session of the
   run, and the slow one had 7 forced switches and 195 ms in the run queue. At an expectation of 0.05, 0.12, 0.3, 1 and 5 stalls the
-  earlier allowance failed 4.9%, 11%, 26%, 1.9% and 1.4% of defect-free runs. The Poisson-tail allowance is 1, 1, 2, 4 and 11 slow
-  turns there and fails 0.12%, 0.7%, 0.4%, 0.4% and 0.6%. Two slow first pictures of 8 ms among two fast ones, in a session of 4,000
+  earlier allowance failed 4.9%, 11%, 26%, 1.9% and 1.4% of defect-free runs. The tail allowance (a Poisson tail of 1% for one kind: with the share divided among the kinds and the dispersion it
+  is a little different) is 1, 1, 2, 4 and 11 slow turns there and fails 0.12%, 0.7%, 0.4%, 0.4% and 0.6%. Two slow first pictures of 8 ms among two fast ones, in a session of 4,000
   renders, fail; counted with the renders they were two slow turns in 4,004 and passed on the slack. One session has too few first
   pictures and entries for a stall in one of them to say anything, so `shell-budget.py` reports them in each session and fails them
   over the run, where the expectation of every session adds up: a first picture slow in every session of a run, or in one of four,
   fails the run, and one in thirty-three does not. A single slow first picture of a kind that expects under 0.01 stalls fails,
-  because stalls alone show one in under 1% of runs.
-- A kind that is slow in more than half of its turns, at least twice, fails whatever its allowance, and so does a plugin that is slow in
-  more than half of all its timed turns, at least three, however they divide among its kinds. What the stalls may excuse of a hot kind
+  because stalls alone show one in under the kind's share of runs.
+- A kind of 10 timed turns or more that is slow in more than half of them, at least twice, fails whatever its allowance, and so does a
+  plugin that is slow in more than half of all its timed turns, at least three, however they divide among its kinds. A kind of fewer
+  turns has no majority to speak of: two of three slow, in each of about 15 such kinds of a run (0.3 to 0.9% for each, on the OSD run's
+  8 slow of 144 turns at a canary charged in 12%), failed about 5% of runs with nothing wrong, so only its allowance judges it. What the stalls may excuse of a hot kind
   (1,000 timed turns or more) is capped: with the power of the length measured, at the stalls that 1.5 times the measured rate expects
   (never more than the 95% upper bound gives; the 650-burst canary of a 25 s session reads at 1.35 times its rate and is not capped, the
   old canary of about 100 bursts read at 2.4 times at 3%); with it not measured (a canary of one length, or fewer than 30 stalls of a length in the
   run) or the canary of a session having seen fewer than 10 stalls, at 2% of its turns and the slack, whatever the stall rate says: with
   a canary charged in 9% of its bursts the allowance of 5,000 turns of 1 ms is over 3% of them, and a regression of 3% passed before the cap.
-- One turn over the largest stall the canary of its session saw plus 20 ms (never under 160 ms) fails on its own: no stall seen on the
-  machine explains it. On the build machine at a load of 90 the canary's bursts were charged 60 to 80 ms in most stalls, over 100 ms in
-  48 of 46,792 bursts (3.5% of the stalls: two stalls in a row), over 150 ms in 4 and 256 ms at most, so a floor of 100 ms failed
-  sessions for turns of 137, 147 and 150 ms that two stalls made, and 160 ms is over 99.7% of the stalls. So does a slow turn whose line
+- One turn over 1 s of CPU (or twice the largest stall the canary saw) fails on its own: the largest stall in 27,000 bursts was 303 ms.
+  Turns over 100 ms (more than one ordinary stall: on the build machine at a load of 90 the canary's bursts were charged 60 to 80 ms in
+  most stalls and over 100 ms in 48 of 46,792 bursts, 3.5% of the stalls, two stalls in a row) are counted as a family against the share
+  of the canary's stalls that are that big (Wilson upper bound) and the run's total expected stalls, at 1% of runs. A size limit
+  adapted to the canary's largest stall failed a defect-free run about one in three: a run has about 8,000 bursts' worth of CPU, so
+  0.0085% of bursts over 150 ms is 0.7 turns a run. So does a slow turn whose line
   shows it asleep (on neither a CPU nor the run queue) for more than 100 ms, or for more than 50 ms with more than two voluntary
   switches: a stall leaves no sleep (a canary that never blocks, 7,416 bursts, 369 of them stalls, was asleep for 0.7 ms at most), but the
   machine wakes a thread that blocked briefly late: a turn that blocks for 1 ms (one voluntary switch) was asleep for over 50 ms in 1.18%
   of 7,384 turns, over 100 ms in one, never over 200 ms. A turn asleep for 50 to 100 ms with one or two switches is a slow turn of its kind.
 - A session whose canary was charged in more than a quarter of its bursts (20 or more of them) was run on a machine too busy for a verdict
   on 5 ms turns: it is left out, and a run with no session left is inconclusive. `assert_ok` then skips the test and `shell-budget.py`
-  exits 77, which `shell-session.sh` reports as "not judged" and does not count as a pass or a failure.
+  exits 77. `shell-session.sh` prints a `SKIPPED` line and exits 77 too when the tests passed, so that a caller that reads only the exit code does not count a run with no verdict as a pass; a test failure keeps its own code.
+- A slow turn whose scheduler figures the host could not read (`/proc/thread-self/schedstat` or `getrusage` failing) says `scheduler_unmeasured=1`
+  in place of the run-queue wait and the switches, never zeros: zeros would read as a thread that never blocked. A run with such a slow turn
+  and no failure is inconclusive (a skip), not a pass. `shell/host/tests/meter_contract.rs` guards the meter's cost in the normal suite: no
+  allocation after a thread's first turn, counted by an allocator; the two system calls are checked under `strace` (the file says how).
 - `BINGUX_BUDGET_GATE=1` (or `shell-budget.py --strict`, or `strict=True`) is the gate of an idle machine and the old meaning of the
   variable: any turn over the budget fails, no canary excuses it, and a busy canary does not make it inconclusive. The report says how
   many times the canary was charged, so a run that fails it on a machine that was not idle says so. `session.judge_turns()` honours it,
@@ -319,6 +329,24 @@ whole run measured, and a test that judges one session alone reads it at 1.5. In
 session of `test_dragging_the_first_of_three_tiles_past_the_others` had 2,230 renders of 0.42 ms, 47 of them slow (2.1%), with a canary
 charged in 10.3% of its bursts. A power of 1.0 expects 47.7 slow renders. At 1.5 a kind of 1,000 timed turns or more may have 2% of its
 turns and 2 more slow, which is 46.6, so the session failed on one render.
+
+### The false-fail target
+
+A defect-free run on a loaded machine should fail the statistical rules of the judge in at most 5% of runs (`RUN_FALSE_FAIL_TARGET`).
+The rules that count stalls share it, and each threshold is derived from its share:
+
+| Rule                                 | Share of runs                                                                                                                                                            | Threshold                                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| once kinds (first pictures, entries) | 2% (`ONCE_RUN_ALPHA`), divided by the number of once kinds in the run (a run has about 16)                                                                               | the largest count whose tail at the kind's expected stalls is over the share (`allowed_count`)     |
+| turns over 100 ms                    | 1% (`BIG_TURN_RUN_ALPHA`)                                                                                                                                                | the same, at the run's expected stalls times the share of the canary's stalls that are over 100 ms |
+| the other kinds                      | about 1% altogether: `expected + 3*sqrt(expected) + 2` fails a Poisson count in 8e-5 of runs at 1 expected stall, 8e-4 at 20 and 1.3e-3 at 200, for about 10 kinds a run | unchanged; it takes no account of over-dispersion, which makes it fail more                        |
+
+2% + 1% + 1% is 4%, under the target. Stalls are over-dispersed: the canary's counts in windows of 1, 10 and 30 s had 1.3, 2.4 and 4.2
+times a Poisson count's variance. A rate that drifts between windows makes a count a gamma mixture of Poisson counts, with variance
+`mean + v*mean^2`; the excess over the mean fits `v` of 0.09 to 0.25 (3.2 stalls at 37 in 30 s, 1.4 at 12 in 10 s, 0.3 at 1.2 in 1 s),
+and `STALL_RATE_VARIANCE` is 0.12, the figure of the 10 s window in which a session's first pictures and entries happen. A kind's
+dispersion is `1 + v * sum(e^2) / sum(e)` over its sessions' expectations `e`: 1 for a kind spread thinly over many sessions, more for
+one session's own. The idle gate (`BINGUX_BUDGET_GATE=1`) is unchanged: any slow turn fails.
 
 ### How many bursts
 
@@ -621,8 +649,9 @@ Found by reading Gnoblin at `05f620cdd` (1 to 9) and by running it (10 to 13); n
 4. The cursor is the seat's (`cursor_shape`), not a node's; the host writes it on enter and move and clears it on leave.
 5. Every `pixels` write carries all the rows (`Pixels::encode`); damage only limits the GPU upload. A 2560x64 bar is
    655 KB per write. Partial payloads are already listed in design/shell.md.
-6. The blur plugin does not look at plugin `buffer` nodes, so the host writes the blur plugin's own `program` passes on
-   the node (`shell/host/src/blur.rs`, copied from `plugins/blur/src/program.rs` with a test of the plan's shape).
+6. The blur plugin does not look at plugin `buffer` nodes, so the host gives a node its blur as a `program` effect. The
+   program is Gnoblin's (`gnoblin::blur::plan`, written with `Effect::blur`), the one the blur plugin and a window's
+   `filter` draw; the host keeps no copy of it.
 7. `gnoblinctl` has no layer-shell listing and no tree dump, so tier 3 cannot assert node state and reads screenshots.
 8. `Host::insert_on_top` gives every unparented window to the root first on each call, so each surface that is made
    touches the windows' order.
@@ -633,9 +662,13 @@ output, and this build serves no method on it`, although `--help` lists them. Th
     its process SIGTERM (`Session.close_window`).
 11. The session's Wayland socket is `gnoblin-wayland.sock` and its IPC socket `gnoblin/ipc.sock`, both in the runtime
     directory; the docs name `WAYLAND_DISPLAY` but not the socket's name. Xwayland needs `/tmp/.X11-unix` to exist.
-12. On llvmpipe the 8-pass blur program costs 88 ms a frame for a 400x600 node, and the compositor switches it off for that
-    node after three frames over its 50 ms budget. The effect is correct and the renderer cannot afford it, so the blur is
-    untestable without a GPU.
+12. Gnoblin's shader watchdog switches a program off for ten seconds after three frames over 50 ms, and nothing sets that
+    budget: there is no `config.kdl` key and no environment variable (`user-shaders false` switches every shader off). A
+    CPU rasteriser takes 83 to 188 ms a frame for the blur of a card (llvmpipe under `--renderer gles`, lavapipe under
+    `--renderer vulkan`), so the bar and the card are drawn sharp for most of a session there, although the host wrote the
+    blur to their nodes. The effect is right: a Gnoblin build that differs only in a 5 s budget passes the bar and card
+    checks of `session/test_blur.py` on both renderers. The checks fail after a strike naming the watchdog, and the blur
+    is tested on a GPU (`--gpu`).
 13. The `presentation_time` of an `ext-image-copy-capture-v1` frame is the compositor's loop iteration count written as
     milliseconds, not a time on `CLOCK_MONOTONIC` (`capture_image_copy.rs`, `complete_image_copy`; Gnoblin issue 918). A
     test that records frames (`bxdesktop/frames.py`) can tell frames apart and order them, and brackets when each was
@@ -776,7 +809,10 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   when it was presented by its own request and ready times (the protocol's own timestamp is not a time, gap 13 below). It
   sees every frame the compositor draws, which on a busy machine is one every 50 to 100 ms, so a test of a motion holds
   every frame to the curve over its bracket and repeats the motion until enough frames fell inside it
-  (`session/test_window_motion.py`, `seen_in_time`).
+  (`session/test_window_state.py`, `seen_in_time`). The same recording holds the first frames of a new window to the place it
+  stays at (`shown_where_it_stays`): a frame part of the way through the fade in is read with the difference that counts scaled
+  by how much of itself the window shows, so a faint window at its place and a whole one are the same box.
+
 
 A card is right in a frame only when the picture on its node was drawn for the node's size, because the compositor stretches a
 picture over its node. Two switches let a test see that. With `BINGUX_SHELL_PROBE=1` the host stamps four pixels near the top left
@@ -846,7 +882,7 @@ that can be done with this framework; "hardware" can only be verified on a real 
 | Shell panels (bar popups)     | IPC status, screenshot change                               | `desktop`                           | Partly             | `session/test_search.py`, `test_top_bar.py` (calendar, metrics, keyboard menu, tray) and `test_notifications.py` (history) open and close theirs; the control centre is `test_control_centre.py` once its plugin merges |
 | Dock                          | IPC list, screenshot of the dock strip                      | `desktop`, `launch`                 | Partly             | `session/test_dock.py`: icon appears, windows counted, icon leaves. Pinning, folders, menus, media, badges, launch errors not yet (legacy `dock-*`)                                                                     |
 | Search                        | IPC status, keys                                            | `desktop`                           | Partly             | `session/test_search.py`: Super opens it, Escape closes it, results from a stand-in `bingux-searchd`                                                                                                                    |
-| Bar and dock over fullscreen  | Screenshots, clicks logged by foot                          | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: the bar and dock stay over a fullscreen window, search opens over it, the first click reaches it. It can open at y=60 under `safe-areas` (gnoblin#898, a race: non-strict xfail)       |
+| Bar and dock over fullscreen  | Frames, clicks logged by foot                               | `start` of `test_shell_desktop.py`  | Covered            | `session/test_shell_desktop.py`: a fullscreen window covers the bar and dock, not the OSD; another window brings them back. It can open at y=60 under `safe-areas` (gnoblin#898, a race: non-strict xfail)              |
 | Settings, in the desktop      | OCR of page text, click, screenshot diff                    | `plugin_stack`, `launch`, fakes     | Partly             | `session/test_settings.py` (plugins desktop with the dock): opens on Network with a dock tile, a row opens the Wi-Fi subpage, Back returns. Other pages, values and saving not yet                                      |
 | Settings, headless            | Frame sequences, layout probes                              | `settings_binary` (`--snapshot`)    | Partly             | `apps/`: scroll continuity runs by default; layout stability and page slides are `slow`; the rest of `scripts/` (layout-lint, overflow, state, pixel, copy, focus ring, tooltip) is run by `make check`, not by pytest  |
 | Files, Taxonomy               | Same probes as Settings                                     | `--snapshot` binaries               | Not yet            | Covered only by `make check` through `scripts/`                                                                                                                                                                         |

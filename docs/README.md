@@ -43,6 +43,7 @@ directory documents the product and how to build it.
 | [binguxctl.md](binguxctl.md)                                                                                                 | The `binguxctl` command                        |
 | [portals.md](portals.md)                                                                                                     | Portal backends and permissions                |
 | [window-frames.md](window-frames.md)                                                                                         | Window frames                                  |
+| [window-motion.md](window-motion.md)                                                                                         | How windows open, close, minimise and return   |
 | [background-effects.md](background-effects.md)                                                                               | The background blur protocol                   |
 | [panel-blur-fades.md](panel-blur-fades.md)                                                                                   | Panel blur during fades                        |
 | [activity-indicators.md](activity-indicators.md)                                                                             | Recording and privacy indicators               |

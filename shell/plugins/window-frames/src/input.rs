@@ -6,14 +6,14 @@ use std::rc::{Rc, Weak};
 use bingux_shell_host::Say;
 use bingux_shell_host::{Button, Input};
 use bingux_ui::embed::{TitlebarClick, WindowRequest};
+use gnoblin::Host;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::stdlib::{FocusPolicy, TitlebarAction, WindowState};
 use gnoblin::tree::{NodeEvent, NodeId};
-use gnoblin::{Gnoblin, Host};
 
 use crate::bar::Sink;
 use crate::frame::{Frames, Shared, client_of, handles, sync};
-use crate::gesture::{BTN_LEFT, CLOSE_FADE_MS, CLOSE_RESTORE_MS, CLOSE_SCALE, RESTORE_SECONDS};
+use crate::gesture::BTN_LEFT;
 use crate::model::Handle;
 
 /// What a window's bar tells the plugin: the compositor's pointer events before its root hears them, and what the root asks of the
@@ -135,7 +135,7 @@ fn on_request(
         WindowRequest::ToggleMaximize => {
             run_action(shared, host, id, TitlebarAction::ToggleMaximize)
         }
-        WindowRequest::Close => close(shared, host, id),
+        WindowRequest::Close => close(host, id),
         // A title is the window's own; a bar has no size of its own to ask for and no input method.
         WindowRequest::Title(_) | WindowRequest::Resize { .. } => Ok(()),
     }
@@ -239,19 +239,19 @@ pub fn on_handle(
         "enter" => show_cursor(host, handle.cursor()),
         "leave" => show_cursor(host, ""),
         "press" if event.button == BTN_LEFT => {
-            let (width, height) = {
-                let window = host.window(id)?;
-                (window.get_f64("width")?, window.get_f64("height")?)
-            };
-            let (reach, top) = {
+            // Where the handle is: the compositor puts it on the edges of the size the window shows (`pin`), and that trails the
+            // size the plugin wrote until the client has drawn it, so the window's size in the tree is not always where its handles
+            // are. The press is as far into the handle as the event says, from the handle's own place.
+            let place = {
                 let frames = shared.borrow();
-                let chrome = frames
+                frames
                     .frames
                     .get(&id)
-                    .map_or(0.0, |frame| f64::from(frame.bar.chrome()));
-                (frames.reach, -chrome)
+                    .map(|frame| frame.handle_place(handle))
             };
-            let [x, y, ..] = handle.rect(width, height, top, reach);
+            let Some((x, y)) = place.transpose()? else {
+                return Ok(());
+            };
             let pressed = root_point(host, id, x, y, (event.x, event.y))?;
             let (g, std) = handles(shared);
             if let Some(client) = client_of(&g, id)? {
@@ -290,47 +290,10 @@ fn root_point(
     ))
 }
 
-/// Fades the window out and asks it to close after the fade; a window still there later fades back in. A second close while it
-/// fades does nothing.
-fn close(shared: &Shared, host: &Host, id: NodeId) -> gnoblin::Result<()> {
-    {
-        let mut frames = shared.borrow_mut();
-        let Some(frame) = frames.frames.get_mut(&id) else {
-            return Ok(());
-        };
-        if !frame.closing.begin() {
-            return Ok(());
-        }
-    }
-    let window = host.window(id)?;
-    let seconds = f64::from(CLOSE_FADE_MS) / 1000.0;
-    window.set_animated("opacity", 0.0, seconds)?;
-    window.set_animated("scale", vec![CLOSE_SCALE, CLOSE_SCALE, 1.0], seconds)?;
-    let g: Gnoblin = shared.borrow().g.clone();
-    let shared = Rc::clone(shared);
-    g.host()
-        .after(CLOSE_FADE_MS, move |host| -> gnoblin::Result<()> {
-            let Ok(window) = host.window(id) else {
-                return Ok(());
-            };
-            window.close()?;
-            let shared = Rc::clone(&shared);
-            host.after(CLOSE_RESTORE_MS, move |host| -> gnoblin::Result<()> {
-                if let Some(frame) = shared.borrow_mut().frames.get_mut(&id) {
-                    frame.closing.end();
-                }
-                let Ok(window) = host.window(id) else {
-                    return Ok(());
-                };
-                if !window.is_alive() {
-                    return Ok(());
-                }
-                window.set_animated("opacity", 1.0, RESTORE_SECONDS)?;
-                window.set_animated("scale", vec![1.0, 1.0, 1.0], RESTORE_SECONDS)?;
-                Ok(())
-            })?;
-            Ok(())
-        })?;
+/// Asks the window to close. What a person sees is the close motion of the plugin that animates windows, played when the window
+/// goes; a window that stays (a client that asks "save changes?") is left as it was.
+fn close(host: &Host, id: NodeId) -> gnoblin::Result<()> {
+    host.window(id)?.close()?;
     host.note(&format!("window-frames: closing window {}", id.0));
     Ok(())
 }

@@ -61,6 +61,19 @@ const MENU_KEY: &str = "Alt+space";
 /// The chords that move and resize the focused window with the arrow keys.
 const MOVE_KEY: &str = "Alt+F7";
 const RESIZE_KEY: &str = "Alt+F8";
+thread_local! {
+    static TRACE: std::cell::RefCell<Option<Rc<dyn Fn(&str)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Says `text` in the session's log (a warning), from anywhere in the plugin.
+pub(crate) fn trace(text: &str) {
+    TRACE.with(|trace| {
+        if let Some(trace) = trace.borrow().as_ref() {
+            trace(text);
+        }
+    });
+}
+
 /// The window menu's name in `bingux.panel.*` events.
 pub const PANEL: &str = "window-menu";
 
@@ -126,6 +139,14 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
         let after_host = host.clone();
         let opened_host = host.clone();
         let log_host = host.clone();
+        {
+            let trace_host = host.clone();
+            TRACE.with(|trace| {
+                *trace.borrow_mut() = Some(Rc::new(move |text: &str| {
+                    trace_host.say(LogLevel::Warn, text)
+                }));
+            });
+        }
         let tools = Tools::new(
             handle,
             waker,
@@ -143,7 +164,10 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                         }
                     });
                 }),
-                log: Rc::new(move |text: &str| log_host.say(LogLevel::Warn, text)),
+                log: Rc::new({
+                    let log_host = log_host.clone();
+                    move |text: &str| log_host.say(LogLevel::Warn, text)
+                }),
             },
         );
         let following = Rc::clone(&tools);

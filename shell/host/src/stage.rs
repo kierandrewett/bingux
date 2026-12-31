@@ -28,6 +28,8 @@ pub enum Val {
     Node(Nid),
     /// A list of numbers (`scale`, `rotation`).
     List(Vec<f64>),
+    /// A list of texts (`pin`, `tags`).
+    Texts(Vec<String>),
 }
 
 impl From<bool> for Val {
@@ -131,7 +133,9 @@ pub struct OutputInfo {
     pub width: f64,
     /// Height in logical pixels.
     pub height: f64,
-    /// Device pixels per logical pixel (`output_scale`).
+    /// Device pixels per logical pixel the output is composed at (`effective_scale`): the scale every picture is drawn at. It is
+    /// the user's scale times the supersample factor, not the user's own `output_scale`: a picture drawn at that is stretched by
+    /// the factor and shows soft.
     pub scale: f64,
     /// Whether the output is on.
     pub enabled: bool,
@@ -175,19 +179,6 @@ pub struct Timed {
     pub samples: Vec<f64>,
 }
 
-/// One pass of a `program` effect, as the blur plugin writes them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pass {
-    /// WGSL source defining `draw`.
-    pub source: String,
-    /// What `first(uv)` reads: `backdrop`, `content` or `pass:N`.
-    pub first: String,
-    /// The pass is drawn at `1 / downscale` of full resolution.
-    pub downscale: u32,
-    /// The numbers the source reads as `p[0]` to `p[7]`.
-    pub params: Vec<f64>,
-}
-
 /// One entry of a node's `effects` list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fx {
@@ -222,13 +213,8 @@ pub enum Fx {
         /// The fill.
         colour: Rgba,
     },
-    /// Passes that draw the glass behind the node.
-    Program {
-        /// The passes, in order.
-        passes: Vec<Pass>,
-        /// How far around the node they read, in logical pixels.
-        pad: f64,
-    },
+    /// The blur behind the node: Gnoblin's own program, `gnoblin::blur`, the one every blur in the compositor draws.
+    Blur(gnoblin::blur::Plan),
 }
 
 /// One picture for a `buffer` node: premultiplied RGBA8, rows packed at `width * 4`, top-left first.

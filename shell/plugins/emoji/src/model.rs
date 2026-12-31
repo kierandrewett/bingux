@@ -161,11 +161,6 @@ impl Picker {
         }
     }
 
-    /// Says why a choice could not be inserted, in the footer (`insertionFailed`): the picker stays up.
-    pub fn fail(&mut self, message: &str) {
-        self.error = message.to_owned();
-    }
-
     /// The query, for the status.
     pub fn query(&self) -> &str {
         &self.query

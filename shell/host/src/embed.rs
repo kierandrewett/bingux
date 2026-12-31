@@ -24,7 +24,7 @@ use bingux_ui::embed::{
     resolve_popup,
 };
 
-use crate::blur::Blur;
+use crate::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
@@ -296,7 +296,7 @@ impl EmbedContent {
     }
 
     /// Makes the look of the node this content draws in a function of the appearance: the host writes it when the content is
-    /// attached ([`Content::attached`]: a popup's content is attached by the host, a surface's by its factory) and writes it again,
+    /// attached ([`Content::attached`], which the host calls for every surface and popup) and writes it again,
     /// in the turn that gives the root the new scheme or accent, whenever the look it gives has changed. The content hands the
     /// node's look to nobody else: a plugin never keeps an appearance of its own to draw a look from.
     pub fn follow_look(&mut self, look: impl Fn(&Appearance, &Caps) -> Look + 'static) {

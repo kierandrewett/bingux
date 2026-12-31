@@ -301,8 +301,10 @@ pub trait Content {
         let _ = (property, completed);
     }
 
-    /// A popup's content is told where its node is, once, before its first paint: what a content needs to bind the popups it
-    /// opens itself ([`crate::embed::EmbedPopups::bind`]). A surface's factory is given the same [`Attach`] instead.
+    /// A content is told where its node is, once, before its first paint, whether it is a surface's or a popup's: the host
+    /// calls it right after the factory (or the popup's make) returns the content. It is what a content needs to bind the popups it
+    /// opens itself ([`crate::embed::EmbedPopups::bind`]) and to write its followed look ([`crate::embed::EmbedContent::follow_look`]).
+    /// A content that wraps another passes the call on.
     fn attached(&mut self, attach: &Attach) {
         let _ = attach;
     }
