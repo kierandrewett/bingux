@@ -19,7 +19,7 @@
 //!   the keyboard grab) when it opens and gives both back when the last popup closes, only if they are still its own.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +33,9 @@ use crate::late_waker::LateWaker;
 use crate::look::{Caps, Look};
 use crate::place::{self, Align, Anchor, Edge, Margin, Rect, Side, Size};
 use crate::probe;
-use crate::stage::{Event, GrabId, GrabScope, Level, Nid, OutputInfo, Picture, Stage, Timed, Val};
+use crate::stage::{
+    Event, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Stage, Timed, Val,
+};
 use crate::timing::{self, Over, Painted, Part, Timing};
 
 /// How long a burst of output changes is waited out before the nodes follow it.
@@ -63,9 +65,10 @@ pub enum Band {
     Bottom,
     /// With the windows.
     Normal,
-    /// Over the windows: bars and docks.
+    /// Over the windows: bars and docks. A fullscreen window covers this band on its output, so a surface here is not shown over
+    /// a video or a game; the surfaces of a bar or a dock choose this band and nothing else.
     Top,
-    /// Over every bar: popups, the OSD, modal cards.
+    /// Over every bar and over a fullscreen window: popups, the OSD, modal cards.
     Overlay,
 }
 
@@ -960,7 +963,7 @@ struct Slot {
     /// A cover surface's buffer nodes.
     tiles: Vec<Tile>,
     rect: Rect,
-    /// The output's own scale, last seen.
+    /// The scale the output composes at (`OutputInfo::scale`), last seen.
     output_scale: f64,
     /// The output as the content last heard of it ([`Content::output_changed`]).
     output: OutputInfo,
@@ -1108,6 +1111,10 @@ pub struct Shell<S: Stage> {
     settle: Option<Instant>,
     input: InputState,
     hover: Option<Nid>,
+    /// The buttons pressed on a catcher or on a card's cut corner since the popups opened: a release dismisses the popups only if
+    /// its press was seen here. The press that opened a menu (a right click that asks for the window menu, held for longer than
+    /// the card takes to appear) ends over the catcher, and its release is not a click outside.
+    pressed_outside: BTreeSet<u64>,
     cursor: Option<Cursor>,
     focus: Focus,
     deadlines: Vec<(Instant, Deadline)>,
@@ -1147,6 +1154,7 @@ impl<S: Stage> Shell<S> {
             settle: None,
             input: InputState::default(),
             hover: None,
+            pressed_outside: BTreeSet::new(),
             cursor: None,
             focus: Focus {
                 keyboard: Keyboard::Free,
@@ -1351,6 +1359,9 @@ impl<S: Stage> Shell<S> {
                 pane.ask();
             }
         }
+        // What a content that animates is told of the refresh (`pace::thread_refresh`), so that it asks for a frame once a refresh
+        // and not once a 60th.
+        crate::pace::set_thread_refresh(self.stage.pace().and_then(|pace| pace.refresh()));
         for round in 0..MOST_ROUNDS {
             let began = Instant::now();
             let events = self.stage.take_events();
@@ -1416,8 +1427,15 @@ impl<S: Stage> Shell<S> {
         for (at, _) in &self.deadlines {
             sooner(Some(*at));
         }
+        // A frame the host paints by its own timer is moved to the start of a refresh, so it is shown by the next one and not
+        // by whichever the timer fell in.
+        let pace = self.stage.pace();
+        let now = Instant::now();
         for pane in self.panes.values() {
-            sooner(pane.content.next_frame_due());
+            sooner(match (pane.content.next_frame_due(), &pace) {
+                (Some(due), Some(pace)) => Some(pace.align(due, now)),
+                (due, _) => due,
+            });
         }
         wake
     }
@@ -1472,14 +1490,13 @@ impl<S: Stage> Shell<S> {
                     .values()
                     .any(|layer| layer.catcher == event.node)
                 {
-                    let on_press = event.kind == "press"
-                        && self
-                            .popups
-                            .iter()
-                            .any(|p| p.is_open() && p.spec.dismiss_on_press);
-                    if event.kind == "release" || on_press {
-                        self.dismiss_all(now);
-                    }
+                    self.outside_click(&event, now);
+                    return;
+                }
+                // A press where a card's rounded corner cuts the card away is outside it: the compositor hit-tests the node's whole
+                // rectangle, and a menu that opens with its corner at the pointer would take the next click at the same place.
+                if self.on_cut_corner(&event) {
+                    self.outside_click(&event, now);
                     return;
                 }
                 let Some(input) = self.input.map(&event, now) else {
@@ -1619,6 +1636,61 @@ impl<S: Stage> Shell<S> {
         if let Some(popup) = target {
             let id = popup.id;
             self.close_popup(id, now);
+        }
+    }
+
+    /// Whether a press or release of `event` is on a menu card at a point its corners cut away: inside the node's rectangle, outside
+    /// the rounded shape the card is drawn in. A free card (a toast) has no outside click and is left alone.
+    fn on_cut_corner(&self, event: &NodeEvent) -> bool {
+        if !matches!(event.kind.as_str(), "press" | "release") {
+            return false;
+        }
+        let Some(popup) = self
+            .popups
+            .iter()
+            .find(|p| p.node == event.node && p.is_open() && !p.spec.free)
+        else {
+            return false;
+        };
+        let (width, height) = (popup.rect.width, popup.rect.height);
+        let radius = popup.spec.look.radius.min(width / 2.0).min(height / 2.0);
+        if radius <= 0.0 {
+            return false;
+        }
+        let centre = |at: f64, extent: f64| {
+            if at < radius {
+                Some(radius)
+            } else if at > extent - radius {
+                Some(extent - radius)
+            } else {
+                None
+            }
+        };
+        match (centre(event.x, width), centre(event.y, height)) {
+            (Some(cx), Some(cy)) => (event.x - cx).hypot(event.y - cy) > radius,
+            _ => false,
+        }
+    }
+
+    /// A press or release outside every card: a click outside is a press and its release, so the release dismisses the popups only
+    /// when the press came here too.
+    fn outside_click(&mut self, event: &NodeEvent, now: Instant) {
+        match event.kind.as_str() {
+            "press"
+                if self
+                    .popups
+                    .iter()
+                    .any(|p| p.is_open() && p.spec.dismiss_on_press) =>
+            {
+                self.dismiss_all(now);
+            }
+            "press" => {
+                self.pressed_outside.insert(event.button);
+            }
+            "release" if self.pressed_outside.remove(&event.button) => {
+                self.dismiss_all(now);
+            }
+            _ => {}
         }
     }
 
@@ -2003,6 +2075,7 @@ impl<S: Stage> Shell<S> {
             handle: self.handle.clone(),
         };
         let mut content = (self.surfaces[index].factory)(&attach);
+        content.attached(&attach);
         content.set_waker(self.waker());
         laps.lap("factory");
         let scale = self.scale_of(node, output.scale);
@@ -2042,7 +2115,8 @@ impl<S: Stage> Shell<S> {
         }
     }
 
-    /// The scale a node's picture is made for: the larger of what the compositor published for the node and the output's.
+    /// The scale a node's picture is made for: the larger of what the compositor published for the node (`buffer_scale`) and
+    /// the scale the output composes at (`effective_scale`), which are the same number once the node is placed.
     fn scale_of(&mut self, node: Nid, output_scale: f64) -> f64 {
         let published = self.stage.get_num(node, "buffer_scale").unwrap_or(1.0);
         published.max(output_scale).max(1.0)
@@ -2238,6 +2312,7 @@ impl<S: Stage> Shell<S> {
                 handle: self.handle.clone(),
             };
             let mut content = (self.surfaces[index].factory)(&attach);
+            content.attached(&attach);
             content.set_waker(self.waker());
             let scale = self.scale_of(node, output.scale);
             let mut pane = Pane {
@@ -2828,6 +2903,7 @@ impl<S: Stage> Shell<S> {
 
     fn open_popup(&mut self, id: PopupId, spec: Box<PopupSpec>, content: Box<dyn Content>) {
         let mut laps = timing::Laps::begin();
+        self.pressed_outside.clear();
         let live: Vec<&OutputInfo> = self
             .outputs
             .iter()
@@ -3835,13 +3911,15 @@ impl<S: Stage> Shell<S> {
                         self.stage.log(
                             Level::Info,
                             &format!(
-                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={}",
+                                "shell-write turn={} mono_us={} node={} picture={}x{} scale={} render_us={} damage_px={}",
                                 self.turn,
                                 timing::mono_us(),
                                 node.0,
                                 picture.width,
                                 picture.height,
-                                pane.scale
+                                pane.scale,
+                                parts.render.as_micros(),
+                                parts.pixels
                             ),
                         );
                     }
@@ -4025,11 +4103,13 @@ fn configure(pane: &mut Pane, size: (f64, f64), scale: f64, caps: &Caps) {
 /// The damage to send: inside the picture, no empty rectangle, at most [`MOST_DAMAGE`] of them (more become the one rectangle
 /// that holds them all), and nothing at all when it covers the whole picture, which is what an empty list says.
 fn clean_damage(damage: &Damage, frame: &Frame) -> Vec<[u32; 4]> {
-    let (width, height) = (frame.width(), frame.height());
-    let mut rects: Vec<[u32; 4]> = damage
-        .0
-        .iter()
-        .filter_map(|&[x, y, w, h]| {
+    clean_rects(damage.0.iter().copied(), frame.width(), frame.height())
+}
+
+/// [`clean_damage`] for rectangles that are not a content's [`Damage`].
+fn clean_rects(rects: impl Iterator<Item = [u32; 4]>, width: u32, height: u32) -> Vec<[u32; 4]> {
+    let mut rects: Vec<[u32; 4]> = rects
+        .filter_map(|[x, y, w, h]| {
             let right = x.saturating_add(w).min(width);
             let bottom = y.saturating_add(h).min(height);
             (x < right && y < bottom).then(|| [x, y, right - x, bottom - y])

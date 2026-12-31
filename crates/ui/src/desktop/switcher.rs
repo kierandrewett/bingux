@@ -235,6 +235,14 @@ impl SwitcherCard {
             placeholder: false,
         }
     }
+
+    /// Looks up the files of the two icons a card draws for the icon `icon` (the header's, and the stand-in's in the picture's
+    /// frame), so that the first strip with a card of that icon draws them and not an empty tile. It reads directories: call it
+    /// on a worker, never on the thread that draws.
+    pub fn warm_icon(icon: &str) {
+        crate::app_icon::warm(icon, IconSize::Large);
+        crate::app_icon::warm(icon, IconSize::App);
+    }
 }
 
 /// The strip, drawn by the tree: the cards of `layout` and the lit plate under `selected`.

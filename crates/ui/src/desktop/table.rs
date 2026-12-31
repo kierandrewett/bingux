@@ -26,9 +26,27 @@ use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::Tokens;
 use crate::typography::TextStyle;
+use crate::wheel::{WheelStep, WheelSteps};
 
 /// How tall the heading row is (`DataTable.qml`: `height: 34`).
 pub const HEADING_HEIGHT: f32 = 34.0;
+
+/// Rows a wheel notch moves (`DataTable.qml:48-71`: `angleDelta.y / 30` rows of a 120 notch).
+pub const ROWS_PER_NOTCH: f64 = 4.0;
+/// A column step of Shift and the wheel, in px (`DataTable.qml:60-61`: `contentX - xSteps * 34`).
+pub const COLUMN_STEP: f64 = 34.0;
+/// What a notch of a mouse's separate horizontal wheel moves a wide table, in px (`HorizontalWheelScroll.qml:12`:
+/// `angleDelta.x / 120 * 136`), the same distance as four column steps.
+pub const SIDEWAYS_NOTCH: f64 = 136.0;
+
+/// `HorizontalWheelScroll.qml`: the rule of every view that scrolls sideways with a mouse's separate horizontal wheel (a
+/// wide table, a database preview, the pages of a search preview): 136 px a notch, a touchpad's delta as it is.
+pub fn sideways_wheel_steps() -> WheelSteps {
+    WheelSteps {
+        horizontal: WheelStep::pixels(SIDEWAYS_NOTCH),
+        ..WheelSteps::default()
+    }
+}
 /// The corner radius of the heading row, a heading's two ends and a row's fill.
 const CORNER: f32 = 6.0;
 
@@ -366,6 +384,12 @@ impl<T: 'static> Component for DeskTable<T> {
         .length(count)
         .item_size(height)
         .scroll_with_arrows(false)
+        // Four rows a notch, in whole rows (the rest of a high-resolution turn is kept); a touchpad moves a row for each
+        // row height of its delta (`DataTable.qml:48-71`).
+        .wheel_steps(WheelSteps {
+            vertical: WheelStep::rows(ROWS_PER_NOTCH, f64::from(height)),
+            ..WheelSteps::default()
+        })
         .initial_size(viewport.peek().size)
         .on_sized(move |event: Event<SizedEventData>| viewport.set_if_modified(event.area));
 
@@ -387,6 +411,13 @@ impl<T: 'static> Component for DeskTable<T> {
                 // ui-lint: allow(the scroll view's own axis, not a box style)
                 .direction(Direction::Horizontal)
                 .scroll_with_arrows(false)
+                // A mouse's own horizontal wheel moves 136 px a notch and a touchpad as far as it goes
+                // (`HorizontalWheelScroll.qml`); Shift and the vertical wheel moves whole 34 px columns, four a notch
+                // (`DataTable.qml`).
+                .wheel_steps(WheelSteps {
+                    swapped: Some(WheelStep::rows(ROWS_PER_NOTCH, COLUMN_STEP)),
+                    ..sideways_wheel_steps()
+                })
                 .child(table)
                 .into_element()
         } else {

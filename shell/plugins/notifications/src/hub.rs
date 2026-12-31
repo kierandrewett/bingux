@@ -17,7 +17,7 @@ use bingux_shell_host::{
     Border, Caps, Content, Curve, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect, Rgba,
     Shadow, Waker,
 };
-use bingux_ui::desktop::{CardFill, HistoryGroup, PopupChrome, Swipe};
+use bingux_ui::desktop::{CardFill, HistoryGroup, NOTIFICATION_WHEEL, PopupChrome, Swipe};
 use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::style::Desk;
 use bingux_ui::theme::Tokens;
@@ -52,11 +52,9 @@ const GUESS: f64 = 115.0;
 const BOTTOM_INSET: f64 = 16.0;
 /// What the column leaves of the output's height: the bar and its gap above, `Theme.padding` below.
 const STACK_ROOM: f64 = 52.0;
-/// How far the wheel moves the column or the list per notch, and how long the column takes to get there.
-pub const WHEEL_NOTCH: f64 = 160.0;
+/// How long the column takes to get to where the wheel sent it. How far a notch sends it is the list's own rule,
+/// [`NOTIFICATION_WHEEL`].
 pub const WHEEL_MOTION: Duration = Duration::from_millis(110);
-/// What the compositor's scroll axis reports for one notch of a wheel.
-const AXIS_PER_NOTCH: f64 = 15.0;
 
 /// What the hub tells the rest of the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,16 +204,6 @@ pub fn toast_look(appearance: &Appearance, caps: &Caps) -> Look {
         ],
         blur: None,
     }
-}
-
-/// How many pixels the tree scrolls per notch (`BINGUX_WHEEL_STEP`, 64 by default), which sets how much the history's wheel
-/// is scaled to move [`WHEEL_NOTCH`].
-fn tree_wheel_step() -> f64 {
-    std::env::var("BINGUX_WHEEL_STEP")
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|v| v.is_finite())
-        .map_or(64.0, |v| v.clamp(8.0, 400.0))
 }
 
 impl Hub {
@@ -763,7 +751,9 @@ impl Hub {
                 return;
             };
             let max = Self::max_scroll(&core, &out);
-            let next = (core.scroll + axis / AXIS_PER_NOTCH * WHEEL_NOTCH).clamp(0.0, max);
+            let next = (core.scroll
+                + NOTIFICATION_WHEEL.units_for_notches(bingux_shell_host::content::notches(axis)))
+            .clamp(0.0, max);
             if (next - core.scroll).abs() < f64::EPSILON {
                 return;
             }
@@ -1338,7 +1328,7 @@ impl Hub {
                                 hub.close_history(Instant::now());
                             }
                         })),
-                        wheel: Wheel::Scaled(WHEEL_NOTCH / tree_wheel_step()),
+                        wheel: Wheel::Tree,
                     }) as Box<dyn Content>,
                 ))
             }

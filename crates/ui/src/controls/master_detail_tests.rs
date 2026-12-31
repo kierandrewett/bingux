@@ -20,12 +20,8 @@ use crate::surface::use_tokens;
 use crate::theme::provide_tokens;
 use crate::window::WindowHost;
 
-/// What one step of the animation clock moves every animation by, in milliseconds: the animation
-/// counts whole milliseconds, so this is the 34 ms tick cap at [`SPEED`], 16.5 ms, cut to 16.
-const SPEED: f32 = 0.4853;
-/// The wall time of a step: longer than the 34 ms tick cap, so the cap decides how far an animation
-/// moves, not the load of the machine (a frame that took 50 ms moves it as far as one that took 40).
-const WALL: Duration = Duration::from_millis(40);
+/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+const STEP: Duration = Duration::from_millis(16);
 const DESKTOP: (f32, f32) = (1000.0, 560.0);
 const FOOTER: &str = "Using Linux Studio Plugins";
 
@@ -109,7 +105,7 @@ impl Component for Root {
 fn start() -> Snapshot {
     let mut shot = Snapshot::new(|| Root.into_element(), DESKTOP);
     shot.settle(Duration::from_millis(400));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
@@ -155,14 +151,10 @@ fn footer(shot: &mut Snapshot) -> (f32, f32) {
     (area.min_x(), area.min_y())
 }
 
-/// `count` steps of the animation clock, each one 16 ms of motion whatever the load of the machine.
+/// `count` frames of [`STEP`] on the manual time, each one 16 ms of motion whatever the load of the machine.
 fn frames(shot: &mut Snapshot, count: u32) {
     for _ in 0..count {
-        shot.runner().poll_n(WALL, 1);
-        // The tick that `poll_n` ended with is taken by the animations on the next poll: run it, so
-        // the frame shows every tick so far.
-        shot.runner().handle_events_immediately();
-        shot.runner().sync_and_update();
+        shot.frame(STEP);
     }
 }
 
@@ -286,18 +278,16 @@ fn a_row_goes_home_at_the_speed_of_the_animation_clock() {
         shot.move_to((grip.0, grip.1 + 70.0 * step as f32 / 12.0));
         frames(&mut shot, 1);
     }
-    // A tenth of the speed: a 40 ms frame is 3.4 ms of motion. The spring of a drag ran on the
-    // wall clock and ignored this, so on a loaded machine a frame of 50 ms moved the row as far
-    // as 50 ms of motion while every other motion moved 34 ms at most.
+    // A tenth of the speed: a frame of 34 ms is 3.4 ms of motion. The spring of a drag follows the animation clock, so a long frame
+    // moves the row no further than the clock's speed allows.
     shot.runner().animation_clock().set_speed(0.1);
     let mut back = vec![label(&mut shot, "Equalizer").expect("the held row").min_y()];
     shot.key(Key::Named(NamedKey::Escape));
     for _ in 0..30 {
-        frames(&mut shot, 1);
+        shot.frame(Duration::from_millis(34));
         back.push(label(&mut shot, "Equalizer").expect("the row").min_y());
     }
-    // A 3.4 ms step of this spring moves the row by a few px at most; a 40 ms step, the wall time
-    // of a frame, by about 30.
+    // A 3.4 ms step of this spring moves the row by a few px at most; a step of the wall time of a frame, by about 30.
     assert!(
         back.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 10.0),
         "the row goes home in steps of the animation clock: {back:?}"

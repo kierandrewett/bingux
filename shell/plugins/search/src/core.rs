@@ -16,6 +16,7 @@ use bingux_shell_host::{
 };
 use bingux_ui::desktop::{FieldAction, RowIcon, burst_edge};
 use bingux_ui::embed::Shared;
+use bingux_ui::wheel::WheelStep;
 use gnoblin::Val;
 
 use crate::browser::Focus;
@@ -41,8 +42,12 @@ const FADE_OUT: f64 = 0.065;
 /// How long the preview takes to appear and to go (`Theme.previewOpenMotion`, `previewCloseMotion`), and how far it slides.
 const PREVIEW_IN: f64 = 0.2;
 const PREVIEW_OUT: f64 = 0.15;
-/// How far a notch of the wheel moves a path line sideways (`angleDelta.y / 3` of 120).
-const PATH_STEP: f64 = 40.0;
+/// The wheel over a path line that runs past its room: 40 px a notch (`angleDelta / 3` of 120), a touchpad's delta as it is
+/// (`SearchResult.qml:547`).
+const PATH_WHEEL: WheelStep = WheelStep::pixels(40.0);
+/// Ctrl and the wheel over the card zoom the preview: a step a notch, fractional (`SearchOverlay.qml:1633`:
+/// `pixelDelta.y / 40` or `angleDelta.y / 120`).
+pub const ZOOM_WHEEL: WheelStep = WheelStep::steps(1.0, 40.0).smooth();
 /// How long the launch effect lives: its motion and a little more.
 const EFFECT_LIFE: Duration = Duration::from_millis(300);
 /// A tween that does nothing is still a tween: the card appears at once, in this many seconds.
@@ -517,7 +522,8 @@ impl Core {
         if let Some(index) = self.model.subtitle_at(point, body) {
             let overflow = crate::view::subtitle_overflow(&self.model, index);
             if overflow > 0.0 {
-                self.model.scroll_path(index, notches * PATH_STEP, overflow);
+                self.model
+                    .scroll_path(index, PATH_WHEEL.units_for_notches(notches), overflow);
                 self.settle(now);
                 return;
             }
