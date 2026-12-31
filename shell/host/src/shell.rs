@@ -224,6 +224,21 @@ impl PopupMotion {
     }
 }
 
+/// How a free card (a toast) comes in: it is made `slide_x` px to the right of its place and part transparent, and plays into
+/// its place and to full opacity when its first picture reaches the compositor, as a [`PopupMotion`] does, so a card that takes a
+/// while to draw still plays all of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Entrance {
+    /// How far to the right of its place the card starts, in logical pixels.
+    pub slide_x: f64,
+    /// The opacity it starts at; it ends at 1.
+    pub from_opacity: f64,
+    /// How long the slide and the fade take, in seconds.
+    pub seconds: f64,
+    /// The curve of both.
+    pub curve: Curve,
+}
+
 /// A live picture of a window inside a card: a `view` node of the window, scaled to fit `rect`. The compositor draws it, so
 /// it stays current and sharp on every output; the card's own pixels are under it, and fading the card fades it too.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -324,6 +339,8 @@ pub struct PopupSpec {
     /// viewport). The rectangle should lie within one output. [`Handle::set_popup_clip`] changes it; a card's `x` and `y`
     /// stay in global pixels. Without it a free card is cut to its output.
     pub clip: Option<Rect>,
+    /// How a free card comes in (see [`Entrance`]). Ignored for a card that is not free.
+    pub entrance: Option<Entrance>,
     /// Live pictures of windows drawn inside the card, over its pixels (a window switcher's thumbnails).
     pub views: Vec<WindowView>,
     /// Whether an outside click closes it on the press rather than the release, as `ShellPopup.qml:177-181` does
@@ -357,6 +374,7 @@ impl PopupSpec {
             input: true,
             views: Vec::new(),
             clip: None,
+            entrance: None,
             dismiss_on_press: false,
         }
     }
@@ -1008,6 +1026,9 @@ struct PopupState {
     size_pending: bool,
     /// Whether `x` or `y` was asked for while the size waited: they go out with it.
     place_pending: bool,
+    /// Whether a timed move of `x` or of `y` was started while the size waited: the pending place must not write that axis again
+    /// (it would end the move at once, at the place the move is going to).
+    moving: (bool, bool),
 }
 
 /// What a popup plays when its first picture is written: the fade, the slide into place and the zoom.
@@ -1017,6 +1038,8 @@ struct Opening {
     zoom: Option<f64>,
     /// Where the card comes to rest, in its layer's coordinates, when it slides into place.
     y: Option<f64>,
+    /// For a free card's entrance: where its `x` comes to rest (in its layer's coordinates), and how it gets there.
+    entrance: Option<(Entrance, f64)>,
 }
 
 impl PopupState {
@@ -2785,6 +2808,14 @@ impl<S: Stage> Shell<S> {
 
     /// Plays `motion` on `node`. `false` when the compositor refused the write: the property keeps the value it has.
     pub fn animate(&mut self, node: Nid, motion: &Motion) -> bool {
+        // A size waiting for its picture writes the place with it: not the axis a motion plays on, which that write would end.
+        if let Some(popup) = self.popups.iter_mut().find(|popup| popup.node == node) {
+            match motion.property {
+                "x" => popup.moving.0 = true,
+                "y" => popup.moving.1 = true,
+                _ => {}
+            }
+        }
         let timing = Timed {
             seconds: motion.seconds,
             delay: motion.delay,
@@ -2979,6 +3010,9 @@ impl<S: Stage> Shell<S> {
         let origin = clip_origin.unwrap_or((bounds.x, bounds.y));
         let (local_x, local_y) = (rect.x - origin.0, rect.y - origin.1);
         let motion = spec.motion.filter(|motion| motion.seconds > 0.0);
+        let entrance = spec
+            .entrance
+            .filter(|entrance| entrance.seconds > 0.0 && spec.free);
         // With a motion the popup starts invisible and `slide` pixels from its place, toward the side it opened from.
         let rises = rect.y < spec.anchor.y;
         let (start_y, hidden) = match motion {
@@ -2992,7 +3026,11 @@ impl<S: Stage> Shell<S> {
             .unwrap_or_else(|| popup_pivot(spec.side, rises));
         let made = self
             .stage
-            .set(node, "x", Val::Num(local_x))
+            .set(
+                node,
+                "x",
+                Val::Num(local_x + entrance.map_or(0.0, |e| e.slide_x)),
+            )
             .and_then(|()| self.stage.set(node, "y", Val::Num(start_y)))
             .and_then(|()| self.stage.set(node, "width", Val::Num(rect.width)))
             .and_then(|()| self.stage.set(node, "height", Val::Num(rect.height)))
@@ -3001,6 +3039,9 @@ impl<S: Stage> Shell<S> {
             .and_then(|()| {
                 if hidden {
                     self.stage.set(node, "opacity", Val::Num(0.0))
+                } else if let Some(entrance) = entrance {
+                    self.stage
+                        .set(node, "opacity", Val::Num(entrance.from_opacity))
                 } else {
                     Ok(())
                 }
@@ -3058,11 +3099,26 @@ impl<S: Stage> Shell<S> {
         configure(&mut pane, (rect.width, rect.height), scale, &self.caps);
         self.panes.insert(node, pane);
         laps.lap("configure");
-        let opening = motion.map(|motion| Opening {
-            motion,
-            zoom,
-            y: (motion.slide != 0.0).then_some(local_y),
-        });
+        let opening = motion
+            .map(|motion| Opening {
+                motion,
+                zoom,
+                y: (motion.slide != 0.0).then_some(local_y),
+                entrance: entrance.map(|entrance| (entrance, local_x)),
+            })
+            .or_else(|| {
+                entrance.map(|entrance| Opening {
+                    motion: PopupMotion {
+                        seconds: entrance.seconds,
+                        curve: entrance.curve,
+                        slide: 0.0,
+                        close: None,
+                    },
+                    zoom: None,
+                    y: None,
+                    entrance: Some((entrance, local_x)),
+                })
+            });
         let spec_views = spec.views.clone();
         self.popups.push(PopupState {
             id,
@@ -3077,6 +3133,7 @@ impl<S: Stage> Shell<S> {
             views: Vec::new(),
             size_pending: false,
             place_pending: false,
+            moving: (false, false),
         });
         if self.timing.every() {
             let seen = self
@@ -3306,10 +3363,12 @@ impl<S: Stage> Shell<S> {
         let value = match property {
             "x" => {
                 popup.rect.x = value;
+                popup.moving.0 = false;
                 value - origin.0
             }
             "y" => {
                 popup.rect.y = value;
+                popup.moving.1 = false;
                 value - origin.1
             }
             _ => value,
@@ -4105,6 +4164,7 @@ impl<S: Stage> Shell<S> {
                     {
                         popup.size_pending = false;
                         let place = std::mem::take(&mut popup.place_pending);
+                        let moving = std::mem::take(&mut popup.moving);
                         let rect = popup.rect;
                         let origin = popup.clip_origin.unwrap_or_else(|| {
                             self.outputs
@@ -4115,8 +4175,8 @@ impl<S: Stage> Shell<S> {
                         let writes = [
                             ("width", rect.width, true),
                             ("height", rect.height, true),
-                            ("x", rect.x - origin.0, place),
-                            ("y", rect.y - origin.1, place),
+                            ("x", rect.x - origin.0, place && !moving.0),
+                            ("y", rect.y - origin.1, place && !moving.1),
                         ];
                         for (property, value) in writes
                             .into_iter()
@@ -4228,6 +4288,21 @@ impl<S: Stage> Shell<S> {
             );
             if !played {
                 let _ = self.stage.set(target, property, Val::Num(to));
+            }
+        }
+        if let Some((entrance, to)) = opening.entrance {
+            let played = self.animate(
+                node,
+                &Motion {
+                    property: "x",
+                    to,
+                    seconds: entrance.seconds,
+                    delay: 0.0,
+                    curve: entrance.curve,
+                },
+            );
+            if !played {
+                let _ = self.stage.set(node, "x", Val::Num(to));
             }
         }
     }

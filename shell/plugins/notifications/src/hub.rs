@@ -12,17 +12,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::dock_edge::Edge;
-use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::embed::{EmbedContent, gaussian_shadow};
 use bingux_shell_host::{
-    Border, Caps, Content, Curve, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect, Rgba,
-    Shadow, Waker,
+    Border, Caps, Content, Curve, Entrance, Handle, Hooks, Look, Motion, PopupId, PopupSpec, Rect,
+    Rgba, Waker,
 };
 use bingux_ui::desktop::{CardFill, HistoryGroup, NOTIFICATION_WHEEL, PopupChrome, Swipe};
 use bingux_ui::embed::{Appearance, Shared};
 use bingux_ui::style::Desk;
+use bingux_ui::style::desktop::NOTIFICATION_SHADOW;
 use bingux_ui::theme::Tokens;
 
 use crate::model::{Change, Entry, Incoming, Model};
+use crate::motion::Shown;
 use crate::view::{COLUMN_FADE, column_fade};
 use crate::view::{
     Cmd, HistoryView, Measured, Sink, ToastView, Wheel, card_data, history_root, toast_root,
@@ -98,19 +100,56 @@ pub struct Motion_ {
     pub flat: bool,
 }
 
+/// What the user and the clock are doing to a toast. A toast moves between these and nowhere else: pressing on it holds it
+/// (from `Shown`, or from `Dismissing`, which takes the dismissal back), letting go dismisses it or lets it slide back to
+/// `Shown`, the close button dismisses it, and archiving it (expiry, Do Not Disturb, the history opening) makes it `Leaving`
+/// from any of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    /// On screen: sliding in, or in its place.
+    Shown,
+    /// The pointer has hold of it. `grabbed` is how far to the right of its place it was when the pointer took hold.
+    Held { grabbed: f32, swiping: bool },
+    /// The user dismissed it: it slides out, and the model archives it at `until`.
+    Dismissing { until: Instant },
+    /// Archived: it slides out and the popup is closed.
+    Leaving,
+}
+
 struct Toast {
     key: String,
     popup: PopupId,
     view: Shared<ToastView>,
     height: f64,
+    /// Its card has been drawn once: `height` is its own, and the host has begun its entrance with that picture.
+    measured: bool,
     /// Its top in the column, once placed: the first toast is at 0.
     pos: f64,
     /// Where its top is on the output (the bar, then the column, less what the column is scrolled), once placed.
     y: Option<f64>,
-    leaving: bool,
+    phase: Phase,
+    /// How far to the right of its place the card is held, or was let go: what the card is told, so that the pointer is
+    /// measured from it.
     offset: f32,
+    /// Where the card is drawn on x, in global pixels.
+    x: Shown,
     /// Its share of the column's bottom fade, as its view has it.
     fade: Option<(f32, f32)>,
+}
+
+impl Toast {
+    /// Whether it is part of the column: every phase but `Leaving`.
+    fn staying(&self) -> bool {
+        self.phase != Phase::Leaving
+    }
+
+    /// When the model archives it, if the user dismissed it.
+    fn dismissal(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Dismissing { until } => Some(until),
+            _ => None,
+        }
+    }
 }
 
 struct History {
@@ -176,17 +215,10 @@ pub fn toast_look(appearance: &Appearance, caps: &Caps) -> Look {
     Look {
         radius: f64::from(Desk::NOTIFICATION_RADIUS),
         background: None,
-        shadows: if flat {
+        shadows: if flat || chrome.shadows.is_empty() {
             Vec::new()
         } else {
-            vec![Shadow {
-                offset_x: 0.0,
-                offset_y: 3.0,
-                blur: 6.0,
-                spread: 0.0,
-                colour: Rgba::new(0, 0, 0, 56),
-                inset: false,
-            }]
+            vec![gaussian_shadow(&NOTIFICATION_SHADOW)]
         },
         borders: vec![
             Border {
@@ -250,18 +282,52 @@ impl Hub {
             .borrow()
             .toasts
             .iter()
-            .filter(|t| !t.leaving)
+            .filter(|t| t.staying())
             .map(|t| t.popup)
             .collect()
     }
 
     /// The host is up: cards can be opened.
     pub fn install(&self, handle: Handle, waker: Waker, caps: &Caps) {
-        let mut core = self.core.borrow_mut();
-        core.handle = Some(handle);
-        core.waker = Some(waker);
-        core.look.flat = !caps.program;
-        core.look.reduced |= caps.reduced_motion || !caps.program;
+        {
+            let mut core = self.core.borrow_mut();
+            core.handle = Some(handle);
+            core.waker = Some(waker);
+            core.look.flat = !caps.program;
+            core.look.reduced |= caps.reduced_motion || !caps.program;
+        }
+        self.show_missing(Instant::now());
+    }
+
+    /// An output came, went or changed: the toasts that had no output when they arrived are made now, and the ones on screen
+    /// follow the output's right edge.
+    pub fn outputs_changed(&self, now: Instant) {
+        self.show_missing(now);
+        self.insets_changed();
+    }
+
+    /// Makes the popups of the toasts the model holds that have none yet, oldest first so that the newest ends on top.
+    fn show_missing(&self, now: Instant) {
+        let keys: Vec<String> = {
+            let core = self.core.borrow();
+            if core.handle.is_none() || core.backend.output().is_none() {
+                return;
+            }
+            core.model
+                .toasts()
+                .iter()
+                .filter(|e| !core.toasts.iter().any(|t| t.key == e.key))
+                .map(|e| e.key.clone())
+                .collect()
+        };
+        if keys.is_empty() {
+            return;
+        }
+        for key in keys.iter().rev() {
+            self.show_toast(key, now);
+        }
+        self.relayout();
+        self.schedule(now);
     }
 
     pub fn restore(&self, text: &str) {
@@ -416,11 +482,21 @@ impl Hub {
             .collect()
     }
 
+    /// Where the card of the toast `key` is drawn on x at `now`, in global pixels: what a press on it starts from while a motion
+    /// plays on it (see [`crate::motion`]).
+    pub fn shown_x(&self, key: &str, now: Instant) -> Option<f64> {
+        let core = self.core.borrow();
+        core.toasts
+            .iter()
+            .find(|t| t.key == key)
+            .map(|t| t.x.at(now))
+    }
+
     /// Each toast's share of the column's bottom fade, as `(shift, strength)` (see [`column_fade`]), in the order the toasts sit on the
     /// screen from the top.
     pub fn toast_fades(&self) -> Vec<Option<(f32, f32)>> {
         let core = self.core.borrow();
-        let mut shown: Vec<_> = core.toasts.iter().filter(|t| !t.leaving).collect();
+        let mut shown: Vec<_> = core.toasts.iter().filter(|t| t.staying()).collect();
         shown.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         shown.into_iter().map(|t| t.fade).collect()
     }
@@ -579,12 +655,16 @@ impl Hub {
             }
             return;
         }
-        let Some(handle) = core.handle.clone() else {
+        // A toast that arrives when there is no output to put it on (the session is still starting, or the output is being made
+        // again) is made when one comes: `outputs_changed`.
+        let (Some(handle), Some(_)) = (core.handle.clone(), core.backend.output()) else {
             return;
         };
         let view = Shared::new(Self::toast_view(&core, &entry, 0.0, now));
         let height = Rc::new(Cell::new(0.0_f32));
         let sink = Self::sink_of(core.me.clone(), true);
+        let reduced = core.look.reduced;
+        let rest = Self::rest_x(&core);
         let appearance = core.appearance.clone();
         let caps = handle.caps();
         let me = core.me.clone();
@@ -604,6 +684,12 @@ impl Hub {
                     spec.clip = hub.clip_now();
                     spec.keyboard = false;
                     spec.close_on_escape = false;
+                    spec.entrance = (!reduced).then_some(Entrance {
+                        slide_x: SLIDE,
+                        from_opacity: f64::from(Desk::NOTIFICATION_ENTRANCE_OPACITY),
+                        seconds: TOAST_MOTION.as_secs_f64(),
+                        curve: Curve::OutCubic,
+                    });
                     let mut inner = EmbedContent::new(
                         toast_root(build_view, sink, cell.clone()),
                         (rect.width as f32, rect.height as f32),
@@ -644,10 +730,12 @@ impl Hub {
                 popup,
                 view,
                 height: GUESS,
+                measured: false,
                 pos: 0.0,
                 y: None,
-                leaving: false,
+                phase: Phase::Shown,
                 offset: 0.0,
+                x: Shown::new(if reduced { rest } else { rest + SLIDE }),
                 fade: None,
             },
         );
@@ -689,7 +777,7 @@ impl Hub {
     /// Where a toast's top is on the output, in a column of the toasts that are not leaving, as scrolled now.
     fn stack_y(core: &Core, key: &str) -> f64 {
         let mut y = TOP - core.scroll;
-        for toast in core.toasts.iter().filter(|t| !t.leaving) {
+        for toast in core.toasts.iter().filter(|t| t.staying()) {
             if toast.key == key {
                 return y;
             }
@@ -702,7 +790,7 @@ impl Hub {
 
     /// The height of the column of the toasts that stay and the room under it (`contentHeight`).
     fn content_height(core: &Core) -> f64 {
-        let staying: Vec<&Toast> = core.toasts.iter().filter(|t| !t.leaving).collect();
+        let staying: Vec<&Toast> = core.toasts.iter().filter(|t| t.staying()).collect();
         let column: f64 = staying.iter().map(|t| t.height).sum::<f64>()
             + GAP * staying.len().saturating_sub(1) as f64;
         column + BOTTOM_INSET
@@ -725,7 +813,7 @@ impl Hub {
         let leaving = core
             .toasts
             .iter()
-            .filter(|t| t.leaving)
+            .filter(|t| !t.staying())
             .map(|t| t.pos + t.height + BOTTOM_INSET - core.scroll)
             .fold(0.0_f64, f64::max);
         let height = Self::content_height(core).min(room).max(leaving.min(room));
@@ -764,14 +852,28 @@ impl Hub {
 
     /// The toast's card turned out `height` tall.
     fn measured(&self, key: &str, height: f64) {
+        let now = Instant::now();
         {
             let mut core = self.core.borrow_mut();
+            let rest = Self::rest_x(&core);
+            let reduced = core.look.reduced;
+            let (handle, placed) = (core.handle.clone(), core.backend.output().is_some());
             let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key) else {
                 return;
             };
             toast.height = height;
-            let (popup, handle) = (toast.popup, core.handle.clone());
-            if let (Some(handle), Some(_)) = (handle, core.backend.output()) {
+            if !std::mem::replace(&mut toast.measured, true) && !reduced && toast.staying() {
+                // The host plays the entrance with the picture that reported this height.
+                toast.x.started(
+                    rest + SLIDE,
+                    rest,
+                    now,
+                    TOAST_MOTION.as_secs_f64(),
+                    Curve::OutCubic,
+                );
+            }
+            let popup = toast.popup;
+            if let (Some(handle), true) = (handle, placed) {
                 handle.resize_popup(popup, (CARD, height));
             }
         }
@@ -788,38 +890,127 @@ impl Hub {
         let Some(handle) = core.handle.clone() else {
             return;
         };
-        let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key && !t.leaving) else {
+        let rest = out.x + out.width - CARD - EDGE_GAP;
+        let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key && t.staying()) else {
             return;
         };
-        toast.leaving = true;
+        // A card the user dismissed has slid out already.
+        let slid_out = toast.dismissal().is_some();
+        toast.phase = Phase::Leaving;
         let popup = toast.popup;
-        let x = out.x + out.width - CARD - EDGE_GAP;
-        if reduced {
+        if reduced || slid_out {
             handle.close_popup(popup);
             core.closes.push((now, popup, false));
-        } else {
-            handle.animate_popup(
-                popup,
-                Motion {
-                    property: "x",
-                    to: x + SLIDE,
-                    seconds: TOAST_MOTION.as_secs_f64(),
-                    delay: 0.0,
-                    curve: Curve::OutCubic,
-                },
-            );
-            core.closes.push((now + TOAST_MOTION, popup, true));
+            return;
         }
+        // From where it is drawn: a toast that goes while it slides in turns round where it is.
+        let to = rest + SLIDE + f64::from(toast.offset);
+        toast
+            .x
+            .play(to, now, TOAST_MOTION.as_secs_f64(), Curve::OutCubic);
+        handle.animate_popup(
+            popup,
+            Motion {
+                property: "x",
+                to,
+                seconds: TOAST_MOTION.as_secs_f64(),
+                delay: 0.0,
+                curve: Curve::OutCubic,
+            },
+        );
+        core.closes.push((now + TOAST_MOTION, popup, true));
+    }
+
+    /// Where a toast's top left is on the output's right edge, in global pixels.
+    fn rest_x(core: &Core) -> f64 {
+        core.backend
+            .output()
+            .map_or(0.0, |out| out.x + out.width - CARD - EDGE_GAP)
+    }
+
+    /// The user dismissed a toast (the close button, a swipe past the distance): it slides out from where it is drawn, and
+    /// the model archives it when it is gone (`dismissAnimated` and `completeDismissal`), so the others move up only then, and a
+    /// press on it before that takes it back.
+    fn dismiss_toast(&self, key: &str, now: Instant) {
+        let slid = {
+            let mut core = self.core.borrow_mut();
+            let reduced = core.look.reduced;
+            let rest = Self::rest_x(&core);
+            let handle = core.handle.clone();
+            let found = core
+                .toasts
+                .iter()
+                .position(|t| t.key == key && t.staying() && t.dismissal().is_none());
+            match (found, handle) {
+                (Some(at), Some(handle)) if !reduced => {
+                    let toast = &mut core.toasts[at];
+                    let to = rest + SLIDE + f64::from(toast.offset);
+                    toast.phase = Phase::Dismissing {
+                        until: now + TOAST_MOTION,
+                    };
+                    toast
+                        .x
+                        .play(to, now, TOAST_MOTION.as_secs_f64(), Curve::OutCubic);
+                    handle.animate_popup(
+                        toast.popup,
+                        Motion {
+                            property: "x",
+                            to,
+                            seconds: TOAST_MOTION.as_secs_f64(),
+                            delay: 0.0,
+                            curve: Curve::OutCubic,
+                        },
+                    );
+                    core.model.set_paused(key, true, now);
+                    Some(true)
+                }
+                (None, _) => None,
+                _ => Some(false),
+            }
+        };
+        match slid {
+            Some(true) => self.schedule(now),
+            Some(false) => {
+                let changes = self.core.borrow_mut().model.archive(key);
+                self.apply(changes, now);
+            }
+            None => {}
+        }
+    }
+
+    /// The dismissed toast has slid out: it goes to the history.
+    fn finish_dismissal(&self, key: &str, now: Instant) {
+        let changes = self.core.borrow_mut().model.archive(key);
+        self.apply(changes, now);
     }
 
     /// The room a sidebar leaves changed: the toasts move into what is left, and the column's clip with them.
     pub fn insets_changed(&self) {
         {
-            let core = self.core.borrow();
+            let now = Instant::now();
+            let mut core = self.core.borrow_mut();
             if let (Some(handle), Some(out)) = (core.handle.clone(), core.backend.output()) {
-                let x = out.x + out.width - CARD - EDGE_GAP;
-                for toast in core.toasts.iter().filter(|toast| !toast.leaving) {
-                    handle.set_popup_number(toast.popup, "x", x);
+                let rest = out.x + out.width - CARD - EDGE_GAP;
+                for toast in core.toasts.iter_mut().filter(|toast| toast.staying()) {
+                    let to = rest + f64::from(toast.offset);
+                    if toast.x.playing(now) {
+                        toast
+                            .x
+                            .play(to, now, REFLOW_MOTION.as_secs_f64(), Curve::OutCubic);
+                        handle.animate_popup(
+                            toast.popup,
+                            Motion {
+                                property: "x",
+                                to,
+                                seconds: REFLOW_MOTION.as_secs_f64(),
+                                delay: 0.0,
+                                curve: Curve::OutCubic,
+                            },
+                        );
+                    } else {
+                        toast.x.put(to);
+                        handle.set_popup_number(toast.popup, "x", to);
+                    }
                 }
             }
         }
@@ -845,19 +1036,26 @@ impl Hub {
         let max = Self::max_scroll(&core, &out);
         core.scroll = core.scroll.clamp(0.0, max);
         let scroll = core.scroll;
+        // A card whose height is not known yet is laid out as a guess: the cards under it wait for its own height, so that they
+        // move once, to where they stay.
+        let settled = core
+            .toasts
+            .iter()
+            .filter(|t| t.staying())
+            .all(|t| t.measured);
         let mut pos = 0.0;
         let mut plan = Vec::new();
-        for toast in core.toasts.iter().filter(|t| !t.leaving) {
+        for toast in core.toasts.iter().filter(|t| t.staying()) {
             plan.push((toast.key.clone(), toast.popup, pos, toast.y));
             pos += toast.height + GAP;
         }
         for (key, popup, pos, placed) in plan {
             let to = TOP + pos - scroll;
-            match placed {
-                Some(at) if (at - to).abs() >= 0.5 && reduced => {
-                    handle.set_popup_number(popup, "y", out.y + to);
-                }
-                Some(at) if (at - to).abs() >= 0.5 => handle.animate_popup(
+            let moved = settled && placed.is_some_and(|at| (at - to).abs() >= 0.5);
+            if moved && reduced {
+                handle.set_popup_number(popup, "y", out.y + to);
+            } else if moved {
+                handle.animate_popup(
                     popup,
                     Motion {
                         property: "y",
@@ -866,16 +1064,12 @@ impl Hub {
                         delay: 0.0,
                         curve: Curve::OutCubic,
                     },
-                ),
-                _ => {}
+                );
             }
             if let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key) {
                 toast.pos = pos;
-                if placed.is_none_or(|at| (at - to).abs() >= 0.5) {
+                if placed.is_none() || moved {
                     toast.y = Some(to);
-                }
-                if placed.is_none() {
-                    Self::slide_in(&handle, popup, Some(out), reduced);
                 }
             }
         }
@@ -902,7 +1096,7 @@ impl Hub {
         let places: Vec<(String, f64, f64)> = core
             .toasts
             .iter()
-            .filter(|t| !t.leaving)
+            .filter(|t| t.staying())
             .map(|t| (t.key.clone(), TOP + t.pos - core.scroll, t.height))
             .collect();
         for (key, top, height) in places {
@@ -920,39 +1114,22 @@ impl Hub {
         }
     }
 
-    fn slide_in(handle: &Handle, popup: PopupId, out: Option<Rect>, reduced: bool) {
-        let Some(out) = out else {
-            return;
-        };
-        if reduced {
-            return;
-        }
-        let x = out.x + out.width - CARD - EDGE_GAP;
-        handle.set_popup_number(popup, "x", x + SLIDE);
-        handle.set_popup_number(
-            popup,
-            "opacity",
-            f64::from(Desk::NOTIFICATION_ENTRANCE_OPACITY),
-        );
-        for (property, to) in [("x", x), ("opacity", 1.0)] {
-            handle.animate_popup(
-                popup,
-                Motion {
-                    property,
-                    to,
-                    seconds: TOAST_MOTION.as_secs_f64(),
-                    delay: 0.0,
-                    curve: Curve::OutCubic,
-                },
-            );
-        }
-    }
-
     // ---- the clock --------------------------------------------------------------------------------------------------
 
     /// Runs what is due: expiry, closing popups, the ring, "Clear all".
     pub fn advance(&self, now: Instant) {
         self.wake();
+        let finished: Vec<String> = self
+            .core
+            .borrow()
+            .toasts
+            .iter()
+            .filter(|t| t.dismissal().is_some_and(|at| at <= now))
+            .map(|t| t.key.clone())
+            .collect();
+        for key in finished {
+            self.finish_dismissal(&key, now);
+        }
         let changes = self.core.borrow_mut().model.expire(now);
         let due: Vec<(PopupId, bool)> = {
             let mut core = self.core.borrow_mut();
@@ -995,7 +1172,7 @@ impl Hub {
 
     fn repaint_rings(&self, now: Instant) {
         let core = self.core.borrow();
-        for toast in core.toasts.iter().filter(|t| !t.leaving) {
+        for toast in core.toasts.iter().filter(|t| t.staying()) {
             if let Some(view) = Self::toast_view_of(&core, &toast.key, toast.offset, now) {
                 toast.view.set(view);
             }
@@ -1014,6 +1191,7 @@ impl Hub {
         let due = [
             core.model.next_deadline(),
             core.closes.iter().map(|c| c.0).min(),
+            core.toasts.iter().filter_map(Toast::dismissal).min(),
             core.clearing_until,
             ring,
         ]
@@ -1071,8 +1249,7 @@ impl Hub {
             }
             Cmd::Dismiss(key) => {
                 if toast {
-                    let changes = self.core.borrow_mut().model.archive(&key);
-                    self.apply(changes, now);
+                    self.dismiss_toast(&key, now);
                 } else {
                     self.remove(&key, now);
                 }
@@ -1131,56 +1308,90 @@ impl Hub {
         }
     }
 
+    /// What the pointer does to a toast's card (`NotificationStack.qml`'s `interruptMotion`, drag handler and `snapBack`):
+    /// pressing on it stops whatever motion plays on it where it is drawn, swiping moves it with the pointer from there, and
+    /// letting go dismisses it past [`bingux_ui::desktop::DISMISS_DISTANCE`] and slides it back to its place short of it.
     fn swipe(&self, key: &str, swipe: Swipe, now: Instant) {
-        let (popup, handle, out, offset) = {
-            let mut core = self.core.borrow_mut();
-            let (Some(handle), Some(out)) = (core.handle.clone(), core.backend.output()) else {
-                return;
-            };
-            let Some(toast) = core.toasts.iter_mut().find(|t| t.key == key && !t.leaving) else {
-                return;
-            };
-            if let Swipe::Moved(offset) = swipe {
-                toast.offset = offset;
-            }
-            (toast.popup, handle, out, toast.offset)
+        let mut core = self.core.borrow_mut();
+        let (Some(handle), Some(out)) = (core.handle.clone(), core.backend.output()) else {
+            return;
         };
-        let x = out.x + out.width - CARD - EDGE_GAP;
+        let rest = out.x + out.width - CARD - EDGE_GAP;
+        let reduced = core.look.reduced;
+        let Some(at) = core.toasts.iter().position(|t| t.key == key && t.staying()) else {
+            return;
+        };
+        let popup = core.toasts[at].popup;
         match swipe {
-            Swipe::Moved(_) => {
-                self.core.borrow_mut().model.set_paused(key, true, now);
-                handle.set_popup_number(popup, "x", x + f64::from(offset));
-                self.refresh_toast(key, now);
+            Swipe::Pressed => {
+                let shown = core.toasts[at].x.at(now);
+                let toast = &mut core.toasts[at];
+                toast.offset = (shown - rest).max(0.0) as f32;
+                toast.phase = Phase::Held {
+                    grabbed: toast.offset,
+                    swiping: false,
+                };
+                toast.x.put(shown);
+                handle.set_popup_number(popup, "x", shown);
+                core.model.set_paused(key, true, now);
+                drop(core);
+            }
+            Swipe::Moved(offset) => {
+                let toast = &mut core.toasts[at];
+                let grabbed = match toast.phase {
+                    Phase::Held { grabbed, .. } => grabbed,
+                    _ => 0.0,
+                };
+                toast.phase = Phase::Held {
+                    grabbed,
+                    swiping: true,
+                };
+                toast.offset = offset;
+                let to = rest + f64::from(offset);
+                toast.x.put(to);
+                handle.set_popup_number(popup, "x", to);
+                core.model.set_paused(key, true, now);
+                drop(core);
             }
             Swipe::Released => {
-                self.core.borrow_mut().model.set_paused(key, false, now);
-                if offset >= bingux_ui::desktop::DISMISS_DISTANCE {
-                    let changes = self.core.borrow_mut().model.archive(key);
-                    self.apply(changes, now);
+                let toast = &mut core.toasts[at];
+                let (grabbed, swiped) = match toast.phase {
+                    Phase::Held { grabbed, swiping } => (grabbed, swiping),
+                    _ => (0.0, false),
+                };
+                toast.phase = Phase::Shown;
+                let offset = toast.offset;
+                let pulled_back = grabbed > 0.0 && offset < grabbed;
+                core.model.set_paused(key, false, now);
+                if swiped && !pulled_back && offset >= bingux_ui::desktop::DISMISS_DISTANCE {
+                    drop(core);
+                    self.dismiss_toast(key, now);
                 } else {
-                    if let Some(toast) = self
-                        .core
-                        .borrow_mut()
-                        .toasts
-                        .iter_mut()
-                        .find(|t| t.key == key)
-                    {
-                        toast.offset = 0.0;
+                    let toast = &mut core.toasts[at];
+                    toast.offset = 0.0;
+                    if reduced {
+                        toast.x.put(rest);
+                        handle.set_popup_number(popup, "x", rest);
+                    } else if (toast.x.at(now) - rest).abs() > 0.5 {
+                        toast
+                            .x
+                            .play(rest, now, TOAST_MOTION.as_secs_f64(), Curve::OutCubic);
+                        handle.animate_popup(
+                            popup,
+                            Motion {
+                                property: "x",
+                                to: rest,
+                                seconds: TOAST_MOTION.as_secs_f64(),
+                                delay: 0.0,
+                                curve: Curve::OutCubic,
+                            },
+                        );
                     }
-                    handle.animate_popup(
-                        popup,
-                        Motion {
-                            property: "x",
-                            to: x,
-                            seconds: TOAST_MOTION.as_secs_f64(),
-                            delay: 0.0,
-                            curve: Curve::OutCubic,
-                        },
-                    );
-                    self.refresh_toast(key, now);
+                    drop(core);
                 }
             }
         }
+        self.refresh_toast(key, now);
     }
 
     // ---- the history centre -----------------------------------------------------------------------------------------
