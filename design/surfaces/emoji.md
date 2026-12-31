@@ -97,8 +97,8 @@ The glyphs are `Noto Color Emoji` (`:588,712`), as the QML names it.
 | Selection scroll | grid offset  | now  | the chosen row in view | 140 ms   | OutCubic | a key moved the choice (not a hover) | `EmojiPicker.qml:309-333` |
 
 All are 0 under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's setting) and on a renderer with no `program` effects, which
-also takes the flat palette. The open and the close are compositor-side timed writes on the popup's node (`Handle::zoom_popup` is new
-for the scale); the scroll is `DeskMotion::GridScroll` through `ScrollController::glide_to_y` (the vendored controller's timed glide:
+also takes the flat palette. The open and the close are compositor-side timed writes on the popup's node (`PopupSpec::zoom_from` with
+`zoom_origin` (0.5, 0.5) for the scale, which the host starts with the card's first picture); the scroll is `DeskMotion::GridScroll` through `ScrollController::glide_to_y` (the vendored controller's timed glide:
 the duration and the curve are the theme's), from where the content is drawn. The list has one scroll position: a wheel turn, a drag or
 another key takes the content over from the glide where it is drawn and at the speed it has (the QML stops its animation on
 `onMovementStarted`), and a key under reduced motion jumps. The scroll bar shows while the content moves and fades out at rest, as the

@@ -490,6 +490,7 @@ and what declares it now.
 - A popup is a second embed root in the same process, opened through bingux-ui's popup backend: it shares reactive
   state with its surface, draws into its own tight buffer node, and closes on an outside click or Escape. Menus,
   submenus and popovers keep the behaviour they have in apps.
+- `design/motion.md` sets each surface's motion beside the QML's and says where a card gets its reveal.
 - Motion that moves a whole surface (the bar sliding in, popups and the OSD opening and closing, notifications
   sliding and re-flowing, the wallpaper zoom and cross-fade, the dock hiding) is a compositor-side timed property
   with the QML curve sampled. Motion inside a surface (hover, switches, sliders, rolling numbers, calendar pages) is
