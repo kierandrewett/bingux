@@ -17,6 +17,19 @@ use super::notification::{CardData, NotificationCard, menu_card_height};
 use crate::component::ComponentName;
 use crate::style::*;
 use crate::surface::use_tokens;
+use crate::wheel::{WheelStep, WheelSteps};
+
+/// The wheel over a notification list or the history column: 160 px a notch, a touchpad's delta as it is
+/// (`NotificationStack.qml:409`: `pixelDelta.y || angleDelta.y / 120 * 160`).
+pub const NOTIFICATION_WHEEL: WheelStep = WheelStep::pixels(160.0);
+
+/// [`NOTIFICATION_WHEEL`] as a scroll view's rule.
+pub fn notification_wheel_steps() -> WheelSteps {
+    WheelSteps {
+        vertical: NOTIFICATION_WHEEL,
+        ..WheelSteps::default()
+    }
+}
 
 /// The tallest the list is before it scrolls (`DockNotifications.qml:35`).
 pub const NOTIFICATION_LIST_MAX: f32 = 320.0;
@@ -113,6 +126,7 @@ impl Component for NotificationList {
                 .width(Size::px(self.width))
                 .height(Size::px(height))
                 .show_scrollbar(true)
+                .wheel_steps(notification_wheel_steps())
                 .child(column)
                 .into_element()
         } else {

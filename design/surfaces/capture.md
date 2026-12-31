@@ -326,7 +326,8 @@ for. A selector with no frozen picture is not held.
 - `tests/contract.rs`: the cards against Gnoblin's test compositor: the selector over each output, the toolbar and its close button, the
   page swap and the card's growth, Escape, the keys, a drag of the toolbar and of the region, the exports.
 - `tests/desktop/session/test_capture_motion.py`: the page swap, the dim and the marker read from every presented frame (the
-  curve, the length, the bottom edge held), and reduced motion in one frame; `shell/plugins/capture/tests/contract.rs`: the card, its
+  curve, the length, the bottom edge held) on `--renderer gles`, and reduced motion in one frame; on `--renderer software`, the flat look,
+  the pages swap in one frame and the curves are skipped; `shell/plugins/capture/tests/contract.rs`: the card, its
   picture, the tool's idea of it and the close button every 16 ms turn; `crates/ui/src/desktop/capture_motion_tests.rs`: the chevron.
 - `shell/tools/client`: the request and its limits, the crop of a region at any scale, the PNG and JPEG files, the video size and bitrate, the
   pipeline, the file names and folders, the state file, the portal's file URIs, and the notification's buttons.

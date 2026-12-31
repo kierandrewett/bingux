@@ -83,7 +83,7 @@ pub use crate::platform::appearance::{
 };
 pub use crate::popup_windows::backend::{OpenRequest, Parent, PopupBackend, PopupEvent, Token};
 pub use crate::popup_windows::place::{
-    Adjust, Edge, Insets, PopupRequest, resolve as resolve_popup,
+    Adjust, Edge, Insets, PopupRequest, PopupReveal, resolve as resolve_popup,
 };
 pub use crate::shell::panel::PanelRect as Rect;
 pub use crate::theme::Scheme;
@@ -375,8 +375,8 @@ impl PointerButton {
 /// What a scroll's numbers are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollUnit {
-    /// Notches of a wheel. Each is [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
-    /// window.
+    /// Notches of a wheel. Each reaches a view as [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
+    /// window; a view that declares a [`WheelStep`](crate::wheel::WheelStep) moves by that rule's distance instead.
     ///
     /// [`BINGUX_WHEEL_STEP`]: freya_core::bingux_input::wheel_step
     Notches,
@@ -807,6 +807,19 @@ impl EmbedRoot {
     pub fn tick(&mut self, now: Instant) {
         self.core.clock(now);
         self.core.pump();
+    }
+
+    /// The clock every animation of this root reads. A test puts it on manual time (`use_manual_time`) and moves it by the length of
+    /// each frame it draws (`advance`), so a motion's progress is the test's and not the machine's.
+    pub fn animation_clock(&self) -> AnimationClock {
+        self.core.animation_clock.clone()
+    }
+
+    /// Sets how soon a frame may follow the start of the last, for a host that knows the refresh of the screen the root is shown
+    /// on: a frame is then asked for once a refresh (a little less, so a frame that began late in its refresh still gets the next)
+    /// instead of 60 times a second. `None` goes back to 60 a second.
+    pub fn set_frame_interval(&mut self, interval: Option<Duration>) {
+        self.core.set_frame_interval(interval);
     }
 
     /// Ticks until the root has been quiet for a few frames or `limit` has passed, so what a

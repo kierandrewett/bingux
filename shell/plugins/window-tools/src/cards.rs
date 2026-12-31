@@ -46,8 +46,9 @@ pub enum Place {
     Bottom { bottom: f64, width: f64 },
 }
 
-/// The height a workspace change card is guessed to have until its layout says: two lines and 32 px of padding.
-const CHANGE_GUESS_HEIGHT: f64 = 72.0;
+/// The height a workspace change card has before its layout says (it is the same after): two text lines of whole pixels, 15 and 20
+/// (`WorkspaceChangeSurface.qml`'s `Text` heights for 12 and 16 px), the 4 px between them and 16 px of padding each side.
+const CHANGE_GUESS_HEIGHT: f64 = 71.0;
 
 impl Place {
     /// The size a card is given until its layout says how big it is.
@@ -85,6 +86,17 @@ pub struct Card<'a> {
     pub name: &'a str,
 }
 
+/// What the host did with a card's request to take the size its layout gave it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// The card's popup is not made yet: ask again on the next turn.
+    NotYet,
+    /// The popup already has that size, so the host sends no resize and nothing waits for one.
+    Same,
+    /// The popup was asked to resize and its content is told when it has.
+    Resized,
+}
+
 /// Where a card is between the size its layout gave it and its picture at that size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -108,17 +120,25 @@ struct Measured {
     inner: EmbedContent,
     size: Rc<Cell<(f32, f32)>>,
     reported: (f32, f32),
-    /// Asks the card to take a size and says whether it did (a card whose popup is not made yet cannot).
-    on_size: Box<dyn Fn((f32, f32)) -> bool>,
+    /// Asks the card to take a size and says what came of it.
+    on_size: Box<dyn Fn((f32, f32)) -> Asked>,
     fit: Fit,
 }
 
 impl Measured {
     fn check(&mut self) {
         let size = self.size.get();
-        if size != self.reported && size.0 > 0.0 && size.1 > 0.0 && (self.on_size)(size) {
-            self.reported = size;
-            self.fit = Fit::Asked;
+        if size == self.reported || size.0 <= 0.0 || size.1 <= 0.0 {
+            return;
+        }
+        match (self.on_size)(size) {
+            Asked::NotYet => {}
+            // The host answers a resize to the size the popup has with nothing, so a card that waited for it would wait for good.
+            Asked::Same => self.reported = size,
+            Asked::Resized => {
+                self.reported = size;
+                self.fit = Fit::Asked;
+            }
         }
     }
 }
@@ -255,16 +275,21 @@ pub fn open(
         reported: (0.0, 0.0),
         on_size: {
             let (handle, output, id) = (handle.clone(), output.clone(), Rc::clone(&id));
+            let current = Cell::new((guess.width, guess.height));
             Box::new(move |measured| {
                 let Some(id) = id.get() else {
-                    return false;
+                    return Asked::NotYet;
                 };
                 let size = (f64::from(measured.0), f64::from(measured.1));
                 let rect = place.rect(&output, size);
-                handle.resize_popup(id, (rect.width, rect.height));
                 handle.set_popup_number(id, "x", rect.x);
                 handle.set_popup_number(id, "y", rect.y);
-                true
+                if current.get() == (rect.width, rect.height) {
+                    return Asked::Same;
+                }
+                current.set((rect.width, rect.height));
+                handle.resize_popup(id, (rect.width, rect.height));
+                Asked::Resized
             })
         },
         fit: Fit::Free,
@@ -308,7 +333,7 @@ mod tests {
             reported: (0.0, 0.0),
             on_size: Box::new(move |_| {
                 counted.set(counted.get() + 1);
-                true
+                Asked::Resized
             }),
             fit: Fit::Free,
         };
@@ -361,6 +386,21 @@ mod tests {
             asked.get(),
             1,
             "a size that has not changed is not asked for again"
+        );
+    }
+
+    /// The host sends no resize to a popup that already has the size, so a card whose layout gives the size it was opened at must not
+    /// wait for one: the workspace change card opens at its real height, and waiting left it without a picture.
+    #[test]
+    fn a_card_whose_layout_gives_the_size_it_has_draws_without_a_resize() {
+        let (mut card, _) = dialog_root();
+        card.on_size = Box::new(|_| Asked::Same);
+        card.tick(Instant::now());
+        let (width, height) = card.size.get();
+        let mut frame = Frame::new(width as u32, height as u32);
+        assert!(
+            !card.render(&mut frame).is_empty(),
+            "the card draws in the turn that laid it out, with no resize to wait for"
         );
     }
 }

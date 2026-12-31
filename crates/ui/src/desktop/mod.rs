@@ -80,7 +80,8 @@ mod tests;
 pub use crate::style::desktop::ICON_SHADOW;
 pub use accent::{IconAccent, icon_accent, icon_accent_read, prefetch_icon_accent};
 pub use bar::{
-    BarControlSurface, BarState, DeskIconButton, Pill, bar_control_surface, desk_icon_button, pill,
+    BarControlSurface, BarState, DeskIconButton, Pill, TRAY_WHEEL, bar_control_surface,
+    desk_icon_button, pill,
 };
 pub use capped_scroll::{CappedScroll, capped_scroll};
 pub use capture::{
@@ -143,7 +144,8 @@ pub use notification::{
 };
 pub use notification_history::{HistoryGroup, NotificationHistory, notification_history};
 pub use notification_list::{
-    NOTIFICATION_LIST_MAX, NotificationList, notification_list, notification_list_height,
+    NOTIFICATION_LIST_MAX, NOTIFICATION_WHEEL, NotificationList, notification_list,
+    notification_list_height,
 };
 pub use osd::{OsdCard, OsdIdle, OsdReading, osd_card, osd_idle};
 pub use popup::{ChromeDraw, PopupCard, PopupChrome, Reveal, popup_card};
@@ -169,7 +171,10 @@ pub use session::{
     session_layout_pill, session_link, session_look, session_osd, session_screen, session_scrim,
     session_spinner, shake_offset,
 };
-pub use slider::{SeekSlider, SessionSlider, seek_slider, session_slider};
+pub use slider::{
+    MEDIA_SEEK_SECONDS, MEDIA_SEEK_WHEEL, SeekSlider, SessionSlider, VOLUME_WHEEL,
+    VOLUME_WHEEL_SIZE, seek_slider, session_slider,
+};
 pub use spinner::{DeskSpinner, desk_spinner};
 pub use state_message::{STATE_MESSAGE_INSET, StateMessage, StateTone, state_message};
 pub use status::{

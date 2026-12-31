@@ -50,12 +50,20 @@ use crate::theme::Tokens;
 mod animated_number;
 mod dwell;
 mod icon_morph;
+mod probe;
 mod slide;
 pub use animated_number::{AnimatedNumber, NumberFormat, animated_number};
 pub use dwell::{Dwell, DwellGate, use_dwell};
 pub(crate) use icon_morph::MorphGlyph;
 pub use icon_morph::{MORPH_SMALLEST, MORPH_TURN, MorphLayer, icon_morph, morph_layers};
+pub use probe::log_effect;
 pub use slide::{SLIDE_DIM, SLIDE_MS, SlidePages, slide_layers, slide_pages};
+
+/// Starts the log of every animation step when `BINGUX_ANIM_LOG` names a file (see `probe`). Every window and every embed root
+/// calls it as it starts; a second call changes nothing.
+pub(crate) fn install_probe() {
+    probe::install();
+}
 
 /// The default duration of a motion, in milliseconds, before reduced motion.
 pub const MOVE_MS: u64 = 160;
@@ -542,7 +550,8 @@ impl Component for Presence {
     }
 }
 
-/// Swaps the shown child with a fade, holding the larger size during the swap.
+/// Swaps the shown child with a fade, holding the larger size during the swap. A child that comes while a swap is running fades
+/// in from nothing as every child still on screen fades out from the opacity it was drawn at, so nothing jumps.
 #[derive(Clone, PartialEq)]
 pub struct Crossfade {
     child: Element,
@@ -555,54 +564,104 @@ pub fn crossfade(child: impl Into<Element>) -> Crossfade {
     }
 }
 
+/// What a [`Crossfade`] has drawn: the child it shows, the children still fading out with the opacity each had when this swap began,
+/// and what each was drawn at last (so the next swap goes on from there).
+struct Fades {
+    shown: Element,
+    leaving: Vec<(Element, f32)>,
+    drawn_shown: f32,
+    drawn_leaving: Vec<f32>,
+    /// Counts the swaps: a new one restarts the fade's clock.
+    swaps: u64,
+    /// The size held while children fade, so the box never shrinks mid-swap.
+    hold: (f32, f32),
+}
+
+impl Fades {
+    /// A child that is not the one shown: the shown one and every child still fading out fade from the opacity they were drawn at, the
+    /// new one comes in from nothing, and the box holds `size` (the size of the child drawn so far). Nothing changes for the child
+    /// that is shown.
+    fn swap(&mut self, child: &Element, size: (f32, f32)) {
+        if self.shown == *child {
+            return;
+        }
+        self.hold = size;
+        let drawn_shown = self.drawn_shown;
+        let mut leaving: Vec<(Element, f32)> = std::mem::take(&mut self.leaving)
+            .into_iter()
+            .zip(std::mem::take(&mut self.drawn_leaving))
+            .map(|((child, _), drawn)| (child, drawn))
+            .collect();
+        leaving.push((
+            std::mem::replace(&mut self.shown, child.clone()),
+            drawn_shown,
+        ));
+        leaving.retain(|(_, from)| *from > 0.001);
+        self.leaving = leaving;
+        self.swaps = self.swaps.wrapping_add(1);
+    }
+
+    /// The opacity of the shown child and of each child fading out, `progress` of the way through the swap; what each is drawn at
+    /// is kept for the next swap.
+    fn drawn_at(&mut self, progress: f32) -> (f32, Vec<(Element, f32)>) {
+        if progress >= 1.0 {
+            self.leaving.clear();
+            self.hold = (0.0, 0.0);
+        }
+        let shown = if self.leaving.is_empty() {
+            1.0
+        } else {
+            progress
+        };
+        let leaving: Vec<(Element, f32)> = self
+            .leaving
+            .iter()
+            .map(|(child, from)| (child.clone(), from * (1.0 - progress)))
+            .collect();
+        self.drawn_shown = shown;
+        self.drawn_leaving = leaving.iter().map(|(_, opacity)| *opacity).collect();
+        (shown, leaving)
+    }
+}
+
 impl Component for Crossfade {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let motion = tokens.motion(MOVE_MS);
-        // The child shown before the latest swap, fading out.
-        let shown = use_state(|| self.child.clone());
-        let outgoing = use_state(|| None::<Element>);
-        // Measured size of the in-flow child, and the size held for a swap.
+        let fades = use_hook(|| {
+            Rc::new(RefCell::new(Fades {
+                shown: self.child.clone(),
+                leaving: Vec::new(),
+                drawn_shown: 1.0,
+                drawn_leaving: Vec::new(),
+                swaps: 0,
+                hold: (0.0, 0.0),
+            }))
+        });
+        // Measured size of the in-flow child, held for a swap.
         let mut size = use_state(|| (0.0_f32, 0.0_f32));
-        let hold = use_state(|| (0.0_f32, 0.0_f32));
-        let swap = use_state(|| 0_u64);
-        let mut fade = use_animation(move |conf| {
-            conf.on_creation(OnCreation::Finish);
-            AnimNum::new(0.0, 1.0)
-                .time(motion)
-                .function(Function::Quad)
-                .ease(Ease::Out)
-        });
-        use_side_effect_with_deps(&self.child, move |child: &Element| {
-            let mut shown = shown;
-            let mut outgoing = outgoing;
-            let mut hold = hold;
-            let mut swap = swap;
-            if *shown.peek() == *child {
-                return;
-            }
-            // The in-flow child is still the old one when this runs, so `size`
-            // is the old child's size: the container keeps it for the swap.
-            let previous = shown.peek().clone();
-            hold.set(*size.peek());
-            outgoing.set(Some(previous));
-            shown.set(child.clone());
-            let current = swap.peek().wrapping_add(1);
-            swap.set(current);
-            fade.reset();
-            fade.start();
-            spawn(async move {
-                timer(Duration::from_millis(motion)).await;
-                if *swap.peek() == current {
-                    outgoing.set(None);
-                    hold.set((0.0, 0.0));
+        fades.borrow_mut().swap(&self.child, *size.peek());
+        let swaps = fades.borrow().swaps;
+        let fade =
+            use_animation_with_dependencies(&(swaps, motion), move |conf, &(swaps, motion)| {
+                // A swap in this very render starts the fade over; the first render has nothing to fade.
+                conf.on_creation(OnCreation::Finish);
+                if motion == 0 {
+                    conf.on_change(OnChange::Finish);
+                } else {
+                    conf.on_change(OnChange::Rerun);
                 }
+                let _ = swaps;
+                AnimNum::new(0.0, 1.0)
+                    .time(motion)
+                    .function(Function::Quad)
+                    .ease(Ease::Out)
             });
-        });
         let progress = fade.get().value();
-        let (hold_width, hold_height) = *hold.read();
+        let (shown_opacity, leaving) = fades.borrow_mut().drawn_at(progress);
+        let (hold_width, hold_height) = fades.borrow().hold;
         let incoming = rect()
-            .opacity(progress)
+            .opacity(shown_opacity)
             .on_sized(move |event: Event<SizedEventData>| {
                 let next = (event.area.width(), event.area.height());
                 if *size.peek() != next {
@@ -618,7 +677,7 @@ impl Component for Crossfade {
             .min_width(Size::px(hold_width))
             .min_height(Size::px(hold_height))
             .child(incoming);
-        if let Some(previous) = outgoing.read().clone() {
+        for (previous, opacity) in leaving {
             container = container.child(
                 rect()
                     .position(Position::new_absolute().top(0.0).left(0.0))
@@ -627,7 +686,7 @@ impl Component for Crossfade {
                         &tokens,
                         &[flex_col(), justify(Align::Center), items(Align::Center)],
                     )
-                    .opacity(1.0 - progress)
+                    .opacity(opacity)
                     .child(previous),
             );
         }
@@ -1055,3 +1114,7 @@ impl Component for FocusRing {
 #[cfg(all(test, feature = "testing"))]
 #[path = "motion_tests.rs"]
 mod reveal_frames;
+
+#[cfg(all(test, feature = "testing"))]
+#[path = "motion_interrupt_tests.rs"]
+mod interruptions;

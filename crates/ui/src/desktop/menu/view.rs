@@ -360,7 +360,8 @@ impl Component for PageView {
             let top: f32 = scroll_heights.iter().take(row).map(|h| h + dim::GAP).sum();
             let bottom = top + scroll_heights.get(row).copied().unwrap_or(0.0);
             let mut scroll = seek;
-            let shown = -(<(i32, i32)>::from(scroll).1 as f32);
+            // The offset is read without listening, so a wheel turn does not run the effect again and snap the page to the lit row.
+            let shown = -(scroll.offset().1 as f32);
             let want = if top < shown {
                 top
             } else if bottom > shown + viewport {

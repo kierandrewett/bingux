@@ -220,10 +220,8 @@ pub struct Measured {
 
 /// What a content does with the wheel.
 pub enum Wheel {
-    /// The tree scrolls by it.
+    /// The tree scrolls by it: its scroll view declares how far a notch goes.
     Tree,
-    /// The tree scrolls by `factor` times as much: a notch moves it as far as the QML's list did.
-    Scaled(f64),
     /// The caller scrolls something else (the stack of toasts) by the vertical delta, and the tree does not hear it.
     Taken(Box<dyn Fn(f64)>),
 }
@@ -234,18 +232,9 @@ impl Content for Measured {
     }
 
     fn input(&mut self, input: &Input) {
-        if let Input::Scroll { x, y, dx, dy } = input {
+        if let Input::Scroll { dy, .. } = input {
             match &self.wheel {
                 Wheel::Tree => {}
-                Wheel::Scaled(factor) => {
-                    self.inner.input(&Input::Scroll {
-                        x: *x,
-                        y: *y,
-                        dx: dx * factor,
-                        dy: dy * factor,
-                    });
-                    return;
-                }
                 Wheel::Taken(take) => {
                     take(*dy);
                     return;
