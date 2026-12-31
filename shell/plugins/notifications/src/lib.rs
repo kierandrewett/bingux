@@ -24,7 +24,7 @@
 //! | `notifications::history`      | export | `toggle` (default), `open`, `close` or `status`               |
 //! | `notifications::dnd`          | export | `on`, `off`, `toggle` or `status`                             |
 //! | `bingux.panel.request`        | event in | `"notifications"`, `toggle`/`open`/`close`, then the bell's x, y, width, height and the output |
-//! | `bingux.panel.opened`         | event in | the panel's name: another panel opened, so the history closes |
+//! | `bingux.panel.opened`         | event in | the panel's name: another panel opened, so the history closes; `capture` hides the toasts and the history until `bingux.panel.closed` names it |
 //! | `bingux.panel.opened/closed`  | event out | `"notifications"` when the history opened or closed          |
 //! | `bingux.notifications.count`  | event out | the number of notifications held, for the bell's badge       |
 //! | `bingux.notifications.archived` | event out | a toast went to the history, for the badge's echo          |
@@ -286,6 +286,11 @@ fn exports(g: &Gnoblin) -> gnoblin::Result<()> {
         }
         Ok(())
     })?;
+    panels::follow(g.host(), "notifications", panels::CAPTURE_PANEL, |opened| {
+        if let Some(hub) = active() {
+            hub.set_suspended(opened);
+        }
+    });
     panels::listen(
         g.host(),
         "notifications",

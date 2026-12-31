@@ -143,7 +143,8 @@ then shorter names. "smile" finds only "cat with wry smile", as the reference sh
 | Recents   | `$XDG_STATE_HOME/bingux/emoji/recent.json`    | up to 32 strings under 64 UTF-16 units, newest first; mode 700 directory, atomic writes |
 | Skin tone | `$XDG_STATE_HOME/bingux/emoji/skin-tone.json` | an integer 0 to 5                                                                       |
 
-The QML kept them under Quickshell's state directory, in a folder named by a hash of the shell's path; the plugin starts with no recents.
+The QML kept them under Quickshell's state directory, in a folder named by a hash of the shell's path. Until the plugin has a file of its
+own, it reads the recents and the skin tone the QML wrote from `<state>/quickshell/*/<shell id>/emoji/` (`EmojiHost.qml:27`); it checks each folder and uses the newest.
 The first-login card (`window-tools`) already looks at `emoji/recent.json` in the new place.
 
 ## Exports and events
@@ -151,11 +152,16 @@ The first-login card (`window-tools`) already looks at `emoji/recent.json` in th
 `emoji::open`, `emoji::close`, `emoji::status` (JSON; the QML's `emoji status` fields that still mean something, plus the card's rectangle),
 `bingux.emoji.chosen` (the text, announced as the program starts), and `bingux.panel.opened` / `closed` with `"emoji"`. Another panel opening closes the picker, as `closePanelsExcept` did.
 
+## Tooltips
+
+The tone button's "Skin tone" and each category's name show on 500 ms of rest (`EmojiPicker.qml:566-570,677-681`), drawn by the picker's own
+tree (`hover_tip`), inside the card and below the control. **Differs from the QML**, whose tips are popups above the control and outside the
+card: a card cannot draw outside its own surface. The tone button's tip is held back while the tone row is open (`!tonePopup.opened`).
+
 ## Not done
 
-- The tooltips of the tone button and the categories (`ShellTooltip`): the shell has one tooltip card, in the top bar plugin, and no shared one yet.
 - Cards narrower than 456 px or shorter than 380 px follow the QML's size rule, but the grid's cell size under a narrow card has no test.
-- A recents file written by the QML is not read: its folder name depends on where Quickshell ran.
+- Caret placement of the QML's 220 ms anchor wait (`EmojiPicker.qml:177-195`) is not kept: the card takes its place from the seat's caret when it opens.
 
 ## Tests
 

@@ -121,8 +121,11 @@ impl Apps {
         None
     }
 
-    /// Takes an answer in. True when it is new.
+    /// Takes an answer in. True when it is new. The colour of the icon (the sound badge's) starts to be read on a worker now, as the
+    /// dock does when it knows a tile's icon, so it is there when the strip is drawn: a draw that waits for it has the desktop's
+    /// accent, and nothing draws again when it arrives.
     pub fn learn(&self, app_id: String, info: AppInfo) -> bool {
+        bingux_ui::desktop::prefetch_icon_accent(&info.icon);
         self.known.borrow_mut().insert(app_id, info.clone()) != Some(info)
     }
 }
@@ -187,6 +190,44 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    /// `AppIcon.qml:124-125`: the sound badge takes the icon's colour. The icon's palette is read when the application is learned,
+    /// with no strip drawn: nothing draws again when a palette arrives, so the draw that comes has it already.
+    #[test]
+    fn an_application_that_is_learned_has_its_icons_colour_read_before_any_draw() {
+        let root = scratch("accent");
+        let icon = root.join("red.svg");
+        std::fs::write(
+            &icon,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#e03030"/></svg>"##,
+        )
+        .unwrap();
+        let apps = Apps {
+            known: RefCell::new(HashMap::new()),
+            asked: RefCell::new(HashSet::new()),
+            to_worker: channel().0,
+            _worker: None,
+        };
+        let name = icon.display().to_string();
+        let info = AppInfo {
+            id: "org.example.Red.desktop".to_owned(),
+            name: "Red".to_owned(),
+            icon: name.clone(),
+            startup_class: String::new(),
+        };
+        assert!(!bingux_ui::desktop::icon_accent_read(&name));
+        assert!(apps.learn("org.example.Red".to_owned(), info));
+        let began = std::time::Instant::now();
+        while !bingux_ui::desktop::icon_accent_read(&name)
+            && began.elapsed() < std::time::Duration::from_secs(20)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            bingux_ui::desktop::icon_accent_read(&name),
+            "the palette was read with nothing drawn"
+        );
     }
 
     fn scratch(name: &str) -> PathBuf {
