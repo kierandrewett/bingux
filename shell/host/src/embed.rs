@@ -15,7 +15,6 @@ use std::ops::{Deref, DerefMut};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use bingux_ui::embed::{
@@ -33,7 +32,6 @@ use crate::look::{Border, Caps, Look, Shadow};
 use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
 use crate::stage::{Nid, OutputInfo, Rgba};
-use crate::worker::Worker;
 
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
@@ -621,14 +619,16 @@ fn memory_pressure() -> bool {
 
 /// Whether the machine was short of memory when a thread of the plugin last looked. The plugin thread never looks itself: it asks
 /// ([`MemoryWatch::short`]) and reads the answer of the last look, which is `false` until the first look has ended. A look is made
-/// at most once in [`PRESSURE_LOOK_EVERY`], and only when something asks, so an idle plugin looks at nothing.
+/// at most once in [`PRESSURE_LOOK_EVERY`], and only when something asks, so an idle plugin looks at nothing. The look runs on a thread
+/// that lives as long as the look does: a thread that waited for the next ask would be one more thread for each of the thirteen
+/// plugins, asleep for the life of the compositor.
 struct MemoryWatch {
     short: Arc<AtomicBool>,
-    /// When the thread was last asked to look.
+    /// When the plugin thread last asked for a look.
     asked: Cell<Option<Instant>>,
-    /// Asks the thread for a look. Dropping it ends the thread, so it comes before the worker, which is dropped after it.
-    asks: Option<Sender<()>>,
-    _worker: Option<Worker>,
+    /// Whether a look is running: a question that comes during one waits for its answer.
+    looking: Arc<AtomicBool>,
+    read: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl MemoryWatch {
@@ -637,27 +637,12 @@ impl MemoryWatch {
     }
 
     /// A watch whose looks are `read`. When the thread cannot be started the machine is taken to have memory enough.
-    fn reading(read: impl Fn() -> bool + Send + 'static) -> Self {
-        let (asks, asked) = channel::<()>();
-        let short = Arc::new(AtomicBool::new(false));
-        let answer = Arc::clone(&short);
-        let worker = Worker::spawn(
-            "bingux-pressure",
-            || {},
-            move |stop| {
-                while asked.recv().is_ok() && !stop.is_set() {
-                    // Asks that came in during a look are answered by the next one.
-                    while asked.try_recv().is_ok() {}
-                    answer.store(read(), Ordering::Release);
-                }
-            },
-        )
-        .ok();
+    fn reading(read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         Self {
-            short,
+            short: Arc::new(AtomicBool::new(false)),
             asked: Cell::new(None),
-            asks: worker.is_some().then_some(asks),
-            _worker: worker,
+            looking: Arc::new(AtomicBool::new(false)),
+            read: Arc::new(read),
         }
     }
 
@@ -669,8 +654,21 @@ impl MemoryWatch {
             .is_none_or(|at| now.saturating_duration_since(at) >= PRESSURE_LOOK_EVERY);
         if due {
             self.asked.set(Some(now));
-            if let Some(asks) = &self.asks {
-                let _ = asks.send(());
+            if !self.looking.swap(true, Ordering::AcqRel) {
+                let (short, looking, read) = (
+                    Arc::clone(&self.short),
+                    Arc::clone(&self.looking),
+                    Arc::clone(&self.read),
+                );
+                let spawned = std::thread::Builder::new()
+                    .name("bingux-pressure".to_owned())
+                    .spawn(move || {
+                        short.store(read(), Ordering::Release);
+                        looking.store(false, Ordering::Release);
+                    });
+                if spawned.is_err() {
+                    self.looking.store(false, Ordering::Release);
+                }
             }
         }
         self.short.load(Ordering::Acquire)

@@ -89,16 +89,31 @@ fn reduced_motion_env() -> bool {
     std::env::var("BINGUX_REDUCED_MOTION").is_ok_and(|value| value == "1")
 }
 
-/// How often the preferences file is looked at.
-const PREFS_POLL_MS: u32 = 1000;
-
+/// Looks at the preferences file, and again each time the config may have changed ([`bingux_shell_host::follow::on_config_touched`]).
 fn watch_prefs(
     g: Gnoblin,
     switcher: Rc<Switcher>,
     watch: Rc<RefCell<prefs::Watch>>,
     path: PathBuf,
 ) {
-    if let Some(text) = watch.borrow_mut().changed(&path) {
+    let host = g.host().clone();
+    let look = move || look_at_prefs(&g, &switcher, &watch, &path);
+    look();
+    if let Err(error) = bingux_shell_host::follow::on_config_touched(&host, look) {
+        host.say(
+            LogLevel::Warn,
+            &format!("switcher: the settings file is not followed: {error}"),
+        );
+    }
+}
+
+fn look_at_prefs(
+    g: &Gnoblin,
+    switcher: &Rc<Switcher>,
+    watch: &Rc<RefCell<prefs::Watch>>,
+    path: &std::path::Path,
+) {
+    if let Some(text) = watch.borrow_mut().changed(path) {
         match prefs::parse(&text) {
             Ok(prefs) => {
                 switcher.set_prefs(prefs);
@@ -115,15 +130,6 @@ fn watch_prefs(
             ),
         }
     }
-    let host = g.host().clone();
-    let _ = host.after(PREFS_POLL_MS, move |_| {
-        watch_prefs(
-            g.clone(),
-            Rc::clone(&switcher),
-            Rc::clone(&watch),
-            path.clone(),
-        );
-    });
 }
 
 /// The plugin: installs the switcher and its chords and runs the shell until the compositor stops the plugin.

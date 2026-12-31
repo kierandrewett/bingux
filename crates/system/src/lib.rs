@@ -23,7 +23,7 @@ pub mod network;
 pub mod power;
 pub mod vpn;
 
-pub use bus::{Bus, Props, SignalRule, Watch};
+pub use bus::{Bus, Props, SignalRule, Watch, watch_across};
 pub use error::{Error, ErrorKind, Result};
 
 #[cfg(feature = "testing")]

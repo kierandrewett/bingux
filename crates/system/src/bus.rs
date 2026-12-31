@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use zbus::connection::Builder;
@@ -51,12 +52,36 @@ impl Props {
     }
 }
 
+/// The connection to the system bus this library has open, if any [`Bus`] still holds it.
+static SYSTEM: Mutex<Weak<Connection>> = Mutex::new(Weak::new());
+/// The connection to the session bus this library has open, if any [`Bus`] still holds it.
+static SESSION: Mutex<Weak<Connection>> = Mutex::new(Weak::new());
+
+/// The connection `slot` points at while a [`Bus`] holds it, made when none does and made again once the bus has closed it. Every
+/// [`Bus::system`] and [`Bus::session`] of the library that is alive at one time is one connection: each connection is a thread that
+/// drives its runtime (zbus' `zruntime`), and the top bar alone opens six backends, which were six connections and six threads to the
+/// same bus, asleep until a signal. A connection serves any number of backends at once: a reply goes to the call that asked, and each
+/// [`Watch`] has a stream of its own with its own match rule. The slot does not keep the connection: when the last backend lets go
+/// the connection closes, and so does a name it owned, as it did when each backend had its own.
+fn shared(slot: &Mutex<Weak<Connection>>, target: &Target) -> Result<Arc<Connection>> {
+    let mut held = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(connection) = held.upgrade().filter(|connection| !connection.is_closed()) {
+        return Ok(connection);
+    }
+    let connection = Arc::new(block_on(target.builder().build())?);
+    *held = Arc::downgrade(&connection);
+    Ok(connection)
+}
+
 /// A connection to the system bus, the session bus or a bus at an address.
 ///
-/// Cheap to clone: clones share the connection.
+/// Cheap to clone: clones share the connection. [`Bus::system`] and [`Bus::session`] of one library share it too; [`Bus::serve`]
+/// and [`Bus::at`] make connections of their own.
 #[derive(Clone, Debug)]
 pub struct Bus {
-    connection: Connection,
+    connection: Arc<Connection>,
     target: Target,
 }
 
@@ -96,7 +121,11 @@ impl Bus {
     }
 
     fn open(target: Target) -> Result<Self> {
-        let connection = block_on(target.builder().build())?;
+        let connection = match &target {
+            Target::System => shared(&SYSTEM, &target)?,
+            Target::Session => shared(&SESSION, &target)?,
+            Target::Address(_) => Arc::new(block_on(target.builder().build())?),
+        };
         Ok(Self { connection, target })
     }
 
@@ -129,7 +158,7 @@ impl Bus {
         );
         match built {
             Ok(connection) => Ok(Some(Self {
-                connection,
+                connection: Arc::new(connection),
                 target: self.target.clone(),
             })),
             Err(zbus::Error::NameTaken) => Ok(None),
@@ -270,7 +299,28 @@ impl Bus {
 
     /// A [`Watch`] that fires on every signal matching one of `rules`.
     pub fn watch(&self, rules: &[SignalRule]) -> Result<Watch> {
-        Watch::start(&self.connection, rules)
+        Watch::start(&[(&*self.connection, rules)], None)
+    }
+
+    /// [`Bus::watch`], and `notify` is called on the watch's thread for each signal as well: a reader that waits for other things too
+    /// (a queue of commands) is woken by it, where it would otherwise look at the watch every few hundred milliseconds. `notify` only
+    /// hands the news on; it does not call back into the bus.
+    pub fn watch_notify(
+        &self,
+        rules: &[SignalRule],
+        notify: impl Fn() + Send + 'static,
+    ) -> Result<Watch> {
+        Watch::start(&[(&*self.connection, rules)], Some(Box::new(notify)))
+    }
+
+    /// A [`Watch`] over several groups of rules, with one thread for all of them: [`Watch::wait_groups`] says which groups heard a
+    /// signal.
+    pub fn watch_groups(&self, groups: &[Vec<SignalRule>]) -> Result<Watch> {
+        let groups: Vec<_> = groups
+            .iter()
+            .map(|rules| (&*self.connection, rules.as_slice()))
+            .collect();
+        Watch::start(&groups, None)
     }
 }
 
@@ -335,25 +385,46 @@ impl SignalRule {
 /// backend reads may have changed; read the snapshot again then. Dropping the
 /// watch ends its thread.
 ///
-/// A signal is a hint, not a diff: a burst of signals is one notification.
+/// A signal is a hint, not a diff: a burst of signals is one notification. A
+/// watch made of several groups of rules ([`Bus::watch_groups`]) says which
+/// groups heard something ([`Watch::wait_groups`]), so a reader that follows
+/// several services with one thread reads only the one that changed.
 pub struct Watch {
-    changed: Receiver<()>,
+    changed: Receiver<u64>,
     _stop: async_channel::Sender<()>,
 }
 
+/// A [`Watch`] over groups of rules that may belong to different buses (the system bus's services and a signal of the session bus),
+/// with one thread for all of them. Group `n` is `groups[n]`; [`Watch::wait_groups`] says which heard a signal.
+pub fn watch_across(groups: &[(&Bus, Vec<SignalRule>)]) -> Result<Watch> {
+    let groups: Vec<_> = groups
+        .iter()
+        .map(|(bus, rules)| (&*bus.connection, rules.as_slice()))
+        .collect();
+    Watch::start(&groups, None)
+}
+
+/// The most groups of rules one watch can tell apart.
+pub const MOST_GROUPS: usize = 64;
+
 impl Watch {
-    fn start(connection: &Connection, rules: &[SignalRule]) -> Result<Self> {
-        let (send, changed) = channel::<()>();
+    fn start(groups: &[(&Connection, &[SignalRule])], notify: Option<Notify>) -> Result<Self> {
+        if groups.len() > MOST_GROUPS {
+            return Err(Error::invalid("a watch tells at most 64 groups apart"));
+        }
+        let (send, changed) = channel::<u64>();
         let (stop, stopped) = async_channel::bounded::<()>(1);
         let mut streams = Vec::new();
-        for rule in rules {
-            let rule = rule.to_rule()?;
-            let stream = block_on(MessageStream::for_match_rule(rule, connection, None))?;
-            streams.push(stream);
+        for (group, (connection, rules)) in groups.iter().enumerate() {
+            for rule in *rules {
+                let rule = rule.to_rule()?;
+                let stream = block_on(MessageStream::for_match_rule(rule, connection, None))?;
+                streams.push((1_u64 << group, stream));
+            }
         }
         std::thread::Builder::new()
             .name("bingux-system-watch".into())
-            .spawn(move || forward(streams, send, stopped))
+            .spawn(move || forward(streams, send, stopped, notify))
             .map_err(Error::from)?;
         Ok(Self {
             changed,
@@ -368,7 +439,7 @@ impl Watch {
         interval: Duration,
         mut read: impl FnMut() -> T + Send + 'static,
     ) -> Self {
-        let (send, changed) = channel::<()>();
+        let (send, changed) = channel::<u64>();
         let (stop, stopped) = async_channel::bounded::<()>(1);
         std::thread::spawn(move || {
             let mut last = read();
@@ -377,7 +448,7 @@ impl Watch {
                 let now = read();
                 if now != last {
                     last = now;
-                    if send.send(()).is_err() {
+                    if send.send(1).is_err() {
                         return;
                     }
                 }
@@ -392,12 +463,21 @@ impl Watch {
     /// Wait up to `timeout` for a change. Everything that arrived meanwhile
     /// counts as one.
     pub fn wait(&self, timeout: Duration) -> bool {
+        self.wait_groups(timeout) != 0
+    }
+
+    /// Wait up to `timeout` for a change, and answer which groups of rules
+    /// heard one: bit `n` is the `n`th group of [`Bus::watch_groups`] (a
+    /// watch of one group of rules is bit 0). 0 when the time ran out.
+    pub fn wait_groups(&self, timeout: Duration) -> u64 {
         match self.changed.recv_timeout(timeout) {
-            Ok(()) => {
-                while self.changed.try_recv().is_ok() {}
-                true
+            Ok(mut heard) => {
+                while let Ok(more) = self.changed.try_recv() {
+                    heard |= more;
+                }
+                heard
             }
-            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => false,
+            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => 0,
         }
     }
 
@@ -407,14 +487,23 @@ impl Watch {
     }
 }
 
-fn forward(streams: Vec<MessageStream>, send: Sender<()>, stopped: async_channel::Receiver<()>) {
+/// What a watch calls for each signal besides telling its reader.
+type Notify = Box<dyn Fn() + Send>;
+
+type Tagged = std::pin::Pin<Box<dyn futures_lite::Stream<Item = u64> + Send>>;
+
+fn forward(
+    streams: Vec<(u64, MessageStream)>,
+    send: Sender<u64>,
+    stopped: async_channel::Receiver<()>,
+    notify: Option<Notify>,
+) {
     use futures_lite::StreamExt;
     use futures_lite::future::or;
     block_on(async move {
-        let mut merged: std::pin::Pin<Box<dyn futures_lite::Stream<Item = ()> + Send>> =
-            Box::pin(futures_lite::stream::pending());
-        for stream in streams {
-            let mapped = stream.filter_map(|message| message.ok().map(|_| ()));
+        let mut merged: Tagged = Box::pin(futures_lite::stream::pending());
+        for (bit, stream) in streams {
+            let mapped = stream.filter_map(move |message| message.ok().map(|_| bit));
             merged = Box::pin(futures_lite::stream::race(merged, mapped));
         }
         loop {
@@ -424,9 +513,12 @@ fn forward(streams: Vec<MessageStream>, send: Sender<()>, stopped: async_channel
             })
             .await;
             match next {
-                Some(()) => {
-                    if send.send(()).is_err() {
+                Some(bit) => {
+                    if send.send(bit).is_err() {
                         return;
+                    }
+                    if let Some(notify) = &notify {
+                        notify();
                     }
                 }
                 None => return,

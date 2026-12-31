@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::thread;
+use std::time::Duration;
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
@@ -34,12 +35,27 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 const MIN_WORKERS: usize = 4;
 const MAX_WORKERS: usize = 8;
 
+/// How long a worker waits for another job before it ends. A window that has
+/// loaded its pages has no worker left; the next job starts one. The shell
+/// loads this library once for each of its plugins, and a pool that kept its
+/// threads would hold up to eight for every one of them, asleep.
+const IDLE_LIFE: Duration = Duration::from_secs(10);
+
 /// The shared queue. Idle workers sleep on `READY`; nothing here polls.
-static QUEUE: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    jobs: VecDeque::new(),
+    workers: 0,
+    idle: 0,
+});
 static READY: Condvar = Condvar::new();
 
-/// Starts the workers the first time a job is submitted.
-static WORKERS: LazyLock<()> = LazyLock::new(start_workers);
+struct Pool {
+    jobs: VecDeque<Job>,
+    /// Workers that exist, busy or waiting.
+    workers: usize,
+    /// Workers that wait for a job, and have not yet been woken for one.
+    idle: usize,
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A job panic is caught before it can poison anything, so a poisoned lock
@@ -47,30 +63,36 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn start_workers() {
-    let count = thread::available_parallelism()
-        .map(NonZeroUsize::get)
-        .unwrap_or(MIN_WORKERS)
-        .clamp(MIN_WORKERS, MAX_WORKERS);
-    for index in 0..count {
-        let spawned = thread::Builder::new()
-            .name(format!("bingux-io-{index}"))
-            .spawn(worker);
-        if let Err(error) = spawned {
-            eprintln!("bingux-ui: could not start background worker {index}: {error}");
-        }
-    }
+/// How many workers the pool may have: one for each core, between
+/// [`MIN_WORKERS`] and [`MAX_WORKERS`].
+fn most_workers() -> usize {
+    static MOST: LazyLock<usize> = LazyLock::new(|| {
+        thread::available_parallelism()
+            .map(NonZeroUsize::get)
+            .unwrap_or(MIN_WORKERS)
+            .clamp(MIN_WORKERS, MAX_WORKERS)
+    });
+    *MOST
 }
 
 fn worker() {
     loop {
         let job = {
-            let mut queue = lock(&QUEUE);
+            let mut pool = lock(&POOL);
             loop {
-                if let Some(job) = queue.pop_front() {
+                if let Some(job) = pool.jobs.pop_front() {
                     break job;
                 }
-                queue = READY.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                pool.idle += 1;
+                let (held, waited) = READY
+                    .wait_timeout(pool, IDLE_LIFE)
+                    .unwrap_or_else(PoisonError::into_inner);
+                pool = held;
+                pool.idle = pool.idle.saturating_sub(1);
+                if waited.timed_out() && pool.jobs.is_empty() {
+                    pool.workers -= 1;
+                    return;
+                }
             }
         };
         // Jobs catch their own panics. This guard keeps the worker alive if one
@@ -80,8 +102,23 @@ fn worker() {
 }
 
 fn submit(job: Job) {
-    LazyLock::force(&WORKERS);
-    lock(&QUEUE).push_back(job);
+    let mut pool = lock(&POOL);
+    pool.jobs.push_back(job);
+    // A worker is started when more jobs wait than workers are waiting for
+    // one: two jobs submitted in a row find one idle worker, and the second
+    // needs another.
+    if pool.jobs.len() > pool.idle && pool.workers < most_workers() {
+        let index = pool.workers;
+        pool.workers += 1;
+        let spawned = thread::Builder::new()
+            .name(format!("bingux-io-{index}"))
+            .spawn(worker);
+        if let Err(error) = spawned {
+            pool.workers -= 1;
+            eprintln!("bingux-ui: could not start background worker {index}: {error}");
+        }
+    }
+    drop(pool);
     READY.notify_one();
 }
 
@@ -643,7 +680,6 @@ impl<T> Feed<T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
-    use std::time::Duration;
 
     /// A job submitted during a slide does not start until the slide settles,
     /// and then starts at once. Jobs submitted off a slide start at once.

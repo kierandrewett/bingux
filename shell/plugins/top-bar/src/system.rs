@@ -1,8 +1,11 @@
 //! The bar's system indicators that need a system service: network, Bluetooth, VPN, do not disturb, night light and power mode.
 //!
 //! `bingux-system` reads are blocking calls to a daemon or a program, so they run on one worker thread and reach the plugin
-//! thread through a queue the plugin drains on a short timer. The network is read the way the QML does it: `nmcli` every five
-//! seconds under a two second timeout, and an answer that is not a success is "unknown", which shows no icon.
+//! thread through a queue the plugin drains on a short timer. The worker sleeps until a service says it changed: one watch hears
+//! BlueZ, UPower and power-profiles-daemon, NetworkManager's link state and dconf's writer, and only the service that spoke is read
+//! again (the network the way the QML does it, with `nmcli` under a two second timeout, and an answer that is not a success is
+//! "unknown", which shows no icon). A slow read, once a minute (half a minute for the settings), is for a service that came onto the
+//! bus after the watch was made.
 
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Receiver;
@@ -17,13 +20,18 @@ use bingux_system::display::{Displays, GsettingsCli, NightLight};
 use bingux_system::network::NetworkManager;
 use bingux_system::power::Power;
 use bingux_system::vpn::Vpns;
+use bingux_system::{Bus, SignalRule};
 
 use crate::model::{Extra, Link};
 
-/// How often the services that cannot tell us of a change are read again.
-pub const POLL: Duration = Duration::from_secs(5);
-/// How often Bluetooth is read when nothing told us of a change.
-const BLUETOOTH_REFRESH: Duration = Duration::from_secs(30);
+/// How long the link (NetworkManager, through `nmcli`) and the power mode go without a read when no signal said they changed: the
+/// signals are the way to hear of a change, and this is for a service that came onto the bus after the watch was made.
+pub const POLL: Duration = Duration::from_secs(60);
+/// How long Bluetooth goes without a read when nothing told us of a change.
+const BLUETOOTH_REFRESH: Duration = Duration::from_secs(60);
+/// How long do not disturb and the night light go without a read when dconf said nothing: a settings backend that is not dconf
+/// (a keyfile) sends no signal.
+const SETTINGS_REFRESH: Duration = Duration::from_secs(30);
 
 /// A fresh reading of one service.
 #[derive(Clone, Debug, PartialEq)]
@@ -204,41 +212,90 @@ pub fn start(controls: Controls, wake: &LateWaker) -> Feed {
     Feed { receiver }
 }
 
+/// The groups of signals the worker hears, as the bits [`Watch::wait_groups`] answers with.
+const BLUETOOTH_CHANGED: u64 = 1;
+const POWER_CHANGED: u64 = 1 << 1;
+const LINK_CHANGED: u64 = 1 << 2;
+/// The desktop's settings (dconf) changed: do not disturb and the night light are read from them.
+const SETTINGS_CHANGED: u64 = 1 << 3;
+
+/// The settings daemon's own signal: dconf's writer says so after every write to the user's database.
+fn settings_signals() -> Vec<SignalRule> {
+    vec![SignalRule {
+        interface: Some("ca.desrt.dconf.Writer".into()),
+        member: Some("Notify".into()),
+        ..SignalRule::default()
+    }]
+}
+
 fn work(sender: &Outbox<Update>, controls: &Controls) {
     let bluetooth = Bluetooth::system().ok();
-    let bluetooth_watch = bluetooth.as_ref().and_then(|b| b.watch().ok());
     let power = Power::system().ok();
-    let power_watch = power.as_ref().and_then(|p| p.watch().ok());
     let displays = Displays::session().ok();
     let vpns = controls
         .vpn
         .then(|| Vpns::new(NetworkManager::system().ok()));
-    let mut bluetooth_due = Instant::now();
-    let mut last = Instant::now() - POLL;
+    // One watch for every service the worker follows, so one thread and one connection to each bus serve all of them. What a
+    // service tells is what is read again: nothing is read on a timer for a service that can say it changed.
+    let system = Bus::system().ok();
+    let session = (controls.dnd || controls.night_light)
+        .then(|| Bus::session().ok())
+        .flatten();
+    let mut groups = Vec::new();
+    for (bit, bus, rules) in [
+        (BLUETOOTH_CHANGED, &system, Bluetooth::signals()),
+        (POWER_CHANGED, &system, Power::signals()),
+        (LINK_CHANGED, &system, NetworkManager::link_signals()),
+        (SETTINGS_CHANGED, &session, settings_signals()),
+    ] {
+        if let Some(bus) = bus {
+            groups.push((bit, bus, rules));
+        }
+    }
+    // The bit of a group is its place in the list, so a bus that is missing leaves no hole to mistake for another group.
+    let watched: Vec<u64> = groups.iter().map(|(bit, _, _)| *bit).collect();
+    let watch = bingux_system::watch_across(
+        &groups
+            .iter()
+            .map(|(_, bus, rules)| (*bus, rules.clone()))
+            .collect::<Vec<_>>(),
+    )
+    .ok();
+    let heard = |mask: u64| {
+        watched
+            .iter()
+            .enumerate()
+            .filter(|(place, _)| mask & (1_u64 << *place) != 0)
+            .fold(0_u64, |all, (_, bit)| all | *bit)
+    };
+    let now = Instant::now();
+    let mut due = Due {
+        bluetooth: now,
+        link: now,
+        settings: now,
+        power: now,
+    };
+    let mut changed = BLUETOOTH_CHANGED | POWER_CHANGED | LINK_CHANGED | SETTINGS_CHANGED;
     loop {
         let now = Instant::now();
         let send = |update: Update| sender.send(update).is_ok();
-        if bluetooth.is_some() || bluetooth_watch.is_some() {
-            let changed = bluetooth_watch.as_ref().is_some_and(|w| w.changed());
-            if changed || now >= bluetooth_due {
-                bluetooth_due = now + BLUETOOTH_REFRESH;
-                let count = bluetooth
-                    .as_ref()
-                    .and_then(|b| b.state().ok())
-                    .and_then(|state| {
-                        state
-                            .adapter
-                            .filter(|adapter| adapter.powered)
-                            .map(|_| state.devices.iter().filter(|d| d.connected).count())
-                    });
-                if !send(Update::Bluetooth(count)) {
-                    return;
-                }
+        if bluetooth.is_some() && (changed & BLUETOOTH_CHANGED != 0 || now >= due.bluetooth) {
+            due.bluetooth = now + BLUETOOTH_REFRESH;
+            let count = bluetooth
+                .as_ref()
+                .and_then(|b| b.state().ok())
+                .and_then(|state| {
+                    state
+                        .adapter
+                        .filter(|adapter| adapter.powered)
+                        .map(|_| state.devices.iter().filter(|d| d.connected).count())
+                });
+            if !send(Update::Bluetooth(count)) {
+                return;
             }
         }
-        let power_changed = power_watch.as_ref().is_some_and(|w| w.changed());
-        if now.duration_since(last) >= POLL || power_changed {
-            last = now;
+        if changed & LINK_CHANGED != 0 || now >= due.link {
+            due.link = now + POLL;
             if !send(Update::Network(read_network())) {
                 return;
             }
@@ -252,6 +309,9 @@ fn work(sender: &Outbox<Update>, controls: &Controls) {
                     return;
                 }
             }
+        }
+        if changed & SETTINGS_CHANGED != 0 || now >= due.settings {
+            due.settings = now + SETTINGS_REFRESH;
             if controls.dnd {
                 let on = bingux_system::display::Gsettings::get(
                     &GsettingsCli,
@@ -275,18 +335,45 @@ fn work(sender: &Outbox<Update>, controls: &Controls) {
                     return;
                 }
             }
-            if controls.power {
-                let profile = power
-                    .as_ref()
-                    .and_then(|p| p.profiles().ok())
-                    .map(|profiles| profiles.active);
-                if !send(Update::Power(profile)) {
-                    return;
-                }
+        }
+        if controls.power && (changed & POWER_CHANGED != 0 || now >= due.power) {
+            due.power = now + POLL;
+            let profile = power
+                .as_ref()
+                .and_then(|p| p.profiles().ok())
+                .map(|profiles| profiles.active);
+            if !send(Update::Power(profile)) {
+                return;
             }
         }
-        std::thread::sleep(Duration::from_secs(1));
+        // Asleep until a service says it changed, or until the next read that no signal can ask for is due.
+        let next = [
+            bluetooth.is_some().then_some(due.bluetooth),
+            Some(due.link),
+            (controls.dnd || controls.night_light).then_some(due.settings),
+            controls.power.then_some(due.power),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(now + POLL);
+        let wait = next.saturating_duration_since(Instant::now());
+        changed = match &watch {
+            Some(watch) => heard(watch.wait_groups(wait)),
+            None => {
+                std::thread::sleep(wait);
+                0
+            }
+        };
     }
+}
+
+/// When each service is next read though no signal asked for it.
+struct Due {
+    bluetooth: Instant,
+    link: Instant,
+    settings: Instant,
+    power: Instant,
 }
 
 #[cfg(test)]
