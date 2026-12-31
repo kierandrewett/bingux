@@ -16,11 +16,8 @@ use crate::snapshot::Snapshot;
 use crate::style::*;
 use crate::theme::{Scheme, SharedTokens, Tokens};
 
-/// The wall time of a frame, longer than the clock's 34 ms tick cap.
-const STEP: Duration = Duration::from_millis(40);
-/// The clock's speed that makes a capped 34 ms tick 16.5 ms, cut to 16: every
-/// frame moves every animation by exactly 16 ms.
-const SPEED: f32 = 0.4853;
+/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+const STEP: Duration = Duration::from_millis(16);
 const SIZE: (f32, f32) = (120.0, 80.0);
 /// The frames a morph of [`MOVE_MS`] needs, and a few more.
 const FRAMES: usize = (MOVE_MS as usize).div_ceil(16) + 4;
@@ -64,13 +61,13 @@ impl Component for Scene {
 fn shot(scene: Scene) -> Snapshot {
     let mut shot = Snapshot::new(move || scene.clone().into(), SIZE);
     shot.settle(Duration::from_millis(300));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     shot
 }
 
 /// One frame: the same 16 ms of animation every time.
 fn frame(shot: &mut Snapshot) {
-    shot.runner().poll_n(STEP, 1);
+    shot.advance(STEP);
 }
 
 fn flip(shot: &mut Snapshot) {
@@ -341,7 +338,7 @@ fn record(name: &str, flips: &[usize], frames: usize, hover: bool) {
         6.0,
     );
     shot.settle(Duration::from_millis(300));
-    shot.runner().animation_clock().set_speed(SPEED);
+    shot.use_manual_time();
     if hover {
         // The runner's pointer units are physical pixels at this scale.
         let (area, _) = button(&mut shot);

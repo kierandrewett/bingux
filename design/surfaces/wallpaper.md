@@ -94,8 +94,11 @@ next one reaches the desktop while that card still fades out and opens the menu 
 the plugin turn that starts the fade (a fading card's catcher lets presses through). The catcher is a node of the plugin, so a
 press that the compositor routes before the plugin has handled the release before it still lands on the catcher and opens
 nothing; that is one plugin turn, far shorter than the time between two clicks of a person. A right press that reaches the
-desktop while the menu is still being opened closes it. The small root that asks for the menu is made at the first right press
-and kept, so the card it drew is kept between opens too.
+desktop while the menu is still being opened closes it. The card opens with its corner under the pointer, so a click at the same
+place lands on the card's own rectangle, at the corner its rounding cuts away: the host takes a press or release there as an
+outside click (`Shell::on_cut_corner`, for every menu card), so the second click at one place closes the menu and the third
+opens it again. The small root that asks for the menu is made at the first right press and kept, so the card it drew is kept
+between opens too.
 
 The menu goes when another plugin's panel opens (`bingux.panel.opened`; `design/shell.md`, "Decisions"): each output's catcher
 dismisses its menu on its next turn, as an outside press does. The desktop menu emits no panel event itself. The QML's

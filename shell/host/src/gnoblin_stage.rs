@@ -7,15 +7,16 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
+use gnoblin::hooks::FramePhase;
 use gnoblin::stdlib::Desks;
 use gnoblin::stdlib::prelude::*;
-use gnoblin::tree::{
-    Effect, EffectKind, Node, NodeId, Pixels, PluginValue, ProgramPass, Timing, Value,
-};
+use gnoblin::tree::{Effect, EffectKind, Node, NodeId, Pixels, PluginValue, Timing, Value};
 use gnoblin::{CoreError, ErrorKind, Gnoblin, Host, LogLevel, Subscription};
 
 use crate::log::Say;
+use crate::pace::Pace;
 use crate::stage::{
     Event, Fx, GrabId, GrabScope, Level, Nid, NodeEvent, OutputInfo, Picture, Result, Stage,
     StageError, Timed, Val,
@@ -60,6 +61,10 @@ pub struct GnoblinStage {
     desks: Option<Desks>,
     /// Whether the compositor refused a list with a shader pass in it, so no list is sent with one again.
     programs_refused: bool,
+    /// When the compositor presents frames, for [`Stage::pace`].
+    pace: Arc<Pace>,
+    /// The frame hook that feeds `pace`; it ends with the stage.
+    _frames: Option<Subscription>,
 }
 
 impl GnoblinStage {
@@ -165,6 +170,19 @@ impl GnoblinStage {
                     .map(|stem| stem.to_string_lossy().into_owned())
             })
             .unwrap_or_default();
+        // What the compositor says of each frame it presents: where the next ones fall. The hook runs on the compositor thread for
+        // the frames it draws, stores two numbers and asks for no frame. A core without frame hooks leaves the host as it was.
+        let pace = Arc::new(Pace::default());
+        let frames = {
+            let pace = Arc::clone(&pace);
+            host.frame_hook(None, move |frame| {
+                if frame.phase == FramePhase::Presented {
+                    pace.note(frame.time_ns, frame.refresh_ns);
+                }
+                false
+            })
+            .ok()
+        };
         Ok(Self {
             g: g.clone(),
             host,
@@ -179,6 +197,8 @@ impl GnoblinStage {
             seat,
             desks: None,
             programs_refused: false,
+            pace,
+            _frames: frames,
         })
     }
 
@@ -302,17 +322,7 @@ fn effect(fx: &Fx) -> Effect {
             colour: colour.hex(),
             ..Effect::new(EffectKind::Background)
         },
-        Fx::Program { passes, pad } => Effect::program(
-            passes
-                .iter()
-                .map(|pass| ProgramPass {
-                    downscale: pass.downscale,
-                    params: pass.params.clone(),
-                    ..ProgramPass::new(&pass.source, &pass.first)
-                })
-                .collect(),
-            *pad,
-        ),
+        Fx::Blur(plan) => Effect::blur(plan),
     }
 }
 
@@ -423,6 +433,7 @@ impl Stage for GnoblinStage {
                     Val::Text(value) => held.set(property, value),
                     Val::Node(value) => held.set(property, NodeId(value.0)),
                     Val::List(value) => held.set(property, value),
+                    Val::Texts(value) => held.set(property, gnoblin::tree::Value::Texts(value)),
                 };
                 written.map_err(|e| fail_on_nodes(property, &e))
             });
@@ -435,6 +446,8 @@ impl Stage for GnoblinStage {
     }
 
     fn set_timed(&mut self, node: Nid, property: &str, value: f64, timing: &Timed) -> Result<()> {
+        #[cfg(feature = "embed")]
+        bingux_ui::motion::log_effect(node.0, property, timing.seconds);
         timed(|| {
             let timing = Timing {
                 seconds: timing.seconds,
@@ -457,6 +470,8 @@ impl Stage for GnoblinStage {
         value: &[f64],
         timing: &Timed,
     ) -> Result<()> {
+        #[cfg(feature = "embed")]
+        bingux_ui::motion::log_effect(node.0, property, timing.seconds);
         timed(|| {
             let timing = Timing {
                 seconds: timing.seconds,
@@ -474,7 +489,7 @@ impl Stage for GnoblinStage {
 
     fn set_effects(&mut self, node: Nid, effects: &[Fx]) -> Result<()> {
         timed(|| {
-            let program = |fx: &&Fx| matches!(fx, Fx::Program { .. });
+            let program = |fx: &&Fx| matches!(fx, Fx::Blur(_));
             let wants_programs = effects.iter().any(|fx| program(&fx));
             if wants_programs && !self.programs_refused {
                 let all: Vec<Effect> = effects.iter().map(effect).collect();
@@ -656,5 +671,9 @@ impl Stage for GnoblinStage {
             Level::Warn => LogLevel::Warn,
         };
         self.host.say(level, message);
+    }
+
+    fn pace(&self) -> Option<Arc<Pace>> {
+        Some(Arc::clone(&self.pace))
     }
 }

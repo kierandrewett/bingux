@@ -232,10 +232,11 @@ impl Component for HistoryCard {
             }
         });
 
+        // No `.offset(shown)` here: the card moves inside the tree (`offset_x` below), its window and the pointer's coordinates in
+        // it stay put, so the drag is already measured from where it began. `offset` is for a card whose window moves.
         let card = self
             .card
             .clone()
-            .offset(shown)
             .on_dismiss(move |()| {
                 let current = *slide.peek();
                 if !matches!(current, Slide::Leaving(_) | Slide::Gone) {
@@ -491,6 +492,7 @@ impl Component for NotificationHistory {
                     .height(Size::auto())
                     .max_height(Size::px(max))
                     .show_scrollbar(true)
+                    .wheel_steps(super::notification_list::notification_wheel_steps())
                     .child(sliding)
                     .into_element(),
                 None => sliding.into_element(),

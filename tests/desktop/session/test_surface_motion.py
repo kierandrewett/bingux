@@ -4,7 +4,7 @@
 out over 120 ms leaving its scale where it is, and, when the card is shown again while it fades out, runs on to full from the
 opacity and scale it has (`ShellPopup.qml:121-169`, `Theme.qml:236-238`). These tests open and close the real cards with real input
 while the frame recorder (`bxdesktop.frames`) keeps every frame, read the card's opacity and width out of each frame
-(`bxdesktop.motion`), and hold them to that curve: one request, a close that interrupts an open, and an open that interrupts a close.
+(`bxdesktop.reveal`), and hold them to that curve: one request, a close that interrupts an open, and an open that interrupts a close.
 
 A card is read as it is drawn over the blank desktop: its opacity is the share of its own change that the frame has, and its width
 the span of columns the frame changes. The delay between a request and the first frame of its motion is not the curve's (the
@@ -23,7 +23,7 @@ from typing import Callable
 
 import numpy as np
 import pytest
-from bxdesktop import Session, motion
+from bxdesktop import Session, reveal
 
 # The sessions are the other modules' own, started the way their tests start them.
 from test_control_centre import (  # noqa: F401
@@ -72,9 +72,9 @@ class Card:
     close_card: Callable[[], None]
     region: tuple[int, int, int, int]
     # The seconds the card takes to open and to close in the QML, and the scale it opens from.
-    opens: float = motion.OPEN_SECONDS
-    closes: float = motion.CLOSE_SECONDS
-    from_scale: float = motion.FROM_SCALE
+    opens: float = reveal.OPEN_SECONDS
+    closes: float = reveal.CLOSE_SECONDS
+    from_scale: float = reveal.FROM_SCALE
     up: bool = False
     # Whether the card's top edge holds still while it grows (false for a card that grows about its middle).
     top_holds: bool = True
@@ -114,7 +114,7 @@ def play(card: Card, steps: list[tuple[float, str]], tail: float = 3.0):
     recorder = card.session.frame_recorder()
     recorder.limit = 200
     recorder.start()
-    requests: list[motion.Request] = []
+    requests: list[reveal.Request] = []
     began = ended = 0.0
     try:
         time.sleep(0.3)
@@ -125,7 +125,7 @@ def play(card: Card, steps: list[tuple[float, str]], tail: float = 3.0):
                 began = before
             (card.show if what == "show" else card.hide)()
             ended = time.monotonic()
-            requests.append(motion.Request((before + ended) / 2, 1.0 if what == "show" else 0.0))
+            requests.append(reveal.Request((before + ended) / 2, 1.0 if what == "show" else 0.0))
         time.sleep(tail)
     finally:
         frames = recorder.stop()
@@ -176,9 +176,9 @@ def fitted(card: Card, readings, requests, span, start_up: bool) -> Fit:
 
 
 def _simulate_each(requests, delays, times, card: Card, start_up: bool):
-    """`motion.simulate` with a delay of its own for each request: each request is moved by its delay and played at none."""
-    shifted = [motion.Request(r.at + d, r.to) for r, d in zip(requests, delays, strict=True)]
-    return motion.simulate(
+    """`reveal.simulate` with a delay of its own for each request: each request is moved by its delay and played at none."""
+    shifted = [reveal.Request(r.at + d, r.to) for r, d in zip(requests, delays, strict=True)]
+    return reveal.simulate(
         shifted, 0.0, times, open_seconds=card.opens, close_seconds=card.closes, from_scale=card.from_scale, up=start_up
     )
 
@@ -204,7 +204,7 @@ class Run:
 
     @property
     def part_way(self) -> int:
-        return len(motion.in_motion(self.fit.inside))
+        return len(reveal.in_motion(self.fit.inside))
 
 
 def a_run(card: Card, label: str, steps, rest, start_up: bool, steer=None, enough=None) -> list[Run]:
@@ -225,7 +225,7 @@ def a_run(card: Card, label: str, steps, rest, start_up: bool, steer=None, enoug
         played = [(pause if number == 1 else wait, what) for number, (wait, what) in enumerate(steps)]
         card.settle(start_up)
         frames, requests, span = play(card, played)
-        readings = motion.read(frames, blank, final, card.region)
+        readings = reveal.read(frames, blank, final, card.region)
         runs.append(Run(readings, requests, span, fitted(card, readings, requests, span, start_up)))
         report(card, f"{label}-{attempt}", runs[-1].fit)
         if enough(runs):
@@ -356,7 +356,7 @@ def cards():
 def test_a_card_opens_by_fading_and_growing_along_the_popup_curve(card: Card):
     rest = card.rest()
     blank, final = rest
-    rest_width = motion.width_of(final, blank, card.region)
+    rest_width = reveal.width_of(final, blank, card.region)
     runs = a_run(card, "open", [(0.2, "show")], rest, start_up=False)
     part = sum(run.part_way for run in runs)
     assert part >= PART_WAY, (
@@ -371,7 +371,7 @@ def test_a_card_opens_by_fading_and_growing_along_the_popup_curve(card: Card):
         assert fit.inside and fit.inside[-1].opacity > 0.95, "the card ends whole"
         width_ratio_ok(card, run.readings, rest_width, (run.span[0] - 0.4, run.span[1] + 4.0))
         # It grows: a frame well short of whole is narrower than the card at rest (a card that only faded would be as wide).
-        widths = [r.width / rest_width for r in motion.in_motion(fit.inside) if r.width is not None and r.opacity < 0.7]
+        widths = [r.width / rest_width for r in reveal.in_motion(fit.inside) if r.width is not None and r.opacity < 0.7]
         if widths:
             assert min(widths) < 1.0 - WIDTH_SLACK / 3, f"{card.name}: the card fades without growing: {widths}"
         # It grows about its top edge: no frame that shows it has its top anywhere but where it ends.
@@ -384,7 +384,7 @@ def test_a_card_opens_by_fading_and_growing_along_the_popup_curve(card: Card):
 def test_a_card_closes_by_fading_and_keeps_its_scale(card: Card):
     rest = card.rest()
     blank, final = rest
-    rest_width = motion.width_of(final, blank, card.region)
+    rest_width = reveal.width_of(final, blank, card.region)
     runs = a_run(card, "close", [(0.2, "hide")], rest, start_up=True)
     assert sum(run.part_way for run in runs) >= 1, f"{card.name}: no recording shows the card part way out"
     for run in runs:
@@ -465,7 +465,7 @@ def test_an_open_in_the_middle_of_a_close_runs_on_from_the_opacity_the_card_has(
     """Shown again while it fades out: no second card, and the opacity goes up from where it stood, never from nothing."""
     rest = card.rest()
     blank, final = rest
-    rest_width = motion.width_of(final, blank, card.region)
+    rest_width = reveal.width_of(final, blank, card.region)
     runs = a_run(
         card,
         "close-then-open",

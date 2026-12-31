@@ -7,12 +7,17 @@
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::Curve;
+use bingux_ui::wheel::WheelStep;
 
 use crate::dock::{Dock, MENU_PREPARE};
 use crate::effects::{Effect, FolderCard, Intent, Place};
 use crate::folders;
 use crate::layout::{self, DRAG_THRESHOLD};
 use crate::motion::{Animated, sooner};
+
+/// The wheel over the dock scrolls a row that overflows by `angleDelta`, 120 px a notch, a touchpad's delta as it is
+/// (`Dock.qml:2019`, `:2445`).
+const DOCK_WHEEL: WheelStep = WheelStep::pixels(120.0);
 
 /// A button of the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -886,12 +891,12 @@ impl Dock {
     /// The wheel over the dock: it scrolls a row that overflows, else cycles the windows of the app under it
     /// (`onWheel`, throttled to one turn in 140 ms).
     pub fn wheel(&mut self, x: f64, y: f64, dx: f64, dy: f64, now: Instant) {
-        // The wheel's own unit is libinput's 15 per notch; the QML read Qt's 120.
         let raw = if dy != 0.0 { dy } else { dx };
         if raw == 0.0 {
             return;
         }
-        let delta = -raw * 8.0;
+        // Positive is the wheel turned away from the person, as the QML's `angleDelta` is; the axis is positive down.
+        let delta = -DOCK_WHEEL.units_for_notches(bingux_shell_host::content::notches(raw));
         if self.scroll_row(delta, now) {
             return;
         }

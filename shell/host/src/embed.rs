@@ -24,7 +24,7 @@ use bingux_ui::embed::{
     resolve_popup,
 };
 
-use crate::blur::Blur;
+use crate::Blur;
 use crate::content::{
     Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase,
 };
@@ -34,9 +34,6 @@ use crate::place::Rect;
 use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
 use crate::stage::{Nid, OutputInfo, Rgba};
 use crate::worker::Worker;
-
-/// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
-const SCROLL_PER_NOTCH: f64 = 15.0;
 
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
@@ -296,7 +293,7 @@ impl EmbedContent {
     }
 
     /// Makes the look of the node this content draws in a function of the appearance: the host writes it when the content is
-    /// attached ([`Content::attached`]: a popup's content is attached by the host, a surface's by its factory) and writes it again,
+    /// attached ([`Content::attached`], which the host calls for every surface and popup) and writes it again,
     /// in the turn that gives the root the new scheme or accent, whenever the look it gives has changed. The content hands the
     /// node's look to nobody else: a plugin never keeps an appearance of its own to draw a look from.
     pub fn follow_look(&mut self, look: impl Fn(&Appearance, &Caps) -> Look + 'static) {
@@ -415,6 +412,13 @@ impl Content for EmbedContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, _caps: &Caps) {
         self.root.resize((width as f32, height as f32));
         self.root.set_scale(scale);
+        // The host calls this for every buffer it makes for the content, and owes the compositor the whole of it. A root that
+        // is shown again in a new buffer of the size and scale it had reports no change from either call above, and its next
+        // frame would be empty: the new buffer would stay blank. A kept popup root with a frame saved for it puts that frame
+        // in the buffer instead (`render`).
+        if self.restore.is_none() {
+            self.root.invalidate();
+        }
     }
 
     fn input(&mut self, input: &Input) {
@@ -444,8 +448,8 @@ impl Content for EmbedContent {
                 self.root.scroll(
                     *x as f32,
                     *y as f32,
-                    -dx / SCROLL_PER_NOTCH,
-                    -dy / SCROLL_PER_NOTCH,
+                    -crate::content::notches(*dx),
+                    -crate::content::notches(*dy),
                     ScrollUnit::Notches,
                     ScrollPhase::None,
                 );
@@ -479,6 +483,9 @@ impl Content for EmbedContent {
 
     fn tick(&mut self, now: Instant) {
         self.take_appearance();
+        // A frame a refresh after the last, a little less so that one that began late in its refresh still gets the next.
+        self.root
+            .set_frame_interval(crate::pace::thread_refresh().map(|refresh| refresh * 3 / 4));
         self.root.tick(now);
         if let Some(popups) = &self.popups {
             popups.inner.prune(now);
