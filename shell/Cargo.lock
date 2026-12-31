@@ -485,6 +485,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bingux-shell-desktop-items"
+version = "0.1.0"
+dependencies = [
+ "bingux-shell-host",
+ "bingux-ui",
+ "gnoblin",
+ "gnoblin-proto",
+ "gnoblin-testkit",
+ "gnoblin-tree-client",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bingux-shell-dock"
 version = "0.1.0"
 dependencies = [

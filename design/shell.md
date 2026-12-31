@@ -80,7 +80,7 @@ Every `.qml` and `.js` file under `shell/bingux` and `distro/installer/shell` (2
 path" means the QML had no way to reach the feature; "Gnoblin SDK gap" names the API that is missing. Helpers (`.py` files) are
 not listed.
 
-What runs where: the desktop session's surfaces are the plugins in `shell/plugins` (`wallpaper`, `top-bar`, `control-centre`,
+What runs where: the desktop session's surfaces are the plugins in `shell/plugins` (`wallpaper`, `desktop-items`, `top-bar`, `control-centre`,
 `dock`, `notifications`, `osd`, `search`, `switcher`, `sidebar`, `window-tools`, `window-frames`, `capture`, `emoji`), with
 `shell/panes` holding the metrics and calendar views the bar and the sidebar share. The lock screen is the client `shell/lock`
 and the bsm greeter the client `shell/greeter`; both draw with the `bingux_ui::desktop::session_*` components. The installer
