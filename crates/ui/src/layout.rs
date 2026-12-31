@@ -25,7 +25,30 @@ pub fn spacer() -> Rect {
 
 /// A 1 px hairline in the separator colour, as between panes.
 pub fn divider(tokens: &Tokens) -> Rect {
-    rect().tw(tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)])
+    divider_in(tokens, Paint::Separator)
+}
+
+/// A 1 px hairline across the width in `paint`: the separator colour between panes, the bar's divider on a desktop surface.
+pub fn divider_in(tokens: &Tokens, paint: Paint) -> Rect {
+    rect().tw(tokens, &[w_full(), h(Dim::Hairline), bg(paint)])
+}
+
+/// A 1 px hairline down the height in the separator colour, as between side-by-side panes.
+pub fn vertical_divider(tokens: &Tokens) -> Rect {
+    vertical_divider_in(tokens, Paint::Separator)
+}
+
+/// A 1 px hairline down the height in `paint`.
+pub fn vertical_divider_in(tokens: &Tokens, paint: Paint) -> Rect {
+    rect().tw(tokens, &[w(Dim::Hairline), h_full(), bg(paint)])
+}
+
+/// The short vertical hairline between two entries of a bar, a toolbar group or the halves of a split button (5 units high).
+pub fn tick_divider(tokens: &Tokens) -> Rect {
+    rect().tw(
+        tokens,
+        &[w(Dim::Hairline), h(Dim::Box5), bg(Paint::Separator)],
+    )
 }
 
 /// A box holding free content: the shared box with 16 px padding.

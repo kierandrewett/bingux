@@ -13,6 +13,7 @@ use freya::prelude::*;
 
 use super::direction::use_direction;
 use crate::component::ComponentName;
+use crate::layout::vertical_divider;
 use crate::motion::Focusable;
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -145,7 +146,7 @@ impl Component for SplitPane {
                     &tokens,
                     &[items(Align::Center), justify(Align::Center), lit],
                 )
-                .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+                .child(crate::layout::divider(&tokens))
         } else {
             rect()
                 .width(Size::px(HIT_PX))
@@ -154,7 +155,7 @@ impl Component for SplitPane {
                     &tokens,
                     &[items(Align::Center), justify(Align::Center), lit],
                 )
-                .child(rect().tw(&tokens, &[h_full(), w(Dim::Hairline), bg(Paint::Separator)]))
+                .child(vertical_divider(&tokens))
         };
         let divider = hit
             .a11y_id(a11y_id)

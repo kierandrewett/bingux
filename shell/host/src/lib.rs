@@ -51,6 +51,8 @@ pub mod stage;
 pub mod stall;
 pub mod text_input;
 pub mod timing;
+#[cfg(feature = "embed")]
+pub mod tooltip;
 pub mod worker;
 
 pub use chores::Chores;

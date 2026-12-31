@@ -20,6 +20,7 @@ use super::model::{Block, Kind, Mark, Pos, Selection, Style};
 use crate::component::ComponentName;
 use crate::desktop::{paint, popup_card, symbolic_icon};
 use crate::input::held_modifiers;
+use crate::layout::divider_in;
 use crate::style::desktop::{DESK_CAPTION, DESK_SMALL, DESK_TEXT};
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -776,10 +777,7 @@ impl RichEditorView {
                 .on_sized(move |event: Event<SizedEventData>| {
                     record(&handle, index, &event, layout_changed)
                 })
-                .child(rect().width(Size::fill()).tw(
-                    tokens,
-                    &[h(Dim::Hairline), fill(DeskPaint::BarDivider.color(tokens))],
-                ))
+                .child(divider_in(tokens, Paint::Desk(DeskPaint::BarDivider)))
                 .into_element();
         }
         let paragraph =

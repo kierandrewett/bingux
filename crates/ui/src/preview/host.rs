@@ -23,6 +23,7 @@ use super::mode::Mode;
 use super::subject::{Resolved, resolve};
 use super::viewers::{self, Placeholder};
 use crate::component::ComponentName;
+use crate::layout::{divider, vertical_divider};
 use crate::motion::{MOVE_MS, use_tween};
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -104,11 +105,7 @@ impl Component for PreviewHost {
             .a11y_focusable(true)
             .tw(&tokens, &[flex_col(), grow_children(), w_full(), h_full()])
             .maybe_child(header)
-            .maybe_child(
-                (self.mode != Mode::Window).then(|| {
-                    rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)])
-                }),
-            )
+            .maybe_child((self.mode != Mode::Window).then(|| divider(&tokens)))
             .child(match &self.source {
                 Some(source) => Element::from(Subject {
                     source: source.clone(),
@@ -210,7 +207,7 @@ impl Component for Subject {
                     .width(Size::px(panel_width * slide))
                     .height(Size::fill())
                     .tw(&tokens, &[flex_row(), clip()])
-                    .child(rect().tw(&tokens, &[w(Dim::Hairline), h_full(), bg(Paint::Separator)]))
+                    .child(vertical_divider(&tokens))
                     .child(
                         rect()
                             .width(Size::px(panel_width))

@@ -7,7 +7,7 @@ use crate::component::ComponentName;
 
 use super::symbolic::symbolic_icon;
 use crate::controls::path_label::text_width;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_pressable};
 use crate::controls::{Segmented, Switch};
 use crate::focus::use_takes_hand_off;
 use crate::motion::Focusable;
@@ -247,17 +247,15 @@ impl DeskButton {
 impl Component for DeskButton {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(self.enabled);
-        let press = use_press();
         let takes_focus = use_takes_hand_off(&self.text);
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
-        let down = enabled && pressing();
-        let over_it = enabled && hovering();
+        let down = enabled && pointer.pressing();
+        let over_it = enabled && pointer.hovering();
         let toned = self.tone != ButtonTone::Quiet && enabled;
 
         let accent = Paint::Accent.color(&tokens);
@@ -393,31 +391,14 @@ impl Component for DeskButton {
                 ],
             )
             .maybe(enabled, |button| {
-                button
-                    .on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        if press.tap(&event) {
+                pointer
+                    .attach(
+                        button,
+                        PressWiring::new(move || {
                             on_press.call(());
                             a11y_id.request_focus();
-                        }
-                    })
+                        }),
+                    )
                     .on_key_down(move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();

@@ -17,6 +17,7 @@ use crate::controls::{SpinnerSize, action_button, spinner, stat_tile};
 use crate::focus::step_focus;
 use crate::group::{Group, caption, heading};
 use crate::icons::{self, Icon};
+use crate::layout::divider;
 use crate::rows::row;
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -121,7 +122,7 @@ impl Component for LayoutPane {
                     .child(summary)
                     .child(controls),
             )
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect().tw(&tokens, &[w_full(), h_flex()]).child(
                     ScrollView::new()

@@ -5,7 +5,7 @@
 use freya::prelude::*;
 
 use crate::component::ComponentName;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_pressable};
 use crate::motion::{Focusable, use_tween_curve};
 use crate::style::desktop::DeskMotion;
 use crate::style::*;
@@ -66,13 +66,11 @@ struct PageTab {
 impl Component for PageTab {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let mut label_width = use_state(|| 0.0_f32);
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let enabled = use_enabled(true);
-        let press = use_press();
         let (key, on_select) = (self.key.clone(), self.on_select.clone());
         let (key_press, key_select) = (self.key.clone(), self.on_select.clone());
         let motion = DeskMotion::Quick;
@@ -82,7 +80,7 @@ impl Component for PageTab {
             motion.duration(&tokens),
             Curve::Linear,
         );
-        let lit = enabled && (hovering() || focus() == Focus::Keyboard);
+        let lit = enabled && (pointer.hovering() || focus() == Focus::Keyboard);
         let ink = if self.selected {
             Ink::Desk(DeskPaint::Text)
         } else {
@@ -118,30 +116,14 @@ impl Component for PageTab {
                 ],
             )
             .maybe(enabled, |tab| {
-                tab.on_pointer_enter(move |_| hovering.set(true))
-                    .on_pointer_leave(move |_| {
-                        hovering.set(false);
-                        pressing.set_if_modified(false);
-                    })
-                    .on_pointer_down(move |event: Event<PointerEventData>| {
-                        event.stop_propagation();
-                        pressing.set(true);
-                        press.begin(&event, None);
-                    })
-                    .on_global_pointer_move(move |event: Event<PointerEventData>| {
-                        press.moved(&event);
-                    })
-                    .on_global_pointer_up(move |_| {
-                        press.release();
-                        pressing.set_if_modified(false);
-                    })
-                    .on_press(move |event: Event<PressEventData>| {
-                        event.stop_propagation();
-                        if press.tap(&event) {
+                pointer
+                    .attach(
+                        tab,
+                        PressWiring::new(move || {
                             on_select.call(key.clone());
                             a11y_id.request_focus();
-                        }
-                    })
+                        }),
+                    )
                     .on_key_down(move |event: Event<KeyboardEventData>| {
                         if is_activation_key(&event.key) {
                             event.stop_propagation();

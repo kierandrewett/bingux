@@ -13,6 +13,7 @@ pub mod state_message;
 
 use std::rc::Rc;
 
+use bingux_shell_host::tooltip::Bubble;
 use bingux_ui::desktop::{AnchorRect, TooltipDetail};
 
 use crate::model::Model;
@@ -62,6 +63,16 @@ impl Tip {
     pub fn above(mut self) -> Self {
         self.above = true;
         self
+    }
+
+    /// What the bubble says.
+    pub fn bubble(&self) -> Bubble {
+        Bubble {
+            text: self.text.clone(),
+            supporting: self.supporting.clone(),
+            details: self.details.clone(),
+            max_width: self.max_width,
+        }
     }
 }
 

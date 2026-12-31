@@ -12,7 +12,7 @@ use crate::component::{ComponentName, Prop, Published};
 use crate::controls::button::action_button;
 use crate::controls::progress::{SpinnerSize, spinner};
 use crate::icons::{self, Icon};
-use crate::layout::page_column;
+use crate::layout::{divider, page_column};
 use crate::search_highlight;
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -457,10 +457,7 @@ pub(crate) fn card_rows(
 /// in the flow. It is inset by the gutter on both sides, and goes transparent
 /// while the row is hidden by a neighbour's highlight.
 fn hairline(tokens: &Tokens, hide: bool) -> Rect {
-    let line = rect().tw(
-        tokens,
-        &[w_full(), h(Dim::Hairline), mx(GUTTER), bg(Paint::Separator)],
-    );
+    let line = divider(tokens).tw(tokens, &[mx(GUTTER)]);
     rect()
         .position(Position::new_absolute().top(0.0).left(0.0))
         .tw(tokens, &[w_full(), h(Dim::Hairline)])

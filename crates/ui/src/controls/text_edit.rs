@@ -14,6 +14,7 @@ use freya::prelude::*;
 use freya::torin::prelude::{Point2D, Size2D};
 
 use crate::icons::{self, Icon};
+use crate::layout::tick_divider;
 use crate::shell::menu::MenuItem;
 use crate::shell::panel::PanelRect;
 use crate::style::*;
@@ -135,11 +136,11 @@ pub(crate) fn bar(
     let mut children = Vec::new();
     for entry in entries {
         if !children.is_empty() {
-            children.push(separator(tokens).into_element());
+            children.push(tick_divider(tokens).into_element());
         }
         children.push(bar_entry(tokens, entry).into_element());
     }
-    children.push(separator(tokens).into_element());
+    children.push(tick_divider(tokens).into_element());
     children.push(
         rect()
             .tw(tokens, &[flex_row(), center(), px(S2), h(Dim::Control)])
@@ -171,12 +172,4 @@ fn bar_entry(tokens: &Tokens, entry: MenuItem) -> impl IntoElement {
             }
         })
         .child(label)
-}
-
-/// A hairline between two bar entries.
-fn separator(tokens: &Tokens) -> impl IntoElement {
-    rect().tw(
-        tokens,
-        &[w(Dim::Hairline), h(Dim::Box5), bg(Paint::Separator)],
-    )
 }

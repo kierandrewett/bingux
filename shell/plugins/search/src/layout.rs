@@ -5,7 +5,8 @@
 //! own size at the same place, so it works out the same numbers from the output's size and the bar and dock heights
 //! ([`Area`]). Every number in the module is a logical pixel.
 
-use bingux_ui::desktop::{RowKind, input_height};
+use bingux_shell_host::Rect;
+use bingux_ui::desktop::{AnchorRect, RowKind, input_height};
 
 /// The room round the card: the top and bottom margin and the card's own inset.
 pub const MARGIN: f64 = 16.0;
@@ -179,9 +180,41 @@ impl Rows {
     }
 }
 
+/// Where the bubble of a button of the card goes, in global logical pixels: centred under the button, 8 px below it, kept 8 px
+/// inside the output (`BarTooltip.qml:88-89`). `anchor` is in the card's own pixels and `card` is where the card is.
+pub fn tip_place(card: Rect, output: Rect, anchor: AnchorRect, bubble: (f32, f32)) -> (f64, f64) {
+    let on_output = AnchorRect {
+        x: (card.x - output.x) as f32 + anchor.x,
+        y: (card.y - output.y) as f32 + anchor.y,
+        width: anchor.width,
+        height: anchor.height,
+    };
+    let (x, y) = on_output.tooltip_position(bubble, (output.width as f32, output.height as f32));
+    (output.x + f64::from(x), output.y + f64::from(y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bubble_hangs_8_px_under_the_button_and_stays_in_the_output() {
+        let output = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let card = Rect::new(630.0, 300.0, 660.0, 64.0);
+        let button = AnchorRect {
+            x: 620.0,
+            y: 16.0,
+            width: 32.0,
+            height: 32.0,
+        };
+        let at = tip_place(card, output, button, (240.0, 36.0));
+        assert_eq!(at, (630.0 + 636.0 - 120.0, 300.0 + 48.0 + 8.0));
+        let low = Rect::new(630.0, 1060.0, 660.0, 64.0);
+        assert_eq!(
+            tip_place(low, output, button, (240.0, 36.0)).1,
+            1080.0 - 36.0 - 8.0
+        );
+    }
 
     /// The 1920x1080 reference: a bar of 32 and a dock of 104.
     fn reference() -> Area {

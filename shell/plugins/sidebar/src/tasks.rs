@@ -10,6 +10,7 @@ use std::rc::Rc;
 use bingux_ui::desktop::{desk_icon_button, symbolic_icon};
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::*;
+use bingux_ui::layout::divider_in;
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::{DESK_CAPTION, DESK_TEXT, DESK_TEXT_STRONG};
 use bingux_ui::style::{DeskPaint, IconSize, Paint};
@@ -164,11 +165,8 @@ impl Component for TasksPane {
                 .child(rect().opacity(if blank { 0.0 } else { 1.0 }).child(
                     desk_icon_button("go-next-symbolic", "Add task", press).enabled(!blank),
                 ));
-        let divider = rect()
-            .width(Size::fill())
-            .height(Size::px(1.0))
-            .margin(Gaps::new(0.0, 8.0, 0.0, 8.0))
-            .background(Paint::Desk(DeskPaint::BarDivider).color(&tokens));
+        let divider = divider_in(&tokens, Paint::Desk(DeskPaint::BarDivider))
+            .margin(Gaps::new(0.0, 8.0, 0.0, 8.0));
         let body = if tasks.0.is_empty() {
             empty().into_element()
         } else {

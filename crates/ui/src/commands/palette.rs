@@ -25,6 +25,7 @@ use super::{Command, Commands, Resolved};
 use crate::component::ComponentName;
 use crate::controls::search_field;
 use crate::icons::{self, Icon};
+use crate::layout::divider;
 use crate::shell::{Overlays, framed_dialog};
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -295,7 +296,7 @@ impl Component for CommandPalette {
             .component("CommandPalette")
             .tw(&tokens, &[flex_col(), grow_children(), w_full(), h_full()])
             .child(rect().tw(&tokens, &[w_full(), p(S3)]).child(field))
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .width(Size::fill())

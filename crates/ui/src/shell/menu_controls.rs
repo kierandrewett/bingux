@@ -19,6 +19,7 @@ use crate::component::ComponentName;
 use crate::controls::button::{action_button, icon_button};
 use crate::controls::tooltip::hover_tip;
 use crate::icons::Icon;
+use crate::layout::tick_divider;
 use crate::style::*;
 use crate::surface::use_tokens;
 
@@ -153,10 +154,7 @@ impl Component for ControlButtons {
                     parts.push(
                         rect()
                             .tw(&tokens, &[px(S1), items(Align::Center)])
-                            .child(rect().tw(
-                                &tokens,
-                                &[w(Dim::Hairline), h(Dim::Box5), bg(Paint::Separator)],
-                            ))
+                            .child(tick_divider(&tokens))
                             .into_element(),
                     );
                 }

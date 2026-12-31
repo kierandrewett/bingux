@@ -30,6 +30,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::focus::{press_focus, use_focus_core};
 use crate::icons::{self, Icon};
+use crate::layout::tick_divider;
 use crate::motion::{Focusable, MOVE_MS, use_tween};
 use crate::shell::panel::{PanelRect, PanelTrigger};
 use crate::shell::{MenuItem, use_overlays};
@@ -389,14 +390,10 @@ impl Component for SplitButton {
                 // The hairline sits on the seam: the chevron segment's first
                 // column, centred on its height. It fades out as the box fills.
                 .child(
-                    rect()
+                    tick_divider(&tokens)
                         .interactive(false)
                         .position(Position::new_absolute().top(seam_top).left(0.0))
-                        .opacity(divider)
-                        .tw(
-                            &tokens,
-                            &[w(Dim::Hairline), h(Dim::Box5), bg(Paint::Separator)],
-                        ),
+                        .opacity(divider),
                 )
                 .child(icons::icon(
                     Icon::PanDown,

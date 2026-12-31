@@ -14,7 +14,7 @@ use crate::component::ComponentName;
 use super::control::{ControlState, control_switch, state_fill};
 use super::marquee::marquee_text;
 use super::symbolic::symbolic_icon;
-use crate::controls::press::use_press;
+use crate::controls::press::{PressWiring, use_press, use_pressable};
 use crate::motion::{Focusable, use_tween_curve};
 use crate::style::desktop::space;
 use crate::style::*;
@@ -249,16 +249,14 @@ struct RowAction {
 impl Component for RowAction {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
-        let mut hovering = use_state(|| false);
-        let mut pressing = use_state(|| false);
+        let pointer = use_pressable();
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
-        let press = use_press();
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
         let state = ControlState {
-            hovered: hovering(),
-            pressed: pressing(),
+            hovered: pointer.hovering(),
+            pressed: pointer.pressing(),
             selected: false,
             enabled: true,
             focused: false,
@@ -282,36 +280,22 @@ impl Component for RowAction {
             )
             .child(DESK_CAPTION.label(&tokens, self.label.clone()).max_lines(1))
             .focusable_inside(focus());
-        rect()
+        let action = rect()
             .component("RowAction")
             .a11y_id(a11y_id)
             .a11y_focusable(true)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.accessible.clone())
             .width(Size::px(label_width))
-            .tw(&tokens, &[h(Dim::Box8)])
-            .on_pointer_enter(move |_| hovering.set(true))
-            .on_pointer_leave(move |_| {
-                hovering.set(false);
-                pressing.set_if_modified(false);
-            })
-            .on_pointer_down(move |event: Event<PointerEventData>| {
-                event.stop_propagation();
-                pressing.set(true);
-                press.begin(&event, None);
-            })
-            .on_global_pointer_move(move |event: Event<PointerEventData>| press.moved(&event))
-            .on_global_pointer_up(move |_| {
-                press.release();
-                pressing.set_if_modified(false);
-            })
-            .on_press(move |event: Event<PressEventData>| {
-                event.stop_propagation();
-                if press.tap(&event) {
+            .tw(&tokens, &[h(Dim::Box8)]);
+        pointer
+            .attach(
+                action,
+                PressWiring::new(move || {
                     on_press.call(());
                     a11y_id.request_focus();
-                }
-            })
+                }),
+            )
             .on_key_down(move |event: Event<KeyboardEventData>| {
                 if is_activation_key(&event.key) {
                     event.stop_propagation();

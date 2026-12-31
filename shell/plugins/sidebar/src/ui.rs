@@ -12,6 +12,7 @@ use std::rc::Rc;
 use bingux_ui::desktop::{AnchorRect, desktop_scope, flat_desktop_scope, pill, symbolic_icon};
 use bingux_ui::embed::Shared;
 use bingux_ui::embed::view::*;
+use bingux_ui::layout::{divider_in, vertical_divider_in};
 use bingux_ui::prelude::use_tokens;
 use bingux_ui::style::desktop::{DESK_TEXT, space};
 use bingux_ui::style::{DeskPaint, IconSize, Paint};
@@ -99,32 +100,21 @@ fn divider(face: &Face) -> Element {
     let tokens = use_tokens();
     let corner = face.corner as f32;
     let top = BAR_HEIGHT as f32 + corner;
-    let paint = Paint::Desk(DeskPaint::BarDivider).color(&tokens);
+    let paint = Paint::Desk(DeskPaint::BarDivider);
     let line = match face.edge {
         // The inner edge is the one that faces the desktop: the left of a right panel, the right of a left one, the bottom of
         // the top one.
-        Edge::Right => rect()
-            .position(Position::new_absolute().top(top).left(0.0))
-            .width(Size::px(1.0))
-            .height(Size::fill())
-            .background(paint),
-        Edge::Left => rect()
-            .position(Position::new_absolute().top(top).right(0.0))
-            .width(Size::px(1.0))
-            .height(Size::fill())
-            .background(paint),
+        Edge::Right => vertical_divider_in(&tokens, paint)
+            .position(Position::new_absolute().top(top).left(0.0)),
+        Edge::Left => vertical_divider_in(&tokens, paint)
+            .position(Position::new_absolute().top(top).right(0.0)),
         // The top panel's divider is as wide as the output less the two corner joins.
         Edge::Top => rect()
             .position(Position::new_absolute().bottom(0.0).left(0.0))
             .width(Size::fill())
             .height(Size::px(1.0))
             .padding(Gaps::new(0.0, corner, 0.0, corner))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::px(1.0))
-                    .background(paint),
-            ),
+            .child(divider_in(&tokens, paint)),
     };
     line.into_element()
 }

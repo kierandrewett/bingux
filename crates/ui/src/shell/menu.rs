@@ -48,6 +48,7 @@ use super::menu_query::Mark;
 use super::overlays::{Overlays, use_overlays};
 use super::panel::{Panel, PanelKind, PanelRect, PanelTrigger, Side, menu_rect};
 use super::type_ahead::{dimmed, marked_label, nav_key, now_ms, wake_after};
+use crate::layout::divider;
 
 /// One action in a menu. Build with [`menu_item`] or [`submenu`].
 #[derive(Clone, PartialEq)]
@@ -699,7 +700,7 @@ impl Component for MenuRow {
         if self.item.separator {
             return rect()
                 .tw(&tokens, &[w_full(), h(Dim::MenuSeparator), center()])
-                .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+                .child(divider(&tokens))
                 .into_element();
         }
         if !self.item.controls.is_empty() {

@@ -37,6 +37,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::controls::{action_button, icon_button, primary_button};
 use crate::icons::Icon;
+use crate::layout::divider;
 use crate::shell::dialog::framed_dialog;
 use crate::shell::overlays::{Overlays, use_overlays};
 use crate::shell::window::HeaderBar;
@@ -235,7 +236,7 @@ impl Component for FormDialog {
             .tw(&tokens, &[flex_col(), grow_children(), w_full(), h_full()])
             .on_key_down(keys)
             .child(header)
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .component("FormDialogBody")
@@ -250,7 +251,7 @@ impl Component for FormDialog {
                         ),
                     ),
             )
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(footer)
     }
 }

@@ -145,6 +145,16 @@ impl Desk {
     /// The OSD card's height, `Theme.osdHeight`: its padding twice, the glyph tile, the gap
     /// and the level bar (16 * 2 + 48 + 12 + 8).
     pub const OSD_HEIGHT: f32 = 100.0;
+    /// The bar's height, `Theme.barHeight` (32). The bar, the sidebar's header, the capture shade and every popup's safe area read it.
+    pub const BAR_HEIGHT: f32 = 32.0;
+    /// `Theme.gap` (8): the room between a popup and its anchor, and between a popup and the output's edge.
+    pub const GAP: f32 = 8.0;
+    /// The top of the room a popup may use, `popupSafeTop`: the bar and the gap under it (40).
+    pub const POPUP_SAFE_TOP: f32 = Self::BAR_HEIGHT + Self::GAP;
+    /// The bottom of the room a popup may use, `popupSafeBottom`: the dock's exclusive height and the gap over it (112).
+    pub const POPUP_SAFE_BOTTOM: f32 = 112.0;
+    /// A notification card's width, `Theme.notificationWidth` (384): also the Control Centre's content width.
+    pub const NOTIFICATION_WIDTH: f32 = 384.0;
 }
 
 /// One layer of a shadow, as `PopupShadow.qml` lists them: offset, blur radius and spread in

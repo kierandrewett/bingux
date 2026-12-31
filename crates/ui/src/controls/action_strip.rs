@@ -8,6 +8,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::focus::{press_focus, use_focus_core};
 use crate::icons::{self, Icon};
+use crate::layout::vertical_divider;
 use crate::motion::Focusable;
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
@@ -76,10 +77,7 @@ impl Component for ActionStrip {
         );
         for (index, action) in self.actions.iter().enumerate() {
             if index > 0 {
-                bar = bar.child(rect().tw(
-                    &tokens,
-                    &[w(Dim::Hairline), h_full(), my(S4), bg(Paint::Separator)],
-                ));
+                bar = bar.child(vertical_divider(&tokens).tw(&tokens, &[my(S4)]));
             }
             bar = bar.child(StripCell(action.clone()));
         }

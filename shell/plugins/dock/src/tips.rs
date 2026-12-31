@@ -6,10 +6,8 @@
 
 use std::time::{Duration, Instant};
 
-/// How long the pointer rests before a tooltip shows (`Theme.tooltipDelay`).
-pub const DELAY: Duration = Duration::from_millis(500);
-/// How long after a tooltip goes the next one shows at once (`tooltipCooldown`).
-pub const COOLDOWN: Duration = Duration::from_millis(1000);
+use bingux_shell_host::tooltip::{COOLDOWN, DELAY};
+
 /// How long a tooltip waits to go once the pointer has left its tile (`tooltipHideDelay`).
 pub const HIDE_DELAY: Duration = Duration::from_millis(120);
 

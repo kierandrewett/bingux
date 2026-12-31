@@ -3,6 +3,9 @@
 //! Everything is a function of a handful of numbers, so the tests read the QML's own figures back: an icon of 56 is a tile of 72,
 //! a surface of 88 and a window of 104.
 
+use bingux_shell_host::dock_edge;
+use bingux_ui::style::Desk;
+
 /// The dock's sizes for one icon size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
@@ -15,14 +18,14 @@ pub const SPACING: f64 = 4.0;
 /// The gap between the pinned and the running section (`Theme.padding`), and the room the surface keeps from the output's sides.
 pub const PADDING: f64 = 12.0;
 /// The room above and below the surface in the window (`Theme.dockPadding`), twice.
-pub const DOCK_PADDING: f64 = 8.0;
+pub const DOCK_PADDING: f64 = Desk::DOCK_PADDING as f64;
 /// The room the default popup clamp keeps for the dock under a card (`Theme.dockExclusiveHeight`, `ShellPopup.qml:53`): the 88 px
-/// dock and its padding, whatever the dock's own size is.
-pub const POPUP_DOCK_SAFE: f64 = 88.0 + DOCK_PADDING * 2.0;
+/// dock and its padding, whatever the dock's own size is. The host owns the figure, which every plugin that clears the dock reads.
+pub const POPUP_DOCK_SAFE: f64 = dock_edge::EXCLUSIVE_HEIGHT;
 /// The smallest icon the dock shrinks to.
 pub const MINIMUM_ICON: f64 = 32.0;
 /// The corner radius of the surface (`Theme.shellRadius`).
-pub const SURFACE_RADIUS: f64 = 24.0;
+pub const SURFACE_RADIUS: f64 = Desk::SHELL_RADIUS as f64;
 /// How many pixels a drag has to move before it is one (`Dock.qml:2373`).
 pub const DRAG_THRESHOLD: f64 = 8.0;
 

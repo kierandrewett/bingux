@@ -18,6 +18,7 @@ use crate::component::ComponentName;
 use crate::controls::{icon_button, search_field};
 use crate::group::{Group, caption};
 use crate::icons::Icon;
+use crate::layout::divider;
 use crate::rows::row;
 use crate::shell::{HeaderBar, Overlays, framed_dialog};
 use crate::style::*;
@@ -267,7 +268,7 @@ impl Component for ShortcutsSheet {
                         .on_escape(move |_| overlays.dismiss_dialog()),
                 ),
             )
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .width(Size::fill())

@@ -4,13 +4,14 @@
 //! the rules are the QML's (`TerminalSidebar.qml`, cited with each). `design/surfaces/sidebar.md` has the tables.
 
 use bingux_shell_host::Rect;
+use bingux_ui::style::Desk;
 
 /// `Theme.barHeight`: the bar's height, which the top-edge sidebar sits under and the side sidebars' header repeats.
-pub const BAR_HEIGHT: f64 = 32.0;
+pub const BAR_HEIGHT: f64 = Desk::BAR_HEIGHT as f64;
 /// `Theme.gap`: the sensor's width at rest, and the inset of the panel's content.
-pub const GAP: f64 = 8.0;
+pub const GAP: f64 = Desk::GAP as f64;
 /// `Theme.shellRadius` (`cardRadius + 4`).
-pub const SHELL_RADIUS: f64 = 24.0;
+pub const SHELL_RADIUS: f64 = Desk::SHELL_RADIUS as f64;
 /// A drag shorter than this changes nothing (`TerminalSidebar.qml:325`).
 pub const MOVE_SLOP: f64 = 6.0;
 /// A release at or over this extent opens the sidebar; under it closes it (`closeThreshold`, `:214`).

@@ -18,6 +18,7 @@ use freya::prelude::*;
 use super::snapshot::{Node, Props, Snapshot};
 use crate::controls::{TreeNode, breadcrumb, icon_button, search_field, tree_view};
 use crate::icons::Icon;
+use crate::layout::divider;
 use crate::shell::menu::{MenuItem, menu_item, menu_separator};
 use crate::shell::overlays::Overlays;
 use crate::style::*;
@@ -186,9 +187,7 @@ impl Component for DomTree {
             .child(toggle.into_element());
         // The hairline is its own box: the crumbs' surface fill would paint
         // over a border on the row.
-        root.child(body)
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
-            .child(crumbs)
+        root.child(body).child(divider(&tokens)).child(crumbs)
     }
 }
 

@@ -8,6 +8,7 @@
 
 use freya::prelude::*;
 
+use crate::layout::divider;
 use crate::style::*;
 use crate::theme::Tokens;
 use crate::typography::{CAPTION, Ink};
@@ -43,6 +44,6 @@ pub fn tool_bar(tokens: &Tokens, facts: String, tools: Vec<Element>) -> Element 
                 )
                 .children(tools),
         )
-        .child(rect().tw(tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+        .child(divider(tokens))
         .into()
 }

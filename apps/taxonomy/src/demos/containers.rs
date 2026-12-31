@@ -2,7 +2,7 @@
 
 use bingux_ui::prelude::MenuItem;
 use bingux_ui::prelude::*;
-use bingux_ui::style::Align;
+use bingux_ui::style::{Align, DeskPaint, Paint};
 use bingux_ui::surface::provide_enabled;
 use freya::prelude::*;
 
@@ -451,6 +451,19 @@ pub const CARD: &[Spec] = &[
                     .child(caption("Right")),
             )
             .child(divider(&tokens))
+            .child(divider_in(&tokens, Paint::Desk(DeskPaint::BarDivider)))
+            .child(
+                hstack(S2)
+                    .tw(&tokens, &[h(Dim::Box8)])
+                    .child(caption("Between panes"))
+                    .child(vertical_divider(&tokens))
+                    .child(caption("Between entries"))
+                    .child(tick_divider(&tokens))
+                    .child(vertical_divider_in(
+                        &tokens,
+                        Paint::Desk(DeskPaint::BarDivider),
+                    )),
+            )
             .child(clamp(
                 Dim::Menu,
                 caption("Clamped to a maximum width, centred."),

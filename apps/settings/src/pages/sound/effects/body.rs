@@ -12,6 +12,7 @@ use freya::prelude::*;
 
 use super::{cached, page, presets, stack, use_fx};
 use crate::ui::{caption, hstack, switch, use_tokens};
+use bingux_ui::layout::divider;
 use bingux_ui::prelude::tr;
 
 #[derive(PartialEq)]
@@ -92,7 +93,7 @@ impl Component for EffectsBody {
         let content = rect()
             .tw(&tokens, &[w_full(), h_full(), flex_col()])
             .child(bar)
-            .child(rect().tw(&tokens, &[w_full(), h(Dim::Hairline), bg(Paint::Separator)]))
+            .child(divider(&tokens))
             .child(
                 rect()
                     .width(Size::fill())

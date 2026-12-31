@@ -8,85 +8,22 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bingux_shell_host::embed::EmbedContent;
+use bingux_shell_host::tooltip::{Bubble, Placement, TooltipCard};
 use bingux_shell_host::{
-    Caps, Content, Cursor, Damage, Frame, Handle, Input, Look, PopupId, PopupSpec, Rect, Waker,
+    Caps, Content, Damage, Frame, Handle, Input, PopupId, PopupSpec, Rect, Waker,
 };
 use bingux_ui::app_icon::app_icon;
-use bingux_ui::desktop::{desktop_scope, tooltip_bubble};
+use bingux_ui::desktop::desktop_scope;
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::WritableUtils;
 use bingux_ui::embed::view::*;
 use bingux_ui::style::IconSize;
 
-/// How long the tooltip's bubble takes to fade out before its card is taken away (`Theme.tooltipMotion`).
-pub const TOOLTIP_FADE: Duration = Duration::from_millis(160);
 /// The room the tooltip keeps from the output's edges and the gap between it and the dock (`DockTooltip.qml:33-34`).
 const EDGE: f64 = 8.0;
 const GAP: f64 = 4.0;
 /// What the card is before the bubble has said how big it is.
-const FIRST: (f64, f64) = (320.0, 64.0);
-
-/// What the tooltip's root draws.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TipState {
-    pub text: String,
-    pub shown: bool,
-}
-
-/// A content that reports how big its tree turned out each time it paints.
-struct Measured {
-    inner: EmbedContent,
-    measured: Rc<Cell<(f32, f32)>>,
-    reported: (f32, f32),
-    on_size: Box<dyn Fn((f32, f32))>,
-}
-
-impl Content for Measured {
-    fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
-        self.inner.resize(width, height, scale, caps);
-    }
-
-    fn input(&mut self, input: &Input) {
-        self.inner.input(input);
-    }
-
-    fn tick(&mut self, now: Instant) {
-        self.inner.tick(now);
-    }
-
-    fn next_frame_due(&self) -> Option<Instant> {
-        self.inner.next_frame_due()
-    }
-
-    fn render(&mut self, frame: &mut Frame) -> Damage {
-        let damage = self.inner.render(frame);
-        let measured = self.measured.get();
-        if measured.0 > 0.0
-            && ((measured.0 - self.reported.0).abs() > 0.5
-                || (measured.1 - self.reported.1).abs() > 0.5)
-        {
-            self.reported = measured;
-            (self.on_size)(measured);
-        }
-        damage
-    }
-
-    fn cursor(&self) -> Cursor {
-        self.inner.cursor()
-    }
-
-    fn label(&self) -> String {
-        self.inner.label()
-    }
-
-    fn motion_ended(&mut self, property: &str, completed: bool) {
-        self.inner.motion_ended(property, completed);
-    }
-
-    fn set_waker(&mut self, waker: Waker) {
-        self.inner.set_waker(waker);
-    }
-}
+const FIRST: (f32, f32) = (320.0, 64.0);
 
 /// Where the tooltip's card goes, in global logical pixels (`DockTooltip.qml:26-38`): centred over the tile, 4 px over the dock's top
 /// edge, and kept 8 px inside the output.
@@ -108,25 +45,16 @@ pub fn tooltip_place(
 /// The tooltip card.
 pub struct Tooltip {
     handle: Handle,
-    state: State<TipState>,
     output: Cell<Rect>,
-    card: RefCell<Option<PopupId>>,
-    size: Cell<(f64, f64)>,
-    /// Where the bubble hangs: the tile's centre and the dock's top edge.
-    anchor: Cell<(f64, f64)>,
-    generation: Cell<u64>,
+    card: RefCell<TooltipCard>,
 }
 
 impl Tooltip {
     pub fn new(handle: Handle, output: Rect) -> Rc<Self> {
         Rc::new(Self {
             handle,
-            state: State::create_global(TipState::default()),
             output: Cell::new(output),
-            card: RefCell::new(None),
-            size: Cell::new((0.0, 0.0)),
-            anchor: Cell::new((0.0, 0.0)),
-            generation: Cell::new(0),
+            card: RefCell::new(TooltipCard::new("bingux-dock-tooltip", FIRST)),
         })
     }
 
@@ -135,111 +63,44 @@ impl Tooltip {
         self.output.set(output);
     }
 
-    fn size_now(&self) -> (f64, f64) {
-        let size = self.size.get();
-        if size.0 > 0.0 { size } else { FIRST }
-    }
-
-    fn place(&self) -> Rect {
-        let (centre, top) = self.anchor.get();
-        let size = self.size_now();
-        let at = tooltip_place(self.output.get(), centre, top, size);
-        Rect::new(at.0, at.1, size.0, size.1)
-    }
-
     /// Shows `text` over the tile centred at `centre`, under which the dock's top is at `surface_top`; or moves a bubble that is up.
     pub fn show(self: &Rc<Self>, text: &str, centre: f64, surface_top: f64) {
-        self.anchor.set((centre, surface_top));
-        self.generation.set(self.generation.get() + 1);
-        let mut state = self.state;
-        state.set(TipState {
-            text: text.to_owned(),
-            shown: true,
+        let placement: Placement = Rc::new(move |output, bubble| {
+            tooltip_place(
+                output,
+                centre,
+                surface_top,
+                (f64::from(bubble.0), f64::from(bubble.1)),
+            )
         });
-        if self.card.borrow().is_some() {
-            self.reposition();
-            return;
-        }
-        let rect = self.place();
-        let mut spec = PopupSpec::new(
-            "bingux-dock-tooltip",
-            Rect::new(rect.x, rect.y, 0.0, 0.0),
-            (rect.width, rect.height),
+        let this = Rc::clone(self);
+        self.card.borrow_mut().show(
+            &self.handle,
+            self.output.get(),
+            Bubble::new(text),
+            false,
+            placement,
+            Some(Rc::new(move |size| {
+                this.card
+                    .borrow_mut()
+                    .adopt(&this.handle, this.output.get(), size);
+            })),
         );
-        spec.rect = Some(rect);
-        spec.free = true;
-        spec.input = false;
-        spec.keyboard = false;
-        spec.close_on_escape = false;
-        spec.look = Look::default();
-        let measured = Rc::new(Cell::new((0.0f32, 0.0f32)));
-        let content = Measured {
-            inner: bubble(self.state, Rc::clone(&measured)),
-            measured,
-            reported: (0.0, 0.0),
-            on_size: Box::new({
-                let this = Rc::clone(self);
-                move |size| {
-                    this.size.set((f64::from(size.0), f64::from(size.1)));
-                    this.reposition();
-                }
-            }),
-        };
-        *self.card.borrow_mut() = Some(self.handle.open_popup(spec, Box::new(content)));
-    }
-
-    fn reposition(&self) {
-        let Some(card) = *self.card.borrow() else {
-            return;
-        };
-        let rect = self.place();
-        self.handle.resize_popup(card, (rect.width, rect.height));
-        self.handle.set_popup_number(card, "x", rect.x);
-        self.handle.set_popup_number(card, "y", rect.y);
     }
 
     /// Fades the bubble out; the card goes once it has faded. The returned generation is what [`close`](Self::close) checks, so a
     /// card that came back is not closed by the fade of the one before.
     pub fn hide(&self) -> u64 {
-        let mut state = self.state;
-        let mut view = state.peek().clone();
-        view.shown = false;
-        state.set(view);
-        self.generation.set(self.generation.get() + 1);
-        self.generation.get()
+        self.card.borrow_mut().fade()
     }
 
     pub fn close(&self, generation: u64) {
-        if self.generation.get() != generation {
-            return;
-        }
-        if let Some(card) = self.card.borrow_mut().take() {
-            self.handle.close_popup(card);
-        }
+        self.card.borrow_mut().close(&self.handle, generation);
     }
 
     pub fn is_open(&self) -> bool {
-        self.card.borrow().is_some()
+        self.card.borrow().is_open()
     }
-}
-
-fn bubble(state: State<TipState>, measured: Rc<Cell<(f32, f32)>>) -> EmbedContent {
-    EmbedContent::new(
-        move || {
-            let view = state.read().clone();
-            let measured = Rc::clone(&measured);
-            desktop_scope(
-                rect()
-                    .on_sized(move |event: Event<SizedEventData>| {
-                        measured.set((event.area.width(), event.area.height()));
-                    })
-                    .child(tooltip_bubble(view.text).shown(view.shown)),
-            )
-        },
-        (FIRST.0 as f32, FIRST.1 as f32),
-        1.0,
-        Appearance::default(),
-    )
 }
 
 /// What the drag's icon draws.
@@ -286,17 +147,7 @@ impl DragIcon {
                 self.handle.set_popup_number(card, "opacity", opacity);
             }
             None => {
-                let mut spec = PopupSpec::new(
-                    "bingux-dock-drag",
-                    Rect::new(at.x, at.y, 0.0, 0.0),
-                    (size, size),
-                );
-                spec.rect = Some(at);
-                spec.free = true;
-                spec.input = false;
-                spec.keyboard = false;
-                spec.close_on_escape = false;
-                spec.look = Look::default();
+                let spec = PopupSpec::overlay("bingux-dock-drag", at);
                 let state = self.state;
                 let content = EmbedContent::new(
                     move || {
@@ -381,17 +232,7 @@ pub fn launch_growth(
 ) {
     let side = icon_size * GROWTH_SCALE;
     let at = Rect::new(tile_centre - side / 2.0, tile_bottom - side, side, side);
-    let mut spec = PopupSpec::new(
-        "bingux-dock-launch",
-        Rect::new(at.x, at.y, 0.0, 0.0),
-        (side, side),
-    );
-    spec.rect = Some(at);
-    spec.free = true;
-    spec.input = false;
-    spec.keyboard = false;
-    spec.close_on_escape = false;
-    spec.look = Look::default();
+    let spec = PopupSpec::overlay("bingux-dock-launch", at);
     let progress = State::create_global(0.0f32);
     let name = icon.to_owned();
     let inner = EmbedContent::new(

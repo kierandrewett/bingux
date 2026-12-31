@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::panels;
+use bingux_shell_host::tooltip::HoverTip;
 use bingux_shell_host::{
     Content, Curve, Handle, Hooks, Motion, OutputInfo, PopupId, PopupMotion, PopupSpec, Rect, Waker,
 };
@@ -25,12 +26,11 @@ use crate::daemon::{Daemon, Event};
 use crate::early::Early;
 use crate::events;
 use crate::feedback::Feedback;
-use crate::layout::{self, Area};
+use crate::layout::{self, Area, tip_place};
 use crate::model::{Key, Launched, Model, Out};
 use crate::preview_card::{Controller, PaneData};
 use crate::protocol::SearchResult;
 use crate::thumbs::Thumbs;
-use crate::tip::Tip;
 use crate::ui::{Bus, Edit, MenuAsk, Msg};
 use crate::view::{self, CardView, body_view, card_view};
 use crate::words;
@@ -185,7 +185,7 @@ pub struct Core {
     /// The launch effect's popup and when it goes.
     effect: Option<(PopupId, Instant)>,
     /// The clear button's tooltip.
-    tip: Tip,
+    tip: HoverTip,
     /// What the dock keeps under the card (`dockSafeInset`, `shell.qml:209`): its edge when it is shown, else 0. A cell the plugin
     /// shares, so an update that comes while the core is borrowed is kept, and the next turn of an open card finds it
     /// (the next turn's `settle`); the QML's `searchUsableBottom` is a live binding to it.
@@ -259,7 +259,7 @@ impl Core {
             pane_popup: None,
             pane_shown: None,
             effect: None,
-            tip: Tip::default(),
+            tip: HoverTip::new("bingux-search-tip"),
             me: Weak::new(),
             edit_serial: 0,
             popup: None,
@@ -437,7 +437,9 @@ impl Core {
                 Msg::Pane(action) => self.preview.act(action),
                 Msg::Zoom(steps) => self.preview.zoom_by(steps),
                 Msg::ResetZoom => self.preview.reset_zoom(),
-                Msg::ClearHover(anchor) => self.tip.hovered(anchor, now),
+                Msg::ClearHover(anchor) => self
+                    .tip
+                    .hovered(anchor.map(|a| (a, words::CLEAR_TIP.to_owned())), now),
                 Msg::View(view) => self.preview.set_view(view),
                 Msg::MenuOpen => {
                     if let Some(result) = self.menu_result.take() {
@@ -477,14 +479,16 @@ impl Core {
             .output
             .as_ref()
             .map(|output| Rect::new(output.x, output.y, output.width, output.height));
-        self.tip.pump(
-            now,
-            &self.handle,
-            self.shown,
-            output,
-            &self.flat,
-            words::CLEAR_TIP,
-        );
+        match (self.shown, output) {
+            (Some(card), Some(_)) => self.tip.pump(
+                now,
+                &self.handle,
+                output,
+                self.flat.get(),
+                move |output, anchor, bubble| tip_place(card, output, anchor, bubble),
+            ),
+            _ => self.tip.clear(&self.handle),
+        }
         self.settle(now);
     }
 
@@ -683,12 +687,7 @@ impl Core {
         let rect = Rect::new(centre.0 - side / 2.0, centre.1 - side / 2.0, side, side);
         let icon = self.burst_icon(launched);
         let flat = self.flat.clone();
-        let mut spec = PopupSpec::new("bingux-search-launch", rect, (side, side));
-        spec.rect = Some(rect);
-        spec.free = true;
-        spec.input = false;
-        spec.keyboard = false;
-        spec.close_on_escape = false;
+        let spec = PopupSpec::overlay("bingux-search-launch", rect);
         let id = self.handle.open_popup_with(move || {
             let content = BurstContent::new(icon, edge, flat, output.scale);
             Some((spec, Box::new(content) as Box<dyn Content>))

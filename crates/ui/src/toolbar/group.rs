@@ -6,6 +6,7 @@ use freya::prelude::*;
 use crate::component::ComponentName;
 use crate::controls::button::icon_button;
 use crate::icons::Icon;
+use crate::layout::tick_divider;
 use crate::style::*;
 use crate::surface::use_tokens;
 
@@ -95,10 +96,7 @@ pub(super) fn linked_bar(tokens: &crate::theme::Tokens, buttons: Vec<Element>) -
     for (at, button) in buttons.into_iter().enumerate() {
         bar = bar.child(button);
         if at < last {
-            bar = bar.child(rect().tw(
-                tokens,
-                &[w(Dim::Hairline), h(Dim::Box5), bg(Paint::Separator)],
-            ));
+            bar = bar.child(tick_divider(tokens));
         }
     }
     bar.into()
