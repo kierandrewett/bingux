@@ -8182,16 +8182,28 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
 /// A wheel turn of `dx` and `dy` notches as a host delivers it: a line event, which the host has scaled to
 /// `wheel_step()` px a notch (`embed::core::scroll`). The sign is winit's: a notch away from the person is `dy = +1`.
 fn notch(shot: &mut Shot, dx: f64, dy: f64) {
+    notch_at(shot, WHEEL_AT, dx, dy);
+}
+
+/// [`notch`] with the pointer at `at`, in logical pixels.
+fn notch_at(shot: &mut Shot, at: (f64, f64), dx: f64, dy: f64) {
     let step = freya_core::bingux_input::wheel_step();
     shot.shot.runner().send_event(PlatformEvent::Wheel {
         name: WheelEventName::Wheel,
         scroll: (dx * step, dy * step).into(),
-        cursor: WHEEL_AT.into(),
+        cursor: at.into(),
         source: WheelSource::Line,
     });
     shot.shot.runner().sync_and_update();
     // A line notch glides to its distance.
     shot.shot.settle(Duration::from_millis(500));
+}
+
+/// `times` sideways notches of `notches` each, with the pointer at `at`.
+fn line_wheel_at(shot: &mut Shot, at: (f64, f64), notches: f64, times: usize) {
+    for _ in 0..times {
+        notch_at(shot, at, notches, 0.0);
+    }
 }
 
 /// Holds Shift down (or lets it go), as the keyboard tells a scroll view.
