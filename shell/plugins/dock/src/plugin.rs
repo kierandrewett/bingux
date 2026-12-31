@@ -264,6 +264,19 @@ impl Plugin {
         })
     }
 
+    /// Logs a step of a menu's way to the screen, with the host's clock, when the shell is timing (`BINGUX_SHELL_TIMING=1`).
+    fn trace(&self, step: &str) {
+        if bingux_shell_host::timing::mode_from_env() == bingux_shell_host::timing::Mode::Every {
+            self.host.say(
+                LogLevel::Info,
+                &format!(
+                    "dock-menu step={step} mono_us={}",
+                    bingux_shell_host::timing::mono_us()
+                ),
+            );
+        }
+    }
+
     /// Carries out what the model asked of a popup: the app menu over a tile, a folder's menu, and the folder's card.
     pub fn popup_effect(self: &Rc<Self>, effect: Effect) {
         let now = Instant::now();
@@ -277,15 +290,22 @@ impl Plugin {
         };
         match effect {
             Effect::AppMenu { group, tile } => {
+                self.trace("app-menu-effect");
                 self.dock.borrow_mut().set_players(self.backend.players());
                 self.media_read.set(now);
                 let data = self.dock.borrow().app_menu(&group);
+                self.trace("app-menu-data");
                 if let Some(data) = data {
                     menus.open_app(&data, tile, now);
+                    self.trace("app-menu-root");
                 }
             }
             Effect::CloseAppMenu => menus.close(),
-            Effect::FolderMenu { folder, at } => menus.open_folder(&folder, at, now),
+            Effect::FolderMenu { folder, at } => {
+                self.trace("folder-menu-effect");
+                menus.open_folder(&folder, at, now);
+                self.trace("folder-menu-root");
+            }
             _ => {}
         }
     }
