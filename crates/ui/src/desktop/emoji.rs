@@ -36,6 +36,7 @@ use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
 use crate::controls::press::use_press;
+use crate::controls::tooltip::hover_tip;
 use crate::i18n_id;
 use crate::style::desktop::DESK_SMALL;
 use crate::style::*;
@@ -545,7 +546,7 @@ impl Component for EmojiPicker {
                     .key(category.id)
                     .tw(&tokens, &[w_flex()])
                     .height(Size::px(CATEGORY_HEIGHT))
-                    .child(
+                    .child(hover_tip(
                         // A flexing child has no width of its own to give the button: it fills the share.
                         GlyphButtonFill {
                             label: category.label,
@@ -559,7 +560,9 @@ impl Component for EmojiPicker {
                             ring: chosen && view.focus == EmojiFocus::Category,
                             on_press: EventHandler::new(move |()| on_category.call(id.clone())),
                         },
-                    )
+                        // The category's name on 500 ms of rest (`EmojiPicker.qml:677-681`).
+                        crate::i18n::text(category.label),
+                    ))
                     .into_element()
             }));
 

@@ -2423,6 +2423,8 @@ ui-emoji-search-placeholder = Search emoji…
 ui-emoji-search-label = Search emoji
 # Name of the skin-tone button. $tone (Text) - the chosen tone, for example "Medium".
 ui-emoji-tone-button = Skin tone: { $tone }
+# Tooltip of the skin-tone button in the emoji picker.
+ui-emoji-tone-tip = Skin tone
 # Name of one tone in the open row of tones. $tone (Text) - the tone, for example "Medium".
 ui-emoji-tone-option = { $tone } skin tone
 # The skin tones, in the order of the row.

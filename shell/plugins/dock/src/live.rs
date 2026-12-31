@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bingux_shell_host::Say;
-use bingux_shell_host::launch::{failure_of, launch_command};
+use bingux_shell_host::launch::{failure_of, helper_program, launch_command};
 use gnoblin::process::Stream;
 use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
@@ -25,7 +25,7 @@ use crate::windows::{Act, Window, WindowId};
 pub trait Backend {
     /// Does `act` to a window.
     fn act(&self, act: Act);
-    /// Starts the application of `desktop_id` (`launch-application.py`).
+    /// Starts the application of `desktop_id` (`bingux-helper launch-application`).
     fn launch(&self, group: &str, serial: u64, desktop_id: &str, new_window: bool);
     /// Starts a desktop action of an application.
     fn launch_action(&self, desktop_id: &str, action: &str);
@@ -252,7 +252,7 @@ impl Backend for Live {
             &["--dock-feedback"]
         };
         let env = |name: &str| std::env::var(name).ok();
-        let command = launch_command(&env, options, desktop_id);
+        let command = launch_command(&env, &helper_program(), options, desktop_id);
         let Some((program, arguments)) = command.split_first() else {
             return;
         };
@@ -285,7 +285,12 @@ impl Backend for Live {
     fn launch_action(&self, desktop_id: &str, action: &str) {
         let env = |name: &str| std::env::var(name).ok();
         let action_option = format!("--action={action}");
-        let command = launch_command(&env, &["--notify-errors", &action_option], desktop_id);
+        let command = launch_command(
+            &env,
+            &helper_program(),
+            &["--notify-errors", &action_option],
+            desktop_id,
+        );
         let Some((program, arguments)) = command.split_first() else {
             return;
         };

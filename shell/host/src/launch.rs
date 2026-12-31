@@ -1,6 +1,6 @@
 //! Starting an application the way the dock does: through the launch helper.
 //!
-//! The helper (`launch-application.py`, or the program `BINGUX_APP_LAUNCHER_HELPER` names) starts the application a desktop file
+//! The helper (`bingux-helper launch-application`, or the program `BINGUX_APP_LAUNCHER_HELPER` names) starts the application a desktop file
 //! describes, hands it an activation token, and prints `BINGUX_LAUNCH_ERROR {json}` when it cannot. A plugin that starts an
 //! application (the dock, the desktop's launchers) builds the command with [`launch_command`] and reads what came back with
 //! [`failure_of`], so the two never differ in what they run or in what they report.
@@ -32,32 +32,29 @@ pub fn failure_of(code: Option<i32>, stdout: &str, stderr: &str) -> Option<Strin
     })
 }
 
-/// The command that starts an application: the helper of `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from
-/// `BINGUX_HELPER_DIR` run with `BINGUX_PYTHON`. `target` is a desktop file id (`org.example.App.desktop`), or the absolute path
-/// of a desktop file that is not installed (a launcher on the desktop).
+/// The command that starts an application: the program of `BINGUX_APP_LAUNCHER_HELPER`, else `helper` (`bingux-helper`) with its
+/// `launch-application` subcommand. `target` is a desktop file id (`org.example.App.desktop`), or the absolute path of a desktop
+/// file that is not installed (a launcher on the desktop).
 pub fn launch_command(
     env: &dyn Fn(&str) -> Option<String>,
+    helper: &str,
     options: &[&str],
     target: &str,
 ) -> Vec<String> {
     let mut command: Vec<String> =
         match env("BINGUX_APP_LAUNCHER_HELPER").filter(|helper| !helper.is_empty()) {
-            Some(helper) => vec![helper],
-            None => {
-                let python = env("BINGUX_PYTHON")
-                    .filter(|python| !python.is_empty())
-                    .unwrap_or_else(|| "python3".to_owned());
-                let directory = env("BINGUX_HELPER_DIR")
-                    .filter(|directory| !directory.is_empty())
-                    .or_else(crate::install::helper_dir)
-                    .unwrap_or_default();
-                vec![python, format!("{directory}/launch-application.py")]
-            }
+            Some(program) => vec![program],
+            None => vec![helper.to_owned(), "launch-application".to_owned()],
         };
     command.extend(options.iter().map(|option| (*option).to_owned()));
     command.push("--".to_owned());
     command.push(target.to_owned());
     command
+}
+
+/// The `bingux-helper` the plugins start: `BINGUX_HELPER_BIN`, else the installed copy, else the name on `PATH`.
+pub fn helper_program() -> String {
+    crate::install::program("BINGUX_HELPER_BIN", "bingux-helper")
 }
 
 #[cfg(test)]
@@ -84,13 +81,18 @@ mod tests {
     }
 
     #[test]
-    fn the_command_is_the_helper_or_python_with_the_script() {
+    fn the_command_is_the_launcher_override_or_the_helper_subcommand() {
         let none = |_: &str| None;
         assert_eq!(
-            launch_command(&none, &["--dock-feedback"], "a.desktop"),
+            launch_command(
+                &none,
+                "/usr/bin/bingux-helper",
+                &["--dock-feedback"],
+                "a.desktop"
+            ),
             [
-                "python3",
-                "/launch-application.py",
+                "/usr/bin/bingux-helper",
+                "launch-application",
                 "--dock-feedback",
                 "--",
                 "a.desktop"
@@ -101,7 +103,12 @@ mod tests {
             _ => None,
         };
         assert_eq!(
-            launch_command(&env, &["--new-window"], "b.desktop"),
+            launch_command(
+                &env,
+                "/usr/bin/bingux-helper",
+                &["--new-window"],
+                "b.desktop"
+            ),
             ["/bin/launch", "--new-window", "--", "b.desktop"]
         );
     }

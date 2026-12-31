@@ -1,10 +1,10 @@
 //! The rich text of a file preview: the HTML that the preview worker makes of Markdown, HTML, CSV, mail and archives
 //! (`SearchPreview.qml:372-388`, `Text.RichText`).
 //!
-//! The worker has already cut the markup down to a handful of tags and escaped the text (`formatted_text` in
-//! `preview_formats.py`): paragraphs, headings, lists, quotes, preformatted text, rules, tables and the inline tags that bold,
-//! slant, underline, strike, link or set in code. [`parse`] reads that subset into [`Block`]s and [`rich_text`] draws them. Anything
-//! else is dropped with its tags and its text stays.
+//! The worker has already cut the markup down to a handful of tags and escaped the text (`sanitise` in
+//! `services/helper/src/preview_document/reader_html.rs`): paragraphs, headings, lists, quotes, preformatted text, rules, tables
+//! and the inline tags that bold, slant, underline, strike, link or set in code. [`parse`] reads that subset into [`Block`]s and
+//! [`rich_text`] draws them. Anything else is dropped with its tags and its text stays.
 
 use freya::prelude::*;
 

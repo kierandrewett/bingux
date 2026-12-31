@@ -45,7 +45,7 @@ PLUGINS = {
 }
 
 LAUNCHER = """#!/bin/sh
-# What launch-application.py does for the dock: starts the program of the desktop entry, detached.
+# What `bingux-helper launch-application` does for the dock: starts the program of the desktop entry, detached.
 export WAYLAND_DISPLAY={display}
 while [ "$1" != "--" ]; do shift; done
 shift

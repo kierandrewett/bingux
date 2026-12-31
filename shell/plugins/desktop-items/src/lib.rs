@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use bingux_shell_host::Say;
 use bingux_shell_host::desktop::{self, Dropped, MenuAt};
-use bingux_shell_host::launch::launch_command;
+use bingux_shell_host::launch::{helper_program, launch_command};
 use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::{
     Anchor, Attach, Band, Content, Outputs as SurfaceOutputs, Shell, Size, SurfaceSpec,
@@ -190,7 +190,12 @@ impl Actions for Wiring {
             .extension()
             .is_some_and(|extension| extension == "desktop")
         {
-            launch_command(&env, &["--notify-errors"], &path.display().to_string())
+            launch_command(
+                &env,
+                &helper_program(),
+                &["--notify-errors"],
+                &path.display().to_string(),
+            )
         } else {
             vec!["xdg-open".to_owned(), path.display().to_string()]
         };

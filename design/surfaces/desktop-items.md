@@ -28,17 +28,17 @@ free grid (`FileView::arranged`). The tile of a file is `file_grid::Tile`, the c
 at the grid level named by `icon-size` (64 px by default: 96 px wide tiles, 8 px apart, the name under the icon). Nothing here
 draws a tile of its own.
 
-| Fact                | Value                                                                                                                                                                                           |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Files shown         | the folder's files and folders, hidden files not, folders first, then by name; read with the Files app's loader                                                                                 |
-| A `.desktop` file   | that names an application (`Type=Application`) is drawn as the application: its `Icon=` in the tile's picture and its `Name=` as the caption. Any other file is a file                          |
-| Change from outside | the loader follows the folder with inotify: a file added, removed or renamed by another program shows at once                                                                                   |
-| Selection           | click, Ctrl and Shift click, the rubber band (Ctrl or Shift adds), Ctrl+A, arrow keys (the nearest tile that way), Home and End, a typed name jumps to it                                       |
-| Open                | a double click or Enter: a launcher through the launcher the dock uses (`launch-application.py`, given the launcher's path; `--notify-errors` reports a failure), anything else with `xdg-open` |
-| Item menu           | the Files app's menu for a file (open, open with, cut, copy, rename, Move to Trash, compress, properties); Shift adds Delete permanently                                                        |
-| Rename, delete      | F2 renames in place; Delete moves to the Trash, Shift+Delete deletes after asking; Ctrl+Z undoes                                                                                                |
-| Drag                | a drag moves the selected tiles by whole cells; a tile let go on a folder moves the files into it; Ctrl copies                                                                                  |
-| Empty desktop       | a left press clears the selection and starts a rubber band; a right press asks the wallpaper for the desktop menu (below)                                                                       |
+| Fact                | Value                                                                                                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files shown         | the folder's files and folders, hidden files not, folders first, then by name; read with the Files app's loader                                                                                            |
+| A `.desktop` file   | that names an application (`Type=Application`) is drawn as the application: its `Icon=` in the tile's picture and its `Name=` as the caption. Any other file is a file                                     |
+| Change from outside | the loader follows the folder with inotify: a file added, removed or renamed by another program shows at once                                                                                              |
+| Selection           | click, Ctrl and Shift click, the rubber band (Ctrl or Shift adds), Ctrl+A, arrow keys (the nearest tile that way), Home and End, a typed name jumps to it                                                  |
+| Open                | a double click or Enter: a launcher through the launcher the dock uses (`bingux-helper launch-application`, given the launcher's path; `--notify-errors` reports a failure), anything else with `xdg-open` |
+| Item menu           | the Files app's menu for a file (open, open with, cut, copy, rename, Move to Trash, compress, properties); Shift adds Delete permanently                                                                   |
+| Rename, delete      | F2 renames in place; Delete moves to the Trash, Shift+Delete deletes after asking; Ctrl+Z undoes                                                                                                           |
+| Drag                | a drag moves the selected tiles by whole cells; a tile let go on a folder moves the files into it; Ctrl copies                                                                                             |
+| Empty desktop       | a left press clears the selection and starts a rubber band; a right press asks the wallpaper for the desktop menu (below)                                                                                  |
 
 What the Files app does and a desktop does not: no list, no zoom (Ctrl+wheel and Ctrl+plus do nothing), no scrolling, no
 status pill and no focus ring around the whole screen.

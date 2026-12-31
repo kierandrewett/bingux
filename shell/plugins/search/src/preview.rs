@@ -1,6 +1,6 @@
 //! The preview worker (`PreviewService.qml`, `DocumentPreviewRequest.qml`) and what it says about a file.
 //!
-//! A persistent Python helper (`preview-document.py serve`, or `$BINGUX_PREVIEW_HELPER serve`) answers lines of JSON on its
+//! A persistent worker (`bingux-helper preview-document serve`, or `$BINGUX_PREVIEW_HELPER serve`) answers lines of JSON on its
 //! pipes: `{"op":"request","id":N,"args":[mode, path, ...]}`, `{"op":"cancel","id":N}` and `{"op":"preload","paths":[...]}` in,
 //! `{"ready":true}`, `{"id":N,"data":{...}}` and `{"preloaded":path}` out. A thread owns the process: it starts it, replays
 //! the requests made before it was ready, fails the ones it left behind when it exits and starts it again after 500 ms.
@@ -42,29 +42,20 @@ pub struct Worker {
     _thread: Option<bingux_shell_host::Worker>,
 }
 
-/// The command that starts the worker: `$BINGUX_PREVIEW_HELPER serve`, else the Python helper in the folder `dir` names, else
-/// `$BINGUX_HELPER_DIR` (an override), else the one installed beside the plugin (`bingux_shell_host::install`).
-pub fn helper_command(dir: Option<&str>) -> Option<Vec<String>> {
+/// The command that starts the worker: `$BINGUX_PREVIEW_HELPER serve`, else `bingux-helper preview-document serve` with the
+/// helper of `$BINGUX_HELPER_BIN`, the installed copy beside the plugin (`bingux_shell_host::install`) or the one on `PATH`.
+pub fn helper_command() -> Vec<String> {
     if let Some(helper) = std::env::var("BINGUX_PREVIEW_HELPER")
         .ok()
         .filter(|helper| !helper.is_empty())
     {
-        return Some(vec![helper, "serve".to_owned()]);
+        return vec![helper, "serve".to_owned()];
     }
-    let dir = dir
-        .map(str::to_owned)
-        .or_else(bingux_shell_host::install::helper_dir)
-        .filter(|dir| !dir.is_empty())?;
-    let python = std::env::var("BINGUX_PYTHON")
-        .ok()
-        .filter(|python| !python.is_empty())
-        .unwrap_or_else(|| "python3".to_owned());
-    Some(vec![
-        python,
-        "-u".to_owned(),
-        format!("{dir}/preview-document.py"),
+    vec![
+        bingux_shell_host::install::program("BINGUX_HELPER_BIN", "bingux-helper"),
+        "preview-document".to_owned(),
         "serve".to_owned(),
-    ])
+    ]
 }
 
 impl Worker {
@@ -582,16 +573,12 @@ mod tests {
     }
 
     #[test]
-    fn the_helper_is_an_executable_or_python_with_its_directory() {
-        // SAFETY of the environment is the test runner's: this test reads, it does not set.
+    fn the_helper_is_the_override_or_the_helper_binary_with_its_subcommand() {
+        // The test only reads the environment; it does not set it.
         if std::env::var("BINGUX_PREVIEW_HELPER").is_err() {
-            let command = helper_command(Some("/opt/helpers")).expect("a command");
-            assert_eq!(command.last().map(String::as_str), Some("serve"));
-            assert!(
-                command
-                    .iter()
-                    .any(|part| part.ends_with("/preview-document.py"))
-            );
+            let command = helper_command();
+            assert_eq!(command[1..], ["preview-document", "serve"]);
+            assert!(command[0].ends_with("bingux-helper"));
         }
     }
 }

@@ -161,8 +161,8 @@ fill, a white outline at 11 % inside the edge, a black stroke outside it, the bl
 fails it ("No new application window appeared. The app may still be starting or running in the background.") with a
 notification "Could not open <app>" and a failure badge for five minutes (the tooltip adds " - Could not open; click to
 retry"). The compositor is told through `g.launches().begin_with` (the QML called `org.gnoblin.LaunchFeedback.Begin` over
-D-Bus) and the program is `launch-application.py --dock-feedback [--new-window] -- <id>` (`BINGUX_APP_LAUNCHER_HELPER`,
-`BINGUX_PYTHON`, `BINGUX_HELPER_DIR`). The tile's icon grows to four times and fades over 260 ms from its bottom centre on a
+D-Bus) and the program is `bingux-helper launch-application --dock-feedback [--new-window] -- <id>` (`BINGUX_APP_LAUNCHER_HELPER`
+names another program for it, `BINGUX_HELPER_BIN` the helper). The tile's icon grows to four times and fades over 260 ms from its bottom centre on a
 card of its own. A window with no app id that appears while a launch waits joins that launch's group.
 
 An application that is D-Bus activatable (`DBusActivatable=true` and a file name that is a bus name, as a file manager's is) is
@@ -204,7 +204,7 @@ a running dock with its menu open.
 
 Two things are programs, each started as a child:
 
-- **The application launcher** (`launch-application.py`, `BINGUX_APP_LAUNCHER_HELPER`): it starts the application detached with
+- **The application launcher** (`bingux-helper launch-application`, `BINGUX_APP_LAUNCHER_HELPER`): it starts the application detached with
   `setsid`, so an application that crashes, or that outlives a reload of the dock, never reaches the compositor.
 - **`bingux-audio-meter`**: it listens to the sound server and prints the playing streams (`design/shell.md`, "What stays a
   program"). Its output is read on a `Worker` thread, not in a poll on the plugin thread, and one meter serves the session.
@@ -263,12 +263,14 @@ does the tile alone, on both renderers.
 
 Each is a decision or a gap; none is hidden.
 
-- Window rectangle for the minimise animation (`setRectangle`): a Gnoblin gap. A window's schema (`window.toml`) has `minimised`
+- Window rectangle for the minimise animation (`setRectangle`): Gnoblin #938 adds `window.minimise_target` and the minimise and
+  restore motion, and the dock's side is Bingux #75. At the pinned revision a window's schema (`window.toml`) has `minimised`
   and no rectangle, `Client::set_minimised` and the policy's `minimise` take none, and the foreign-toplevel protocol's
   `set_rectangle` is validated and dropped (`zwlr-foreign-toplevel-management-v1`, "Nothing arranges minimised windows from it
   in this slice"). A window minimises to its own place until Gnoblin keeps a minimise target per window.
-- Sticky windows and the window capability flags (`minimizable`, `maximizable`, `closable`) for the window menu: not in
-  Gnoblin yet (gap G7); the menu offers every action.
+- Sticky windows (Gnoblin issue #962) and the window capability flags (`minimizable`, `maximizable`, `closable`) for the window
+  menu: the tree has no sticky member, and the flags are accepted as absent, since `size_hints` and `kind` cover what it can say
+  (`window-tools.md`); the menu offers every action.
 - Dock widgets (`layout.dock`) and the desktop editor's raise and drop area: the editor is not a plugin yet.
 - The tooltip's warm state (a tooltip up or just gone) is the dock's own; the QML shared it with the bar's tooltips.
 - Steam games (`steam-games.py`, `SteamApplications.js`, `Dock.qml:457-481,1152-1195`): the installed games are read by `steam.rs`, a
@@ -279,12 +281,13 @@ Each is a decision or a gap; none is hidden.
   as in the QML (`Apps::for_window`). A window whose app id is `steam_app_<id>`, or has none of its own and has the game's title (case
   and spacing aside, when one game has it), belongs to the game: with a desktop shortcut for it (an id `steam_app_<id>` or an `Exec`
   with `steam://rungameid/<id>`) the tile has the shortcut's name and the game's cached icon; with none it is an entry `steam_app_<id>`
-  with the game's name and icon, which a click starts through the launcher (`launch-application.py` knows `steam_app_<id>`:
+  with the game's name and icon, which a click starts through the launcher (`bingux-helper launch-application` knows `steam_app_<id>`:
   `steam steam://rungameid/<id>`). A game's tile has the Steam mark (`AppBody` `Badges::steam`: the `steam` icon in a 24 px circle in
   the dock's surface colour, top left of the icon, `AppIcon.qml:143-152`).
 - Audio badges need `bingux-audio-meter` (or `BINGUX_AUDIO_METER`) and notification badges the notifications plugin; a session
   without them shows no such badge.
-- The activation token a click passes to the launcher (`LaunchActivation`, `Dock.qml:1583`, `--activation-token=`) is not requested:
+- The activation token a click passes to the launcher (`LaunchActivation`, `Dock.qml:1583`, `--activation-token=`) is not requested
+  (Gnoblin issue #963):
   the dock's surfaces are compositor buffer nodes, with no Wayland connection and no input serial of their own, and Gnoblin's SDK has
   no call by which a plugin asks for a token its windows trust (`launches` tokens are the caller's own keys, `spawn` mints none, and
   `gnoblin-services-impl/DESIGN.md`, "Activation tokens", says a plugin cannot mint an `xdg_activation_v1` token the compositor accepts).

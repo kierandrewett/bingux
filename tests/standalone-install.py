@@ -186,10 +186,7 @@ class InstallTest(unittest.TestCase):
             migrated = json.loads(search_config.read_text())
             self.assertEqual(
                 migrated["commands"]["applicationLauncher"],
-                [
-                    sys.executable,
-                    str(prefix / "libexec/bingux/shell/launch-application.py"),
-                ],
+                [str(prefix / "bin/bingux-helper"), "launch-application"],
             )
             self.assertEqual(migrated["commands"]["fileOpener"], ["/custom/open"])
             self.assertEqual(migrated["commands"]["clipboard"], ["/custom/copy"])
@@ -257,10 +254,8 @@ class InstallTest(unittest.TestCase):
             self.assertIn("libexec/bingux/binguxctl.py", launcher)
             self.assertNotIn("QUICKSHELL", launcher)
             config = json.loads((stage / "usr/share/bingux/search.json").read_text())
-            self.assertEqual(config["commands"]["applicationLauncher"][0], sys.executable)
             self.assertEqual(
-                config["commands"]["applicationLauncher"][1],
-                "/usr/libexec/bingux/shell/launch-application.py",
+                config["commands"]["applicationLauncher"], ["/usr/bin/bingux-helper", "launch-application"]
             )
             self.assertEqual(config["commands"]["fileOpener"], ["/usr/bin/xdg-open"])
             self.assertEqual(config["commands"]["clipboard"], ["/usr/bin/wl-copy"])
