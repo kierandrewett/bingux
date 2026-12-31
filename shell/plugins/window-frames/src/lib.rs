@@ -14,8 +14,8 @@
 //! - The buttons minimise, maximise (on a maximised window, restore) and close; close fades the window out over 180 ms, then asks
 //!   it to close, and fades it back in when it is still there 1.5 s later (a client that asks "save changes?").
 //! - The eight handles round the window start a resize (std `WindowState.begin_frame_resize`). They reach outside the window and
-//!   give way to windows (`yield_to_windows`): over another window's content or frame a press is that window's, and only over the
-//!   desktop, a wallpaper or a panel does it start a resize.
+//!   are stacked with it: over every window behind it, even where that window has content or a frame, and under every window in
+//!   front of it.
 //! - The room the bar takes above the window is std's `ClientState.inset`: the height the root's layout gave the header and the
 //!   hairline under it. The plugin states no height.
 //! - A window that does not have the keyboard has its title and glyphs dimmed, as any bingux-ui window does.
@@ -40,6 +40,7 @@ pub mod bar;
 pub mod config;
 pub mod frame;
 pub mod gesture;
+pub mod history;
 pub mod input;
 pub mod model;
 pub mod turns;
@@ -136,6 +137,14 @@ fn install(g: &Gnoblin, shell: &mut Shell<GnoblinStage>) -> gnoblin::Result<()> 
         let reader = host.clone();
         host.export("window-frames::status", move |_| {
             Ok(Val::Text(frame::status(&shared, &reader)))
+        })?;
+    }
+    {
+        // What each window went through, in order: how a session test reads a motion after it has ended.
+        let shared = Rc::clone(&shared);
+        let reader = host.clone();
+        host.export("window-frames::history", move |_| {
+            Ok(Val::Text(frame::recorded(&shared, &reader)))
         })?;
     }
     for window in host.windows()? {

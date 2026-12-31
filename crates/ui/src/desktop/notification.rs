@@ -114,8 +114,7 @@ pub struct GroupToggle {
 /// What a swipe reports.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Swipe {
-    /// The pointer moved `offset` px to the right since the press (to the left when negative), with the offset of the
-    /// card's surface added back. The host places the card from it.
+    /// The card should be `offset` px to the right of its place, following the pointer.
     Moved(f32),
     /// The pointer was released after a swipe.
     Released,
@@ -299,8 +298,9 @@ impl NotificationCard {
         self
     }
 
-    /// How far the card's surface is moved by its swipe: a toast's popup follows the pointer, and the pointer is
-    /// measured in that surface, so this is added back. A card that a host moves inside its surface leaves it at 0.
+    /// How far a swipe has moved the card's own window, for a card alone in a popup that the host moves (a toast). The pointer's
+    /// coordinates in that window shift by it, so the drag adds it back. A card the tree moves (`offset_x`) sits in a window that
+    /// stays where it is and takes no offset.
     pub fn offset(mut self, offset: f32) -> Self {
         self.offset = offset;
         self
@@ -800,14 +800,13 @@ impl Component for NotificationCard {
                 let Some(handler) = &swipe_move else {
                     return;
                 };
-                // The pointer is measured in the surface, not in the card's frame. The frame moves with the swipe, so a
-                // frame-relative pointer feeds the offset back into the swipe whenever the layout and the offset come
-                // from different frames, and the card runs ahead of the pointer. A surface that moves with the swipe
-                // (a toast's popup) adds its offset back.
-                let moved = event.global_location().x as f32 - origin() + applied;
+                // The pointer is read in the root's own coordinates, which no layout of the card shifts. A host that moves the
+                // card's window moves those coordinates under the pointer, so the move adds the offset back.
+                let at = event.global_location().x as f32;
+                let moved = at - origin() + applied;
                 if swiping() || moved.abs() >= SWIPE_THRESHOLD && moved > 0.0 {
                     swiping.set(true);
-                    handler.call(Swipe::Moved(moved));
+                    handler.call(Swipe::Moved(moved.max(0.0)));
                 }
             })
             .on_global_pointer_up(move |_| {

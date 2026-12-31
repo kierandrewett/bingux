@@ -14,13 +14,15 @@
 //!
 //! - **Field**: 40 px high, 12 px of padding, radius 8, the elevated fill, a 1 px outline while it has the keyboard.
 //! - **Tone button**: 40 px square, radius 8, the hand in the chosen tone at 24 px; selected while its row of six is open.
-//!   The row sits 4 px under the button, right-aligned to it, padding 6, radius 10, six 36 by 38 buttons 2 px apart.
+//!   The row sits 4 px under the button, right-aligned to it, padding 6, radius 10, six 36 by 38 buttons 2 px apart. It is a popover:
+//!   the opaque popover surface, an edge, the raised shadow, on a paint layer of its own over the strip and the grid it covers.
 //! - **Categories**: eleven buttons 32 px high that share the width, 2 px apart. The first two have a symbolic icon (16 px), the
 //!   others a glyph (18 px).
 //! - **Grid**: cells of one eighth of the width by 48 px, a button 2 px smaller each way in each cell, the glyph at 28 px,
 //!   scrolled by a virtual list; the selected cell has the selection layer and the hovered one the hover layer. A keyboard move
-//!   brings the chosen row into view over 140 ms, out cubic ([`EmojiView::reveal`]); a new result list starts at the top
-//!   ([`EmojiView::reset`]).
+//!   brings the chosen row into view over 140 ms, out cubic ([`DeskMotion::GridScroll`], [`EmojiView::reveal`]); the wheel or a drag takes
+//!   the content over from the glide where it is drawn; a new result list
+//!   starts at the top ([`EmojiView::reset`]). The wheel and the keys move the one scroll position the list holds.
 //! - **Footer**: 12 px, the chosen emoji's name (or the error, in the danger red) at the left, the hint at the right.
 //!
 //! The glyphs are `Noto Color Emoji`, as the QML names it.
@@ -34,8 +36,8 @@ use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
 use crate::controls::press::use_press;
+use crate::controls::tooltip::hover_tip;
 use crate::i18n_id;
-use crate::motion::use_tween_curve;
 use crate::style::desktop::DESK_SMALL;
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -54,6 +56,11 @@ pub const EMOJI_CELL_HEIGHT: f32 = 48.0;
 /// The field, the tone button and a tone option's row.
 const FIELD_HEIGHT: f32 = 40.0;
 const CATEGORY_HEIGHT: f32 = 32.0;
+/// The curve of the grid's glide ([`DeskMotion::GridScroll`]) as the plain function the scroll controller takes.
+fn grid_ease(t: f32) -> f32 {
+    DeskMotion::GridScroll.curve().at(t)
+}
+
 /// The face of every emoji (`font.family: "Noto Color Emoji"`).
 // ui-lint: allow(the name of a font family, not text a person reads)
 const EMOJI_FONT: &str = "Noto Color Emoji";
@@ -389,8 +396,9 @@ impl Component for EmojiPicker {
         let mut scroll = use_scroll_controller(ScrollConfig::default);
         let mut viewport = use_state(Area::default);
         let mut width = use_state(|| EMOJI_CONTENT_WIDTH);
-        let mut target = use_state(|| 0.0_f32);
-        let mut jump = use_state(|| true);
+        // Where the tone button and its row are in the window, for a press to tell the popover from what is outside it.
+        let mut button_area = use_state(Area::default);
+        let mut row_area = use_state(Area::default);
 
         // `text: root.query`: the field shows what the model says, which a new open resets.
         let query = view.query.clone();
@@ -410,26 +418,33 @@ impl Component for EmojiPicker {
             }
         });
 
-        // A new list starts at the top at once.
+        // A new list starts at the top at once. The scroll view holds the position; this only tells it.
         use_side_effect_with_deps(&view.reset, move |_: &u64| {
+            scroll.stop();
             scroll.scroll_to_y(0);
-            target.set(0.0);
-            jump.set(true);
         });
 
-        // A move of the selection with the keys brings its row into view: the nearest edge, over 140 ms.
-        let selected = view.selected;
-        let count = view.cells.len();
+        // A move of the selection with the keys brings its row into view: the nearest edge, over the duration and along the curve of
+        // `gridScroll` (a jump under reduced motion, which makes the duration 0). The effect reads the choice, the count and the content's place with `peek`, so it neither keeps the values
+        // of the render that made it nor runs again when the wheel moves the content, and it ignores the `reveal` it is mounted
+        // with.
+        let selected = use_reactive(&view.selected);
+        let cells = view.cells.len();
+        let count = use_reactive(&cells);
+        let revealed = use_state(|| view.reveal);
+        let glide_ms = use_reactive(&DeskMotion::GridScroll.duration(&tokens));
         use_side_effect_with_deps(&view.reveal, move |reveal: &u64| {
-            if *reveal == 0 {
+            let mut revealed = revealed;
+            if *reveal == *revealed.peek() {
                 return;
             }
-            let rows = count.div_ceil(EMOJI_COLUMNS) as f32;
+            revealed.set(*reveal);
+            let rows = count.peek().div_ceil(EMOJI_COLUMNS) as f32;
             let content = rows * EMOJI_CELL_HEIGHT;
             let height = viewport.peek().height();
-            let top = (selected / EMOJI_COLUMNS) as f32 * EMOJI_CELL_HEIGHT;
+            let top = (*selected.peek() / EMOJI_COLUMNS) as f32 * EMOJI_CELL_HEIGHT;
             let bottom = top + EMOJI_CELL_HEIGHT;
-            let current = -(<(i32, i32)>::from(scroll).1 as f32);
+            let current = -(scroll.offset().1 as f32);
             let mut destination = current;
             if top < destination {
                 destination = top;
@@ -437,17 +452,11 @@ impl Component for EmojiPicker {
                 destination = bottom - height;
             }
             destination = destination.clamp(0.0, (content - height).max(0.0));
-            jump.set(false);
-            target.set(destination);
-        });
-        let ms = if jump() {
-            0
-        } else {
-            DeskMotion::GridScroll.duration(&tokens)
-        };
-        let y = use_tween_curve(target(), ms, DeskMotion::GridScroll.curve());
-        use_side_effect_with_deps(&y.to_bits(), move |bits: &u32| {
-            scroll.scroll_to_y(-(f32::from_bits(*bits).round() as i32));
+            let to = -(destination.round() as i32);
+            match *glide_ms.peek() {
+                0 => scroll.scroll_to_y(to),
+                ms => scroll.glide_to_y(to, ms, grid_ease),
+            };
         });
 
         // The search row.
@@ -509,7 +518,13 @@ impl Component for EmojiPicker {
             .tw(&tokens, &[flex_row(), gap(S2), w_full()])
             .height(Size::px(FIELD_HEIGHT))
             .child(field)
-            .child(tone_button);
+            .child(
+                rect()
+                    .on_sized(move |event: Event<SizedEventData>| {
+                        button_area.set_if_modified(event.area)
+                    })
+                    .child(tone_button),
+            );
 
         // The category strip: eleven buttons that share the width, 2 px apart.
         let strip = rect()
@@ -531,7 +546,7 @@ impl Component for EmojiPicker {
                     .key(category.id)
                     .tw(&tokens, &[w_flex()])
                     .height(Size::px(CATEGORY_HEIGHT))
-                    .child(
+                    .child(hover_tip(
                         // A flexing child has no width of its own to give the button: it fills the share.
                         GlyphButtonFill {
                             label: category.label,
@@ -545,7 +560,9 @@ impl Component for EmojiPicker {
                             ring: chosen && view.focus == EmojiFocus::Category,
                             on_press: EventHandler::new(move |()| on_category.call(id.clone())),
                         },
-                    )
+                        // The category's name on 500 ms of rest (`EmojiPicker.qml:677-681`).
+                        crate::i18n::text(category.label),
+                    ))
                     .into_element()
             }));
 
@@ -556,7 +573,7 @@ impl Component for EmojiPicker {
             selected: view.selected,
             actions: actions.clone(),
         };
-        let rows = count.div_ceil(EMOJI_COLUMNS);
+        let rows = cells.div_ceil(EMOJI_COLUMNS);
         let list = VirtualScrollView::new_with_data_controlled(
             data,
             |item, data: &RowsData| {
@@ -577,12 +594,13 @@ impl Component for EmojiPicker {
         .length(rows)
         .item_size(EMOJI_CELL_HEIGHT)
         .scroll_with_arrows(false)
-        // Qt draws the grid's scroll bar only while it is used (`ScrollBar` of the grid, as needed); at rest there is none.
-        .show_scrollbar(false)
+        // Qt draws the grid's scroll bar only while it is used (`ScrollBar` of the grid, as needed); the scroll view's bar does the
+        // same, it shows while the content moves and fades out at rest.
+        .show_scrollbar(true)
         .initial_size(viewport.peek().size)
         .on_sized(move |event: Event<SizedEventData>| viewport.set_if_modified(event.area));
 
-        let empty = (count == 0).then(|| {
+        let empty = (cells == 0).then(|| {
             let text = if view.error.is_empty() {
                 view.empty.clone()
             } else {
@@ -648,7 +666,9 @@ impl Component for EmojiPicker {
                     .max_lines(1),
             );
 
-        // The row of tones hangs 4 px under the button and ends at its right edge.
+        // The row of tones is a popover over the strip and the grid. It has the popover surface, which is opaque, its edge and the
+        // raised shadow. It sits on a layer of its own, because the cells it covers are deeper in the tree and would otherwise be
+        // painted over it. It hangs 4 px under the button and ends at its right edge.
         let tones = view.tone_open.then(|| {
             let options = SKIN_TONES.iter().enumerate().map(|(index, glyph)| {
                 let on_tone = actions.on_tone.clone();
@@ -672,6 +692,9 @@ impl Component for EmojiPicker {
             });
             let tone_width = 6.0 * 36.0 + 5.0 * 2.0 + 12.0;
             rect()
+                .component("EmojiToneRow")
+                .layer(crate::layers::EMOJI_TONES)
+                .on_sized(move |event: Event<SizedEventData>| row_area.set_if_modified(event.area))
                 .position(
                     Position::new_absolute()
                         .top(FIELD_HEIGHT + 4.0)
@@ -685,14 +708,17 @@ impl Component for EmojiPicker {
                         gap(Space::new(2.0, 2.0)),
                         p(Space::new(6.0, 6.0)),
                         rounded(Radius::Tab),
-                        bg(paint(DeskPaint::Elevated)),
+                        bg(Paint::Popover),
                         border(Line::Edge(paint(DeskPaint::Outline))),
+                        shadow(Elevation::Raised),
                     ],
                 )
                 .on_pointer_down(|event: Event<PointerEventData>| event.stop_propagation())
                 .children(options)
         });
 
+        // A press outside the button and the row closes the row. The button belongs to the popover, so a press on it leaves the
+        // row open.
         let outside = actions.on_outside.clone();
         let open = view.tone_open;
         rect()
@@ -700,8 +726,16 @@ impl Component for EmojiPicker {
             .expanded()
             .tw(&tokens, &[flex_col(), gap(S2), grow_children()])
             .on_sized(move |event: Event<SizedEventData>| width.set_if_modified(event.area.width()))
-            .on_global_pointer_down(move |_| {
-                if open {
+            .on_global_pointer_down(move |event: Event<PointerEventData>| {
+                if !open {
+                    return;
+                }
+                let at = event.global_location();
+                let (x, y) = (at.x as f32, at.y as f32);
+                let within = |area: Area| {
+                    x >= area.min_x() && x <= area.max_x() && y >= area.min_y() && y <= area.max_y()
+                };
+                if !within(*button_area.peek()) && !within(*row_area.peek()) {
                     outside.call(());
                 }
             })

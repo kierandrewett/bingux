@@ -4,7 +4,7 @@
 //! the keys and the pointer the content in front of the tree took, and the time. A pump reads them in that order, hands them to
 //! the [`Model`], does what the model asks ([`Out`]), and publishes the new [`CardView`] to the tree.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use bingux_shell_host::{
 };
 use bingux_ui::desktop::{FieldAction, RowIcon, burst_edge};
 use bingux_ui::embed::Shared;
+use bingux_ui::wheel::WheelStep;
 use gnoblin::Val;
 
 use crate::browser::Focus;
@@ -41,8 +42,12 @@ const FADE_OUT: f64 = 0.065;
 /// How long the preview takes to appear and to go (`Theme.previewOpenMotion`, `previewCloseMotion`), and how far it slides.
 const PREVIEW_IN: f64 = 0.2;
 const PREVIEW_OUT: f64 = 0.15;
-/// How far a notch of the wheel moves a path line sideways (`angleDelta.y / 3` of 120).
-const PATH_STEP: f64 = 40.0;
+/// The wheel over a path line that runs past its room: 40 px a notch (`angleDelta / 3` of 120), a touchpad's delta as it is
+/// (`SearchResult.qml:547`).
+const PATH_WHEEL: WheelStep = WheelStep::pixels(40.0);
+/// Ctrl and the wheel over the card zoom the preview: a step a notch, fractional (`SearchOverlay.qml:1633`:
+/// `pixelDelta.y / 40` or `angleDelta.y / 120`).
+pub const ZOOM_WHEEL: WheelStep = WheelStep::steps(1.0, 40.0).smooth();
 /// How long the launch effect lives: its motion and a little more.
 const EFFECT_LIFE: Duration = Duration::from_millis(300);
 /// A tween that does nothing is still a tween: the card appears at once, in this many seconds.
@@ -181,9 +186,10 @@ pub struct Core {
     effect: Option<(PopupId, Instant)>,
     /// The clear button's tooltip.
     tip: Tip,
-    /// What the dock keeps under the card (`dockSafeInset`, `shell.qml:211`): its edge when it is shown, else 0. It is read when the
-    /// card opens.
-    dock: f64,
+    /// What the dock keeps under the card (`dockSafeInset`, `shell.qml:209`): its edge when it is shown, else 0. A cell the plugin
+    /// shares, so an update that comes while the core is borrowed is kept, and the next turn of an open card finds it
+    /// (the next turn's `settle`); the QML's `searchUsableBottom` is a live binding to it.
+    dock: Rc<Cell<f64>>,
     me: Weak<RefCell<Core>>,
     edit_serial: u64,
     popup: Option<PopupId>,
@@ -228,7 +234,7 @@ impl Core {
             emit,
             focus,
             config,
-            dock: Edge::absent().search_inset(),
+            dock: Rc::new(Cell::new(Edge::absent().search_inset())),
             early,
             generation: 0,
             view: Shared::new(CardView {
@@ -264,9 +270,20 @@ impl Core {
         }
     }
 
-    /// The dock's edge changed (`bingux_shell_host::dock_edge`): the card keeps clear of what it says the next time it opens.
-    pub fn follow_dock(&mut self, edge: &Edge) {
-        self.dock = edge.search_inset();
+    /// The cell the dock's inset is kept in, for the plugin to write when it hears the dock while the core is borrowed.
+    pub fn dock_cell(&self) -> Rc<Cell<f64>> {
+        Rc::clone(&self.dock)
+    }
+
+    /// Lays the card out for the dock's inset as it is now; whether that was a change.
+    fn take_dock(&mut self) -> bool {
+        let area = self.model.area();
+        let dock = self.dock.get();
+        if area.dock == dock {
+            return false;
+        }
+        self.model.set_area(Area { dock, ..area });
+        true
     }
 
     pub fn set_waker(&mut self, waker: Waker) {
@@ -320,7 +337,7 @@ impl Core {
             width: output.width,
             height: output.height,
             bar: self.config.bar_height,
-            dock: self.dock,
+            dock: self.dock.get(),
         };
         self.model.set_area(area);
         self.model.open(&mut self.daemon);
@@ -505,7 +522,8 @@ impl Core {
         if let Some(index) = self.model.subtitle_at(point, body) {
             let overflow = crate::view::subtitle_overflow(&self.model, index);
             if overflow > 0.0 {
-                self.model.scroll_path(index, notches * PATH_STEP, overflow);
+                self.model
+                    .scroll_path(index, PATH_WHEEL.units_for_notches(notches), overflow);
                 self.settle(now);
                 return;
             }
@@ -552,6 +570,7 @@ impl Core {
 
     /// Does what the model asked for, then publishes the view and moves the card to follow it.
     fn settle(&mut self, now: Instant) {
+        self.take_dock();
         for out in self.model.take_out() {
             self.apply(out);
         }
@@ -699,6 +718,23 @@ impl Core {
         match (wanted.is_some(), self.pane_popup) {
             (true, None) => self.open_pane(),
             (false, Some(id)) => {
+                // Beside the card it slides back the way it came while it fades (`SearchOverlay.qml:1551-1564`: the x and the
+                // opacity both follow `reveal`).
+                if let Some(start) = self
+                    .pane_shown
+                    .filter(|_| self.model.area().preview_beside())
+                {
+                    self.handle.animate_popup(
+                        id,
+                        Motion {
+                            property: "x",
+                            to: start.x,
+                            seconds: PREVIEW_OUT,
+                            delay: 0.0,
+                            curve: Curve::OutCubic,
+                        },
+                    );
+                }
                 self.handle.close_popup(id);
                 self.pane_popup = None;
                 self.pane_shown = None;

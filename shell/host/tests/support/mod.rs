@@ -51,6 +51,11 @@ pub struct Fake {
     tells_gone: bool,
     /// The tokens of `when_answered` that the compositor has not answered yet.
     awaiting: Vec<u64>,
+    /// How many of the next pictures the compositor refuses, not counting a click catcher's single pixel (a test of a card whose
+    /// picture is owed).
+    pub refuse_pixels: usize,
+    /// Whether the compositor refuses every timed write (a test of a motion that cannot be played).
+    pub refuse_timed: bool,
 }
 
 fn value(value: Val) -> MirrorValue {
@@ -60,6 +65,7 @@ fn value(value: Val) -> MirrorValue {
         Val::Text(value) => MirrorValue::Text(value),
         Val::Node(value) => MirrorValue::Node(value.0),
         Val::List(value) => MirrorValue::List(value),
+        Val::Texts(value) => MirrorValue::Texts(value),
     }
 }
 
@@ -98,7 +104,9 @@ impl Fake {
         );
         for (index, (id, name, rect, scale)) in outputs.iter().enumerate() {
             comp.add_screen(*id, name, *rect, index == 0);
+            // No supersampling here: both scales are the one given.
             comp.preset(*id, "output_scale", MirrorValue::Double(*scale));
+            comp.preset(*id, "effective_scale", MirrorValue::Double(*scale));
         }
         comp.preset(
             SEAT,
@@ -122,6 +130,8 @@ impl Fake {
             made: BTreeSet::new(),
             tells_gone: true,
             awaiting: Vec::new(),
+            refuse_pixels: 0,
+            refuse_timed: false,
         }
     }
 
@@ -357,7 +367,7 @@ impl Stage for Fake {
                 y: num("y", 0.0),
                 width: num("width", 0.0),
                 height: num("height", 0.0),
-                scale: num("output_scale", 1.0),
+                scale: num("effective_scale", 1.0),
                 enabled: !matches!(
                     self.session.get(id, "enabled"),
                     Some(MirrorValue::Bool(false))
@@ -466,6 +476,9 @@ impl Stage for Fake {
     }
 
     fn set_timed(&mut self, node: Nid, property: &str, to: f64, timing: &Timed) -> Result<()> {
+        if self.refuse_timed {
+            return Err(refused(property, "a timed write the test refuses"));
+        }
         let animation = TxAnimation {
             seconds: Some(timing.seconds),
             delay: Some(timing.delay),
@@ -486,6 +499,9 @@ impl Stage for Fake {
         to: &[f64],
         timing: &Timed,
     ) -> Result<()> {
+        if self.refuse_timed {
+            return Err(refused(property, "a timed write the test refuses"));
+        }
         let animation = TxAnimation {
             seconds: Some(timing.seconds),
             delay: Some(timing.delay),
@@ -514,6 +530,10 @@ impl Stage for Fake {
     }
 
     fn set_pixels(&mut self, node: Nid, picture: &Picture<'_>) -> Result<()> {
+        if self.refuse_pixels > 0 && picture.width > 1 {
+            self.refuse_pixels -= 1;
+            return Err(refused("pixels", "a picture the test refuses"));
+        }
         let mut bytes = Vec::with_capacity(16 + picture.damage.len() * 16 + picture.rows.len());
         let header = [
             MAGIC,
@@ -676,14 +696,15 @@ fn effect_properties(fx: &Fx) -> gnoblin_tree_client::tree_mirror::effect::Prope
             colour: colour.hex(),
             ..Properties::default()
         },
-        Fx::Program { passes, pad } => Properties {
+        Fx::Blur(plan) => Properties {
             kind: "program".to_owned(),
-            pad: *pad,
-            program: passes
+            pad: plan.pad,
+            program: plan
+                .passes
                 .iter()
                 .map(|pass| gnoblin_proto::tree::effect_pass::Properties {
                     source: pass.source.clone(),
-                    first: pass.first.clone(),
+                    first: pass.first.spelling(),
                     downscale: u64::from(pass.downscale),
                     params: pass.params.clone(),
                     ..Default::default()
@@ -729,9 +750,14 @@ impl Rig {
         }
     }
 
+    /// Starts the shell and takes the turns that make its surfaces and first pictures (the plugin host's own loop takes them after
+    /// the entry returns).
     pub fn start(&mut self) {
         self.shell.start(self.now);
         self.shell.stage().sync();
+        for _ in 0..4 {
+            self.turn();
+        }
     }
 
     /// Moves the clock by `by`, takes a turn and lets the compositor answer.

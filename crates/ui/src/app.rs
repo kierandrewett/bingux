@@ -359,6 +359,7 @@ impl Application {
         // Panics are never fatal: the panic hook, the failure log and the
         // relaunch plan exist before the first window and the first thread.
         crate::resilience::install_for_app();
+        crate::motion::install_probe();
         // `args()` panics on an argument that is not valid UTF-8, which a file
         // name may be; `args_os()` never does.
         let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();

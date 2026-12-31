@@ -1,0 +1,21 @@
+[package]
+name = "bingux-test-tree-probe"
+description = "A test-only Gnoblin plugin: lets a session test read the compositor's whole tree, to see what a plugin left behind when it stopped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+workspace = "../../../../shell"
+
+[lib]
+name = "bingux_test_tree_probe"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+gnoblin.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

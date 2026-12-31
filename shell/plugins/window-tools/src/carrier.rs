@@ -94,6 +94,9 @@ impl Component for OpenMenu {
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 event.stop_propagation();
                 let Some(request) = request.borrow_mut().take() else {
+                    crate::trace(
+                        "window-menu: the carrier root was pressed with no request waiting",
+                    );
                     return;
                 };
                 let items = request
@@ -104,9 +107,12 @@ impl Component for OpenMenu {
                             label,
                             action,
                             checked,
+                            enabled,
                         } => {
                             let (action, choose) = (*action, Rc::clone(&request.choose));
-                            desk_menu_item(*label, move |()| choose(action)).checked(*checked)
+                            desk_menu_item(*label, move |()| choose(action))
+                                .checked(*checked)
+                                .enabled(*enabled)
                         }
                         Row::Separator => desk_menu_separator(),
                     })
@@ -183,6 +189,7 @@ impl Carrier {
             return;
         };
         let Some(root) = self.root.as_mut() else {
+            crate::trace("window-menu: a request found the carrier with no root, and is dropped");
             return;
         };
         *self.request.borrow_mut() = Some(request);
