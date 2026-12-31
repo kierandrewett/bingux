@@ -2559,7 +2559,9 @@ impl<S: Stage> Shell<S> {
                     );
                 }
             }
-            Request::Zoom { node, zoom } => self.zoom(node, &zoom),
+            Request::Zoom { node, zoom } => {
+                self.zoom(node, &zoom);
+            }
             Request::Raise(node) => {
                 if let Err(error) = self.stage.insert_top(node) {
                     self.log(
