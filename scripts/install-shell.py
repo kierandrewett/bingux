@@ -49,6 +49,7 @@ SHELL_PLUGINS = (
     "osd",
     "search",
     "sidebar",
+    "snap-zones",
     "switcher",
     "top-bar",
     "wallpaper",
