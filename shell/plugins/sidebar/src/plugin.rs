@@ -2,7 +2,8 @@
 //!
 //! The controller ([`Core`]) knows the sidebar's rules and not the host; this is where its parts meet it. [`install`] makes the
 //! surfaces on any stage (the contract tests make them on Gnoblin's test compositor), and [`run`] adds what a running compositor
-//! gives: the exports, the events, the full-screen windows and the preferences file.
+//! gives: the exports, the events, the full-screen windows and the preferences file. It hears `bingux.panel.opened` and `closed` for
+//! `capture` and puts itself away (the pill, the edge sensor and the panel) while the capture selector is open.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -400,7 +401,6 @@ pub fn install<S: Stage>(shell: &mut Shell<S>, core: &Rc<RefCell<Core>>, bodies:
             );
             // The bar's glass: a blur behind it where the renderer draws one, kept in step with the desktop's appearance.
             inner.follow_look(panel_look);
-            inner.attached(attach);
             Box::new(PanelContent::new(inner, Rc::clone(&panel_core)))
         }),
     );
@@ -582,6 +582,18 @@ fn subscribe(g: &Gnoblin) -> gnoblin::Result<()> {
         let look = look.clone();
         move |_, _| look()
     })?;
+    // The capture selector takes the input while it is open: the pill and the edge sensor go and the panel hears nothing
+    // (`shell.qml:170`, `inputSuspended: captureTool.opened`; `TerminalSidebar.qml:667-668,678,1135`).
+    bingux_shell_host::panels::follow(
+        host,
+        "sidebar",
+        bingux_shell_host::panels::CAPTURE_PANEL,
+        |opened| {
+            if let Some(sidebar) = active() {
+                sidebar.with(|core, at| core.set_suspended(opened, at));
+            }
+        },
+    );
     // A plugin that starts after the sidebar asks for the insets it missed.
     host.on_event(bingux_shell_host::inset::REQUEST, move |_| {
         if let Some(sidebar) = active() {

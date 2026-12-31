@@ -33,6 +33,11 @@ pub struct Card {
 
 /// Where the card is on an output of `output`, `moved` being where a drag put its top left, `resize` the card's growth (0 to 1) and
 /// `settings_height` the settings page's height. Also the places of the two pages' top left corners, relative to the card.
+///
+/// The card is on whole pixels at every step: each edge is rounded, not each of the place and the size. The host rounds a card's size
+/// but not its place, so a card placed at 795.13 with a size of 330 has its bottom edge at 1056.1 one frame and 1055.6 the next while
+/// it grows with the bottom held, and its outline and the text on it are resampled between pixels. Rounded by edges, a card that
+/// grows with its bottom edge held keeps that edge on one row all the way.
 pub fn place(
     output: (f64, f64),
     moved: Option<(f64, f64)>,
@@ -55,11 +60,15 @@ pub fn place(
             held(MARGIN, height - settings_height - MARGIN, y),
         ),
     };
+    let x = compact_x + (expanded_x - compact_x) * resize;
+    let y = compact_y + (expanded_y - compact_y) * resize;
+    let right = x + COMPACT.0 + (EXPANDED_WIDTH - COMPACT.0) * resize;
+    let bottom = y + COMPACT.1 + (settings_height - COMPACT.1) * resize;
     let card = Card {
-        x: compact_x + (expanded_x - compact_x) * resize,
-        y: compact_y + (expanded_y - compact_y) * resize,
-        width: COMPACT.0 + (EXPANDED_WIDTH - COMPACT.0) * resize,
-        height: COMPACT.1 + (settings_height - COMPACT.1) * resize,
+        x: x.round(),
+        y: y.round(),
+        width: right.round() - x.round(),
+        height: bottom.round() - y.round(),
     };
     (
         card,
@@ -197,6 +206,27 @@ mod tests {
         // The page's top left on the output is the card's plus its offset: it is the same at every step.
         assert_eq!((card.x + compact.0, card.y + compact.1), (800.0, 880.0));
         assert_eq!((card.x + options.0, card.y + options.1), (780.0, 600.0));
+    }
+
+    #[test]
+    fn the_card_is_on_whole_pixels_and_keeps_its_bottom_on_one_row_while_it_grows() {
+        // A height with a fraction, as the settings page's rows add up to.
+        for height in [393.04, 455.0, 518.3] {
+            let bottom = HD.1 - 24.0;
+            for step in 0..=100 {
+                let progress = f64::from(step) / 100.0;
+                let eased = out_cubic(progress);
+                let (card, ..) = place(HD, None, eased, height);
+                for number in [card.x, card.y, card.width, card.height] {
+                    assert_eq!(number, number.round(), "{card:?} at {progress}");
+                }
+                assert_eq!(card.y + card.height, bottom, "{card:?} at {progress}");
+                assert!(
+                    (card.x * 2.0 + card.width - HD.0).abs() <= 1.0,
+                    "the card is off the middle by more than a pixel: {card:?} at {progress}"
+                );
+            }
+        }
     }
 
     #[test]

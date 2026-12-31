@@ -55,6 +55,10 @@ name = "scroll_probe"
 required-features = ["winit"]
 
 [[example]]
+name = "motion_probe"
+required-features = ["winit"]
+
+[[example]]
 name = "files_bench"
 required-features = ["testing"]
 

@@ -12,7 +12,7 @@ use bingux_shell_host::{
     PopupSpec, Rect, Waker,
 };
 use bingux_shell_panes::tooltip::Place;
-use bingux_ui::desktop::desktop_scope;
+use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_tokens;
@@ -33,19 +33,43 @@ pub fn card_motion() -> PopupMotion {
     }
 }
 
+/// The tokens a card's tree reads: the shell's palette, or the flat palette (every fill opaque) when the renderer cannot blur, as
+/// the bar does (`Theme.softwareRendering`). A card that kept the glass palette there would show the picture behind it, sharp.
+pub fn scoped(root: impl Into<Element>, flat: bool) -> Element {
+    if flat {
+        flat_desktop_scope(root).into_element()
+    } else {
+        desktop_scope(root).into_element()
+    }
+}
+
 /// A host-drawn card around `content`: the translucent fill 1 px inside the edge, clipped to the corners.
+///
+/// The card is a component, so it reads the tokens of the scope it sits in ([`scoped`]) when it renders. A function that called
+/// `use_tokens` here would run where the caller builds the tree, outside the scope the caller wraps it in, and take the window's
+/// glass palette whatever scope was asked for.
 pub fn card(content: impl IntoElement) -> Element {
-    let tokens = use_tokens();
-    rect()
-        .expanded()
-        .tw(&tokens, &[p(space::EDGE)])
-        .child(
+    CardFrame {
+        content: content.into_element(),
+    }
+    .into_element()
+}
+
+#[derive(PartialEq)]
+struct CardFrame {
+    content: Element,
+}
+
+impl Component for CardFrame {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        rect().expanded().tw(&tokens, &[p(space::EDGE)]).child(
             rect()
                 .expanded()
                 .tw(&tokens, &[clip(), bg(Paint::Desk(DeskPaint::Popup))])
-                .child(content),
+                .child(self.content.clone()),
         )
-        .into_element()
+    }
 }
 
 /// What the plugin does when the open card changes.
@@ -151,8 +175,9 @@ impl Popups {
         let root = card.root;
         let escape = Rc::clone(self);
         let handled = card.on_escape;
+        let flat = !place.handle.caps().program;
         let mut inner = EmbedContent::new(
-            move || desktop_scope(root()),
+            move || scoped(root(), flat),
             (rect.width as f32, rect.height as f32),
             1.0,
             Appearance::default(),

@@ -338,6 +338,7 @@ impl AccessibilityTree {
                 // Find the next Node
                 if let Some(node_index) = node_index {
                     if node_index == navigable_nodes.len() - 1 {
+                        crate::bingux_input::note_focus_wrap(true);
                         navigable_nodes.first().cloned()
                     } else {
                         navigable_nodes.get(node_index + 1).cloned()
@@ -350,6 +351,7 @@ impl AccessibilityTree {
                 // Find the previous Node
                 if let Some(node_index) = node_index {
                     if node_index == 0 {
+                        crate::bingux_input::note_focus_wrap(false);
                         navigable_nodes.last().cloned()
                     } else {
                         navigable_nodes.get(node_index - 1).cloned()

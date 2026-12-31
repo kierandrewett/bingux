@@ -17,6 +17,7 @@ pub use bingux_ui::desktop::CompactMediaAction;
 use bingux_ui::desktop::{
     StateMessage, StateTone, desk_icon_button, seek_slider, segment_rail, state_message,
 };
+use bingux_ui::desktop::{VOLUME_WHEEL, VOLUME_WHEEL_SIZE};
 use bingux_ui::embed::view::*;
 use bingux_ui::focus::{keyboard_focus_label, provide_focus_hand_off};
 use bingux_ui::motion::use_tween_curve;
@@ -320,6 +321,7 @@ pub fn level_row(level: &Level, input: bool, chevron: bool, actions: &Rc<dyn Act
     })
     .range(0.0, maximum)
     .step(0.05)
+    .wheel(VOLUME_WHEEL, VOLUME_WHEEL_SIZE)
     .muted(level.muted || !level.ready)
     .enabled(level.ready)
     .label(if input { "Microphone volume" } else { "Volume" });

@@ -6,10 +6,9 @@
 //! the value did change; these read where the segment is laid out and what the
 //! renderer draws, one animation tick at a time.
 //!
-//! The animation clock runs at its top speed and every step waits longer than
-//! the animation's 34 ms tick cap, so each step moves a loop by the same
-//! 170 ms whatever the machine's load. A sweep lasts 1400 ms, a little over
-//! eight steps, so twenty steps cover more than two sweeps.
+//! The animation clock stands on its manual time and runs at its top speed, and every step is a frame of 34 ms on it, so each step
+//! moves a loop by the same 170 ms whatever the machine's load. A sweep lasts 1400 ms, a little over eight steps, so twenty steps
+//! cover more than two sweeps.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -95,6 +94,7 @@ impl Component for Page {
 
 fn open(scene: Scene, reduced: bool) -> Snapshot {
     let mut shot = Snapshot::new(move || Root { scene, reduced }.into_element(), SIZE);
+    shot.use_manual_time();
     // Mounted at the slowest clock: the loop is still where it began when
     // the first look at it is taken.
     shot.runner().animation_clock().set_speed(CRAWL);
@@ -105,9 +105,9 @@ fn open(scene: Scene, reduced: bool) -> Snapshot {
     shot
 }
 
-/// One step: wait past the tick cap, so every loop moves by the same amount.
+/// One step: a frame of 34 ms of the manual time, which at [`SPEED`] moves every loop by the same amount.
 fn step(shot: &mut Snapshot) {
-    shot.runner().poll_n(Duration::from_millis(40), 1);
+    shot.frame(Duration::from_millis(34));
 }
 
 fn area_of(shot: &mut Snapshot, class: &'static str) -> Option<Area> {
@@ -508,6 +508,7 @@ fn the_cycle_runs_from_nothing_to_one_and_starts_over() {
     let phase = Rc::new(Cell::new(f32::NAN));
     let seen = phase.clone();
     let mut shot = Snapshot::new(move || Clock(seen.clone()).into_element(), SIZE);
+    shot.use_manual_time();
     shot.runner().animation_clock().set_speed(SPEED);
     let mut phases = Vec::new();
     for _ in 0..16 {

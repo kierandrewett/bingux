@@ -24,6 +24,8 @@ const LIST_INSET: f32 = 16.0;
 /// The width of the list's viewport: the column and the room right of it (`NotificationStack.trailingInset`, `Theme.padding`),
 /// where a dragged card keeps going and the cards' shadows reach before the viewport cuts them.
 const VIEWPORT_WIDTH: f32 = CARD_WIDTH + 12.0;
+/// How far the list's bottom edge fades while more of it is below (`NotificationStack.qml:357`: 64 px).
+const BOTTOM_FADE: f32 = 64.0;
 /// The width of a card in an expanded group: the card's width less the group backdrop's padding on both sides.
 const GROUP_CARD_WIDTH: f32 = CARD_WIDTH - 2.0 * GROUP_PAD;
 
@@ -57,6 +59,24 @@ fn depth_opacity(depth: usize) -> f32 {
 fn reveal_of(travel: f32) -> f32 {
     let fraction = (travel / (CARD_WIDTH * 0.35)).clamp(0.0, 1.0);
     1.0 - (1.0 - fraction).powi(3)
+}
+
+/// How tall the card at `depth` of a collapsed stack is drawn while the head is dragged `advance` (0 to 1) of the way: the card under
+/// a group of two grows (or shrinks) from the head's height `head` to its own `natural` one as it is uncovered, and every other card
+/// is the head's height (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
+/// The list's layout keeps the head's height: only the drawing changes. `natural` is `0` until the card has been drawn once.
+pub(crate) fn back_height(
+    depth: usize,
+    count: usize,
+    head: f32,
+    natural: f32,
+    advance: f32,
+) -> f32 {
+    if depth == 1 && count == 2 && natural > 0.0 {
+        head + (natural - head) * advance
+    } else {
+        head
+    }
 }
 
 /// The history centre's list (`NotificationHistoryPopup.qml`): the groups, then "Clear all", or "No notifications".
@@ -246,10 +266,11 @@ impl Component for HistoryCard {
             }
         });
 
+        // No `.offset(shown)` here: the card moves inside the tree (`offset_x` below), its window and the pointer's coordinates in
+        // it stay put, so the drag is already measured from where it began. `offset` is for a card whose window moves.
         let card = self
             .card
             .clone()
-            .offset(shown)
             .on_dismiss(move |()| {
                 let current = *slide.peek();
                 if !matches!(current, Slide::Leaving(_) | Slide::Gone) {
@@ -287,6 +308,8 @@ impl Component for CardStack {
         let tokens = use_tokens();
         let mut height = use_state(|| 0.0_f32);
         let mut travel = use_state(|| 0.0_f32);
+        // How tall the card under the head is by itself, once it has been drawn (`naturalHeight`).
+        let mut natural = use_state(|| 0.0_f32);
         let advance = reveal_of(travel());
         let reach = stack_depth(self.behind) * STACK_DOWN;
         let mut stack = rect()
@@ -301,16 +324,23 @@ impl Component for CardStack {
                 depth_opacity(depth) + (depth_opacity(depth - 1) - depth_opacity(depth)) * advance;
             let width = CARD_WIDTH - 2.0 * inset;
             let revealed = (depth == 1).then(|| self.next.clone()).flatten();
+            // The card under a group of two grows (or shrinks) from the head's height to its own as it is uncovered
+            // (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
+            // The list's layout keeps the head's height: only the drawing changes.
+            let tall = back_height(depth, self.count, height(), natural(), advance);
             let back = notification_frame(
                 rect()
                     .width(Size::px(width))
-                    .height(Size::px(height()))
+                    .height(Size::px(tall))
                     .tw(&tokens, &[fill(DeskPaint::Popup.color(&tokens))]),
                 &tokens,
             );
             let mut card = rect()
                 .position(Position::new_absolute().top(top).left(inset))
                 .opacity(opacity)
+                .width(Size::px(width))
+                .height(Size::px(tall))
+                .tw(&tokens, &[clip()])
                 .child(back);
             if let Some(next) = revealed
                 && advance > 0.0
@@ -330,6 +360,9 @@ impl Component for CardStack {
                         .height(Size::px(height()))
                         .tw(&tokens, &[clip()])
                         .opacity(advance)
+                        .on_sized(move |event: Event<SizedEventData>| {
+                            natural.set_if_modified(event.area.height())
+                        })
                         .child(next.width(width).group(toggle)),
                 );
             }
@@ -355,6 +388,8 @@ impl Component for CardStack {
 impl Component for NotificationHistory {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        let mut content_height = use_state(|| 0.0_f32);
+        let mut controller = use_hook(|| ScrollController::new(0, 0));
         let make = |key: &str, data: &CardData| {
             let (activate, action) = (self.on_activate.clone(), self.on_action.clone());
             let (card_key, action_key) = (key.to_owned(), key.to_owned());
@@ -495,13 +530,19 @@ impl Component for NotificationHistory {
                 ))
                 .into_element()
         } else {
-            let sliding = rect().offset_x(leaving).child(list);
+            let sliding = rect()
+                .offset_x(leaving)
+                .on_sized(move |event: Event<SizedEventData>| {
+                    content_height.set_if_modified(event.area.height())
+                })
+                .child(list);
             match self.max_height {
                 Some(max) => ScrollView::new()
                     .width(Size::px(VIEWPORT_WIDTH))
                     .height(Size::auto())
                     .max_height(Size::px(max))
                     .show_scrollbar(true)
+                    .wheel_steps(super::notification_list::notification_wheel_steps())
                     .child(sliding)
                     .into_element(),
                 None => sliding.into_element(),

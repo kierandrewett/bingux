@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
+use freya_testing::prelude::{KeyboardEventName, PlatformEvent, WheelEventName};
 
 use super::Tile;
 use super::*;
@@ -24,6 +25,9 @@ use crate::typography::TextStyle;
 
 #[path = "greeter_tests.rs"]
 mod greeter_tests;
+
+#[path = "emoji_tests.rs"]
+mod emoji_tests;
 
 /// The room a specimen has round it on the stage: `stage`'s default margin, `S4`.
 const M: f32 = 16.0;
@@ -1964,6 +1968,121 @@ fn history_empty() -> Element {
     notification_history(Vec::new()).into_element()
 }
 
+thread_local! {
+    static HISTORY_DISMISSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn history_stack(clickable: bool) -> Element {
+    let group = HistoryGroup {
+        key: "files".to_owned(),
+        cards: vec![
+            ("a".to_owned(), note(clickable)),
+            ("b".to_owned(), note(clickable)),
+            ("c".to_owned(), note(clickable)),
+        ],
+        expanded: false,
+    };
+    notification_history(vec![group])
+        .on_dismiss(|key: String| HISTORY_DISMISSED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+fn history_stack_plain() -> Element {
+    history_stack(false)
+}
+
+fn history_stack_clickable() -> Element {
+    history_stack(true)
+}
+
+/// The left edge of the head card: the card of the stack that is furthest right (the card under it, once revealed, stays).
+fn head_left(shot: &mut Shot) -> f32 {
+    let tree = shot.tree();
+    tree.nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("NotificationCard"))
+        .filter_map(|node| node.area.map(|area| area.min_x()))
+        .fold(f32::MIN, f32::max)
+}
+
+/// Presses the head of a stack on its summary line and moves it to the right in `steps` of `step` px, each one given 50 ms; returns
+/// where the head was at rest and the point the pointer ended on.
+fn drag_the_head(shot: &mut Shot, steps: u32, step: f32) -> (f32, (f32, f32)) {
+    let rest = head_left(shot);
+    let (x, y) = (rest + 60.0, 60.0);
+    shot.shot.hover(x, y);
+    shot.shot.settle(Duration::from_millis(100));
+    shot.shot.press((x, y));
+    for at in 1..=steps {
+        shot.shot.move_to((x + step * at as f32, y));
+        shot.shot.settle(Duration::from_millis(50));
+    }
+    (rest, (x + step * steps as f32, y))
+}
+
+/// `NotificationStack.qml`: the head of a collapsed stack follows the pointer to the right, and let go short of
+/// `Theme.notificationDismissDistance` (48 px) it slides back and stays.
+#[test]
+fn the_head_of_a_stack_follows_the_pointer_and_goes_back_when_let_go_short_of_48_px() {
+    for (name, build) in [
+        ("plain", history_stack_plain as fn() -> Element),
+        ("clickable", history_stack_clickable as fn() -> Element),
+    ] {
+        HISTORY_DISMISSED.with(|keys| keys.borrow_mut().clear());
+        let mut shot = render_bare("history-stack", build, (420.0, 400.0), Scheme::PreferDark);
+        let rest = head_left(&mut shot);
+        let (x, y) = (rest + 60.0, 60.0);
+        shot.shot.hover(x, y);
+        shot.shot.settle(Duration::from_millis(100));
+        shot.shot.press((x, y));
+        for step in 1..=8 {
+            shot.shot.move_to((x + 5.0 * step as f32, y));
+            shot.shot.settle(Duration::from_millis(50));
+            let travelled = head_left(&mut shot) - rest;
+            assert!(
+                (travelled - 5.0 * step as f32).abs() < 1.5,
+                "{name}: after {step} moves of 5 px the head is {travelled} px along, as far as the pointer went"
+            );
+        }
+        shot.shot.release((x + 40.0, y));
+        shot.shot.settle(Duration::from_millis(800));
+        let back = head_left(&mut shot) - rest;
+        assert!(
+            back.abs() < 0.5,
+            "{name}: let go at 40 px the head is back in its place, not {back} px along"
+        );
+        assert!(
+            HISTORY_DISMISSED.with(|keys| keys.borrow().is_empty()),
+            "{name}: nothing was dismissed"
+        );
+    }
+}
+
+/// The other side of the same rule: let go past 48 px the head slides out and is dismissed.
+#[test]
+fn the_head_of_a_stack_let_go_past_48_px_is_dismissed() {
+    HISTORY_DISMISSED.with(|keys| keys.borrow_mut().clear());
+    let mut shot = render_bare(
+        "history-stack",
+        history_stack_plain,
+        (420.0, 400.0),
+        Scheme::PreferDark,
+    );
+    let (rest, (x, y)) = drag_the_head(&mut shot, 6, 10.0);
+    let held = head_left(&mut shot) - rest;
+    assert!(
+        (held - 60.0).abs() < 1.5,
+        "the head is 60 px along, as far as the pointer went, not {held}"
+    );
+    shot.shot.release((x, y));
+    shot.shot.settle(Duration::from_millis(800));
+    assert_eq!(
+        HISTORY_DISMISSED.with(|keys| keys.borrow().clone()),
+        ["a"],
+        "the head that was let go past 48 px is dismissed"
+    );
+}
+
 /// `NotificationStack.qml`: a card is filled with the opaque popup surface, 16 px in from the stage's edge there is
 /// padding, and hovering a card a click does something to lays the press colour over it at 0.4.
 #[test]
@@ -2043,6 +2162,196 @@ fn the_history_shows_a_stack_and_an_empty_state() {
         "the Clear all button is drawn at the right edge under the list"
     );
     let _ = button;
+}
+
+fn history_long(max: f32) -> Element {
+    let cards = (0..6)
+        .map(|n| (format!("c{n}"), note(false)))
+        .collect::<Vec<_>>();
+    let groups = cards
+        .into_iter()
+        .map(|card| HistoryGroup {
+            key: card.0.clone(),
+            cards: vec![card],
+            expanded: false,
+        })
+        .collect::<Vec<_>>();
+    notification_history(groups)
+        .max_height(Some(max))
+        .into_element()
+}
+
+/// `NotificationStack.qml:346-377`: the bottom 64 px of a list that goes on below fade out; a list that fits does not.
+#[test]
+fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
+    let size = (420.0, 400.0);
+    let mut cut = render(
+        "history-cut",
+        || history_long(220.0),
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut whole = render(
+        "history-whole",
+        || history_long(4000.0),
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (x, y) = (M + 40.0, M + 214.0);
+    assert!(
+        !close(cut.at(x, y), whole.at(x, y), 8),
+        "six px above the viewport's end the card is faded, not as it is in a list that fits"
+    );
+    assert!(
+        close(cut.at(x, M + 20.0), whole.at(x, M + 20.0), 8),
+        "the top of the list is as it was"
+    );
+}
+
+/// How far the history's list has gone, as a share of where one wheel notch takes it, after each 16 ms step of the animation clock,
+/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of real time, and a motion plays the time
+/// between two ticks with no cap, so on a loaded machine `hi` is the real time since the notch, a tenth of it: the list is never
+/// ahead of that, and a step that took a second of real time still leaves it on its way.
+fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
+    const SPEED: f32 = 0.1;
+    let mut shot = render(
+        "history-wheel",
+        || history_long(220.0),
+        (420.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        flat,
+    );
+    shot.shot.runner().animation_clock().set_speed(SPEED);
+    let top = |shot: &mut Shot| area_of(&shot.tree(), None, Some("Download finished")).min_y();
+    let start = top(&mut shot);
+    let at = (M + 100.0) * shot.scale;
+    // A notched wheel (`Line`) glides; the harness's own `scroll` is a touchpad's pixel delta, which jumps.
+    let began = std::time::Instant::now();
+    shot.shot.platform_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: CursorPoint::new(0.0, -100.0),
+        cursor: CursorPoint::new(f64::from(at), f64::from(at)),
+        source: WheelSource::Line,
+    });
+    let mut moved = Vec::new();
+    for _ in 0..24 {
+        shot.shot.settle(Duration::from_millis(16));
+        let y = top(&mut shot);
+        moved.push((start - y, began.elapsed().as_secs_f32() * 1000.0 * SPEED));
+    }
+    shot.shot.settle(Duration::from_millis(3000));
+    let end = start - top(&mut shot);
+    assert!(end > 40.0, "a wheel notch moves the list: {end}");
+    moved
+        .into_iter()
+        .map(|(by, hi)| (by / end, hi, 0.0))
+        .collect()
+}
+
+/// `NotificationStack.qml:400-401,420,428`: a wheel notch moves the history over 110 ms along out cubic; with reduced motion
+/// (`Theme.reducedMotion`, which the software renderer sets) it moves at once. Read through the list the plugin draws, the
+/// clock's own steps counted.
+#[test]
+fn the_histories_wheel_runs_out_cubic_over_110_ms_and_at_once_with_reduced_motion() {
+    let out_cubic = |ms: f32| 1.0 - (1.0 - (ms / 110.0).min(1.0)).powi(3);
+    let eased = history_wheel_run(false);
+    for (share, hi, lo) in &eased {
+        assert!(
+            *share <= out_cubic(*hi) + 0.04 && *share >= out_cubic(*lo) - 0.04,
+            "{share:.2} of the notch after {lo:.0}..{hi:.0} ms of motion: out cubic over 110 ms gives {:.2}..{:.2}",
+            out_cubic(*lo),
+            out_cubic(*hi)
+        );
+    }
+    assert!(
+        eased
+            .iter()
+            .any(|(share, _, _)| *share > 0.0 && *share < 0.97),
+        "the list is on its way for a while: {eased:?}"
+    );
+    let reduced = history_wheel_run(true);
+    assert!(
+        reduced.iter().skip(2).all(|(share, _, _)| *share > 0.99),
+        "with reduced motion the notch is taken at the next tick: {reduced:?}"
+    );
+}
+
+fn faded_card_below_the_viewport_edge() -> Element {
+    rect()
+        .width(Size::px(100.0))
+        .height(Size::px(80.0))
+        .background(Color::WHITE)
+        .edge_fade(EdgeFade {
+            top: 0.0,
+            top_strength: 0.0,
+            bottom: 64.0,
+            bottom_strength: 1.0,
+            bottom_shift: -10.0,
+        })
+        .into_element()
+}
+
+/// `NotificationStack.qml:346-377`: one mask over the whole viewport, its ramp 64 px long and ending at the viewport's edge. A
+/// toast that ends 10 px short of that edge (`bottom_shift = -10`) is cut by the ramp's part that lies in it: the ramp starts 26 px
+/// down the card (`80 + 10 - 64`) and has gone 83 % of the way, to a mask of 0.17, at the card's last row.
+#[test]
+fn a_card_that_ends_short_of_the_viewports_edge_draws_its_share_of_the_ramp() {
+    let size = (200.0, 160.0);
+    let mut shot = render(
+        "fade-shifted-below",
+        faded_card_below_the_viewport_edge,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let bitmap = shot.bitmap();
+    let outside = bitmap.at(M + 150.0, M + 40.0).r() as f32;
+    let alpha = |y: f32| (bitmap.at(M + 50.0, M + y).r() as f32 - outside) / (255.0 - outside);
+    // The smoothstep of the mask: 1 - (y - 26) / 64, at the rows below.
+    let smooth = |mask: f32| mask * mask * (3.0 - 2.0 * mask);
+    for y in [20.0_f32, 40.0, 60.0, 79.0] {
+        let want = smooth((1.0 - (y - 26.0) / 64.0).clamp(0.0, 1.0));
+        assert!(
+            (alpha(y) - want).abs() < 0.07,
+            "row {y} of the card shows {:.2} of what is drawn there, the QML's mask gives {want:.2}",
+            alpha(y)
+        );
+    }
+}
+
+/// `NotificationStack.qml:553`: the card under the head of a group of two takes the height of its own contents as it is uncovered,
+/// and cards of larger groups, and those further down, stay the head's.
+#[test]
+fn the_card_under_a_group_of_two_grows_to_its_own_height_as_it_is_uncovered() {
+    use super::notification_history::back_height;
+    let (head, natural) = (80.0, 140.0);
+    assert_eq!(back_height(1, 2, head, natural, 0.0), head, "covered");
+    assert_eq!(back_height(1, 2, head, natural, 1.0), natural, "uncovered");
+    let half = back_height(1, 2, head, natural, 0.5);
+    assert!(head < half && half < natural, "half way: {half}");
+    assert_eq!(
+        back_height(1, 3, head, natural, 1.0),
+        head,
+        "a group of three"
+    );
+    assert_eq!(
+        back_height(2, 2, head, natural, 1.0),
+        head,
+        "a card further down"
+    );
+    assert_eq!(
+        back_height(1, 2, head, 0.0, 1.0),
+        head,
+        "before it was drawn"
+    );
+    // A shorter one shrinks to its own.
+    assert_eq!(back_height(1, 2, 140.0, 80.0, 1.0), 80.0);
 }
 
 const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
@@ -2198,6 +2507,9 @@ fn osd_muted() -> Element {
 }
 fn osd_status() -> Element {
     osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
+}
+fn osd_unavailable() -> Element {
+    osd_card(OsdReading::status("action-unavailable-symbolic", "")).into_element()
 }
 fn osd_amplified() -> Element {
     osd_card(OsdReading::new(
@@ -2497,7 +2809,8 @@ fn a_live_osd_icon_is_the_accent() {
     ));
 }
 
-/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+/// A status has no bar and no number, and is 80 tall (`OsdCard.qml:67`: the row's 48 and 16 px of padding each side): the row
+/// fills the card between the padding.
 #[test]
 fn a_status_osd_has_no_bar_and_centres_its_row() {
     let mut shot = render(
@@ -2511,20 +2824,53 @@ fn a_status_osd_has_no_bar_and_centres_its_row() {
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
     let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
-    // The row is 48 tall at 26 to 74; the old track's place is the card.
-    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
-    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    // The row is 48 tall at 16 to 64; the card ends at 80, under the bar's old place there is the stage.
+    assert_close("no track", shot.at(M + 300.0, M + 70.0), card);
     assert_close(
-        "the tile is centred",
-        shot.at(M + 18.0, M + 50.0),
+        "below the card",
+        shot.at(M + 20.0, M + 83.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    assert_close(
+        "the tile fills the row",
+        shot.at(M + 18.0, M + 40.0),
         over(palette.tile, card),
     );
-    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert_close("above the tile", shot.at(M + 18.0, M + 10.0), card);
     assert!(
-        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
         "a status icon is the accent"
     );
     shot.show("status");
+}
+
+/// `OsdCard.qml:30,66-67,111,125`: an action the hardware cannot do is the icon alone on an 80 px square: the tile is transparent (the
+/// card's own colour shows through) and the icon is the accent, because only a name that contains `muted` dims it.
+#[test]
+fn an_unavailable_osd_is_the_icon_alone_in_the_accent_on_an_80_px_square() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "osd-unavailable",
+            osd_unavailable,
+            OSD_SIZE,
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("the card's own fill", shot.at(M + 40.0, M + 8.0), card);
+        assert_close("the tile is transparent", shot.at(M + 18.0, M + 40.0), card);
+        assert_close("right of the square", shot.at(M + 90.0, M + 40.0), stage);
+        assert_close("below the square", shot.at(M + 40.0, M + 85.0), stage);
+        assert!(
+            osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
+            "the icon is the accent"
+        );
+        shot.show("unavailable");
+    }
 }
 
 /// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to
@@ -3725,25 +4071,176 @@ fn half_red_square() -> Element {
 }
 
 /// `Dock.qml:2286`: `MultiEffect { saturation: -1 }`: what is inside an element that desaturates by 1 is the grey of its Rec. 601
-/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it.
+/// luminance, `0.299 r + 0.587 g + 0.114 b` (88 for 200, 40, 40), and by 0.5 half way to it, at either scale, with either palette.
 #[test]
 fn desaturating_what_is_inside_an_element_greys_it_by_the_amount() {
+    const SIZE: (f32, f32) = (20.0 + 2.0 * M, 20.0 + 2.0 * M);
     for (scheme, flat, scale) in LOOKS {
-        let mut grey = render_bare("desaturated", red_square, (40.0, 40.0), scheme);
-        let _ = (flat, scale);
-        let got = grey.at(10.0, 10.0);
+        let mut grey = render("desaturated", red_square, SIZE, scale, scheme, flat);
+        let got = grey.at(M + 10.0, M + 10.0);
         let want = Color::from_rgb(88, 88, 88);
         assert!(
             close(got, want, 3),
-            "{scheme:?}: fully desaturated: {got:?}, want about {want:?}"
+            "{scheme:?} x{scale} flat {flat}: fully desaturated: {got:?}, want about {want:?}"
         );
-        let mut half = render_bare("half-desaturated", half_red_square, (40.0, 40.0), scheme);
-        let got = half.at(10.0, 10.0);
+        let mut half = render(
+            "half-desaturated",
+            half_red_square,
+            SIZE,
+            scale,
+            scheme,
+            flat,
+        );
+        let got = half.at(M + 10.0, M + 10.0);
         let want = Color::from_rgb(144, 64, 64);
         assert!(
             close(got, want, 3),
-            "{scheme:?}: half desaturated: {got:?}, want about {want:?}"
+            "{scheme:?} x{scale} flat {flat}: half desaturated: {got:?}, want about {want:?}"
         );
+    }
+}
+
+/// A ground, and over it a red square in an element that is scaled by 1.5 about its middle, with a rounded rectangle cut out of the
+/// square (the dock's tiles are scaled while they are dragged, and a badge's ring is cut out of the icon inside them).
+fn scaled_cut_out() -> Element {
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(
+            rect()
+                .width(Size::px(40.0))
+                .height(Size::px(40.0))
+                .scale(1.5)
+                .child(
+                    rect()
+                        .width(Size::px(40.0))
+                        .height(Size::px(40.0))
+                        .background(Color::from_rgb(200, 40, 40))
+                        .cut_outs(vec![CutOut {
+                            x: 5.0,
+                            y: 5.0,
+                            width: 10.0,
+                            height: 10.0,
+                            radius: 2.0,
+                            strength: 1.0,
+                        }]),
+                ),
+        )
+        .into_element()
+}
+
+/// The same ground and square with the cut-out on the element that is scaled (the dock's tile is scaled and the icon's cut-outs are
+/// inside it; here the owner carries the scale itself).
+fn owner_scaled_cut_out() -> Element {
+    cut_specimen(|owner| owner.scale(1.5), |parent| parent)
+}
+
+/// The owner of the cut-out turned a quarter, about its middle.
+fn rotated_cut_out() -> Element {
+    cut_specimen(|owner| owner.rotation(90.0), |parent| parent)
+}
+
+/// A tile as it is while dragged, scaled by 1.06 about its middle.
+fn dragged_tile_cut_out() -> Element {
+    cut_specimen(|owner| owner, |parent| parent.scale(1.06))
+}
+
+/// A 60 px ground with a 40 px red square at 10, 10 whose owner is changed by `owner` and whose parent by `parent`, with a 10 px
+/// square cut out of it at 5, 5.
+fn cut_specimen(owner: fn(Rect) -> Rect, parent: fn(Rect) -> Rect) -> Element {
+    let square = owner(
+        rect()
+            .width(Size::px(40.0))
+            .height(Size::px(40.0))
+            .background(Color::from_rgb(200, 40, 40))
+            .cut_outs(vec![CutOut {
+                x: 5.0,
+                y: 5.0,
+                width: 10.0,
+                height: 10.0,
+                radius: 2.0,
+                strength: 1.0,
+            }]),
+    );
+    rect()
+        .width(Size::px(60.0))
+        .height(Size::px(60.0))
+        .padding(10.0)
+        .background(Color::from_rgb(20, 60, 200))
+        .child(parent(rect().width(Size::px(40.0)).height(Size::px(40.0))).child(square))
+        .into_element()
+}
+
+/// A cut-out is drawn with the owner's own transform and once: the square is 40 px at 10, 10 (middle 30, 30) and the cut-out is
+/// 10 px square at 15, 15 of the picture before any transform. Scaled by 1.5 it is 15 px square at 7.5, 7.5 (scaled twice it came out
+/// at -7.5, a hole where the square's corner is); scaled by 1.06 (a dragged tile) it is at 14.1; turned a quarter about the middle
+/// it is at 35..45, 15..25. Each case is checked at device scales 1 and 2, in both schemes.
+#[test]
+fn a_cut_out_is_drawn_with_its_owners_transform_once() {
+    type Case = (
+        &'static str,
+        fn() -> Element,
+        &'static [(f32, f32)],
+        &'static [(f32, f32)],
+    );
+    // Points that are clear, and points of the square that are whole.
+    let cases: [Case; 4] = [
+        (
+            "parent scaled by 1.5",
+            scaled_cut_out,
+            &[(15.0, 15.0), (20.0, 20.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "owner scaled by 1.5",
+            owner_scaled_cut_out,
+            &[(15.0, 15.0), (20.0, 20.0)],
+            &[(3.0, 3.0), (30.0, 40.0), (24.5, 24.5)],
+        ),
+        (
+            "tile scaled by 1.06",
+            dragged_tile_cut_out,
+            &[(19.0, 19.0), (22.0, 22.0)],
+            &[(10.0, 10.0), (27.0, 27.0), (30.0, 40.0)],
+        ),
+        (
+            "owner turned a quarter",
+            rotated_cut_out,
+            &[(40.0, 20.0)],
+            &[(20.0, 20.0), (20.0, 40.0), (40.0, 40.0)],
+        ),
+    ];
+    let ground = Color::from_rgb(20, 60, 200);
+    let square = Color::from_rgb(200, 40, 40);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            for (name, build, clear, whole) in cases {
+                let mut shot = render(
+                    "cut-out-transform",
+                    build,
+                    (60.0 + 2.0 * M, 60.0 + 2.0 * M),
+                    scale,
+                    scheme,
+                    false,
+                );
+                for (x, y) in clear {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, ground, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is clear: {got:?}"
+                    );
+                }
+                for (x, y) in whole {
+                    let got = shot.at(M + x, M + y);
+                    assert!(
+                        close(got, square, 8),
+                        "{name} {scheme:?} x{scale}: ({x}, {y}) is whole: {got:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -3895,6 +4392,86 @@ fn a_badge_has_a_clear_ring_cut_out_of_the_icon_round_it() {
                 12
             ),
             "{scheme:?} x{scale}: the badge itself is drawn over its ring"
+        );
+    }
+}
+
+fn docked_failed_badged(effects: bool) -> Element {
+    effects_strip(
+        effects,
+        true,
+        Badges {
+            notifications: (7, 1.0),
+            failure: 1.0,
+            ..Badges::default()
+        },
+    )
+}
+
+fn docked_failed_with_effects() -> Element {
+    docked_failed_badged(true)
+}
+
+fn docked_failed_without_effects() -> Element {
+    docked_failed_badged(false)
+}
+
+/// `Dock.qml:2276-2288`: a failed launch puts the opacity and the `MultiEffect { saturation: -1 }` on the `AppIcon` item, which holds
+/// the icon and its notification, audio and Steam badges, so they go grey and half strong together; the failure badge and the pin
+/// preview are `additionalBadges` the dock holds itself (`Dock.qml:2309-2328`), and keep their colours. Without effects (the
+/// QML's software rendering) the icon is faded and not grey.
+#[test]
+fn a_failed_launch_greys_and_fades_the_icon_with_its_badges_but_not_the_failure_badge() {
+    crate::app_icon::resolve("application-x-executable", 112);
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_whole(
+            "docked-failed",
+            docked_failed_with_effects,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let (tile_x, tile_y) = (M + 8.0, M + 8.0);
+        let behind = shot.at(tile_x + 2.0, tile_y + 2.0);
+        // The notification badge, at the top of its circle where no digit is: its colour desaturated, half strong over the ground.
+        let badge = DeskPaint::NotificationBadge.color(&tokens);
+        let grey = luminance(badge) as u8;
+        let half = |ground: u8| ((i32::from(ground) + i32::from(grey)) / 2) as u8;
+        let want = Color::from_rgb(half(behind.r()), half(behind.g()), half(behind.b()));
+        let got = shot.at(tile_x + 56.0, tile_y + 16.0 - 11.0);
+        assert!(
+            close(got, want, 16),
+            "{scheme:?} x{scale} flat {flat}: the notification badge is grey and half strong: {got:?}, want about {want:?}"
+        );
+        // The failure badge's circle, 3 px in from its left side and level with its middle, is its own colour at full strength.
+        let danger = DeskPaint::Danger.color(&tokens);
+        let got = shot.at(tile_x + 8.0 + 3.0, tile_y + 40.0 + 12.0);
+        assert!(
+            close(got, danger, 12),
+            "{scheme:?} x{scale} flat {flat}: the failure badge keeps its colour: {got:?}, want about {danger:?}"
+        );
+        // Without effects the badge is faded and keeps its colour.
+        let mut plain = render_whole(
+            "docked-failed-flat-icon",
+            docked_failed_without_effects,
+            (104.0, 104.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let behind = plain.at(tile_x + 2.0, tile_y + 2.0);
+        let half_colour = |ground: u8, ink: u8| ((i32::from(ground) + i32::from(ink)) / 2) as u8;
+        let want = Color::from_rgb(
+            half_colour(behind.r(), badge.r()),
+            half_colour(behind.g(), badge.g()),
+            half_colour(behind.b(), badge.b()),
+        );
+        let got = plain.at(tile_x + 56.0, tile_y + 16.0 - 11.0);
+        assert!(
+            close(got, want, 16),
+            "{scheme:?} x{scale} flat {flat}: with no effects the badge is faded and not grey: {got:?}, want about {want:?}"
         );
     }
 }
@@ -4428,6 +5005,59 @@ fn a_page_wider_than_the_viewport_pans_sideways() {
     shot.show("pan");
 }
 
+/// A database table of six columns, 840 px of grid in a viewport of about 500: the columns are 140 px each at least.
+fn pane_database_wide() -> Element {
+    pane(
+        PaneBody::Database(DbView {
+            columns: ["id", "name", "email", "city", "country", "phone"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: vec![
+                ["1", "Ada", "ada@example.com", "London", "UK", "555-0100"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ],
+            ..db_view()
+        }),
+        false,
+    )
+}
+
+/// `HorizontalWheelScroll.qml:11` over the search preview (`SearchPreview.qml` page pan, `PreviewDatabase.qml` grid): a notch of a
+/// mouse's sideways line wheel moves the content `angleDelta.x / 120 * 136` px, at scale 1 and at scale 2, and a notch back
+/// returns it. The page is the 1400 px one with its message 708 px along; the grid has six 140 px columns.
+#[test]
+fn one_notch_of_a_sideways_line_wheel_pans_a_preview_page_and_a_database_grid_136_px() {
+    for (what, build, probe) in [
+        ("page", pane_wide as fn() -> Element, "FAR RIGHT"),
+        ("grid", pane_database_wide, "phone"),
+    ] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render(
+                "search-preview-notch",
+                build,
+                PANE_SIZE,
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let at = (f64::from(M + 250.0), f64::from(M + 250.0));
+            let start = left_of(&mut shot, probe);
+            line_wheel_at(&mut shot, at, -1.0, 1);
+            let moved = start - left_of(&mut shot, probe);
+            assert!(
+                (moved - 136.0).abs() < 1.0,
+                "a notch pans the {what} 136 px at scale {scale}: {moved}"
+            );
+            line_wheel_at(&mut shot, at, 1.0, 1);
+            assert!(
+                (left_of(&mut shot, probe) - start).abs() < 1.0,
+                "a notch back returns the {what} at scale {scale}"
+            );
+        }
+    }
+}
+
 fn db_view() -> DbView {
     DbView {
         tables: vec!["users".to_owned(), "orders".to_owned()],
@@ -4639,6 +5269,106 @@ fn strip_second() -> Element {
     window_switcher(strip_cards(), layout, 1)
         .animated(false)
         .into_element()
+}
+
+/// An icon file of one red square, for the badge to take its colour from.
+fn red_icon() -> String {
+    let path =
+        std::env::temp_dir().join(format!("bingux-switcher-icon-{}.svg", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#e03030"/></svg>"##,
+    )
+    .expect("the icon file is written");
+    path.to_string_lossy().into_owned()
+}
+
+fn strip_with_red_icon(audio: bool) -> Element {
+    let mut cards = strip_cards();
+    cards[0].icon = red_icon();
+    cards[0].audio = audio;
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(cards, layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+fn strip_playing() -> Element {
+    strip_with_red_icon(true)
+}
+
+fn strip_silent() -> Element {
+    strip_with_red_icon(false)
+}
+
+/// `AppIcon.qml:124-125`: the sound badge is in the colour of the application's icon and carries the ink that reads on it, where the
+/// desktop's accent only stands in until the icon is read. The first card's icon is red, the desktop's accent blue.
+#[test]
+fn the_switchers_sound_badge_takes_the_icons_colour_once_it_is_read() {
+    let icon = red_icon();
+    let tokens = tokens(Scheme::PreferDark, false);
+    let card = DeskPaint::Elevated.color(&tokens);
+    let accent = Paint::Accent.color(&tokens);
+    assert_eq!(
+        icon_accent(&icon, card, accent).color,
+        accent,
+        "before it is read the badge has the desktop's accent"
+    );
+    prefetch_icon_accent(&icon);
+    let start = std::time::Instant::now();
+    let read = loop {
+        let now = icon_accent(&icon, card, accent);
+        if now.color != accent || start.elapsed() > Duration::from_secs(20) {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        read.color.r() > 0xc0 && read.color.g() < 0x90 && read.color.b() < 0x90,
+        "the icon's red, not the accent: {:?}",
+        read.color
+    );
+    let mut playing = render(
+        "strip-playing",
+        strip_playing,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut silent = render(
+        "strip-silent",
+        strip_silent,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (with, without) = (playing.bitmap(), silent.bitmap());
+    // What the badge adds to the strip: the pixels that differ, all in the badge's 12 px.
+    let mut added = Vec::new();
+    for y in 0..with.height {
+        for x in 0..with.width {
+            if !close(with.pixel(x, y), without.pixel(x, y), 40) {
+                added.push(with.pixel(x, y));
+            }
+        }
+    }
+    assert!(
+        (20..400).contains(&added.len()),
+        "the badge is a small disc: {} pixels differ",
+        added.len()
+    );
+    let mean = |channel: fn(Color) -> u8| {
+        added.iter().map(|c| f32::from(channel(*c))).sum::<f32>() / added.len() as f32
+    };
+    assert!(
+        mean(Color::r) > mean(Color::b) + 40.0,
+        "the badge is red like the icon, not the blue accent: r {:.0} b {:.0}",
+        mean(Color::r),
+        mean(Color::b)
+    );
+    let _ = std::fs::remove_file(&icon);
 }
 
 /// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
@@ -5056,6 +5786,36 @@ fn a_workspace_change_card_is_two_lines_on_a_card_with_16_px_of_padding() {
             "both lines start 16 px in: {muted:?} {text:?}"
         );
         shot.show("work");
+    }
+}
+
+thread_local! {
+    static CHANGE_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+fn a_measured_workspace_change() -> Element {
+    workspace_change_card(2, "Work")
+        .on_size(|size: (f32, f32)| CHANGE_SIZE.with(|held| held.set(size)))
+        .into_element()
+}
+
+/// The QML card is `content.implicitHeight + 2 x osdPadding` (`WorkspaceChangeSurface.qml:53`): a 12 px `Text` is 15 px tall, a 16 px
+/// one 20, 4 px between them (`spaceSmall`) and 16 px of padding at each side, so 71 px, not the 70 that fractional lines gave.
+#[test]
+fn a_workspace_change_card_is_71_px_tall() {
+    for (scheme, flat, scale) in LOOKS {
+        CHANGE_SIZE.with(|held| held.set((0.0, 0.0)));
+        let _shot = render(
+            "workspace-change-size",
+            a_measured_workspace_change,
+            (400.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let (width, height) = CHANGE_SIZE.with(std::cell::Cell::get);
+        assert_eq!(width, 360.0, "the card is the OSD's width");
+        assert_eq!(height, 71.0, "15 + 4 + 20 + 32 px");
     }
 }
 
@@ -7013,6 +7773,28 @@ fn the_monitor_graph_waits_for_ten_seconds_of_history() {
     );
 }
 
+/// `StatusBar.qml:141-156`: the lock bar's clock pill is two `RollingNumber`s, so its digits are not one label: each run of
+/// digits is a number of its own that rolls where it changes.
+#[test]
+fn the_lock_bars_clock_pill_is_made_of_rolling_digits_not_of_one_label() {
+    let mut shot = render_bare(
+        "lock-bar-digits",
+        lock_bar,
+        (640.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    for whole in ["13:36", "Mon 21 Dec"] {
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|node| node.text.as_deref() == Some(whole)),
+            "{whole:?} is drawn as one label, so nothing rolls"
+        );
+    }
+}
+
 /// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,
 /// so that it keeps its width when the layout changes; a press opens a card 260 px wide, 8 px under it with the right edges
 /// together, with the heading and a row for each layout.
@@ -7361,6 +8143,15 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
             left_of(&mut shot, "Gamma") > 590.0,
             "the third column starts out of the 600 px viewport"
         );
+        // `HorizontalWheelScroll.qml:12`: a notch of the horizontal wheel is 136 px, not the 64 of every other view.
+        notch(&mut shot, -1.0, 0.0);
+        assert!(
+            (heading - left_of(&mut shot, "Alpha") - 136.0).abs() < 0.01,
+            "one notch moved the table {} px, not 136",
+            heading - left_of(&mut shot, "Alpha")
+        );
+        notch(&mut shot, 1.0, 0.0);
+        assert!((left_of(&mut shot, "Alpha") - heading).abs() < 0.01);
         // The wheel turned to the right: the view moves right and the content left.
         wheel(&mut shot, -50.0, 0.0, 2);
         let moved = heading - left_of(&mut shot, "Alpha");
@@ -7384,6 +8175,280 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
         assert!(
             (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
             "it stops at the origin"
+        );
+    }
+}
+
+/// A wheel turn of `dx` and `dy` notches as a host delivers it: a line event, which the host has scaled to
+/// `wheel_step()` px a notch (`embed::core::scroll`). The sign is winit's: a notch away from the person is `dy = +1`.
+fn notch(shot: &mut Shot, dx: f64, dy: f64) {
+    let step = freya_core::bingux_input::wheel_step();
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (dx * step, dy * step).into(),
+        cursor: WHEEL_AT.into(),
+        source: WheelSource::Line,
+    });
+    shot.shot.runner().sync_and_update();
+    // A line notch glides to its distance.
+    shot.shot.settle(Duration::from_millis(500));
+}
+
+/// Holds Shift down (or lets it go), as the keyboard tells a scroll view.
+fn shift(shot: &mut Shot, down: bool) {
+    shot.shot.runner().send_event(PlatformEvent::Keyboard {
+        name: if down {
+            KeyboardEventName::KeyDown
+        } else {
+            KeyboardEventName::KeyUp
+        },
+        key: Key::Named(NamedKey::Shift),
+        code: Code::ShiftLeft,
+        modifiers: if down {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::empty()
+        },
+    });
+    shot.shot.runner().sync_and_update();
+}
+
+fn top_of(shot: &mut Shot, text: &str) -> f32 {
+    area_of(&shot.tree(), None, Some(text)).min_y()
+}
+
+/// 60 rows of 34 px in a table that is also wider than its viewport.
+fn tall_table() -> Element {
+    let columns = vec![DeskColumn::fixed(300.0); 3];
+    desk_table(
+        std::rc::Rc::new((1..=60).map(|n| format!("r{n}")).collect::<Vec<_>>()),
+        columns,
+        |row: &String| row.clone(),
+        |row, _| {
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|suffix| label().text(format!("{row} {suffix}")).into())
+                .collect()
+        },
+    )
+    .row_height(34.0)
+    .headings(
+        ["Alpha", "Beta", "Gamma"]
+            .into_iter()
+            .map(|label| DeskHeading {
+                label: label.to_owned(),
+                sorted: false,
+            })
+            .collect(),
+    )
+    .into_element()
+}
+
+fn tall_table_shot() -> Shot {
+    render(
+        "table-wheel-rows",
+        tall_table,
+        (600.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    )
+}
+
+/// `DataTable.qml:48-71`: a wheel notch moves four rows (136 px of 34 px rows), at once and by whole rows, and the part of a
+/// high-resolution turn that is not a row yet is kept for the next event.
+#[test]
+fn a_table_moves_four_whole_rows_a_notch_and_keeps_the_remainder() {
+    let mut shot = tall_table_shot();
+    let first = top_of(&mut shot, "r1 a");
+    // One notch down (away from the person is up): the rows move up four rows.
+    notch(&mut shot, 0.0, -1.0);
+    assert!(
+        (top_of(&mut shot, "r5 a") - first).abs() < 0.01,
+        "one notch left row 5 {} px below row 1's place, not at it (4 rows of 34 px)",
+        top_of(&mut shot, "r5 a") - first
+    );
+    notch(&mut shot, 0.0, 1.0);
+    assert!((top_of(&mut shot, "r1 a") - first).abs() < 0.01, "and back");
+    // An eighth of a notch is half a row: nothing moves, the half is kept; the next eighth makes the row.
+    notch(&mut shot, 0.0, -0.125);
+    assert!(
+        (top_of(&mut shot, "r1 a") - first).abs() < 0.01,
+        "half a row is not a row"
+    );
+    notch(&mut shot, 0.0, -0.125);
+    assert!(
+        (top_of(&mut shot, "r2 a") - first).abs() < 0.01,
+        "two eighths are one whole row"
+    );
+}
+
+/// `DataTable.qml:51-71`: Shift and the wheel move the table sideways by whole 34 px columns, four a notch, keeping the
+/// remainder.
+#[test]
+fn shift_and_the_wheel_move_a_table_sideways_by_columns_of_34_px() {
+    let mut shot = tall_table_shot();
+    let origin = left_of(&mut shot, "Alpha");
+    shift(&mut shot, true);
+    notch(&mut shot, 0.0, -1.0);
+    assert!(
+        (origin - left_of(&mut shot, "Alpha") - 136.0).abs() < 0.01,
+        "a notch moved the table {} px sideways, not 4 x 34",
+        origin - left_of(&mut shot, "Alpha")
+    );
+    notch(&mut shot, 0.0, 1.0);
+    // A quarter notch is one column step; an eighth is half of one and moves nothing.
+    notch(&mut shot, 0.0, -0.125);
+    assert!((left_of(&mut shot, "Alpha") - origin).abs() < 0.01);
+    notch(&mut shot, 0.0, -0.125);
+    assert!(
+        (origin - left_of(&mut shot, "Alpha") - 34.0).abs() < 0.01,
+        "two eighths moved the table {} px, not 34",
+        origin - left_of(&mut shot, "Alpha")
+    );
+    shift(&mut shot, false);
+}
+
+fn twelve_notes() -> Vec<CardData> {
+    (0..12)
+        .map(|n| menu_note(&format!("Mail {n}"), "One o'clock, as usual.", &[]))
+        .collect()
+}
+
+/// `NotificationStack.qml:409`: a wheel notch moves a list of notifications 160 px, and a touchpad's delta as it is.
+#[test]
+fn a_notification_list_moves_160_px_a_notch() {
+    LIST_NOTES.with(|list| *list.borrow_mut() = twelve_notes());
+    let mut shot = render(
+        "menu-note-list-wheel",
+        note_list_specimen,
+        (304.0 + 2.0 * M, NOTIFICATION_LIST_MAX + 2.0 * M),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let first = top_of(&mut shot, "Mail 4");
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (0.0, -freya_core::bingux_input::wheel_step()).into(),
+        cursor: (M as f64 + 100.0, M as f64 + 100.0).into(),
+        source: WheelSource::Line,
+    });
+    shot.shot.runner().sync_and_update();
+    shot.shot.settle(Duration::from_millis(500));
+    assert!(
+        (first - top_of(&mut shot, "Mail 4") - 160.0).abs() < 0.01,
+        "a notch moved the list {} px, not 160",
+        first - top_of(&mut shot, "Mail 4")
+    );
+    // A touchpad: the delta as it is.
+    shot.shot.scroll(M + 100.0, M + 100.0, 30.0);
+    shot.shot.settle(Duration::from_millis(200));
+    assert!(
+        (first - top_of(&mut shot, "Mail 4") - 130.0).abs() < 0.01,
+        "30 px of touchpad moved the list back {} px",
+        top_of(&mut shot, "Mail 4") - first + 160.0
+    );
+}
+
+thread_local! {
+    static MOVED: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn wheel_volume() -> Element {
+    seek_slider(0.5, |value: f64| {
+        MOVED.with(|moved| moved.borrow_mut().push(value))
+    })
+    .range(0.0, 1.5)
+    .wheel(VOLUME_WHEEL, VOLUME_WHEEL_SIZE)
+    .width(Dim::Field)
+    .into_element()
+}
+
+fn wheel_position() -> Element {
+    seek_slider(100.0, |value: f64| {
+        MOVED.with(|moved| moved.borrow_mut().push(value))
+    })
+    .range(0.0, 300.0)
+    .wheel(MEDIA_SEEK_WHEEL, MEDIA_SEEK_SECONDS)
+    .width(Dim::Field)
+    .into_element()
+}
+
+fn slider_notch(shot: &mut Shot, notches: f64, source: WheelSource) {
+    let step = freya_core::bingux_input::wheel_step();
+    let delta = if source == WheelSource::Line {
+        notches * step
+    } else {
+        notches
+    };
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (0.0, delta).into(),
+        cursor: (M as f64 + 40.0, M as f64 + 18.0).into(),
+        source,
+    });
+    shot.shot.runner().sync_and_update();
+}
+
+fn moved() -> Vec<f64> {
+    MOVED.with(|moved| std::mem::take(&mut *moved.borrow_mut()))
+}
+
+/// `AudioLevel.qml:86-105`, `MediaControls.qml:395-415`: a slider that takes the wheel moves one step a notch (five percent of a
+/// volume, five seconds of a position) and keeps the part of a turn that is not a step yet, for a touchpad as well (a step for
+/// each 40 px).
+#[test]
+fn a_slider_moves_one_step_a_notch_and_keeps_the_remainder() {
+    for (name, build, value, size) in [
+        (
+            "seek-wheel-volume",
+            wheel_volume as fn() -> Element,
+            0.5,
+            0.05,
+        ),
+        (
+            "seek-wheel-position",
+            wheel_position as fn() -> Element,
+            100.0,
+            5.0,
+        ),
+    ] {
+        let mut shot = render(name, build, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+        moved();
+        slider_notch(&mut shot, 1.0, WheelSource::Line);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: a notch away from the person is one step up"
+        );
+        slider_notch(&mut shot, -1.0, WheelSource::Line);
+        assert_eq!(moved(), vec![value - size], "{name}: and one step down");
+        // 0.4 + 0.4 notch is not a step; the third 0.4 makes one and keeps 0.2, which the next 0.8 completes.
+        for _ in 0..2 {
+            slider_notch(&mut shot, 0.4, WheelSource::Line);
+        }
+        assert!(moved().is_empty(), "{name}: 0.8 notch is not a step");
+        slider_notch(&mut shot, 0.4, WheelSource::Line);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: 1.2 notches are a step"
+        );
+        slider_notch(&mut shot, 0.8, WheelSource::Line);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: the kept 0.2 and 0.8 are the next step"
+        );
+        // A touchpad: a step for each 40 px.
+        slider_notch(&mut shot, 30.0, WheelSource::Pixel);
+        assert!(moved().is_empty(), "{name}: 30 px is not a step");
+        slider_notch(&mut shot, 30.0, WheelSource::Pixel);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: 60 px is a step with 20 kept"
         );
     }
 }

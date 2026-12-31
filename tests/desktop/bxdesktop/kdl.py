@@ -79,7 +79,16 @@ _SETTING = re.compile(
 )
 
 
-def shipped_plugin(name: str, library: Path, path: Path = SHIPPED) -> Block:
+def shipped_block(name: str, path: Path = SHIPPED) -> Block:
+    """The block `gnoblin/bingux.kdl` gives `name`, for a bundled plugin that has no library of ours (`window-state`): the settings the
+    installed session runs it with.
+
+    Raises `LookupError` when the file has no such block.
+    """
+    return shipped_plugin(name, None, path)
+
+
+def shipped_plugin(name: str, library: Path | None, path: Path = SHIPPED) -> Block:
     """The block `gnoblin/bingux.kdl` gives the plugin `name`, with `library` as its `path`: the settings the installed session runs it
     with (a `key value` line of the block, a string, a number or a bool), so a test of that plugin starts it as the session does.
 
@@ -90,7 +99,7 @@ def shipped_plugin(name: str, library: Path, path: Path = SHIPPED) -> Block:
         start = lines.index(f"{name} {{")
     except ValueError:
         raise LookupError(f"{path} has no block for {name}") from None
-    settings: list[tuple[str, Value]] = [("path", library)]
+    settings: list[tuple[str, Value]] = [] if library is None else [("path", library)]
     for line in lines[start + 1 :]:
         if line.startswith("}"):
             break

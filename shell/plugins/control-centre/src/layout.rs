@@ -4,6 +4,8 @@
 //! own condition holds; the VPN, power and keep-awake tiles span both columns, and Do Not Disturb and Night Light span one
 //! column when both show and both otherwise.
 
+use bingux_config::schema::ControlLayout;
+
 use crate::model::Data;
 
 /// The order of the tiles when `desktop.controlOrder` is not set (`DesktopLayout.controlOrder`).
@@ -16,6 +18,72 @@ pub const DEFAULT_ORDER: [&str; 7] = [
     "power",
     "awake",
 ];
+
+/// The sections of the overview, top to bottom, when no `desktop.control_layout` is saved (`ControlLayout.defaults()`,
+/// `ControlLayout.js:63-71`).
+pub const SECTIONS: [&str; 6] = [
+    "controls-header",
+    "controls-audio",
+    "control-divider",
+    "controls-tiles",
+    "control-media",
+    "control-customise",
+];
+
+/// The header's members, left to right, by default.
+pub const HEADER: [&str; 6] = [
+    "control-account",
+    "control-header-space",
+    "control-battery",
+    "control-settings",
+    "control-session",
+    "control-lock",
+];
+
+/// The two volume rows, top to bottom, by default.
+pub const AUDIO: [&str; 2] = ["control-volume", "control-microphone"];
+
+/// The saved grouping of the overview, `desktop.controlLayout` (`ControlCentreOverview.qml:33-38,75`): which sections show and in
+/// which order (`control-centre`), and which members of the header and of the volume rows show and in which order. A name a list
+/// does not hold is not shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Groups {
+    pub sections: Vec<String>,
+    pub header: Vec<String>,
+    pub audio: Vec<String>,
+}
+
+impl Default for Groups {
+    fn default() -> Self {
+        let own = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Self {
+            sections: own(&SECTIONS),
+            header: own(&HEADER),
+            audio: own(&AUDIO),
+        }
+    }
+}
+
+impl Groups {
+    /// The grouping `bingux.toml` holds: `ControlLayout.defaults()` when none is saved or it is not version 1 (the QML's `valid`
+    /// refuses anything else), else each group as saved, and an absent group empty (`items`, `ControlLayout.js:76`).
+    pub fn from_config(saved: Option<&ControlLayout>) -> Self {
+        let Some(saved) = saved.filter(|saved| saved.version == 1) else {
+            return Self::default();
+        };
+        let group = |name: &str| saved.groups.get(name).cloned().unwrap_or_default();
+        Self {
+            sections: group("control-centre"),
+            header: group("controls-header"),
+            audio: group("controls-audio"),
+        }
+    }
+
+    /// Whether the section `id` shows (`sectionRow(id) >= 0`).
+    pub fn has_section(&self, id: &str) -> bool {
+        self.sections.iter().any(|section| section == id)
+    }
+}
 
 /// One tile's place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +240,60 @@ mod tests {
             ..Data::default()
         };
         assert!(visible(&data, "awake"));
+    }
+
+    fn saved(version: i64, groups: &[(&str, &[&str])]) -> ControlLayout {
+        ControlLayout {
+            version,
+            groups: groups
+                .iter()
+                .map(|(name, members)| {
+                    (
+                        (*name).to_owned(),
+                        members.iter().map(|id| (*id).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn no_saved_layout_is_the_default_grouping() {
+        assert_eq!(Groups::from_config(None), Groups::default());
+        assert_eq!(Groups::default().sections, SECTIONS);
+        assert_eq!(Groups::default().header, HEADER);
+        assert_eq!(Groups::default().audio, AUDIO);
+    }
+
+    #[test]
+    fn a_layout_that_is_not_version_1_is_not_used() {
+        let layout = saved(0, &[("control-centre", &["controls-tiles"])]);
+        assert_eq!(Groups::from_config(Some(&layout)), Groups::default());
+    }
+
+    #[test]
+    fn a_saved_layout_orders_and_hides_the_sections_and_members() {
+        let layout = saved(
+            1,
+            &[
+                ("control-centre", &["controls-tiles", "controls-header"]),
+                ("controls-header", &["control-lock", "control-account"]),
+                ("controls-audio", &["control-microphone"]),
+            ],
+        );
+        let groups = Groups::from_config(Some(&layout));
+        assert_eq!(groups.sections, ["controls-tiles", "controls-header"]);
+        assert_eq!(groups.header, ["control-lock", "control-account"]);
+        assert_eq!(groups.audio, ["control-microphone"]);
+        assert!(groups.has_section("controls-header"));
+        assert!(!groups.has_section("controls-audio"));
+    }
+
+    #[test]
+    fn a_group_the_layout_lacks_is_empty() {
+        let layout = saved(1, &[("control-centre", &["controls-header"])]);
+        let groups = Groups::from_config(Some(&layout));
+        assert!(groups.header.is_empty() && groups.audio.is_empty());
     }
 
     #[test]

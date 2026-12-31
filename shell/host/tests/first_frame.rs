@@ -86,7 +86,9 @@ fn start(cost: Duration, animating: bool) -> (Rig, Rc<RefCell<Log>>) {
         })
     });
     rig.shell.add_surface(spec, factory);
-    rig.start();
+    // Started and not turned: the tests take the turns, to see what each one does.
+    rig.shell.start(rig.now);
+    rig.shell.stage().sync();
     (rig, log)
 }
 
@@ -99,7 +101,7 @@ fn pump(rig: &mut Rig) {
 #[test]
 fn a_frame_after_a_tick_that_used_the_slice_is_drawn_by_the_next_turn() {
     let (mut rig, log) = start(Duration::from_millis(6), false);
-    // Each turn's ticks and frames, the start's own turn included: the root is made and ticked there.
+    // Each turn's ticks and frames, from the turn that makes the surface: the root is made and ticked there.
     let mut turns = vec![(log.borrow().ticks, log.borrow().renders)];
     for _ in 0..6 {
         let (ticks, renders) = (log.borrow().ticks, log.borrow().renders);

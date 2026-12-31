@@ -300,7 +300,9 @@ impl NotificationCard {
         self
     }
 
-    /// How far the card is swiped, so the pointer's drag is measured from it.
+    /// How far a swipe has moved the card's own window, for a card alone in a popup that the host moves (a toast). The pointer's
+    /// coordinates in that window shift by it, so the drag adds it back. A card the tree moves (`offset_x`) sits in a window that
+    /// stays where it is and takes no offset.
     pub fn offset(mut self, offset: f32) -> Self {
         self.offset = offset;
         self

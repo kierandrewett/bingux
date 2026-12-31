@@ -375,8 +375,8 @@ impl PointerButton {
 /// What a scroll's numbers are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollUnit {
-    /// Notches of a wheel. Each is [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
-    /// window.
+    /// Notches of a wheel. Each reaches a view as [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
+    /// window; a view that declares a [`WheelStep`](crate::wheel::WheelStep) moves by that rule's distance instead.
     ///
     /// [`BINGUX_WHEEL_STEP`]: freya_core::bingux_input::wheel_step
     Notches,
@@ -721,6 +721,13 @@ impl EmbedRoot {
         self.core.touch(finger, x, y, TouchPhase::Cancelled);
     }
 
+    /// Takes what Tab or Shift+Tab did at the end of the tree: `Some(true)` when the focus went past the last focusable node and
+    /// wrapped to the first, `Some(false)` past the first to the last. A host that has another surface to give the keyboard to
+    /// (a toolbar's Tab reaches its close card) hands it over on this. The tree's own focus is already at the other end.
+    pub fn take_focus_left(&mut self) -> Option<bool> {
+        self.core.focus_left.take()
+    }
+
     /// A key went down or up. Its modifiers are also what pointer handlers read as held
     /// (Alt-click, Ctrl-click) until the next key event says otherwise: send an event for each
     /// modifier key too.
@@ -800,6 +807,19 @@ impl EmbedRoot {
     pub fn tick(&mut self, now: Instant) {
         self.core.clock(now);
         self.core.pump();
+    }
+
+    /// The clock every animation of this root reads. A test puts it on manual time (`use_manual_time`) and moves it by the length of
+    /// each frame it draws (`advance`), so a motion's progress is the test's and not the machine's.
+    pub fn animation_clock(&self) -> AnimationClock {
+        self.core.animation_clock.clone()
+    }
+
+    /// Sets how soon a frame may follow the start of the last, for a host that knows the refresh of the screen the root is shown
+    /// on: a frame is then asked for once a refresh (a little less, so a frame that began late in its refresh still gets the next)
+    /// instead of 60 times a second. `None` goes back to 60 a second.
+    pub fn set_frame_interval(&mut self, interval: Option<Duration>) {
+        self.core.set_frame_interval(interval);
     }
 
     /// Ticks until the root has been quiet for a few frames or `limit` has passed, so what a
