@@ -141,6 +141,14 @@ bingux-window-frames {
     resize-reach 20
 }
 
+// How a window opens and goes: scale and fade on the curves the table in `design/surfaces/window-motion.md` lists,
+// played by the compositor from what is drawn, so a motion that is interrupted turns round where the window is. It takes no
+// setting. It reads the room the frame takes above a window, so it is written after `bingux-window-frames`, and it turns the
+// compositor's own window fades off (`window-fades` is switched off below).
+window-motion {
+    path "/usr/lib/bingux/plugins/libbingux_shell_window_motion.so"
+}
+
 // Search, opened by a tap on Super. `bar-height` is the room in logical pixels the top bar takes; the room the dock takes is the
 // dock's published edge.
 search {
@@ -158,6 +166,7 @@ sidebar {
 // Gnoblin's bundled plugins that a Bingux surface replaces. Two of them would answer the same key or serve the same bus name.
 window-switcher false // the switcher plugin
 window-frames false // the bingux-window-frames plugin draws the titlebar: two would draw two bars
+window-fades false // the window-motion plugin opens and closes windows on curves of its own
 window-menu false // the window menu of window-tools
 alerts false // the not-responding dialog of window-tools
 notification-toasts false // the notifications plugin serves `org.freedesktop.Notifications` and draws the toasts
@@ -181,6 +190,11 @@ window-state {
     maximize-motion true
     maximize-duration 250
     maximize-easing "ease-out-quad"
+    // Minimise and restore take their own time and curve: the window's picture goes to its dock tile, and comes out of it, over 400 ms
+    // on ease-out-expo (`1 - 2^(-10 t)`: 90% of the way after a third of the time). A request while one plays turns it round from
+    // where it is (`design/surfaces/window-motion.md`).
+    minimize-duration 400
+    minimize-easing "ease-out-expo"
 }
 
 // The window look of the reference session (the shell's Quickshell session on Gnoblin): rounded corners, soft shadows and a thin
@@ -214,12 +228,13 @@ window-rules {
     }
 }
 
-// Window open, close, minimise, restore, workspace switch and resize motion. The reference's own curves (open: scale 0.9 to 1 and
-// a fade over 280 ms, ease-out-expo; close: scale 1 to 0.94 and a fade over 180 ms) cannot be written in `config.kdl`: animations
-// are defined by a plugin, and the bundled `window-fades` and `workspace-slide` have fixed times. They stay on, so a window fades
-// in and out over 200 ms and a workspace switch slides over 250 ms.
+// Window motion (`design/surfaces/window-motion.md`). Open and close are the `window-motion` plugin's, written above
+// with `bingux-window-frames`: the bundled `window-fades` has one fixed time and no scale, so it is off. Minimise and restore are
+// the `window-state` block's (`minimize-duration`, `minimize-easing`) and a workspace switch is the bundled `workspace-slide`, whose
+// 250 ms on ease-out-cubic is the curve the reference session gave it. A window that a plugin places elsewhere lands at once: the
+// compositor's own slide for it went with `builtin_motion`, which `window-motion` turns off.
 //
-// The portal preference (Screenshot served by `bingux` first, then `gnoblin`) is not a `config.kdl` setting either:
+// The portal preference (Screenshot served by `bingux` first, then `gnoblin`) is not a `config.kdl` setting:
 // xdg-desktop-portal reads it from `portals.conf`. Until the installer writes one, a user who wants the Bingux screenshot backend
 // adds `org.freedesktop.impl.portal.Screenshot=bingux;gnoblin;*` under `[preferred]` in
 // `~/.config/xdg-desktop-portal/portals.conf`; with none, Gnoblin's own backend answers.

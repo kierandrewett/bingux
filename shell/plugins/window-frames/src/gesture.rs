@@ -89,36 +89,6 @@ impl Bar {
     }
 }
 
-/// Whether a window asked to close is on its way out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Closing {
-    #[default]
-    Open,
-    /// Fading out, or asked to close and not yet gone.
-    Fading,
-}
-
-/// The fade on close: out over 0.18 s, as the window shrinks to 0.92 of its size.
-pub const CLOSE_FADE_MS: u32 = 180;
-/// A window still there this long after it was asked to close comes back.
-pub const CLOSE_RESTORE_MS: u32 = 1500;
-/// The fade back in of a window that stayed open, in seconds.
-pub const RESTORE_SECONDS: f64 = 0.12;
-/// How far the window shrinks while it fades out.
-pub const CLOSE_SCALE: f64 = 0.92;
-
-impl Closing {
-    /// A close button was released: whether this is the one that starts the fade (a second one while it fades does nothing).
-    pub fn begin(&mut self) -> bool {
-        std::mem::replace(self, Closing::Fading) == Closing::Open
-    }
-
-    /// The window stayed after the time it was given: it is open again.
-    pub fn end(&mut self) {
-        *self = Closing::Open;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,14 +142,5 @@ mod tests {
         bar.cancel();
         assert_eq!(bar.motion((50.0, 0.0)), None);
         assert!(!bar.release());
-    }
-
-    #[test]
-    fn a_second_close_while_the_window_fades_does_nothing() {
-        let mut closing = Closing::default();
-        assert!(closing.begin());
-        assert!(!closing.begin());
-        closing.end();
-        assert!(closing.begin(), "a window that stayed can be closed again");
     }
 }

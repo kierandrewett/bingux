@@ -807,35 +807,26 @@ def test_a_window_that_loses_the_keyboard_draws_its_title_and_glyphs_in_the_mute
     )
 
 
-def test_a_close_the_client_refuses_fades_the_window_out_and_brings_it_back(start):
+def test_a_close_the_client_refuses_leaves_the_window_as_it_was(start):
     session = start()
     client = open_terminal(session, "refuse", at=(300, 250))
     window = window_now(session, client)
     frame = frame_of(session, client)
-    # A stopped client answers no close request: the window stays, as one that asks "save changes?" does.
+    # A stopped client answers no close request: the window stays, as one that asks "save changes?" does. The bar asks for the close
+    # and does nothing else to the window: there is no fade to undo.
     session.run(["kill", "-STOP", str(int(window["pid"]))])
     try:
         session.click(*button_point(window, frame, 2))
-        session.wait_until(lambda: frame_of(session, client)["closing"] or None, 5, "the window to start closing")
-        # A faded window has opacity 0.0: it is a value, not a missing one.
         session.wait_until(
-            lambda: (lambda opacity: opacity is not None and opacity < 0.5 or None)(
-                frame_of(session, client)["content"]["opacity"]
-            ),
-            5,
-            "the window to fade out",
+            lambda: "window-frames: closing window" in session.tail("gnoblin.log", 400) or None,
+            10,
+            "the close to be asked for",
         )
-        session.wait_until(
-            lambda: (
-                (
-                    not frame_of(session, client)["closing"]
-                    and (frame_of(session, client)["content"]["opacity"] or 0) > 0.95
-                )
-                or None
-            ),
-            12,
-            "the window that refused to close to come back",
-        )
+        for _ in range(8):
+            assert frame_of(session, client)["content"]["opacity"] == 1.0, (
+                "the window stays opaque after the close request"
+            )
+            time.sleep(0.25)
         assert any(w["id"] == client.window["id"] for w in session.windows())
     finally:
         session.run(["kill", "-CONT", str(int(window["pid"]))])
