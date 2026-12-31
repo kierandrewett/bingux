@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use freya::engine::prelude::{SkData, SkImage, raster_n32_premul};
 use freya::prelude::*;
+use freya_testing::prelude::{KeyboardEventName, PlatformEvent, WheelEventName};
 
 use super::Tile;
 use super::*;
@@ -7710,6 +7711,15 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
             left_of(&mut shot, "Gamma") > 590.0,
             "the third column starts out of the 600 px viewport"
         );
+        // `HorizontalWheelScroll.qml:12`: a notch of the horizontal wheel is 136 px, not the 64 of every other view.
+        notch(&mut shot, -1.0, 0.0);
+        assert!(
+            (heading - left_of(&mut shot, "Alpha") - 136.0).abs() < 0.01,
+            "one notch moved the table {} px, not 136",
+            heading - left_of(&mut shot, "Alpha")
+        );
+        notch(&mut shot, 1.0, 0.0);
+        assert!((left_of(&mut shot, "Alpha") - heading).abs() < 0.01);
         // The wheel turned to the right: the view moves right and the content left.
         wheel(&mut shot, -50.0, 0.0, 2);
         let moved = heading - left_of(&mut shot, "Alpha");
@@ -7733,6 +7743,280 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
         assert!(
             (left_of(&mut shot, "Alpha") - heading).abs() < 1.0,
             "it stops at the origin"
+        );
+    }
+}
+
+/// A wheel turn of `dx` and `dy` notches as a host delivers it: a line event, which the host has scaled to
+/// `wheel_step()` px a notch (`embed::core::scroll`). The sign is winit's: a notch away from the person is `dy = +1`.
+fn notch(shot: &mut Shot, dx: f64, dy: f64) {
+    let step = freya_core::bingux_input::wheel_step();
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (dx * step, dy * step).into(),
+        cursor: WHEEL_AT.into(),
+        source: WheelSource::Line,
+    });
+    shot.shot.runner().sync_and_update();
+    // A line notch glides to its distance.
+    shot.shot.settle(Duration::from_millis(500));
+}
+
+/// Holds Shift down (or lets it go), as the keyboard tells a scroll view.
+fn shift(shot: &mut Shot, down: bool) {
+    shot.shot.runner().send_event(PlatformEvent::Keyboard {
+        name: if down {
+            KeyboardEventName::KeyDown
+        } else {
+            KeyboardEventName::KeyUp
+        },
+        key: Key::Named(NamedKey::Shift),
+        code: Code::ShiftLeft,
+        modifiers: if down {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::empty()
+        },
+    });
+    shot.shot.runner().sync_and_update();
+}
+
+fn top_of(shot: &mut Shot, text: &str) -> f32 {
+    area_of(&shot.tree(), None, Some(text)).min_y()
+}
+
+/// 60 rows of 34 px in a table that is also wider than its viewport.
+fn tall_table() -> Element {
+    let columns = vec![DeskColumn::fixed(300.0); 3];
+    desk_table(
+        std::rc::Rc::new((1..=60).map(|n| format!("r{n}")).collect::<Vec<_>>()),
+        columns,
+        |row: &String| row.clone(),
+        |row, _| {
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|suffix| label().text(format!("{row} {suffix}")).into())
+                .collect()
+        },
+    )
+    .row_height(34.0)
+    .headings(
+        ["Alpha", "Beta", "Gamma"]
+            .into_iter()
+            .map(|label| DeskHeading {
+                label: label.to_owned(),
+                sorted: false,
+            })
+            .collect(),
+    )
+    .into_element()
+}
+
+fn tall_table_shot() -> Shot {
+    render(
+        "table-wheel-rows",
+        tall_table,
+        (600.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    )
+}
+
+/// `DataTable.qml:48-71`: a wheel notch moves four rows (136 px of 34 px rows), at once and by whole rows, and the part of a
+/// high-resolution turn that is not a row yet is kept for the next event.
+#[test]
+fn a_table_moves_four_whole_rows_a_notch_and_keeps_the_remainder() {
+    let mut shot = tall_table_shot();
+    let first = top_of(&mut shot, "r1 a");
+    // One notch down (away from the person is up): the rows move up four rows.
+    notch(&mut shot, 0.0, -1.0);
+    assert!(
+        (top_of(&mut shot, "r5 a") - first).abs() < 0.01,
+        "one notch left row 5 {} px below row 1's place, not at it (4 rows of 34 px)",
+        top_of(&mut shot, "r5 a") - first
+    );
+    notch(&mut shot, 0.0, 1.0);
+    assert!((top_of(&mut shot, "r1 a") - first).abs() < 0.01, "and back");
+    // An eighth of a notch is half a row: nothing moves, the half is kept; the next eighth makes the row.
+    notch(&mut shot, 0.0, -0.125);
+    assert!(
+        (top_of(&mut shot, "r1 a") - first).abs() < 0.01,
+        "half a row is not a row"
+    );
+    notch(&mut shot, 0.0, -0.125);
+    assert!(
+        (top_of(&mut shot, "r2 a") - first).abs() < 0.01,
+        "two eighths are one whole row"
+    );
+}
+
+/// `DataTable.qml:51-71`: Shift and the wheel move the table sideways by whole 34 px columns, four a notch, keeping the
+/// remainder.
+#[test]
+fn shift_and_the_wheel_move_a_table_sideways_by_columns_of_34_px() {
+    let mut shot = tall_table_shot();
+    let origin = left_of(&mut shot, "Alpha");
+    shift(&mut shot, true);
+    notch(&mut shot, 0.0, -1.0);
+    assert!(
+        (origin - left_of(&mut shot, "Alpha") - 136.0).abs() < 0.01,
+        "a notch moved the table {} px sideways, not 4 x 34",
+        origin - left_of(&mut shot, "Alpha")
+    );
+    notch(&mut shot, 0.0, 1.0);
+    // A quarter notch is one column step; an eighth is half of one and moves nothing.
+    notch(&mut shot, 0.0, -0.125);
+    assert!((left_of(&mut shot, "Alpha") - origin).abs() < 0.01);
+    notch(&mut shot, 0.0, -0.125);
+    assert!(
+        (origin - left_of(&mut shot, "Alpha") - 34.0).abs() < 0.01,
+        "two eighths moved the table {} px, not 34",
+        origin - left_of(&mut shot, "Alpha")
+    );
+    shift(&mut shot, false);
+}
+
+fn twelve_notes() -> Vec<CardData> {
+    (0..12)
+        .map(|n| menu_note(&format!("Mail {n}"), "One o'clock, as usual.", &[]))
+        .collect()
+}
+
+/// `NotificationStack.qml:409`: a wheel notch moves a list of notifications 160 px, and a touchpad's delta as it is.
+#[test]
+fn a_notification_list_moves_160_px_a_notch() {
+    LIST_NOTES.with(|list| *list.borrow_mut() = twelve_notes());
+    let mut shot = render(
+        "menu-note-list-wheel",
+        note_list_specimen,
+        (304.0 + 2.0 * M, NOTIFICATION_LIST_MAX + 2.0 * M),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let first = top_of(&mut shot, "Mail 4");
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (0.0, -freya_core::bingux_input::wheel_step()).into(),
+        cursor: (M as f64 + 100.0, M as f64 + 100.0).into(),
+        source: WheelSource::Line,
+    });
+    shot.shot.runner().sync_and_update();
+    shot.shot.settle(Duration::from_millis(500));
+    assert!(
+        (first - top_of(&mut shot, "Mail 4") - 160.0).abs() < 0.01,
+        "a notch moved the list {} px, not 160",
+        first - top_of(&mut shot, "Mail 4")
+    );
+    // A touchpad: the delta as it is.
+    shot.shot.scroll(M + 100.0, M + 100.0, 30.0);
+    shot.shot.settle(Duration::from_millis(200));
+    assert!(
+        (first - top_of(&mut shot, "Mail 4") - 130.0).abs() < 0.01,
+        "30 px of touchpad moved the list back {} px",
+        top_of(&mut shot, "Mail 4") - first + 160.0
+    );
+}
+
+thread_local! {
+    static MOVED: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn wheel_volume() -> Element {
+    seek_slider(0.5, |value: f64| {
+        MOVED.with(|moved| moved.borrow_mut().push(value))
+    })
+    .range(0.0, 1.5)
+    .wheel(VOLUME_WHEEL, VOLUME_WHEEL_SIZE)
+    .width(Dim::Field)
+    .into_element()
+}
+
+fn wheel_position() -> Element {
+    seek_slider(100.0, |value: f64| {
+        MOVED.with(|moved| moved.borrow_mut().push(value))
+    })
+    .range(0.0, 300.0)
+    .wheel(MEDIA_SEEK_WHEEL, MEDIA_SEEK_SECONDS)
+    .width(Dim::Field)
+    .into_element()
+}
+
+fn slider_notch(shot: &mut Shot, notches: f64, source: WheelSource) {
+    let step = freya_core::bingux_input::wheel_step();
+    let delta = if source == WheelSource::Line {
+        notches * step
+    } else {
+        notches
+    };
+    shot.shot.runner().send_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: (0.0, delta).into(),
+        cursor: (M as f64 + 40.0, M as f64 + 18.0).into(),
+        source,
+    });
+    shot.shot.runner().sync_and_update();
+}
+
+fn moved() -> Vec<f64> {
+    MOVED.with(|moved| std::mem::take(&mut *moved.borrow_mut()))
+}
+
+/// `AudioLevel.qml:86-105`, `MediaControls.qml:395-415`: a slider that takes the wheel moves one step a notch (five percent of a
+/// volume, five seconds of a position) and keeps the part of a turn that is not a step yet, for a touchpad as well (a step for
+/// each 40 px).
+#[test]
+fn a_slider_moves_one_step_a_notch_and_keeps_the_remainder() {
+    for (name, build, value, size) in [
+        (
+            "seek-wheel-volume",
+            wheel_volume as fn() -> Element,
+            0.5,
+            0.05,
+        ),
+        (
+            "seek-wheel-position",
+            wheel_position as fn() -> Element,
+            100.0,
+            5.0,
+        ),
+    ] {
+        let mut shot = render(name, build, (300.0, 80.0), 1.0, Scheme::PreferDark, false);
+        moved();
+        slider_notch(&mut shot, 1.0, WheelSource::Line);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: a notch away from the person is one step up"
+        );
+        slider_notch(&mut shot, -1.0, WheelSource::Line);
+        assert_eq!(moved(), vec![value - size], "{name}: and one step down");
+        // 0.4 + 0.4 notch is not a step; the third 0.4 makes one and keeps 0.2, which the next 0.8 completes.
+        for _ in 0..2 {
+            slider_notch(&mut shot, 0.4, WheelSource::Line);
+        }
+        assert!(moved().is_empty(), "{name}: 0.8 notch is not a step");
+        slider_notch(&mut shot, 0.4, WheelSource::Line);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: 1.2 notches are a step"
+        );
+        slider_notch(&mut shot, 0.8, WheelSource::Line);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: the kept 0.2 and 0.8 are the next step"
+        );
+        // A touchpad: a step for each 40 px.
+        slider_notch(&mut shot, 30.0, WheelSource::Pixel);
+        assert!(moved().is_empty(), "{name}: 30 px is not a step");
+        slider_notch(&mut shot, 30.0, WheelSource::Pixel);
+        assert_eq!(
+            moved(),
+            vec![value + size],
+            "{name}: 60 px is a step with 20 kept"
         );
     }
 }
