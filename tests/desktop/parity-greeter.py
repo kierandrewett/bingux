@@ -8,6 +8,10 @@ output and drives it with the virtual pointer and keyboard. The shots go to OUT_
 `reference/greeter/legacy/<gpu|flat>/`: `00-idle`, `01-typing`, `02-wrong-password`, `03-switch-user-list`, `06-back-to-luna`,
 `07-session-list`, `08-control-centre-from-bar` and `09-after-escape-control-centre`. The reference's other states (an account
 locked by PAM, a second prompt, the biometric hint, two outputs) need a greetd that says so, which the stand-in does not.
+
+The reference gave the first account a picture: dark blue-grey with four soft colour blobs. `--wallpaper` names a picture of your own;
+without it the script draws that look (`blobs_picture`), so the backdrop under the card is a picture here too and not the tint
+the greeter shows for an account that has none. The accounts are the stand-in's four (`luna`, `ada`, `mallory`, `rex`).
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import io
 import shutil
 from pathlib import Path
 
+import numpy as np
 from bxdesktop import Session, Stack
 from bxdesktop.kdl import SessionConfig, native_plugin
 from PIL import Image, ImageFilter
@@ -30,6 +35,25 @@ def load_session_test():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def blobs_picture(width: int = 1920, height: int = 1080) -> Image.Image:
+    """A dark picture with four soft colour blobs: blue at the top left, violet at the top right, teal low in the middle and
+    orange at the bottom right."""
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    xs /= width
+    ys /= height
+    pixels = np.empty((height, width, 3), np.float32)
+    pixels[:] = (12, 15, 30)
+    for x, y, radius, colour in (
+        (0.18, 0.25, 0.20, (48, 78, 190)),
+        (0.82, 0.28, 0.17, (130, 56, 160)),
+        (0.55, 0.88, 0.17, (22, 130, 135)),
+        (0.90, 0.92, 0.13, (200, 90, 70)),
+    ):
+        weight = np.exp(-(((xs - x) ** 2 + (ys - y) ** 2) / (2 * radius**2)))[..., None]
+        pixels += weight * (np.array(colour, np.float32) - pixels) * 0.9
+    return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8), "RGB")
 
 
 def start(stack: Stack, out: Path, renderer: str, shared, wallpaper: Path | None) -> Session:
@@ -47,20 +71,19 @@ def start(stack: Stack, out: Path, renderer: str, shared, wallpaper: Path | None
         ),
     )
     accounts = shared.FAKE_SESSION
-    home_files: dict[str, bytes | str] = {}
-    if wallpaper is not None:
-        # The reference gave the first account a picture and the blurred copy the greeter keeps beside it.
-        picture = Image.open(wallpaper).convert("RGB")
-        blurred = io.BytesIO()
-        picture.filter(ImageFilter.GaussianBlur(24)).save(blurred, format="PNG")
-        plain = io.BytesIO()
-        picture.save(plain, format="PNG")
-        home_files = {"greeter-art/luna.png": plain.getvalue(), "greeter-art/wallpaper-blur": blurred.getvalue()}
-        was = '"displayName":"Luna Lovegood","icon":"","wallpaper":""'
-        assert was in accounts
-        accounts = accounts.replace(
-            was, '"displayName":"Luna Lovegood","icon":"","wallpaper":"/home/node/greeter-art/luna.png"'
-        )
+    # The first account has a picture and the blurred copy the greeter keeps beside it.
+    picture = Image.open(wallpaper).convert("RGB") if wallpaper is not None else blobs_picture()
+    blurred = io.BytesIO()
+    picture.filter(ImageFilter.GaussianBlur(24)).save(blurred, format="PNG")
+    plain = io.BytesIO()
+    picture.save(plain, format="PNG")
+    home_files: dict[str, bytes | str] = {
+        "greeter-art/luna.png": plain.getvalue(),
+        "greeter-art/wallpaper-blur": blurred.getvalue(),
+    }
+    was = '"displayName":"Luna Lovegood","icon":"","wallpaper":""'
+    assert was in accounts
+    accounts = accounts.replace(was, '"displayName":"Luna Lovegood","icon":"","wallpaper":"/home/node/greeter-art/luna.png"')
     session = Session(
         stack,
         out / "session",

@@ -5,7 +5,8 @@ Control Centre in their `greeter` context. What stands in for the machine:
 
 - greetd: a program in the session (`FAKE_GREETD`) that listens on the socket the plugin's block names, speaks the real protocol
   (a native-endian `u32` length and JSON), accepts one password and logs every request it hears to `/tmp/greetd/requests.jsonl`;
-- `bingux-session`: a script that lists two accounts and two sessions, and records what is remembered.
+- `bingux-session`: a script that lists four accounts (`luna`, `ada`, `mallory`, `rex`) and two sessions, and records what is
+  remembered.
 
 What the tests prove, from the request log and from screenshots of the whole output:
 
@@ -115,10 +116,13 @@ while True:
                 send(connection, {"type": "success"})
 """
 
-# What `bingux-session` answers: two accounts, two sessions, the remembered choice, no biometrics; `remember` is written to a file.
+# Where `rex` stands in the account list: after `luna`, `ada` and `mallory`.
+REX_ROW = 3
+
+# What `bingux-session` answers: four accounts, two sessions, the remembered choice, no biometrics; `remember` is written to a file.
 FAKE_SESSION = r"""#!/bin/sh
 case "$1" in
-    users) echo '{"users":[{"name":"luna","displayName":"Luna Lovegood","icon":"","wallpaper":""},{"name":"rex","displayName":"Rex Fowler","icon":"","wallpaper":""}]}' ;;
+    users) echo '{"users":[{"name":"luna","displayName":"Luna Lovegood","icon":"","wallpaper":""},{"name":"ada","displayName":"Ada Lovelace","icon":"","wallpaper":""},{"name":"mallory","displayName":"Mallory Locked","icon":"","wallpaper":""},{"name":"rex","displayName":"Rex Expired","icon":"","wallpaper":""}]}' ;;
     sessions) echo '{"sessions":[{"id":"gnoblin","name":"Gnoblin","command":["/bin/true"],"desktopNames":"Gnoblin"},{"id":"other","name":"Other Desktop","command":["/bin/false"],"desktopNames":"Other"}]}' ;;
     recall) echo '{"user":"luna","session":"gnoblin"}' ;;
     biometrics) echo '{"fingerprint":false,"face":false}' ;;
@@ -387,8 +391,8 @@ def test_switch_user_lists_the_accounts_and_choosing_one_begins_its_conversation
     accounts = session.settled()
     session.screenshot("accounts")
     assert accounts.changed_fraction(login, box) > 0.05, "Switch user shows the list of accounts"
-    session.click(*list_row(session, 1), settle=0.6)
-    wait_heard(session, "create_session", 2, "the second account's conversation")
+    session.click(*list_row(session, REX_ROW), settle=0.6)
+    wait_heard(session, "create_session", 2, "rex's conversation")
     users = [r["username"] for r in heard(session) if r["type"] == "create_session"]
     assert users[-1] == "rex", users
     back = session.settled()
@@ -400,7 +404,7 @@ def test_an_account_whose_stack_tells_before_it_asks_is_answered_in_order(start)
     session = start()
     wait_heard(session, "create_session", 1, "the remembered account's conversation")
     session.click(*secondary_spot(session), settle=0.6)
-    session.click(*list_row(session, 1), settle=0.6)
+    session.click(*list_row(session, REX_ROW), settle=0.6)
     wait_heard(session, "create_session", 2, "rex's conversation")
     # The message is answered with no response, then the password question comes.
     session.wait_until(
