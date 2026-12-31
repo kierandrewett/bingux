@@ -21,6 +21,9 @@ use crate::model::TrayItem;
 /// How often the items are read when no signal said so.
 const REFRESH: Duration = Duration::from_secs(30);
 
+/// How long a menu read ahead of a click stays good: a click after that reads the menu again.
+const WARM_FOR: Duration = Duration::from_secs(3);
+
 /// What the plugin asks the worker.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -45,6 +48,10 @@ pub enum Command {
     Scroll {
         key: String,
         delta: i32,
+    },
+    /// Read the item's menu ahead of a click, while the pointer rests on its icon.
+    Prefetch {
+        key: String,
     },
     /// Read the item's menu.
     Menu {
@@ -152,6 +159,8 @@ fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
     // The items that are listed and could not be read, so a log line says it once, not at every read.
     let mut reported: Vec<String> = Vec::new();
     let mut due = Instant::now();
+    // The menu of the item the pointer last rested on, read ahead of a click: the item's key, the menu and when it was read.
+    let mut warm: Option<(String, Menu, Instant)> = None;
     loop {
         let changed = watch.as_ref().is_some_and(|w| w.changed());
         if changed || Instant::now() >= due {
@@ -205,10 +214,25 @@ fn work(tray: &Tray, commands: &Receiver<Command>, sender: &Outbox<Message>) {
                     let _ = tray.scroll(item, delta, Orientation::Vertical);
                 }
             }
+            Command::Prefetch { key } => {
+                let fresh = warm
+                    .as_ref()
+                    .is_some_and(|(held, _, at)| *held == key && at.elapsed() <= WARM_FOR);
+                if !fresh {
+                    warm = find(&key)
+                        .and_then(|item| tray.menu(item).ok())
+                        .map(|menu| (key, menu, Instant::now()));
+                }
+            }
             Command::Menu { key } => {
-                let message = match find(&key).map(|item| tray.menu(item)) {
-                    Some(Ok(menu)) => Message::Menu { key, menu },
-                    _ => Message::MenuFailed { key },
+                // The menu read while the pointer rested on the icon is the one a click right after it opens.
+                let ready = match warm.take() {
+                    Some((held, menu, at)) if held == key && at.elapsed() <= WARM_FOR => Some(menu),
+                    _ => find(&key).and_then(|item| tray.menu(item).ok()),
+                };
+                let message = match ready {
+                    Some(menu) => Message::Menu { key, menu },
+                    None => Message::MenuFailed { key },
                 };
                 if sender.send(message).is_err() {
                     return;

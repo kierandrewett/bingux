@@ -4,7 +4,8 @@
 //! pixmap and a dbusmenu (an entry, a separator, a ticked entry, and one with a sub entry), registers with the watcher once
 //! the shell's tray serves it, and appends every call an item or menu receives to the file `LOG`, one line each: `Activate x,y`,
 //! `SecondaryActivate x,y`, `ContextMenu x,y`, `Scroll delta orientation`, `Event id kind`. With `--no-icon` the item names no
-//! icon, has no pixmap and calls itself Tailscale, as the one that draws a glyph of its own.
+//! icon, has no pixmap and calls itself Tailscale, as the one that draws a glyph of its own. With `BINGUX_TEST_TRAY_MENU_DELAY_MS`
+//! set, `GetLayout` answers that many milliseconds late, as an application that builds its menu on demand does.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -163,10 +164,17 @@ fn main() -> ExitCode {
     }
     fake.set(MENU, MENU_IFACE, "Version", 3u32);
     fake.method(MENU_IFACE, "AboutToShow", |_, _, (id,): (i32,)| Ok(id == 4));
+    let delay = std::env::var("BINGUX_TEST_TRAY_MENU_DELAY_MS")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .map_or(Duration::ZERO, Duration::from_millis);
     fake.method(
         MENU_IFACE,
         "GetLayout",
-        |_, _, (_parent, _depth, _names): (i32, i32, Vec<String>)| Ok((7u32, layout())),
+        move |_, _, (_parent, _depth, _names): (i32, i32, Vec<String>)| {
+            std::thread::sleep(delay);
+            Ok((7u32, layout()))
+        },
     );
     fake.method(
         MENU_IFACE,

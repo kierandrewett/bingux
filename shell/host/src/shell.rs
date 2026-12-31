@@ -586,6 +586,9 @@ struct Queue {
     outputs: Vec<OutputInfo>,
     /// What each output has covered, by connector, for [`Handle::output_insets`].
     insets: BTreeMap<String, Insets>,
+    /// The time (`CLOCK_MONOTONIC` microseconds) at which a content queued each popup that is not open yet, by popup id: the
+    /// `shell-popup` trace line reports how long the request waited.
+    asked: BTreeMap<u32, u64>,
 }
 
 /// The way from a content back to the host. Clone it freely; it is for the plugin thread.
@@ -611,6 +614,7 @@ impl Handle {
                 wake: None,
                 outputs: Vec::new(),
                 insets: BTreeMap::new(),
+                asked: BTreeMap::new(),
             })),
             caps: Rc::new(std::cell::Cell::new(Caps::default())),
         }
@@ -641,6 +645,7 @@ impl Handle {
             let mut queue = self.queue.borrow_mut();
             let id = PopupId(queue.next_popup);
             queue.next_popup += 1;
+            queue.asked.insert(id.0, timing::mono_us());
             id
         };
         self.push(Request::OpenPopup {
@@ -661,6 +666,7 @@ impl Handle {
             let mut queue = self.queue.borrow_mut();
             let id = PopupId(queue.next_popup);
             queue.next_popup += 1;
+            queue.asked.insert(id.0, timing::mono_us());
             id
         };
         self.push(Request::OpenPopupWith {
@@ -1511,6 +1517,21 @@ impl<S: Stage> Shell<S> {
                 let Some(input) = self.input.map(&event, now) else {
                     return;
                 };
+                if self.timing.every()
+                    && let Input::PointerButton {
+                        button, pressed, ..
+                    } = &input
+                {
+                    self.stage.log(
+                        Level::Info,
+                        &format!(
+                            "shell-input turn={} mono_us={} node={} button={button:?} pressed={pressed}",
+                            self.turn,
+                            timing::mono_us(),
+                            event.node.0
+                        ),
+                    );
+                }
                 // The opener keeps the keyboard: a popup's keys go to the content it names.
                 let target = match input {
                     Input::Key { .. } => self
@@ -2461,10 +2482,25 @@ impl<S: Stage> Shell<S> {
             }
             Request::OpenPopupWith { id, build } => {
                 let began = Instant::now();
-                let made = build();
+                let began_us = timing::mono_us();
+                let built = build();
                 self.timing.request("popup build", began);
-                if let Some((spec, content)) = made {
+                if self.timing.every() {
+                    self.stage.log(
+                        Level::Info,
+                        &format!(
+                            "shell-popup-build turn={} id={} began_us={began_us} ended_us={} made={}",
+                            self.turn,
+                            id.0,
+                            timing::mono_us(),
+                            built.is_some()
+                        ),
+                    );
+                }
+                if let Some((spec, content)) = built {
                     self.open_popup(id, Box::new(spec), content);
+                } else {
+                    self.handle.queue.borrow_mut().asked.remove(&id.0);
                 }
             }
             Request::ResizePopup { id, size } => self.resize_popup(id, size),
@@ -3078,6 +3114,7 @@ impl<S: Stage> Shell<S> {
             size_pending: false,
             place_pending: false,
         });
+        let asked_us = self.handle.queue.borrow_mut().asked.remove(&id.0);
         if self.timing.every() {
             let seen = self
                 .popups
@@ -3087,11 +3124,15 @@ impl<S: Stage> Shell<S> {
             self.stage.log(
                 Level::Info,
                 &format!(
-                    "shell-popup node={} name={} size={}x{}",
+                    "shell-popup node={} name={} size={}x{} id={} turn={} mono_us={} asked_us={}",
                     node.0,
                     name.replace(' ', "_"),
                     rect.width,
-                    rect.height
+                    rect.height,
+                    id.0,
+                    self.turn,
+                    timing::mono_us(),
+                    asked_us.unwrap_or(0)
                 ),
             );
         }
@@ -4195,6 +4236,17 @@ impl<S: Stage> Shell<S> {
     /// so: each track that cannot be played lands its end value at once, so the card is shown whole, without its motion, and never
     /// stays at its start while its opener thinks it is up.
     fn play_opening(&mut self, node: Nid, opening: &Opening) {
+        if self.timing.every() {
+            self.stage.log(
+                Level::Info,
+                &format!(
+                    "shell-popup-open turn={} mono_us={} node={}",
+                    self.turn,
+                    timing::mono_us(),
+                    node.0
+                ),
+            );
+        }
         let motion = opening.motion;
         if let Some(from) = opening.zoom {
             let played = self.zoom(

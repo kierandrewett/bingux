@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use bingux_shell_host::Curve;
 use bingux_ui::wheel::WheelStep;
 
-use crate::dock::{Dock, MENU_PREPARE};
+use crate::dock::Dock;
 use crate::effects::{Effect, FolderCard, Intent, Place};
 use crate::folders;
 use crate::layout::{self, DRAG_THRESHOLD};
@@ -387,7 +387,7 @@ impl Dock {
         }
         if let Some(tile) = &tile {
             let entering = self.tiles.get(tile).is_some_and(|tile| tile.entering);
-            let menu = self.menu.as_ref().is_some_and(|(id, _)| id == tile);
+            let menu = self.menu.as_ref().is_some_and(|open| open == tile);
             self.tips
                 .enter(tile, !self.drag.is_active() && !menu && !entering, now);
         }
@@ -760,7 +760,7 @@ impl Dock {
 
     pub(crate) fn sync_drag_motion(&mut self, _now: Instant) {}
 
-    /// The timers of the pointer: the folder hover, the preview pause, the settle and the menu made ready.
+    /// The timers of the pointer: the folder hover, the preview pause and the settle.
     pub(crate) fn tick_pointer(&mut self, now: Instant) {
         match &mut self.drag {
             Drag::Active(active) => {
@@ -787,17 +787,6 @@ impl Dock {
                 }
             }
             Drag::Idle => {}
-        }
-        if let Some((id, Some(due))) = self.menu.clone()
-            && due <= now
-        {
-            let exiting = self.group(&id).is_none_or(|group| group.exiting());
-            if exiting || self.drag.is_active() {
-                self.menu = None;
-            } else if let Some(tile) = self.menu_anchor(&id, now) {
-                self.menu = Some((id.clone(), None));
-                self.effects.push(Effect::AppMenu { group: id, tile });
-            }
         }
     }
 
@@ -834,12 +823,20 @@ impl Dock {
             Button::Left => self.click_app(id, now),
             Button::Middle => self.middle_click(id, now),
             Button::Right => {
-                if self.menu.as_ref().is_some_and(|(open, _)| open == id) {
+                if self.menu.as_ref().is_some_and(|open| open == id) {
                     self.menu = None;
                     self.effects.push(Effect::CloseAppMenu);
                 } else {
                     self.close_menus(now);
-                    self.menu = Some((id.to_owned(), Some(now + MENU_PREPARE)));
+                    if !group.exiting()
+                        && let Some(tile) = self.menu_anchor(id, now)
+                    {
+                        self.menu = Some(id.to_owned());
+                        self.effects.push(Effect::AppMenu {
+                            group: id.to_owned(),
+                            tile,
+                        });
+                    }
                 }
             }
         }

@@ -109,7 +109,7 @@ profileSettings.dockEnabled`), and `dockTopFromBottom` (`Dock.qml:446`) keeps th
   of the app that has the focus minimises its other windows first and then it, and remembers it; otherwise it brings back the
   window minimised last, else the remembered or focus-history window.
 - Middle click, by `dock_middle_click`: `launch` (a new window), `close` (every window), `none`.
-- Right click: the app menu (32 ms after the press, once the card is ready); a folder: its menu.
+- Right click: the app menu opens with the click (the QML waited 32 ms, `menuPrepare`, for the card to lay out while hidden; the native card has nothing to prepare); a folder: its menu.
 - Wheel: scrolls a row that overflows; else cycles the windows of the app under it (a minimised one first; one turn per
   140 ms; `dock_scroll = none` ignores; `dock_scroll_direction = reverse` flips).
 - **Drag**: 8 px starts it. The tile follows the pointer along the row (scale 1.06); the others make room at the slot nearest,
