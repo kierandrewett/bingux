@@ -171,6 +171,7 @@ STATES = (
     "20-notification-hover-after-9s-still-visible",
     "06-popup-notification-history-with-items",
     "06-popup-notification-history",
+    "06-popup-notification-history-expired-buttons",
 )
 BURSTS = ("anim-notification-in", "anim-notification-stack-3-in")
 
@@ -272,6 +273,23 @@ def main() -> int:
         session.gnoblinctl("plugin", "call", "notifications::history", "open")
         time.sleep(1.5)
         save(session, directory, "06-popup-notification-history-with-items", settle=True)
+        session.key("Escape")
+        time.sleep(1.0)
+        clear(session, empty)
+
+        # A notification with buttons that expired before the history opened keeps its buttons there (`x-` shot: the reference set
+        # has none; `u2b-c.sh` of the reference session took the same thing with notify-send).
+        notify(
+            session,
+            ("notify-send", "dialog-information", "Expired one", "Has buttons"),
+            ("yes", "Yes", "no", "No"),
+            1,
+            timeout=1500,
+        )
+        time.sleep(5)
+        session.gnoblinctl("plugin", "call", "notifications::history", "open")
+        time.sleep(1.5)
+        save(session, directory, "06-popup-notification-history-expired-buttons", settle=True)
         session.key("Escape")
         time.sleep(1.0)
         clear(session, empty)

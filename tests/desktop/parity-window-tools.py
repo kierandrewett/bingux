@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from bxdesktop import Session, Stack
-from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from bxdesktop.kdl import Block, SessionConfig, native_plugin, shipped_plugin
 from PIL import Image
 
 
@@ -47,10 +47,14 @@ def main() -> int:
     stack = Stack.discover(desktop="plugins")
     plugin = stack.shell_plugin("bingux-shell-window-tools")
     assert plugin is not None, "build the window tools and set BINGUX_SHELL_TARGET"
+    frames = stack.shell_plugin("bingux-shell-window-frames")
+    assert frames is not None, "build the window frames and set BINGUX_SHELL_TARGET"
     shutil.rmtree(args.out, ignore_errors=True)
     config = SessionConfig(
         renderer=args.renderer,
         plugins=(
+            # The title bar the right click lands on is the one `bingux-window-frames` draws.
+            shipped_plugin("bingux-window-frames", frames),
             Block("window-management", (("check-alive-timeout", 1500),)),
             native_plugin("window-tools", plugin),
         ),

@@ -180,6 +180,7 @@ mod stacking {
                 adjust: Adjust::ALL,
                 size: (100.0, 100.0),
                 keep_clear: Insets::NONE,
+                reveal: None,
             },
             parent,
             content: PopupContent::new(rect().into_element()),

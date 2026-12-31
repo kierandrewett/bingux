@@ -207,8 +207,9 @@ fn build(shared: &Shared, host: &Host, window: &Window) -> gnoblin::Result<Windo
         let made = host.create_node("node")?;
         made.set("name", "resize-handle")?;
         made.set("input_mode", "capture")?;
-        // The handle lies outside the window, over whatever is beside it: it gives way to any window there.
-        made.set("yield_to_windows", true)?;
+        // The handle is a child of its window, so by stacking it lies over the windows behind that window and under the windows in
+        // front of it. It must not give way to windows (`yield_to_windows`): that hands it to any window under it, and a window
+        // behind is under it.
         made.insert_into(window, None)?;
         let shared = Rc::clone(shared);
         listening.push(host.on_node_event(&made, move |host, event| {

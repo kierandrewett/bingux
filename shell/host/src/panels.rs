@@ -75,6 +75,36 @@ pub fn listen(
     }
 }
 
+/// The panel the capture selector is (`bingux.panel.opened` and `closed` name it).
+pub const CAPTURE_PANEL: &str = "capture";
+
+/// Calls `changed(true)` when the panel `panel` opens and `changed(false)` when it closes, whoever's it is: a plugin that
+/// puts itself away while another panel is up (the sidebar and the toasts while the capture selector is open, as the QML's
+/// `inputSuspended`). Runs on the plugin thread. `reader` is the plugin's name in the log.
+pub fn follow(
+    host: &Host,
+    reader: &'static str,
+    panel: &'static str,
+    changed: impl Fn(bool) + 'static,
+) {
+    let changed = Rc::new(changed);
+    for (event, opened) in [(OPENED, true), (CLOSED, false)] {
+        let changed = Rc::clone(&changed);
+        let heard = host.on_event(event, move |args| {
+            if panel_of(args) == Some(panel) {
+                changed(opened);
+            }
+            Ok(())
+        });
+        if let Err(error) = heard {
+            host.say(
+                LogLevel::Warn,
+                &format!("{reader}: the `{panel}` panel's events cannot be heard: {error}"),
+            );
+        }
+    }
+}
+
 /// A content's ask that the popups it opened go away, made by an event handler that cannot reach the content.
 pub struct Dismissal {
     asked: Cell<bool>,
