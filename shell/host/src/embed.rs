@@ -415,6 +415,13 @@ impl Content for EmbedContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, _caps: &Caps) {
         self.root.resize((width as f32, height as f32));
         self.root.set_scale(scale);
+        // The host calls this for every buffer it makes for the content, and owes the compositor the whole of it. A root that
+        // is shown again in a new buffer of the size and scale it had reports no change from either call above, and its next
+        // frame would be empty: the new buffer would stay blank. A kept popup root with a frame saved for it puts that frame
+        // in the buffer instead (`render`).
+        if self.restore.is_none() {
+            self.root.invalidate();
+        }
     }
 
     fn input(&mut self, input: &Input) {

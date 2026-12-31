@@ -234,6 +234,21 @@ fn listen(g: &Gnoblin, switcher: &Rc<Switcher>) -> gnoblin::Result<()> {
         let switcher = Rc::clone(switcher);
         host.on_node_destroyed("window", move |_, _| switcher.refresh())?;
     }
+    // A window's application is looked up when the window comes or changes it, not when Alt+Tab asks: the strip then has its name
+    // and icon at once (`WindowSwitcher.qml`'s `refresh` resolves the icons as windows change).
+    {
+        let switcher = Rc::clone(switcher);
+        host.on_node_created("window", move |_, node| {
+            switcher.prefetch_app(&node.get_text("app_id").unwrap_or_default())
+        })?;
+    }
+    {
+        let switcher = Rc::clone(switcher);
+        host.on_class_property_changed("window", "app_id", move |_, node, _| {
+            switcher.prefetch_app(&node.get_text("app_id").unwrap_or_default())
+        })?;
+    }
+    switcher.prefetch();
     {
         let switcher = Rc::clone(switcher);
         host.on_class_property_changed("window", "title", move |_, _, _| switcher.refresh())?;
