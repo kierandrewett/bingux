@@ -13,9 +13,10 @@
 #define ENTER_LEVEL 0.0031623f // -50 dBFS
 #define HOLD_LEVEL 0.001f      // -60 dBFS
 #define PEAK_BUFFER_BYTES 4096
-// Peaks per second of a monitor stream: each one wakes the process, for as long as the stream lives and the sink plays. A
-// sink input that is on but silent keeps its monitor stream connected, so this is the idle cost of the meter. It is the rate at
-// which a stream can start to sound, so the freshness window below is two periods and a margin.
+// Peaks per second of a monitor stream: each one wakes the process, for as long as the stream lives
+// and the sink plays. A sink input that is on but silent keeps its monitor stream connected, so
+// this is the idle cost of the meter. It is the rate at which a stream can start to sound, so the
+// freshness window below is two periods and a margin.
 #define PEAK_RATE 5
 #define PEAK_PERIOD_MS (1000 / PEAK_RATE)
 #define FRESH_MS (2 * PEAK_PERIOD_MS + 50)
@@ -32,7 +33,8 @@ typedef struct Meter {
     bool muted, corked, active, removed, seen;
     float peak;
     uint64_t sampled, candidate, audible, retry_at;
-    // How long the next monitor of a silent sink input waits: it doubles each time the last one saw no sample.
+    // How long the next monitor of a silent sink input waits: it doubles each time the last one saw
+    // no sample.
     uint64_t backoff;
     struct Meter* next;
 } Meter;
@@ -42,8 +44,9 @@ static pa_context* context;
 static bool dirty = true;
 static pa_mainloop_api* api;
 static pa_time_event* timer;
-// When the timer fires, in now_ms() terms; 0 when it is not armed. The loop wakes for what has a deadline and for nothing else: a
-// tick every 50 ms for the life of the process was most of the meter's wakeups when no sound played.
+// When the timer fires, in now_ms() terms; 0 when it is not armed. The loop wakes for what has a
+// deadline and for nothing else: a tick every 50 ms for the life of the process was most of the
+// meter's wakeups when no sound played.
 static uint64_t armed_at;
 static bool need_scan;
 static volatile sig_atomic_t stopped;
@@ -195,7 +198,8 @@ static void read_peak(pa_stream* stream, size_t bytes, void* userdata) {
         meter->peak = peak;
         meter->sampled = now_ms();
         meter->backoff = 0;
-        // A level that counts as sound (or keeps a meter on) needs the loop to follow its attack and release.
+        // A level that counts as sound (or keeps a meter on) needs the loop to follow its attack
+        // and release.
         if (!meter->muted && !meter->corked && peak >= (meter->active ? HOLD_LEVEL : ENTER_LEVEL))
             arm(meter->sampled + STEP_MS);
         pa_stream_drop(stream);
@@ -333,8 +337,9 @@ static void json_string(FILE* out, const char* value) {
     }
     putc('"', out);
 }
-// Prints the list of sounding streams, once for each change of it: a sweep reads every sink input again and marks the
-// list dirty, and the reader of this program has nothing to learn from the same line twice.
+// Prints the list of sounding streams, once for each change of it: a sweep reads every sink input
+// again and marks the list dirty, and the reader of this program has nothing to learn from the same
+// line twice.
 static void emit(void) {
     static const char* keys[] = {"application.id", "application.desktop",
                                  "application.process.binary", "application.name", "node.name"};
@@ -373,8 +378,9 @@ static void emit(void) {
     last = text;
     last_length = length;
 }
-// Looks at every meter and at the sweeps, and arms the timer for the next thing that has a deadline: a meter in its attack or
-// release, a monitor that may go stale, a retry, a sweep. With none of them it arms nothing, and the process sleeps in poll(2).
+// Looks at every meter and at the sweeps, and arms the timer for the next thing that has a
+// deadline: a meter in its attack or release, a monitor that may go stale, a retry, a sweep. With
+// none of them it arms nothing, and the process sleeps in poll(2).
 static void tick(pa_mainloop_api* mainloop_api, pa_time_event* event, const struct timeval* time,
                  void* userdata) {
     (void)mainloop_api;
@@ -384,26 +390,28 @@ static void tick(pa_mainloop_api* mainloop_api, pa_time_event* event, const stru
     armed_at = 0;
     uint64_t now = now_ms();
     uint64_t next = 0;
-#define WANT(at)                                                                               \
-    do {                                                                                       \
-        uint64_t at_ = (at);                                                                   \
-        if (at_ <= now)                                                                        \
-            at_ = now + 100;                                                                   \
-        if (!next || at_ < next)                                                               \
-            next = at_;                                                                        \
+#define WANT(at)                                                                                   \
+    do {                                                                                           \
+        uint64_t at_ = (at);                                                                       \
+        if (at_ <= now)                                                                            \
+            at_ = now + 100;                                                                       \
+        if (!next || at_ < next)                                                                   \
+            next = at_;                                                                            \
     } while (0)
     for (Meter *meter = meters, *following; meter; meter = following) {
         following = meter->next;
         // A monitor can fail asynchronously as an application recreates its
         // audio ports. A non-null stream is not necessarily a live connection.
         bool stale = meter->stream && !meter->corked && now - meter->sampled > STALE_MS;
-        if (meter->stream && (pa_stream_get_state(meter->stream) == PA_STREAM_FAILED ||
-                              pa_stream_get_state(meter->stream) == PA_STREAM_TERMINATED || stale)) {
+        if (meter->stream &&
+            (pa_stream_get_state(meter->stream) == PA_STREAM_FAILED ||
+             pa_stream_get_state(meter->stream) == PA_STREAM_TERMINATED || stale)) {
             drop_stream(meter);
             if (stale) {
-                // A sink input that is on but writes nothing leaves its sink asleep and its monitor without a sample. Making the
-                // monitor again every second, for as long as that goes on, is two events and two lists of the sound server for
-                // each round (the status daemon reads them), so each round waits twice as long as the last.
+                // A sink input that is on but writes nothing leaves its sink asleep and its monitor
+                // without a sample. Making the monitor again every second, for as long as that goes
+                // on, is two events and two lists of the sound server for each round (the status
+                // daemon reads them), so each round waits twice as long as the last.
                 meter->backoff = meter->backoff ? meter->backoff * 2 : STALE_MS;
                 if (meter->backoff > MOST_BACKOFF_MS)
                     meter->backoff = MOST_BACKOFF_MS;
@@ -458,8 +466,8 @@ static void tick(pa_mainloop_api* mainloop_api, pa_time_event* event, const stru
         else
             sweeping = false;
     }
-    // The orphan scan is for the record streams this process made and could not end: it runs while it has made one, and
-    // while the last scan still found something.
+    // The orphan scan is for the record streams this process made and could not end: it runs while
+    // it has made one, and while the last scan still found something.
     if (!scanning && pa_context_get_state(context) == PA_CONTEXT_READY &&
         (need_scan || n_orphans_before) && now - scanned >= SWEEP_MS) {
         scanned = now;
