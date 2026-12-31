@@ -377,6 +377,10 @@ and not again at the later pin. Each entry has a Gnoblin issue. Per-surface gaps
   Mutter's; accepted as absent: the tree's size hints fill two of them and `kind` says the rest it can (`design/surfaces/window-tools.md`).
 - The rest are listed on their surface pages under "Gnoblin gaps": the keyboard layout list (`top-bar.md`), snap and pad help
   (`window-tools.md`), the capture list of screen sharing (`top-bar.md`), the activation token (`dock.md`).
+- **A scroll's unit.** `Input::Scroll` (`shell/host/src/content.rs`) has `x`, `y`, `dx`, `dy` and no unit: the compositor's `scroll`
+  node event (`shell/host/src/input.rs`) carries the axis value only, so a wheel notch (15 per notch) cannot be told from a
+  touchpad's pixels. The host treats every value as notches (`embed.rs`, `SCROLL_PER_NOTCH`), so the notification history scrolls
+  a touchpad by the wheel's 160 px step where the QML takes `pixelDelta` as it is (`NotificationStack.qml:400-410`).
 
 ## Testing
 

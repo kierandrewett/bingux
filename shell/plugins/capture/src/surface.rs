@@ -782,9 +782,15 @@ impl Core {
             chrome_look(&chrome)
         });
         close_spec.look = button.look(&(self.caps)());
-        let close_id = self
-            .handle
-            .open_popup(close_spec, Box::new(PlainContent { inner: button }));
+        let close_id = self.handle.open_popup(
+            close_spec,
+            Box::new(PlainContent {
+                inner: button,
+                keys: Some(CloseKeys {
+                    core: Rc::downgrade(self),
+                }),
+            }),
+        );
         *self.bar.borrow_mut() = Some(Bar {
             output: index,
             card: card_id,
@@ -1439,10 +1445,13 @@ impl Core {
             );
             root.follow_look(|_, _| bingux_shell_host::Look::default());
             spec.look = root.look(&(self.caps)());
-            guides.push(
-                self.handle
-                    .open_popup(spec, Box::new(PlainContent { inner: root })),
-            );
+            guides.push(self.handle.open_popup(
+                spec,
+                Box::new(PlainContent {
+                    inner: root,
+                    keys: None,
+                }),
+            ));
         }
         *self.guides.borrow_mut() = guides;
     }
@@ -1450,6 +1459,20 @@ impl Core {
     fn close_guides(&self) {
         for guide in self.guides.borrow_mut().drain(..) {
             self.handle.close_popup(guide);
+        }
+    }
+
+    /// Moves the keyboard to the close card (the toolbar's Tab went past its last button).
+    fn focus_close(&self) {
+        if let Some(bar) = self.bar.borrow().as_ref() {
+            self.handle.focus_popup(bar.close);
+        }
+    }
+
+    /// Gives the keyboard back to the toolbar (the close card's Tab went round).
+    fn focus_toolbar(&self) {
+        if let Some(bar) = self.bar.borrow().as_ref() {
+            self.handle.focus_popup(bar.card);
         }
     }
 
@@ -2177,6 +2200,16 @@ struct BarContent {
     core: Rc<Core>,
 }
 
+impl BarContent {
+    /// Tab past the toolbar's last button, or Shift+Tab past its first, reaches the close card: in the QML the close button is
+    /// one more Tab stop of the toolbar's window. The turn that moved the focus notes the wrap, and it may draw nothing.
+    fn hand_over(&mut self) {
+        if self.inner.take_focus_left().is_some() {
+            self.core.focus_close();
+        }
+    }
+}
+
 impl Content for BarContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, caps: &Caps) {
         self.inner.resize(width, height, scale, caps);
@@ -2210,6 +2243,7 @@ impl Content for BarContent {
         }
         self.core.pump_tip(now);
         self.inner.tick(now);
+        self.hand_over();
         self.core.veil_check(now);
     }
 
@@ -2229,7 +2263,9 @@ impl Content for BarContent {
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
-        self.inner.render(frame)
+        let damage = self.inner.render(frame);
+        self.hand_over();
+        damage
     }
 
     fn cursor(&self) -> Cursor {
@@ -2265,6 +2301,27 @@ impl Content for BarContent {
 /// A card whose content is just a root.
 struct PlainContent {
     inner: EmbedContent,
+    /// What the close card does with Tab and Escape, which its tree cannot: it is the toolbar's last stop.
+    keys: Option<CloseKeys>,
+}
+
+/// The close card's keys: the tool's own (Escape, Return, the arrows) are the toolbar's, and Tab or Shift+Tab, which wrap round its
+/// one button, give the keyboard back to the toolbar.
+struct CloseKeys {
+    core: std::rc::Weak<Core>,
+}
+
+impl PlainContent {
+    /// Tab or Shift+Tab wrapped round the card's one button: the keyboard goes back to the toolbar. The turn
+    /// that wraps the focus notes it and draws nothing (the focus stays on the one button), so it is read in the tick as well.
+    fn hand_back(&mut self) {
+        if self.keys.is_some()
+            && self.inner.take_focus_left().is_some()
+            && let Some(core) = self.keys.as_ref().and_then(|keys| keys.core.upgrade())
+        {
+            core.focus_toolbar();
+        }
+    }
 }
 
 impl Content for PlainContent {
@@ -2273,11 +2330,34 @@ impl Content for PlainContent {
     }
 
     fn input(&mut self, input: &Input) {
+        // The tool's own keys (`CaptureTool.qml:705-725` are application shortcuts, so they act whichever button has the focus):
+        // the card hands them to the toolbar's handler, so Escape goes back from the settings page before it closes, Return takes
+        // the capture and the arrows nudge the region.
+        if let (
+            Some(keys),
+            Input::Key {
+                key,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            },
+        ) = (&self.keys, input)
+            && matches!(
+                key.as_str(),
+                "Escape" | "Return" | "KP_Enter" | "Left" | "Right" | "Up" | "Down"
+            )
+            && let Some(core) = keys.core.upgrade()
+            && core.key(key, modifiers, *repeat)
+        {
+            return;
+        }
         self.inner.input(input);
     }
 
     fn tick(&mut self, now: Instant) {
         self.inner.tick(now);
+        self.hand_back();
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
@@ -2285,7 +2365,9 @@ impl Content for PlainContent {
     }
 
     fn render(&mut self, frame: &mut Frame) -> Damage {
-        self.inner.render(frame)
+        let damage = self.inner.render(frame);
+        self.hand_back();
+        damage
     }
 
     fn cursor(&self) -> Cursor {

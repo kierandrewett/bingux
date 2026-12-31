@@ -407,6 +407,9 @@ impl Switcher {
             window.title.clone()
         };
         let icon = info.map_or_else(|| GENERIC_ICON.to_owned(), |info| info.icon);
+        // The sound badge is in the colour of the icon, which is read on a worker: it is started when the card is known, as the dock
+        // does for its tiles, so the palette is there when the strip is drawn and no draw has the desktop's accent in its place.
+        bingux_ui::desktop::prefetch_icon_accent(&icon);
         let mut card = SwitcherCard::new(title, icon);
         card.placeholder = placeholder;
         card.audio = audio;
@@ -449,6 +452,8 @@ impl Switcher {
         });
         spec.keyboard = false;
         spec.close_on_escape = false;
+        // A press outside closes it, as `ShellPopup.qml:177-181` does.
+        spec.dismiss_on_press = true;
         // The compositor draws a window in one view at a time: while an older strip still fades with its pictures, this one
         // comes without them and takes them when the older one is gone (`on_close` below).
         let views = if self.strips_up.get() > 0 {

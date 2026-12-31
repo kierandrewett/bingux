@@ -17,6 +17,7 @@ use bingux_shell_notifications::hub::{Backend, Hub, Out};
 use bingux_shell_notifications::model::{Action, Entry, Incoming};
 use bingux_shell_notifications::view::Cmd;
 use bingux_ui::embed::Appearance;
+use gnoblin_tree_client::tree_mirror::MirrorValue;
 use support::Rig;
 
 #[derive(Default)]
@@ -169,6 +170,43 @@ fn a_toast_that_expires_slides_out_and_stays_in_the_history() {
         s.rig.shell.open_popups().is_empty(),
         "the node is gone after its slide"
     );
+}
+
+fn shown(s: &Setup, popup: bingux_shell_host::PopupId) -> bool {
+    let node = s.rig.node(&format!("bingux-toast#{}", popup.0));
+    !matches!(
+        s.rig.comp.value(node.0, "visible"),
+        Some(MirrorValue::Bool(false))
+    )
+}
+
+#[test]
+fn while_the_capture_selector_is_open_the_toasts_are_hidden_and_come_back_as_they_were() {
+    // `NotificationSurface.qml:54-63`: `visible: !inputSuspended`, `contentItem.enabled: !inputSuspended`.
+    let mut s = setup();
+    s.hub.received(message(1, "Before"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let before = s.rig.shell.open_popups()[0];
+    assert!(shown(&s, before));
+
+    s.hub.set_suspended(true);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(s.hub.suspended());
+    assert!(!shown(&s, before), "the card is neither drawn nor hit");
+
+    s.hub.received(message(2, "During"), 1, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let popups = s.rig.shell.open_popups();
+    assert_eq!(popups.len(), 2, "a toast that arrives is kept");
+    assert!(
+        popups.iter().all(|popup| !shown(&s, *popup)),
+        "and it is hidden as well"
+    );
+
+    s.hub.set_suspended(false);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(popups.iter().all(|popup| shown(&s, *popup)));
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
 
 #[test]
@@ -537,6 +575,50 @@ fn a_column_taller_than_the_output_scrolls_a_notch_at_a_time_and_stops_at_its_en
         1080.0 - 12.0 - 16.0,
         "the last toast ends 16 px above the viewport's bottom"
     );
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn the_toasts_that_end_in_the_columns_last_64_px_take_their_share_of_its_fade_and_lose_it_at_the_end()
+ {
+    // `NotificationStack.qml:346-377`: one mask over the viewport, 64 px long, while the column goes on below it.
+    let mut s = setup();
+    for id in 1..=14 {
+        s.hub
+            .received(message(id, &format!("Message {id}")), 0, s.rig.now);
+        s.rig.advance(Duration::from_millis(10));
+    }
+    s.rig.advance(Duration::from_millis(600));
+    let fades = s.hub.toast_fades();
+    assert_eq!(fades.len(), 14);
+    assert!(fades[0].is_none(), "the top of the column is whole");
+    let (shift, strength) = fades
+        .iter()
+        .flatten()
+        .next_back()
+        .copied()
+        .expect("the toast cut by the viewport has a share");
+    assert_eq!(strength, 1.0, "the column goes on below: all of it");
+    assert!(
+        shift > 0.0,
+        "the last one is cut by the viewport's edge: {shift}"
+    );
+    assert!(
+        fades.iter().flatten().count() >= 1,
+        "at least the toast at the edge fades"
+    );
+    // The wheel to the end: nothing is below, so nothing fades.
+    s.hub.wheel(15.0 * 500.0);
+    s.rig.advance(Duration::from_millis(600));
+    assert!(
+        s.hub.toast_fades().iter().all(Option::is_none),
+        "{:?}",
+        s.hub.toast_fades()
+    );
+    // Back at the top the column goes on below the viewport again: the cards in the ramp fade once more.
+    s.hub.wheel(-15.0 * 500.0);
+    s.rig.advance(Duration::from_millis(600));
+    assert!(s.hub.toast_fades().iter().flatten().count() >= 1);
     assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
 

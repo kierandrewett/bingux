@@ -452,7 +452,8 @@ impl ScrollController {
 
     /// Chases the controller position from `current`, keeping the current velocity.
     pub fn animate_from(&mut self, current: Point2D) {
-        self.start(current, None, TargetPlatform::get().scroll_smoothing_time());
+        let time = TargetPlatform::get().scroll_smoothing_time();
+        self.start(current, None, time);
     }
 
     /// Like [`Self::animate_from`] but launched at `velocity` and slower to stop.

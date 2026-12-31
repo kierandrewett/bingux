@@ -38,7 +38,27 @@ fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Sh
         x * x * (3.0 - 2.0 * x)
     };
     let top_end = (fade.top * scale_factor / height).clamp(0.0, 0.5);
-    let bottom_start = (1.0 - fade.bottom * scale_factor / height).clamp(0.5, 1.0);
+    // The bottom ramp, in offsets of the element's height: it ends `bottom_shift` above the element's edge (below it for a negative
+    // shift, so its end can lie past `1.0`) and is `bottom` long. Only the part of it inside the element is laid in, with the mask
+    // the whole ramp has there. An element's own edge (no shift) keeps the ramp inside the lower half.
+    let ramp_end = 1.0 - fade.bottom_shift * scale_factor / height;
+    let ramp_len = fade.bottom * scale_factor / height;
+    let (ramp_start, shown_from, shown_to) = if fade.bottom_shift == 0.0 {
+        let start = (ramp_end - ramp_len).clamp(0.5, 1.0);
+        (start, start, 1.0)
+    } else {
+        let start = ramp_end - ramp_len;
+        (start, start.max(top_end), ramp_end.min(1.0))
+    };
+    let ramp_end = if fade.bottom_shift == 0.0 {
+        1.0
+    } else {
+        ramp_end
+    };
+    let bottom_shown = fade.bottom_strength > 0.0 && shown_from < shown_to && ramp_end > ramp_start;
+    if fade.top_strength <= 0.0 && !bottom_shown {
+        return None;
+    }
     let mut colours = Vec::with_capacity(2 * (FADE_STEPS + 1));
     let mut offsets = Vec::with_capacity(2 * (FADE_STEPS + 1));
     for step in 0..=FADE_STEPS {
@@ -47,11 +67,14 @@ fn edge_fade_shader(area: &Area, fade: EdgeFade, scale_factor: f32) -> Option<Sh
         colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
         offsets.push(top_end * t);
     }
-    for step in 0..=FADE_STEPS {
-        let t = step as f32 / FADE_STEPS as f32;
-        let mask = 1.0 - fade.bottom_strength * t;
-        colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
-        offsets.push(bottom_start + (1.0 - bottom_start) * t);
+    if bottom_shown {
+        for step in 0..=FADE_STEPS {
+            let at = shown_from + (shown_to - shown_from) * step as f32 / FADE_STEPS as f32;
+            let t = (at - ramp_start) / (ramp_end - ramp_start);
+            let mask = 1.0 - fade.bottom_strength * t;
+            colours.push(SkColor4f::new(0.0, 0.0, 0.0, smooth(mask)));
+            offsets.push(at);
+        }
     }
     let gradient = Gradient::new(
         Colors::new(&colours, Some(&offsets), TileMode::Clamp, None),
