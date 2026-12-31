@@ -24,7 +24,8 @@ from bxdesktop.kdl import SessionConfig, native_plugin
 pytestmark = pytest.mark.needs_gnoblin
 
 BAR = 32
-DOCK = 104
+# No dock plugin runs in these sessions: the QML with `desktop.dock` off keeps nothing under the card (`shell.qml:209`, `dockSafeInset`).
+DOCK = 0
 CARD_WIDTH = 660
 CARD_HEIGHT = 64
 

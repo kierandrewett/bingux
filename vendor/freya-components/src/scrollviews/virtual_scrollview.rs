@@ -189,6 +189,8 @@ pub struct VirtualScrollView<D, B: Fn(VirtualItem, &D) -> Element> {
     invert_scroll_wheel: bool,
     drag_scrolling: bool,
     pass_ctrl_wheel: bool,
+    /// Bingux patch: how far a wheel notch and a touchpad's delta move the content.
+    wheel_steps: freya_core::bingux_input::WheelSteps,
     scrollbar: Callback<ScrollBarContext, Element>,
     key: DiffKey,
 }
@@ -219,6 +221,7 @@ impl<D: PartialEq, B: Fn(VirtualItem, &D) -> Element> PartialEq for VirtualScrol
             && self.scroll_controller == other.scroll_controller
             && self.invert_scroll_wheel == other.invert_scroll_wheel
             && self.pass_ctrl_wheel == other.pass_ctrl_wheel
+            && self.wheel_steps == other.wheel_steps
             && self.scrollbar == other.scrollbar
     }
 }
@@ -246,6 +249,7 @@ impl<B: Fn(VirtualItem, &()) -> Element> VirtualScrollView<(), B> {
             invert_scroll_wheel: false,
             drag_scrolling: true,
             pass_ctrl_wheel: false,
+            wheel_steps: freya_core::bingux_input::WheelSteps::default(),
             scrollbar: ScrollBar::default_renderer(),
             key: DiffKey::None,
         }
@@ -273,6 +277,7 @@ impl<B: Fn(VirtualItem, &()) -> Element> VirtualScrollView<(), B> {
             invert_scroll_wheel: false,
             drag_scrolling: true,
             pass_ctrl_wheel: false,
+            wheel_steps: freya_core::bingux_input::WheelSteps::default(),
             scrollbar: ScrollBar::default_renderer(),
             key: DiffKey::None,
         }
@@ -324,6 +329,7 @@ impl<D, B: Fn(VirtualItem, &D) -> Element> VirtualScrollView<D, B> {
             invert_scroll_wheel: false,
             drag_scrolling: true,
             pass_ctrl_wheel: false,
+            wheel_steps: freya_core::bingux_input::WheelSteps::default(),
             scrollbar: ScrollBar::default_renderer(),
             key: DiffKey::None,
         }
@@ -356,6 +362,7 @@ impl<D, B: Fn(VirtualItem, &D) -> Element> VirtualScrollView<D, B> {
             invert_scroll_wheel: false,
             drag_scrolling: true,
             pass_ctrl_wheel: false,
+            wheel_steps: freya_core::bingux_input::WheelSteps::default(),
             scrollbar: ScrollBar::default_renderer(),
             key: DiffKey::None,
         }
@@ -418,6 +425,13 @@ impl<D, B: Fn(VirtualItem, &D) -> Element> VirtualScrollView<D, B> {
     /// `false`, as upstream.
     pub fn pass_ctrl_wheel(mut self, pass_ctrl_wheel: bool) -> Self {
         self.pass_ctrl_wheel = pass_ctrl_wheel;
+        self
+    }
+
+    /// Bingux patch: declares how far the wheel moves the content: a line notch and a touchpad's delta, for each
+    /// axis (`WheelSteps`). The default is the global `wheel_step()` px a notch and the touchpad's own pixels.
+    pub fn wheel_steps(mut self, wheel_steps: freya_core::bingux_input::WheelSteps) -> Self {
+        self.wheel_steps = wheel_steps;
         self
     }
 
@@ -573,6 +587,13 @@ impl<D: PartialEq + 'static, B: Fn(VirtualItem, &D) -> Element + 'static> Compon
         let scroll_with_arrows = self.scroll_with_arrows;
         let invert_scroll_wheel = self.invert_scroll_wheel;
         let pass_ctrl_wheel = self.pass_ctrl_wheel;
+        // Bingux patch: the view's wheel rule, and what each axis keeps of a turn that was not a whole unit yet.
+        let wheel_steps = self.wheel_steps;
+        let wheel_kept = use_hook(|| {
+            std::rc::Rc::new(std::cell::RefCell::new(
+                freya_core::bingux_input::WheelRemainders::default(),
+            ))
+        });
         // Bingux patch: the window learns that the content moves, from a wheel
         // notch and from every frame it has a new position, whatever moved it.
         let activity = scroll_activity();
@@ -622,9 +643,22 @@ impl<D: PartialEq + 'static, B: Fn(VirtualItem, &D) -> Element + 'static> Compon
                 && (!*pressing_shift.read() || !invert_scroll_wheel);
 
             let (x_movement, y_movement) = if invert_direction {
-                (e.delta_y as f32, e.delta_x as f32)
+                (e.delta_y, e.delta_x)
             } else {
-                (e.delta_x as f32, e.delta_y as f32)
+                (e.delta_x, e.delta_y)
+            };
+            // Bingux patch: the view's own wheel rule turns the event into pixels.
+            let (x_movement, y_movement) = wheel_kept.borrow_mut().pixels(
+                &wheel_steps,
+                e.source,
+                invert_direction,
+                x_movement,
+                y_movement,
+            );
+            let (x_movement, y_movement) = (x_movement as f32, y_movement as f32);
+            let per_detent = {
+                let (x, y) = wheel_steps.axes(invert_direction);
+                (x.line_pixels(), y.line_pixels())
             };
 
             // Bingux patch: the wheel feel (current, raw or accelerated) decides the
@@ -635,7 +669,13 @@ impl<D: PartialEq + 'static, B: Fn(VirtualItem, &D) -> Element + 'static> Compon
                 x: x_movement,
                 y: y_movement,
                 animate,
-            } = super::wheel_accel::apply(&wheel_state, e.source, x_movement, y_movement);
+            } = super::wheel_accel::apply(
+                &wheel_state,
+                e.source,
+                x_movement,
+                y_movement,
+                per_detent,
+            );
             if animate {
                 scroll_controller.animate_from(rendered_position);
             } else {

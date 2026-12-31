@@ -242,7 +242,6 @@ fn world() -> World {
                 .set_popup_backend(Rc::new(popups.clone()));
             content.tidy(&popups);
             content.follow_look(probe_look);
-            content.attached(attach);
             kept.borrow_mut().push(popups.clone());
             let painted: Rc<RefCell<Painted>> = Rc::default();
             made.borrow_mut().push((attach.node, Rc::clone(&painted)));

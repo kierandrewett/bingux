@@ -62,6 +62,7 @@ mod loading_shape_tests;
 pub mod locale;
 #[cfg(feature = "location")]
 pub mod location;
+pub mod marks;
 pub mod media;
 #[cfg(all(test, feature = "testing"))]
 mod min_width_tests;
@@ -110,6 +111,7 @@ pub mod typography;
 mod warm;
 #[cfg(feature = "web-view")]
 pub mod web_view;
+pub mod wheel;
 pub mod window;
 pub mod zoom_view;
 

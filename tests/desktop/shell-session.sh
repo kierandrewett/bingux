@@ -49,12 +49,15 @@ status=0
 python3 -m pytest ${BINGUX_SHELL_TESTS:-session} --renderer "$renderer" --require-desktop "$@" || status=$?
 # The turn budget (design/shell.md, "Native plugins"), judged against the stalls that the stall canary measured on this machine
 # (docs/desktop-testing.md, "The turn budget"): the verdict counts on a busy machine too. BINGUX_BUDGET_GATE=1 is the gate of an idle
-# machine (any turn over the budget fails). Exit 77 is a skip: the canary saw a machine too busy for a verdict, and the run is not failed
-# for it (nor passed on it: the line says so).
+# machine (any turn over the budget fails). Exit 77 from the budget is a skip: the canary saw a machine too busy for a verdict. A skip is
+# neither a pass nor a failure of the code, so this script exits 77 as well when the tests passed and nothing was judged: a caller that
+# reads only the exit code (CI, the merge and validation scripts) sees "not passed" and cannot count a run with no verdict as green. A test
+# failure keeps its own code, and the SKIPPED line is printed whatever the tests did.
 budget=0
 python3 "$repo/tests/desktop/shell-budget.py" "$BINGUX_TEST_ARTIFACTS" || budget=$?
 if [ "$budget" = 77 ]; then
-    echo "shell-session: the turn budget was not judged (the machine was too busy): not a pass"
+    echo "shell-session: SKIPPED: the turn budget was not judged (the machine was too busy): not a pass (exit 77)"
+    [ "$status" = 0 ] && status=77
 elif [ "$budget" != 0 ]; then
     status=$budget
 fi

@@ -239,19 +239,19 @@ pub fn on_handle(
         "enter" => show_cursor(host, handle.cursor()),
         "leave" => show_cursor(host, ""),
         "press" if event.button == BTN_LEFT => {
-            let (width, height) = {
-                let window = host.window(id)?;
-                (window.get_f64("width")?, window.get_f64("height")?)
-            };
-            let (reach, top) = {
+            // Where the handle is: the compositor puts it on the edges of the size the window shows (`pin`), and that trails the
+            // size the plugin wrote until the client has drawn it, so the window's size in the tree is not always where its handles
+            // are. The press is as far into the handle as the event says, from the handle's own place.
+            let place = {
                 let frames = shared.borrow();
-                let chrome = frames
+                frames
                     .frames
                     .get(&id)
-                    .map_or(0.0, |frame| f64::from(frame.bar.chrome()));
-                (frames.reach, -chrome)
+                    .map(|frame| frame.handle_place(handle))
             };
-            let [x, y, ..] = handle.rect(width, height, top, reach);
+            let Some((x, y)) = place.transpose()? else {
+                return Ok(());
+            };
             let pressed = root_point(host, id, x, y, (event.x, event.y))?;
             let (g, std) = handles(shared);
             if let Some(client) = client_of(&g, id)? {

@@ -26,7 +26,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, dock_dots
+from bxdesktop.dock_dots import saturation
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -450,6 +451,52 @@ def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focu
     wait_minimised(session, "beta", False)
     session.screenshot("beta-restored")
     assert len(apps_windows(session, "beta")) == 1, "a click on a tile with a window started another"
+
+
+def dot_strip(session: Session, geometry: Geometry, index: int = 0) -> tuple[int, list[int]] | None:
+    """The strip of window dots under tile `index` as pixels show it (`bxdesktop.dock_dots`)."""
+    return dock_dots.dot_strip(session.capture(), geometry.tile_x(index), geometry.y)
+
+
+def test_the_dot_of_a_minimised_window_is_a_narrow_muted_one_and_the_restored_window_has_the_accent_pill_again(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    wait_dock(session, geometry)
+    launch(session, "alpha")
+    session.wait_until(lambda: dot_strip(session, geometry), 20, "alpha's dot")
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] >= 12,
+        10,
+        "the focused window's wide dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    session.screenshot("alpha-focused-dot")
+    # The focused window is a 16 px pill in the accent: the accent is saturated, the muted dot is not.
+    assert 12 <= columns <= 18, f"the focused dot is {columns} columns wide"
+    assert saturation(colour) > 0.35, f"the focused dot is not the accent: {colour}"
+    # A click on the focused tile minimises the app, and with no other window nothing has the focus: a 6 px muted dot.
+    session.click(geometry.tile_x(0), geometry.y)
+    wait_minimised(session, "alpha", True)
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] <= 8,
+        10,
+        "the minimised window's narrow dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    session.screenshot("alpha-minimised-dot")
+    assert 3 <= columns <= 8, f"the minimised window's dot is {columns} columns wide"
+    assert saturation(colour) < 0.25, f"the minimised window's dot is still the accent: {colour}"
+    # Brought back, the window has the focus and the accent pill again.
+    session.click(geometry.tile_x(0), geometry.y)
+    wait_minimised(session, "alpha", False)
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] >= 12,
+        10,
+        "the restored window's wide dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    assert saturation(colour) > 0.35, f"the restored window's dot is not the accent: {colour}"
+    session.log_report().assert_clean()
 
 
 def test_dragging_a_tile_over_the_next_one_swaps_them_and_saves_the_order(start):
