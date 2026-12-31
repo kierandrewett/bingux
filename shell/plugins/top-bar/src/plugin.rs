@@ -488,6 +488,19 @@ impl Actions for Plugin {
             self.tooltips.release(slot);
             return;
         }
+        // Read the tray item's menu while the pointer rests on its icon, so the click that opens it finds it read.
+        if let Slot::Tray(key) = &slot
+            && self
+                .hub
+                .model
+                .tray
+                .peek()
+                .iter()
+                .any(|item| item.key == *key && item.has_menu)
+        {
+            self.tray
+                .send(crate::tray::Command::Prefetch { key: key.clone() });
+        }
         let model = &self.hub.model;
         if words::suppressed(&slot, model) {
             return;
