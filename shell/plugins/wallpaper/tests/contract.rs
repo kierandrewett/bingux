@@ -702,10 +702,11 @@ fn the_card_has_four_38_px_rows_a_translucent_fill_the_qml_s_edges_and_a_fade_in
     assert_eq!(setup.rig.warnings(), Vec::<String>::new());
 }
 
-/// `ShellPopup.qml:97-98,121-129`: the card opens from 0.9 and grows to full size about the middle of its top edge, in the time of
-/// its fade, and closing only fades it.
+/// `ShellPopup.qml:97-98,121-129`: the card opens from 0.9 and grows to full size in the time of its fade, and closing only fades
+/// it. A menu opened at the pointer grows about its corner at the pointer, the point the toolkit names for it (`DeskMenuAt::Point`
+/// reveals from the top left); a card the toolkit names no point for grows about the middle of the edge it hangs from.
 #[test]
-fn the_card_grows_from_0_9_about_its_top_middle_while_it_fades_in() {
+fn the_card_grows_from_0_9_about_its_corner_while_it_fades_in() {
     let mut setup = setup(&[(ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)], true);
     let card = open_menu(&mut setup, 700.0, 500.0);
     let sets = |setup: &Setup, timed: bool| -> Vec<(Vec<f64>, Option<f64>)> {
@@ -738,7 +739,11 @@ fn the_card_grows_from_0_9_about_its_top_middle_while_it_fades_in() {
         [(vec![1.0, 1.0, 1.0], Some(0.16))],
         "and grows to full size in the fade's time"
     );
-    assert_eq!(setup.rig.comp.number(card.0, "pivot_x"), 0.5, "the middle");
+    assert_eq!(
+        setup.rig.comp.number(card.0, "pivot_x"),
+        0.0,
+        "the corner at the pointer"
+    );
     assert_eq!(
         setup.rig.comp.number(card.0, "pivot_y"),
         0.0,

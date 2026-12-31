@@ -52,8 +52,8 @@ pub struct CardStyle {
 
 /// The style of the card on a renderer with `caps`, for `appearance`.
 ///
-/// The card fades and grows from 0.9 about its top middle (`ShellPopup.qml:97-98,121-129`): the host sets the card's pivot to the
-/// middle of the edge it hangs from.
+/// The card fades and grows from 0.9 (`ShellPopup.qml:97-98,121-129`). A menu grows about the point the toolkit names for it (its
+/// corner at the pointer); any other card, about the middle of the edge it hangs from.
 pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
     let flat = !caps.program;
     let mut appearance = appearance.clone();
