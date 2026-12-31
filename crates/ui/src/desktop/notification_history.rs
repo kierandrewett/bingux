@@ -14,13 +14,16 @@ use super::notification::{
 };
 use crate::component::ComponentName;
 use crate::motion::use_tween_curve;
-use crate::style::desktop::outlined_frame;
+use crate::style::desktop::notification_frame;
 use crate::style::*;
 use crate::surface::use_tokens;
 use crate::theme::Tokens;
 
 /// The room under the last card of the list (`NotificationStack.bottomInset`).
 const LIST_INSET: f32 = 16.0;
+/// The width of the list's viewport: the column and the room right of it (`NotificationStack.trailingInset`, `Theme.padding`),
+/// where a dragged card keeps going and the cards' shadows reach before the viewport cuts them.
+const VIEWPORT_WIDTH: f32 = CARD_WIDTH + 12.0;
 /// How far the list's bottom edge fades while more of it is below (`NotificationStack.qml:357`: 64 px).
 const BOTTOM_FADE: f32 = 64.0;
 /// The width of a card in an expanded group: the card's width less the group backdrop's padding on both sides.
@@ -159,6 +162,8 @@ enum Slide {
     Resting,
     /// Following the pointer, this far to the right.
     Dragging(f32),
+    /// The pointer went down on it while it slid, or at rest: it stays where it was drawn, until the pointer moves or lets go.
+    Held(f32),
     /// Let go short of [`DISMISS_DISTANCE`]: sliding back from this far.
     Returning(f32),
     /// Let go past it, or dismissed with the close button: sliding out from this far.
@@ -178,26 +183,35 @@ impl Slide {
         let out = CARD_WIDTH + 12.0;
         match self {
             Slide::Resting => 0.0,
-            Slide::Dragging(offset) => offset,
+            Slide::Held(offset) | Slide::Dragging(offset) => offset,
             Slide::Returning(from) => from * (1.0 - progress),
             Slide::Leaving(from) => from + (out - from) * progress,
             Slide::Gone => out,
         }
     }
 
-    /// The pointer moved a swipe to `offset`. A card that is leaving cannot be taken back.
+    /// The pointer went down on a card drawn `shown` px to the right: a motion that plays on it stops there
+    /// (`NotificationStack.qml`'s `interruptMotion`).
+    fn pressed(self, shown: f32) -> Self {
+        match self {
+            Slide::Returning(_) | Slide::Leaving(_) => Slide::Held(shown),
+            other => other,
+        }
+    }
+
+    /// The pointer moved a swipe to `offset`.
     fn moved(self, offset: f32) -> Self {
         match self {
-            Slide::Leaving(_) | Slide::Gone => self,
+            Slide::Gone => self,
             _ => Slide::Dragging(offset),
         }
     }
 
-    /// The pointer was let go.
+    /// The pointer was let go: a swipe past [`DISMISS_DISTANCE`] dismisses the card, and a card let go anywhere else slides back.
     fn released(self) -> Self {
         match self {
             Slide::Dragging(offset) if offset >= DISMISS_DISTANCE => Slide::Leaving(offset),
-            Slide::Dragging(offset) => Slide::Returning(offset),
+            Slide::Dragging(offset) | Slide::Held(offset) => Slide::Returning(offset),
             other => other,
         }
     }
@@ -266,6 +280,7 @@ impl Component for HistoryCard {
             .on_swipe(move |swipe: Swipe| {
                 let current = *slide.peek();
                 slide.set(match swipe {
+                    Swipe::Pressed => current.pressed(shown),
                     Swipe::Moved(offset) => current.moved(offset),
                     Swipe::Released => current.released(),
                 });
@@ -313,16 +328,16 @@ impl Component for CardStack {
             // (`NotificationStack.qml:553`: `layoutHeight + (naturalHeight - layoutHeight) * (groupCount === 2 ? revealProgress : 0)`).
             // The list's layout keeps the head's height: only the drawing changes.
             let tall = back_height(depth, self.count, height(), natural(), advance);
-            let back = outlined_frame(
+            let back = notification_frame(
                 rect()
                     .width(Size::px(width))
                     .height(Size::px(tall))
                     .tw(&tokens, &[fill(DeskPaint::Popup.color(&tokens))]),
-                Desk::NOTIFICATION_RADIUS,
-                DeskPaint::Outline.color(&tokens),
-                Some(DeskPaint::OuterOutline.color(&tokens)),
+                &tokens,
             );
-            let mut layer = rect()
+            let mut card = rect()
+                .position(Position::new_absolute().top(top).left(inset))
+                .opacity(opacity)
                 .width(Size::px(width))
                 .height(Size::px(tall))
                 .tw(&tokens, &[clip()])
@@ -331,15 +346,19 @@ impl Component for CardStack {
                 && advance > 0.0
             {
                 // The card under the head fades its contents in as it is uncovered, and shows the group's toggle
-                // with the count rolling down by one when the group has more than two.
+                // with the count rolling down by one when the group has more than two. Only it is cut to the back's size:
+                // the back keeps its shadow and its outer outline outside it.
                 let toggle = (self.count > 2).then_some(GroupToggle {
                     count: self.count,
                     expanded: false,
                     roll: advance,
                 });
-                layer = layer.child(
+                card = card.child(
                     rect()
                         .position(Position::new_absolute().top(0.0).left(0.0))
+                        .width(Size::px(width))
+                        .height(Size::px(height()))
+                        .tw(&tokens, &[clip()])
                         .opacity(advance)
                         .on_sized(move |event: Event<SizedEventData>| {
                             natural.set_if_modified(event.area.height())
@@ -347,12 +366,7 @@ impl Component for CardStack {
                         .child(next.width(width).group(toggle)),
                 );
             }
-            stack = stack.child(
-                rect()
-                    .position(Position::new_absolute().top(top).left(inset))
-                    .opacity(opacity)
-                    .child(layer),
-            );
+            stack = stack.child(card);
         }
         let on_travel = EventHandler::new(move |offset: f32| {
             travel.set_if_modified(offset);
@@ -524,7 +538,7 @@ impl Component for NotificationHistory {
                 .child(list);
             match self.max_height {
                 Some(max) => ScrollView::new()
-                    .width(Size::px(CARD_WIDTH))
+                    .width(Size::px(VIEWPORT_WIDTH))
                     .height(Size::auto())
                     .max_height(Size::px(max))
                     .show_scrollbar(true)

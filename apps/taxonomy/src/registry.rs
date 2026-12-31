@@ -2647,6 +2647,7 @@ pub static ENTRIES: &[Entry] = &[
             "Desk",
             "ShadowLayer",
             "POPUP_SHADOW",
+            "NOTIFICATION_SHADOW",
             "CONTENT_SHADOW",
             "DESK_TEXT",
             "DESK_TEXT_STRONG",

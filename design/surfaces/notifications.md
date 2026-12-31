@@ -23,7 +23,8 @@ on the bus, so they need no path of their own and the helper is not part of the 
 
 - **A toast** is a _free card_ of the host (`PopupSpec::free`): its own buffer node at the overlay band, tight to the card
   (384 px wide), over the desktop with no click catcher, so a click beside it reaches the window beneath. It takes no
-  keyboard. Its corners (16), the two 1 px outlines and its shadow (0.22 black, 3 px down) are node effects.
+  keyboard. Its corners (16), the two 1 px outlines and its shadow (`NOTIFICATION_SHADOW`: one Gaussian layer, 0.45 black, 3 px
+  down, fitted to the QML's capture; see `style/desktop.rs`) are node effects.
   Position: right edge 12 px from the primary output's edge, the first toast's top at 40 px (`Theme.barHeight + gap`),
   newer toasts above older ones, 8 px apart (`NotificationSurface.qml:89-105`).
 - **The history centre** is one modal popup, 408 px wide (the 384 px column and a 12 px gutter each side for the card
@@ -51,16 +52,36 @@ on the bus, so they need no path of their own and the helper is not part of the 
 
 ## Motion
 
-| What                           | Property       | From → to                    | Duration | Curve               | QML                                  |
-| ------------------------------ | -------------- | ---------------------------- | -------- | ------------------- | ------------------------------------ |
-| Toast slides in                | node `x`       | right edge + 396 → its place | 420 ms   | OutCubic            | `NotificationStack.qml` entrance     |
-| Toast fades in                 | node `opacity` | 0.65 → 1                     | 420 ms   | OutCubic            | the same                             |
-| Toast leaves                   | node `x`       | its place → + 396            | 420 ms   | OutCubic            | `dismissAnimated`                    |
-| The others re-flow             | node `y`       | old → new                    | 260 ms   | OutCubic            | `groupMotion`                        |
-| A swipe that is not far enough | node `x`       | offset → its place           | 420 ms   | OutCubic            | `snapBack`                           |
-| History opens                  | node `x`       | + 396 → its place            | 300 ms   | InOutCubic          | `NotificationHistoryPopup.qml:29-36` |
-| History fades in               | node `opacity` | 0 → 1                        | 160 ms   | OutCubic            | `ShellPopup.qml:141-157`             |
-| History closes                 | `x`, `opacity` | → + 396, → 0                 | 300 ms   | InOutCubic, InCubic | `:24-28`                             |
+A toast's motion is the QML's, and every part of it can be interrupted: a motion that plays continues from where the card is
+drawn when something else is asked of it (a timed write starts from the node's current value), and a press on a card that is
+moving stops it there. The hub keeps where it asked the compositor to put a card (`motion::Shown`), since the compositor holds
+the target as the node's value; that is where a press starts the swipe from.
+
+| What                            | Property       | From → to                               | Duration | Curve               | QML                                    |
+| ------------------------------- | -------------- | --------------------------------------- | -------- | ------------------- | -------------------------------------- |
+| Toast slides in                 | node `x`       | place + 396 → its place                 | 420 ms   | OutCubic            | `NotificationStack.qml` entrance       |
+| Toast fades in                  | node `opacity` | 0.65 → 1                                | 420 ms   | OutCubic            | the same                               |
+| Toast leaves (expiry, archive)  | node `x`       | where it is drawn → place + swipe + 396 | 420 ms   | OutCubic            | `dismissAnimated`                      |
+| Dismissed (close button, swipe) | node `x`       | where it is drawn → place + swipe + 396 | 420 ms   | OutCubic            | `dismissAnimated`, `completeDismissal` |
+| The others re-flow              | node `y`       | old → new                               | 260 ms   | OutCubic            | `groupMotion`                          |
+| A press on a card that moves    | node `x`       | stops where it is drawn                 | at once  |                     | `interruptMotion`                      |
+| A swipe that is not far enough  | node `x`       | where it is held → its place            | 420 ms   | OutCubic            | `snapBack`                             |
+| History opens                   | node `x`       | + 396 → its place                       | 300 ms   | InOutCubic          | `NotificationHistoryPopup.qml:29-36`   |
+| History fades in                | node `opacity` | 0 → 1                                   | 160 ms   | OutCubic            | `ShellPopup.qml:141-157`               |
+| History closes                  | `x`, `opacity` | → + 396, → 0                            | 300 ms   | InOutCubic, InCubic | `:24-28`                               |
+
+The entrance starts with the card's first picture (`PopupSpec::entrance`, played by the host as it plays a popup's motion): the
+card is made 396 px right of its place, wholly outside its clip, and part transparent, so a card that takes a while to draw
+still plays all of the slide. The cards under a new toast move once its height is known, so that they do not move twice.
+A toast the user dismisses (the close button, a swipe past 48 px) slides out and is archived when it has gone, so the others
+move up then, and a press on it before that takes the dismissal back. One the clock archives (expiry, Do Not Disturb, the
+history opening) is archived at once and the others move up as it slides out. A press that ends with no swipe slides the card
+back to its place from where it was held. The QML stops the fade at full opacity when a card is pressed or dismissed; here the
+fade goes on from where it is, so that nothing jumps.
+
+A notification that arrives while the primary output is not known (the session is still starting, or the output is being made
+again) is a toast in the model all the same, and its card is made when an output comes (`Hub::outputs_changed`, also the place
+where the toasts already on screen follow a changed right edge). Before, such a notification was only ever in the history.
 
 Under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's setting, or a renderer with no programs) there is no motion
 and the flat palette is used.
