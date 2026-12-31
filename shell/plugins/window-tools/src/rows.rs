@@ -3,13 +3,39 @@
 //! The entries, their order and their wording follow GNOME Shell's window menu. What is known of the window decides which rows
 //! there are; this file holds no compositor and no drawing, so every case is a unit test.
 //!
-//! What the QML had and this has not: "Always on Visible Workspace" (the compositor has no sticky windows to set), and the
-//! capability flags of a window (`minimizable`, `maximizable`, `movable`, `resizable`, `closable`), which the tree does not
-//! carry: every row is as if the window allows it.
+//! What the QML had and this has not: "Always on Visible Workspace" (`WindowMenu.qml:98`): the SDK can set a window sticky only
+//! for the window that has the keyboard and never says whether one is (`design/surfaces/window-tools.md`).
+//!
+//! The capability flags (`WindowMenu.qml:68-101,134-136`) are [`Can`]: the tree carries none of them, so [`crate::live`] fills
+//! the two a size hint answers and the rest stay allowed, as `!== false` did for a window that stated nothing.
+
+/// What the window allows (`WindowMenu.qml` reads `minimizable`, `maximizable`, `movable`, `resizable`, `closable` and treats
+/// anything but `false` as allowed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Can {
+    pub minimise: bool,
+    pub maximise: bool,
+    pub move_: bool,
+    pub resize: bool,
+    pub close: bool,
+}
+
+impl Default for Can {
+    fn default() -> Self {
+        Self {
+            minimise: true,
+            maximise: true,
+            move_: true,
+            resize: true,
+            close: true,
+        }
+    }
+}
 
 /// What is known of the window the menu is for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Facts {
+    pub can: Can,
     pub minimised: bool,
     pub maximised: bool,
     /// The window is kept above the others.
@@ -73,6 +99,8 @@ pub enum Row {
         label: &'static str,
         action: Action,
         checked: bool,
+        /// A row the window does not allow is drawn disabled (`append(..., enabled, ...)` in the QML).
+        enabled: bool,
     },
     Separator,
 }
@@ -82,6 +110,16 @@ fn item(label: &'static str, action: Action) -> Row {
         label,
         action,
         checked: false,
+        enabled: true,
+    }
+}
+
+fn item_if(label: &'static str, action: Action, enabled: bool) -> Row {
+    Row::Item {
+        label,
+        action,
+        checked: false,
+        enabled,
     }
 }
 
@@ -128,15 +166,17 @@ pub fn rows(facts: &Facts, outputs: &[OutputBox]) -> Vec<Row> {
         }
     };
     if !facts.minimised {
-        rows.push(item("Hide", Action::Minimise));
+        rows.push(item_if("Hide", Action::Minimise, facts.can.minimise));
     }
     if facts.maximised || facts.minimised {
         rows.push(item("Restore", Action::Restore));
     } else {
-        rows.push(item("Maximize", Action::Maximise));
+        rows.push(item_if("Maximize", Action::Maximise, facts.can.maximise));
     }
-    rows.push(item("Move", Action::Move));
-    if !facts.maximised {
+    if facts.can.move_ {
+        rows.push(item("Move", Action::Move));
+    }
+    if facts.can.resize && !facts.maximised {
         rows.push(item("Resize", Action::Resize));
     }
     separator(&mut rows);
@@ -144,6 +184,7 @@ pub fn rows(facts: &Facts, outputs: &[OutputBox]) -> Vec<Row> {
         label: "Always on Top",
         action: Action::ToggleAbove,
         checked: facts.above,
+        enabled: true,
     });
     if facts.workspaces > 1
         && let Some(current) = facts.workspace
@@ -171,7 +212,7 @@ pub fn rows(facts: &Facts, outputs: &[OutputBox]) -> Vec<Row> {
         }
     }
     separator(&mut rows);
-    rows.push(item("Close", Action::Close));
+    rows.push(item_if("Close", Action::Close, facts.can.close));
     rows
 }
 
@@ -181,6 +222,7 @@ mod tests {
 
     fn facts() -> Facts {
         Facts {
+            can: Can::default(),
             minimised: false,
             maximised: false,
             above: false,
@@ -270,6 +312,60 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    fn enabled(rows: &[Row], wanted: &str) -> Option<bool> {
+        rows.iter().find_map(|row| match row {
+            Row::Item { label, enabled, .. } if *label == wanted => Some(*enabled),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_window_that_cannot_hide_maximise_or_close_has_those_rows_disabled() {
+        let fixed = Facts {
+            can: Can {
+                minimise: false,
+                maximise: false,
+                close: false,
+                ..Can::default()
+            },
+            ..facts()
+        };
+        let shown = rows(&fixed, &[]);
+        assert_eq!(enabled(&shown, "Hide"), Some(false));
+        assert_eq!(enabled(&shown, "Maximize"), Some(false));
+        assert_eq!(enabled(&shown, "Close"), Some(false));
+        assert_eq!(enabled(&shown, "Move"), Some(true));
+        assert_eq!(enabled(&rows(&facts(), &[]), "Hide"), Some(true));
+    }
+
+    #[test]
+    fn a_window_that_cannot_move_or_resize_has_no_such_rows() {
+        let held = Facts {
+            can: Can {
+                move_: false,
+                resize: false,
+                ..Can::default()
+            },
+            ..facts()
+        };
+        let shown = labels(&rows(&held, &[]));
+        assert!(!shown.contains(&"Move"));
+        assert!(!shown.contains(&"Resize"));
+    }
+
+    #[test]
+    fn restore_stays_enabled_for_a_window_that_cannot_maximise() {
+        let hidden = Facts {
+            minimised: true,
+            can: Can {
+                maximise: false,
+                ..Can::default()
+            },
+            ..facts()
+        };
+        assert_eq!(enabled(&rows(&hidden, &[]), "Restore"), Some(true));
     }
 
     #[test]

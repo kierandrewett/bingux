@@ -2164,6 +2164,196 @@ fn the_history_shows_a_stack_and_an_empty_state() {
     let _ = button;
 }
 
+fn history_long(max: f32) -> Element {
+    let cards = (0..6)
+        .map(|n| (format!("c{n}"), note(false)))
+        .collect::<Vec<_>>();
+    let groups = cards
+        .into_iter()
+        .map(|card| HistoryGroup {
+            key: card.0.clone(),
+            cards: vec![card],
+            expanded: false,
+        })
+        .collect::<Vec<_>>();
+    notification_history(groups)
+        .max_height(Some(max))
+        .into_element()
+}
+
+/// `NotificationStack.qml:346-377`: the bottom 64 px of a list that goes on below fade out; a list that fits does not.
+#[test]
+fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
+    let size = (420.0, 400.0);
+    let mut cut = render(
+        "history-cut",
+        || history_long(220.0),
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut whole = render(
+        "history-whole",
+        || history_long(4000.0),
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (x, y) = (M + 40.0, M + 214.0);
+    assert!(
+        !close(cut.at(x, y), whole.at(x, y), 8),
+        "six px above the viewport's end the card is faded, not as it is in a list that fits"
+    );
+    assert!(
+        close(cut.at(x, M + 20.0), whole.at(x, M + 20.0), 8),
+        "the top of the list is as it was"
+    );
+}
+
+/// How far the history's list has gone, as a share of where one wheel notch takes it, after each 16 ms step of the animation clock,
+/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of real time, and a motion plays the time
+/// between two ticks with no cap, so on a loaded machine `hi` is the real time since the notch, a tenth of it: the list is never
+/// ahead of that, and a step that took a second of real time still leaves it on its way.
+fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
+    const SPEED: f32 = 0.1;
+    let mut shot = render(
+        "history-wheel",
+        || history_long(220.0),
+        (420.0, 400.0),
+        1.0,
+        Scheme::PreferDark,
+        flat,
+    );
+    shot.shot.runner().animation_clock().set_speed(SPEED);
+    let top = |shot: &mut Shot| area_of(&shot.tree(), None, Some("Download finished")).min_y();
+    let start = top(&mut shot);
+    let at = (M + 100.0) * shot.scale;
+    // A notched wheel (`Line`) glides; the harness's own `scroll` is a touchpad's pixel delta, which jumps.
+    let began = std::time::Instant::now();
+    shot.shot.platform_event(PlatformEvent::Wheel {
+        name: WheelEventName::Wheel,
+        scroll: CursorPoint::new(0.0, -100.0),
+        cursor: CursorPoint::new(f64::from(at), f64::from(at)),
+        source: WheelSource::Line,
+    });
+    let mut moved = Vec::new();
+    for _ in 0..24 {
+        shot.shot.settle(Duration::from_millis(16));
+        let y = top(&mut shot);
+        moved.push((start - y, began.elapsed().as_secs_f32() * 1000.0 * SPEED));
+    }
+    shot.shot.settle(Duration::from_millis(3000));
+    let end = start - top(&mut shot);
+    assert!(end > 40.0, "a wheel notch moves the list: {end}");
+    moved
+        .into_iter()
+        .map(|(by, hi)| (by / end, hi, 0.0))
+        .collect()
+}
+
+/// `NotificationStack.qml:400-401,420,428`: a wheel notch moves the history over 110 ms along out cubic; with reduced motion
+/// (`Theme.reducedMotion`, which the software renderer sets) it moves at once. Read through the list the plugin draws, the
+/// clock's own steps counted.
+#[test]
+fn the_histories_wheel_runs_out_cubic_over_110_ms_and_at_once_with_reduced_motion() {
+    let out_cubic = |ms: f32| 1.0 - (1.0 - (ms / 110.0).min(1.0)).powi(3);
+    let eased = history_wheel_run(false);
+    for (share, hi, lo) in &eased {
+        assert!(
+            *share <= out_cubic(*hi) + 0.04 && *share >= out_cubic(*lo) - 0.04,
+            "{share:.2} of the notch after {lo:.0}..{hi:.0} ms of motion: out cubic over 110 ms gives {:.2}..{:.2}",
+            out_cubic(*lo),
+            out_cubic(*hi)
+        );
+    }
+    assert!(
+        eased
+            .iter()
+            .any(|(share, _, _)| *share > 0.0 && *share < 0.97),
+        "the list is on its way for a while: {eased:?}"
+    );
+    let reduced = history_wheel_run(true);
+    assert!(
+        reduced.iter().skip(2).all(|(share, _, _)| *share > 0.99),
+        "with reduced motion the notch is taken at the next tick: {reduced:?}"
+    );
+}
+
+fn faded_card_below_the_viewport_edge() -> Element {
+    rect()
+        .width(Size::px(100.0))
+        .height(Size::px(80.0))
+        .background(Color::WHITE)
+        .edge_fade(EdgeFade {
+            top: 0.0,
+            top_strength: 0.0,
+            bottom: 64.0,
+            bottom_strength: 1.0,
+            bottom_shift: -10.0,
+        })
+        .into_element()
+}
+
+/// `NotificationStack.qml:346-377`: one mask over the whole viewport, its ramp 64 px long and ending at the viewport's edge. A
+/// toast that ends 10 px short of that edge (`bottom_shift = -10`) is cut by the ramp's part that lies in it: the ramp starts 26 px
+/// down the card (`80 + 10 - 64`) and has gone 83 % of the way, to a mask of 0.17, at the card's last row.
+#[test]
+fn a_card_that_ends_short_of_the_viewports_edge_draws_its_share_of_the_ramp() {
+    let size = (200.0, 160.0);
+    let mut shot = render(
+        "fade-shifted-below",
+        faded_card_below_the_viewport_edge,
+        size,
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let bitmap = shot.bitmap();
+    let outside = bitmap.at(M + 150.0, M + 40.0).r() as f32;
+    let alpha = |y: f32| (bitmap.at(M + 50.0, M + y).r() as f32 - outside) / (255.0 - outside);
+    // The smoothstep of the mask: 1 - (y - 26) / 64, at the rows below.
+    let smooth = |mask: f32| mask * mask * (3.0 - 2.0 * mask);
+    for y in [20.0_f32, 40.0, 60.0, 79.0] {
+        let want = smooth((1.0 - (y - 26.0) / 64.0).clamp(0.0, 1.0));
+        assert!(
+            (alpha(y) - want).abs() < 0.07,
+            "row {y} of the card shows {:.2} of what is drawn there, the QML's mask gives {want:.2}",
+            alpha(y)
+        );
+    }
+}
+
+/// `NotificationStack.qml:553`: the card under the head of a group of two takes the height of its own contents as it is uncovered,
+/// and cards of larger groups, and those further down, stay the head's.
+#[test]
+fn the_card_under_a_group_of_two_grows_to_its_own_height_as_it_is_uncovered() {
+    use super::notification_history::back_height;
+    let (head, natural) = (80.0, 140.0);
+    assert_eq!(back_height(1, 2, head, natural, 0.0), head, "covered");
+    assert_eq!(back_height(1, 2, head, natural, 1.0), natural, "uncovered");
+    let half = back_height(1, 2, head, natural, 0.5);
+    assert!(head < half && half < natural, "half way: {half}");
+    assert_eq!(
+        back_height(1, 3, head, natural, 1.0),
+        head,
+        "a group of three"
+    );
+    assert_eq!(
+        back_height(2, 2, head, natural, 1.0),
+        head,
+        "a card further down"
+    );
+    assert_eq!(
+        back_height(1, 2, head, 0.0, 1.0),
+        head,
+        "before it was drawn"
+    );
+    // A shorter one shrinks to its own.
+    assert_eq!(back_height(1, 2, 140.0, 80.0, 1.0), 80.0);
+}
+
 const LONG_ACTION: &str = "Reply to everyone and archive the whole conversation";
 
 fn card_long_action() -> Element {
@@ -2317,6 +2507,9 @@ fn osd_muted() -> Element {
 }
 fn osd_status() -> Element {
     osd_card(OsdReading::status("display-brightness-symbolic", "")).into_element()
+}
+fn osd_unavailable() -> Element {
+    osd_card(OsdReading::status("action-unavailable-symbolic", "")).into_element()
 }
 fn osd_amplified() -> Element {
     osd_card(OsdReading::new(
@@ -2616,7 +2809,8 @@ fn a_live_osd_icon_is_the_accent() {
     ));
 }
 
-/// A status has no bar and no number, and keeps the card's height: the row sits in the middle.
+/// A status has no bar and no number, and is 80 tall (`OsdCard.qml:67`: the row's 48 and 16 px of padding each side): the row
+/// fills the card between the padding.
 #[test]
 fn a_status_osd_has_no_bar_and_centres_its_row() {
     let mut shot = render(
@@ -2630,20 +2824,53 @@ fn a_status_osd_has_no_bar_and_centres_its_row() {
     let tokens = shot.tokens();
     let palette = OsdPalette::desktop(&tokens);
     let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
-    // The row is 48 tall at 26 to 74; the old track's place is the card.
-    assert_close("no track", shot.at(M + 300.0, M + 80.0), card);
-    assert_close("no track at the left", shot.at(M + 20.0, M + 80.0), card);
+    // The row is 48 tall at 16 to 64; the card ends at 80, under the bar's old place there is the stage.
+    assert_close("no track", shot.at(M + 300.0, M + 70.0), card);
     assert_close(
-        "the tile is centred",
-        shot.at(M + 18.0, M + 50.0),
+        "below the card",
+        shot.at(M + 20.0, M + 83.0),
+        DeskPaint::Stage.color(&tokens),
+    );
+    assert_close(
+        "the tile fills the row",
+        shot.at(M + 18.0, M + 40.0),
         over(palette.tile, card),
     );
-    assert_close("above the tile", shot.at(M + 18.0, M + 22.0), card);
+    assert_close("above the tile", shot.at(M + 18.0, M + 10.0), card);
     assert!(
-        osd_has(&mut shot, (28.0, 38.0), (52.0, 62.0), palette.accent, 12),
+        osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
         "a status icon is the accent"
     );
     shot.show("status");
+}
+
+/// `OsdCard.qml:30,66-67,111,125`: an action the hardware cannot do is the icon alone on an 80 px square: the tile is transparent (the
+/// card's own colour shows through) and the icon is the accent, because only a name that contains `muted` dims it.
+#[test]
+fn an_unavailable_osd_is_the_icon_alone_in_the_accent_on_an_80_px_square() {
+    for scale in [1.0, 2.0] {
+        let mut shot = render(
+            "osd-unavailable",
+            osd_unavailable,
+            OSD_SIZE,
+            scale,
+            Scheme::PreferDark,
+            false,
+        );
+        let tokens = shot.tokens();
+        let palette = OsdPalette::desktop(&tokens);
+        let card = over(palette.surface, DeskPaint::Stage.color(&tokens));
+        let stage = DeskPaint::Stage.color(&tokens);
+        assert_close("the card's own fill", shot.at(M + 40.0, M + 8.0), card);
+        assert_close("the tile is transparent", shot.at(M + 18.0, M + 40.0), card);
+        assert_close("right of the square", shot.at(M + 90.0, M + 40.0), stage);
+        assert_close("below the square", shot.at(M + 40.0, M + 85.0), stage);
+        assert!(
+            osd_has(&mut shot, (28.0, 28.0), (52.0, 52.0), palette.accent, 12),
+            "the icon is the accent"
+        );
+        shot.show("unavailable");
+    }
 }
 
 /// An amplified bar draws a 2 px notch in the card's colour at the normal level and fills to
@@ -4778,6 +5005,59 @@ fn a_page_wider_than_the_viewport_pans_sideways() {
     shot.show("pan");
 }
 
+/// A database table of six columns, 840 px of grid in a viewport of about 500: the columns are 140 px each at least.
+fn pane_database_wide() -> Element {
+    pane(
+        PaneBody::Database(DbView {
+            columns: ["id", "name", "email", "city", "country", "phone"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: vec![
+                ["1", "Ada", "ada@example.com", "London", "UK", "555-0100"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ],
+            ..db_view()
+        }),
+        false,
+    )
+}
+
+/// `HorizontalWheelScroll.qml:11` over the search preview (`SearchPreview.qml` page pan, `PreviewDatabase.qml` grid): a notch of a
+/// mouse's sideways line wheel moves the content `angleDelta.x / 120 * 136` px, at scale 1 and at scale 2, and a notch back
+/// returns it. The page is the 1400 px one with its message 708 px along; the grid has six 140 px columns.
+#[test]
+fn one_notch_of_a_sideways_line_wheel_pans_a_preview_page_and_a_database_grid_136_px() {
+    for (what, build, probe) in [
+        ("page", pane_wide as fn() -> Element, "FAR RIGHT"),
+        ("grid", pane_database_wide, "phone"),
+    ] {
+        for scale in [1.0, 2.0] {
+            let mut shot = render(
+                "search-preview-notch",
+                build,
+                PANE_SIZE,
+                scale,
+                Scheme::PreferDark,
+                false,
+            );
+            let at = (f64::from(M + 250.0), f64::from(M + 250.0));
+            let start = left_of(&mut shot, probe);
+            line_wheel_at(&mut shot, at, -1.0, 1);
+            let moved = start - left_of(&mut shot, probe);
+            assert!(
+                (moved - 136.0).abs() < 1.0,
+                "a notch pans the {what} 136 px at scale {scale}: {moved}"
+            );
+            line_wheel_at(&mut shot, at, 1.0, 1);
+            assert!(
+                (left_of(&mut shot, probe) - start).abs() < 1.0,
+                "a notch back returns the {what} at scale {scale}"
+            );
+        }
+    }
+}
+
 fn db_view() -> DbView {
     DbView {
         tables: vec!["users".to_owned(), "orders".to_owned()],
@@ -4989,6 +5269,106 @@ fn strip_second() -> Element {
     window_switcher(strip_cards(), layout, 1)
         .animated(false)
         .into_element()
+}
+
+/// An icon file of one red square, for the badge to take its colour from.
+fn red_icon() -> String {
+    let path =
+        std::env::temp_dir().join(format!("bingux-switcher-icon-{}.svg", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#e03030"/></svg>"##,
+    )
+    .expect("the icon file is written");
+    path.to_string_lossy().into_owned()
+}
+
+fn strip_with_red_icon(audio: bool) -> Element {
+    let mut cards = strip_cards();
+    cards[0].icon = red_icon();
+    cards[0].audio = audio;
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(cards, layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+fn strip_playing() -> Element {
+    strip_with_red_icon(true)
+}
+
+fn strip_silent() -> Element {
+    strip_with_red_icon(false)
+}
+
+/// `AppIcon.qml:124-125`: the sound badge is in the colour of the application's icon and carries the ink that reads on it, where the
+/// desktop's accent only stands in until the icon is read. The first card's icon is red, the desktop's accent blue.
+#[test]
+fn the_switchers_sound_badge_takes_the_icons_colour_once_it_is_read() {
+    let icon = red_icon();
+    let tokens = tokens(Scheme::PreferDark, false);
+    let card = DeskPaint::Elevated.color(&tokens);
+    let accent = Paint::Accent.color(&tokens);
+    assert_eq!(
+        icon_accent(&icon, card, accent).color,
+        accent,
+        "before it is read the badge has the desktop's accent"
+    );
+    prefetch_icon_accent(&icon);
+    let start = std::time::Instant::now();
+    let read = loop {
+        let now = icon_accent(&icon, card, accent);
+        if now.color != accent || start.elapsed() > Duration::from_secs(20) {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        read.color.r() > 0xc0 && read.color.g() < 0x90 && read.color.b() < 0x90,
+        "the icon's red, not the accent: {:?}",
+        read.color
+    );
+    let mut playing = render(
+        "strip-playing",
+        strip_playing,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut silent = render(
+        "strip-silent",
+        strip_silent,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (with, without) = (playing.bitmap(), silent.bitmap());
+    // What the badge adds to the strip: the pixels that differ, all in the badge's 12 px.
+    let mut added = Vec::new();
+    for y in 0..with.height {
+        for x in 0..with.width {
+            if !close(with.pixel(x, y), without.pixel(x, y), 40) {
+                added.push(with.pixel(x, y));
+            }
+        }
+    }
+    assert!(
+        (20..400).contains(&added.len()),
+        "the badge is a small disc: {} pixels differ",
+        added.len()
+    );
+    let mean = |channel: fn(Color) -> u8| {
+        added.iter().map(|c| f32::from(channel(*c))).sum::<f32>() / added.len() as f32
+    };
+    assert!(
+        mean(Color::r) > mean(Color::b) + 40.0,
+        "the badge is red like the icon, not the blue accent: r {:.0} b {:.0}",
+        mean(Color::r),
+        mean(Color::b)
+    );
+    let _ = std::fs::remove_file(&icon);
 }
 
 /// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
@@ -5406,6 +5786,36 @@ fn a_workspace_change_card_is_two_lines_on_a_card_with_16_px_of_padding() {
             "both lines start 16 px in: {muted:?} {text:?}"
         );
         shot.show("work");
+    }
+}
+
+thread_local! {
+    static CHANGE_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+fn a_measured_workspace_change() -> Element {
+    workspace_change_card(2, "Work")
+        .on_size(|size: (f32, f32)| CHANGE_SIZE.with(|held| held.set(size)))
+        .into_element()
+}
+
+/// The QML card is `content.implicitHeight + 2 x osdPadding` (`WorkspaceChangeSurface.qml:53`): a 12 px `Text` is 15 px tall, a 16 px
+/// one 20, 4 px between them (`spaceSmall`) and 16 px of padding at each side, so 71 px, not the 70 that fractional lines gave.
+#[test]
+fn a_workspace_change_card_is_71_px_tall() {
+    for (scheme, flat, scale) in LOOKS {
+        CHANGE_SIZE.with(|held| held.set((0.0, 0.0)));
+        let _shot = render(
+            "workspace-change-size",
+            a_measured_workspace_change,
+            (400.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let (width, height) = CHANGE_SIZE.with(std::cell::Cell::get);
+        assert_eq!(width, 360.0, "the card is the OSD's width");
+        assert_eq!(height, 71.0, "15 + 4 + 20 + 32 px");
     }
 }
 
@@ -7361,6 +7771,28 @@ fn the_monitor_graph_waits_for_ten_seconds_of_history() {
         areas_of(&tree, "MetricGraph").is_empty(),
         "no graph before there is history"
     );
+}
+
+/// `StatusBar.qml:141-156`: the lock bar's clock pill is two `RollingNumber`s, so its digits are not one label: each run of
+/// digits is a number of its own that rolls where it changes.
+#[test]
+fn the_lock_bars_clock_pill_is_made_of_rolling_digits_not_of_one_label() {
+    let mut shot = render_bare(
+        "lock-bar-digits",
+        lock_bar,
+        (640.0, 320.0),
+        Scheme::PreferDark,
+    );
+    let tree = shot.tree();
+    for whole in ["13:36", "Mon 21 Dec"] {
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|node| node.text.as_deref() == Some(whole)),
+            "{whole:?} is drawn as one label, so nothing rolls"
+        );
+    }
 }
 
 /// `InputSourceSelector.qml`: the selector is as wide as the widest label of any layout plus 16 px each side and 32 px high,

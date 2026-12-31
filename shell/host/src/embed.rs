@@ -298,6 +298,12 @@ impl EmbedContent {
         self.follow_look_of(Rc::new(look));
     }
 
+    /// What Tab or Shift+Tab did at the end of the tree since the last call: `Some(true)` past the last focusable node,
+    /// `Some(false)` past the first (see `EmbedRoot::take_focus_left`). Look after a frame is drawn: the wrap happens in a turn.
+    pub fn take_focus_left(&mut self) -> Option<bool> {
+        self.root.take_focus_left()
+    }
+
     fn follow_look_of(&mut self, of: LookOf) {
         self.looking = Some(Looking {
             of,
@@ -895,6 +901,18 @@ impl Inner {
         let mut spec = PopupSpec::new("bingux-popup", Rect::default(), (rect.width, rect.height));
         spec.rect = Some(rect);
         spec.motion = self.motion;
+        // A card the toolkit says how to reveal (a menu: `ShellPopup`'s scale from 0.9 about the point it names) grows as it says;
+        // any other (a dropdown's list) fades in place.
+        if let (Some(motion), Some(reveal)) = (&mut spec.motion, request.placement().reveal) {
+            motion.seconds = reveal.open_ms as f64 / 1000.0;
+            if reveal.open_ms > 0 && reveal.from_scale != 1.0 {
+                spec.zoom_from = Some(f64::from(reveal.from_scale));
+                spec.zoom_origin = Some((
+                    f64::from(reveal.origin.0).clamp(0.0, 1.0),
+                    f64::from(reveal.origin.1).clamp(0.0, 1.0),
+                ));
+            }
+        }
         // The opener handles Escape and everything else: it keeps the keyboard and closes the menu through the backend.
         spec.close_on_escape = false;
         spec.keyboard = true;
@@ -1289,6 +1307,7 @@ mod tests {
             adjust,
             size: (220.0, 275.0),
             keep_clear,
+            reveal: None,
         }
     }
 

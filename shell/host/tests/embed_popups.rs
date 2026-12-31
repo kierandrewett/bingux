@@ -13,12 +13,13 @@ use bingux_shell_host::{
     Anchor, Attach, Band, Button, Caps, Content, Curve, Damage, Factory, Frame, Input, Look, Nid,
     PopupMotion, Size, SurfaceSpec,
 };
+use bingux_ui::desktop::{DeskMenuAt, desk_menu, desk_menu_item};
 use bingux_ui::embed::Appearance;
 use bingux_ui::embed::view::{
     Component, ContainerSizeExt, Event, EventHandlersExt, IntoElement, PointerEventData, rect,
 };
 use bingux_ui::prelude::{menu_item, use_overlays};
-use gnoblin_tree_client::tree_mirror::MirrorValue;
+use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
 use support::Rig;
 
 const DP1: u64 = 10;
@@ -40,6 +41,28 @@ impl Component for Page {
                         menu_item("Copy the whole element", |()| {}),
                         menu_item("Properties", |()| {}),
                     ],
+                );
+            })
+    }
+}
+
+/// A page that opens the desktop's menu at the pointer when it is pressed: the card the toolkit says how to reveal.
+#[derive(PartialEq, Clone)]
+struct DeskPage;
+
+impl Component for DeskPage {
+    fn render(&self) -> impl IntoElement {
+        let overlays = use_overlays();
+        rect()
+            .expanded()
+            .on_pointer_down(move |event: Event<PointerEventData>| {
+                let at = event.global_location();
+                overlays.show_desk_menu(
+                    DeskMenuAt::Point((at.x as f32, at.y as f32)),
+                    desk_menu(vec![
+                        desk_menu_item("Open", |()| {}),
+                        desk_menu_item("Properties", |()| {}),
+                    ]),
                 );
             })
     }
@@ -382,4 +405,104 @@ fn dismissing_a_backend_puts_its_popups_away_as_an_outside_click_does() {
     // The opener heard of it: the page opens a menu again, and the card is the only one up.
     open_menu_on_bar(&mut rig, bar);
     assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_menu_the_toolkit_reveals_grows_about_the_point_it_names_over_the_time_it_names() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.shell.add_surface(
+        bar_spec(),
+        Box::new(|attach: &Attach| {
+            let popups = popups_of(attach, Some(fade()), &Stir::default());
+            let mut content = EmbedContent::new(
+                || DeskPage.into_element(),
+                (attach.output.width as f32, 32.0),
+                attach.output.scale,
+                Appearance::default(),
+            );
+            popups.bind(content.id(), attach);
+            content
+                .root_mut()
+                .set_popup_backend(Rc::new(popups.clone()));
+            Box::new(content)
+        }),
+    );
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    rig.comp.clear_sent();
+    let card = open_menu_on_bar(&mut rig, bar);
+    // The motion starts with the card's first picture, which a turn after it is up may not have written yet.
+    for _ in 0..30 {
+        rig.advance(FRAME);
+    }
+    // `DockPointMenu.qml`: from 0.9 about the card's top left corner, 80 ms.
+    assert_eq!(
+        (
+            rig.comp.number(card.0, "pivot_x"),
+            rig.comp.number(card.0, "pivot_y")
+        ),
+        (0.0, 0.0),
+        "about the top left corner"
+    );
+    let ops = rig.comp.ops();
+    let scale = |timed: bool| {
+        ops.iter()
+            .filter_map(|op| match op {
+                TxOp::Set {
+                    node,
+                    key,
+                    value: MirrorValue::List(v),
+                    seconds,
+                    ..
+                } if node == &card.0 && key == "scale" && seconds.is_some() == timed => {
+                    Some((v.clone(), *seconds))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let on_card: Vec<String> = ops
+        .iter()
+        .filter_map(|op| match op {
+            TxOp::Set {
+                node, key, seconds, ..
+            } if node == &card.0 => Some(format!("{key} {seconds:?}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        scale(false),
+        [(
+            vec![f64::from(0.9f32); 2]
+                .into_iter()
+                .chain([1.0])
+                .collect::<Vec<_>>(),
+            None
+        )],
+        "from 0.9; the card's writes: {on_card:?}"
+    );
+    assert_eq!(
+        scale(true),
+        [(vec![1.0, 1.0, 1.0], Some(0.08))],
+        "to 1 over 80 ms"
+    );
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn a_list_the_toolkit_does_not_reveal_fades_in_place() {
+    let mut rig = Rig::new(&[(DP1, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0)]);
+    rig.shell
+        .add_surface(bar_spec(), page_bar(Some(fade()), &Stir::default()));
+    rig.start();
+    rig.turn();
+    let bar = rig.node("bar DP-1");
+    rig.comp.clear_sent();
+    let card = open_menu_on_bar(&mut rig, bar);
+    let scaled =
+        rig.comp.ops().into_iter().any(
+            |op| matches!(op, TxOp::Set { node, key, .. } if node == card.0 && key == "scale"),
+        );
+    assert!(!scaled, "no scale track");
 }

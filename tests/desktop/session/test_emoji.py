@@ -13,7 +13,7 @@ Differences from the QML shell that remain, each with its reason:
 * A choice is typed into the app that had the keyboard before the picker, by the compositor (`Seat.commit_text`), once the compositor says
   that app's text field is enabled again; the QML's two-step insertion (choose, then press the shortcut again in the field) is one step
   here (design/surfaces/emoji.md, "Insertion"). Real GTK 4 and foot windows, and the test client's field, receive it.
-* The tone button and the categories have no tooltips: the shell has no shared tooltip card yet.
+* The tone button's and the categories' tooltips are drawn inside the card, below the control; the QML's are popups outside the card.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
 """
 
@@ -784,3 +784,21 @@ def test_a_tone_chosen_with_the_pointer_is_the_one_typed(start, tools):
     assert status(session)["visible"], "the card stays when a tone is chosen"
     session.key("Return", settle=0.3)
     session.wait_until(lambda: typed.read_text() == "\U0001f44b\U0001f3fc", 15, "the waving hand in the third tone")
+
+
+def test_the_tone_button_shows_its_tooltip_while_the_pointer_rests_on_it(start):
+    """`EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone" }`. The 500 ms of rest is counted in frames by the ui crate's
+    `the_emoji_tone_buttons_tip_shows_after_500_ms_of_rest_and_not_while_the_row_is_open`; here the pointer reaches the plugin's card and
+    the bubble is drawn, however long the machine takes."""
+    session, _ = start()
+    open_card(session)
+    session.move(1200, 100)
+    time.sleep(0.8)
+    away = session.capture().pixels.copy()
+    session.move(1144, 251)
+
+    def bubble():
+        box = changed_box(away, session.capture().pixels)
+        return box is not None and (box[2] - box[0] > 60 or box[3] - box[1] > 60)
+
+    session.wait_until(bubble, 10, "a bubble larger than the 40 px button to be drawn over the tone button")
