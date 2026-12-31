@@ -83,7 +83,9 @@ def start(stack: Stack, out: Path, renderer: str, shared, wallpaper: Path | None
     }
     was = '"displayName":"Luna Lovegood","icon":"","wallpaper":""'
     assert was in accounts
-    accounts = accounts.replace(was, '"displayName":"Luna Lovegood","icon":"","wallpaper":"/home/node/greeter-art/luna.png"')
+    accounts = accounts.replace(
+        was, '"displayName":"Luna Lovegood","icon":"","wallpaper":"/home/node/greeter-art/luna.png"'
+    )
     session = Session(
         stack,
         out / "session",
