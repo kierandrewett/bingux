@@ -263,16 +263,9 @@ fn number(rig: &Rig, node: Nid, key: &str) -> f64 {
     }
 }
 
-/// Where the compositor puts a card on one axis. A popup's card sits in a frame that carries its place, and the card sits a
-/// little way into the frame, so the place is the frame's coordinate and the card's own, where one that was never set is 0.
+/// Where the compositor puts a card on one axis: the card's own coordinate.
 fn place(rig: &Rig, node: Nid, key: &str) -> f64 {
-    let own = |id: u64| match rig.comp.value(id, key) {
-        Some(MirrorValue::Double(value)) => value,
-        None => 0.0,
-        other => panic!("{key} of node {id} is {other:?}"),
-    };
-    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
-    own(frame) + own(node.0)
+    number(rig, node, key)
 }
 
 fn rect(rig: &Rig, node: Nid) -> (f64, f64, f64, f64) {
@@ -869,17 +862,35 @@ fn a_flat_renderer_plays_no_motion() {
     s.rig.turn();
     let toolbar = cards(&s.rig)[1];
     s.core.set_settings(true);
-    s.rig.advance(Duration::from_millis(20));
+    // The card takes its new size with the picture drawn for it, which a turn that has other pictures to draw leaves to the next.
+    assert!(
+        s.rig
+            .until(Duration::from_secs(5), |rig| rect(rig, toolbar).2 == 360.0),
+        "the card reaches its size"
+    );
     assert!(
         timed(&s.rig, toolbar, "opacity")
             .iter()
             .all(|(_, seconds)| *seconds == 0.0),
         "no fade"
     );
-    let (_, _, width, _) = rect(&s.rig, toolbar);
-    assert_eq!(
-        width, 360.0,
-        "the card is at its size in the turn that asked"
+    assert!(
+        s.rig
+            .comp
+            .ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                TxOp::Set {
+                    node,
+                    key,
+                    value: MirrorValue::Double(to),
+                    seconds,
+                    ..
+                } if node == toolbar.0 && key == "width" => Some((to, seconds)),
+                _ => None,
+            })
+            .all(|(to, seconds)| [320.0, 360.0].contains(&to) && seconds.is_none_or(|s| s == 0.0)),
+        "no size between the two, and none animated"
     );
 }
 
@@ -1491,7 +1502,8 @@ fn the_cards_wait_for_the_frozen_picture_and_are_shown_together_once_it_is_in() 
         assert_eq!(
             opacities(&s.rig, *node).first(),
             Some(&0.0),
-            "a card is made invisible before it has a picture to show"
+            "a card is made invisible before it has a picture to show: its opacity was written {:?}",
+            opacities(&s.rig, *node)
         );
     }
     // The pictures are read on a worker, so they land in real time; the veil gives up after 750 ms of the tool's own time, which the
@@ -1579,4 +1591,199 @@ fn the_veil_counts_from_the_opening_and_ends_at_its_deadline_whether_or_not_a_ca
     }
     s.core.close();
     let _ = std::fs::remove_dir_all(files[0].parent().unwrap());
+}
+
+/// What the card was, turn by turn, while it moved between its pages.
+struct Turn {
+    /// How long after the first turn of the motion this one is, in milliseconds.
+    at: f64,
+    card: (f64, f64, f64, f64),
+    close: (f64, f64, f64, f64),
+    /// The size of the last picture the compositor took for the card.
+    picture: (u32, u32),
+    /// The place and size the tool says its card has.
+    held: (f64, f64, f64, f64),
+}
+
+/// A turn of 16 ms (a frame at 60 Hz), `count` times, after `act`.
+fn walk(
+    s: &mut Setup,
+    toolbar: Nid,
+    close: Nid,
+    count: usize,
+    act: impl FnOnce(&Setup),
+) -> Vec<Turn> {
+    act(s);
+    (0..count)
+        .map(|step| {
+            s.rig.advance(Duration::from_millis(16));
+            // A root paces its frames on the machine's clock, which the rig's hand-moved clock is not: a turn can end with the
+            // tool's card a frame ahead of the one the compositor took. Turns at the same time let the compositor catch up
+            // without moving the motion.
+            for _ in 0..8 {
+                let held = s.core.card_rect().expect("the toolbar is up");
+                let held = (held.x, held.y, held.width, held.height);
+                if held == rect(&s.rig, toolbar) {
+                    break;
+                }
+                s.rig.turn();
+            }
+            let picture = s
+                .rig
+                .stage()
+                .picture(toolbar)
+                .expect("the card has a picture");
+            let held = s.core.card_rect().expect("the toolbar is up");
+            Turn {
+                at: step as f64 * 16.0,
+                card: rect(&s.rig, toolbar),
+                close: rect(&s.rig, close),
+                picture: (picture.width, picture.height),
+                held: (held.x, held.y, held.width, held.height),
+            }
+        })
+        .collect()
+}
+
+/// Out cubic, as `Easing.OutCubic`.
+fn out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0) - 1.0;
+    t * t * t + 1.0
+}
+
+/// Holds every turn of a swap to what the QML's toolbar has: the card, its picture, the tool's idea of it and the close button on
+/// the same place, on whole pixels, the bottom edge on one row and the middle on one column, and the width and the height at the
+/// out-cubic share of the way (`resizeProgress`, 180 ms, from the page the swap goes to).
+fn assert_swap(turns: &[Turn], from: (f64, f64), to: (f64, f64), label: &str) {
+    let bottom = 1080.0 - 24.0;
+    for turn in turns {
+        let (x, y, width, height) = turn.card;
+        for number in [x, y, width, height] {
+            assert_eq!(
+                number,
+                number.round(),
+                "{label}: {number} is not a whole pixel at {} ms: {:?}",
+                turn.at,
+                turn.card
+            );
+        }
+        assert_eq!(
+            y + height,
+            bottom,
+            "{label}: the bottom edge moved at {} ms: {:?}",
+            turn.at,
+            turn.card
+        );
+        assert!(
+            (x * 2.0 + width - 1920.0).abs() <= 1.0,
+            "{label}: the card left the middle at {} ms: {:?}",
+            turn.at,
+            turn.card
+        );
+        assert_eq!(
+            turn.picture,
+            (width as u32, height as u32),
+            "{label}: the picture is not the card's size at {} ms",
+            turn.at
+        );
+        assert_eq!(
+            turn.held, turn.card,
+            "{label}: the tool and the compositor disagree at {} ms",
+            turn.at
+        );
+        assert_eq!(
+            turn.close,
+            (x + width - 16.0, y - 16.0, 32.0, 32.0),
+            "{label}: the close button is off the card's corner at {} ms",
+            turn.at
+        );
+        let share = out_cubic(turn.at / 180.0);
+        let want = (
+            from.0 + (to.0 - from.0) * share,
+            from.1 + (to.1 - from.1) * share,
+        );
+        assert!(
+            (width - want.0).abs() <= 1.5 && (height - want.1).abs() <= 1.5,
+            "{label}: at {} ms the card is {width} by {height}, the curve has {:.1} by {:.1}",
+            turn.at,
+            want.0,
+            want.1
+        );
+    }
+    let sizes: Vec<_> = turns
+        .iter()
+        .map(|turn| (turn.card.2, turn.card.3))
+        .collect();
+    let grows = to.0 >= from.0;
+    assert!(
+        sizes.windows(2).all(|pair| if grows {
+            pair[1].0 >= pair[0].0 && pair[1].1 >= pair[0].1
+        } else {
+            pair[1].0 <= pair[0].0 && pair[1].1 <= pair[0].1
+        }),
+        "{label}: the card turned back: {sizes:?}"
+    );
+    let last = turns.last().expect("turns").card;
+    assert_eq!(
+        (last.2, last.3),
+        to,
+        "{label}: the card ends at the page's size"
+    );
+}
+
+#[test]
+fn the_card_grows_and_shrinks_between_its_pages_on_the_curve_and_whole_pixels_every_turn() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    let nodes = cards(&s.rig);
+    let (toolbar, close) = (nodes[1], nodes[2]);
+    let compact = (320.0, 176.0);
+    let turns = walk(&mut s, toolbar, close, 16, |s| s.core.set_settings(true));
+    let settings = turns.last().expect("turns").card;
+    let settings = (settings.2, settings.3);
+    assert_eq!(settings.0, 360.0);
+    assert_swap(&turns, compact, settings, "to the settings page");
+    assert!(
+        turns
+            .iter()
+            .filter(|turn| turn.card.2 > 320.0 && turn.card.2 < 360.0)
+            .count()
+            >= 6,
+        "the card is part of the way for most of the 180 ms"
+    );
+    let turns = walk(&mut s, toolbar, close, 16, |s| s.core.set_settings(false));
+    assert_swap(&turns, settings, compact, "back to the toolbar");
+}
+
+#[test]
+fn a_swap_turned_back_half_way_goes_on_from_where_the_card_is() {
+    let mut s = one_output();
+    s.core.open();
+    s.rig.turn();
+    let nodes = cards(&s.rig);
+    let (toolbar, close) = (nodes[1], nodes[2]);
+    let forward = walk(&mut s, toolbar, close, 5, |s| s.core.set_settings(true));
+    let at = forward.last().expect("turns").card;
+    let back = walk(&mut s, toolbar, close, 16, |s| s.core.set_settings(false));
+    let first = back[0].card;
+    assert!(
+        (first.2 - at.2).abs() <= 10.0 && first.2 < 360.0 && first.2 > 320.0,
+        "the card did not jump: it was {at:?}, then {first:?}"
+    );
+    let widths: Vec<f64> = back.iter().map(|turn| turn.card.2).collect();
+    assert!(
+        widths.windows(2).all(|pair| pair[1] <= pair[0]),
+        "it shrinks all the way back: {widths:?}"
+    );
+    assert_eq!(back.last().expect("turns").card.2, 320.0);
+    for turn in &back {
+        assert_eq!(
+            turn.card.1 + turn.card.3,
+            1080.0 - 24.0,
+            "the bottom edge stays: {:?}",
+            turn.card
+        );
+        assert_eq!(turn.picture, (turn.card.2 as u32, turn.card.3 as u32));
+    }
 }

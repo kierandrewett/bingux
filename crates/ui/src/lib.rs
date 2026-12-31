@@ -111,6 +111,7 @@ pub mod typography;
 mod warm;
 #[cfg(feature = "web-view")]
 pub mod web_view;
+pub mod wheel;
 pub mod window;
 pub mod zoom_view;
 

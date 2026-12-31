@@ -88,7 +88,6 @@ fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms_on_one_track() {
     rig.turn();
     let popups = rig.shell.open_popups();
     let node = rig.shell.popup_node(popups[0]).expect("the card's node");
-    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
     let ops = rig.comp.ops();
     let sets = |target: u64, key: &str, timed: bool| -> Vec<(MirrorValue, Option<f64>)> {
         ops.iter()
@@ -107,39 +106,26 @@ fn the_card_opens_from_0_9_about_its_top_edge_over_160_ms_on_one_track() {
             .collect()
     };
     assert_eq!(
-        sets(frame, "scale", false),
+        sets(node.0, "scale", false),
         [(MirrorValue::List(vec![0.9, 0.9, 1.0]), None)],
         "it starts at 0.9 of its size"
     );
     assert_eq!(
-        sets(frame, "scale", true),
+        sets(node.0, "scale", true),
         [(MirrorValue::List(vec![1.0, 1.0, 1.0]), Some(0.16))],
         "and grows to full size over 160 ms"
     );
-    // The pivot of the compositor's scale is the middle of the frame's rectangle, and that is the card's top edge: nothing else
-    // has to move for the top edge to stay where it is.
+    // The card is scaled about its own top edge: pivot_y 0 is that edge, pivot_x 0.5 its middle, so nothing else has to move for
+    // the edge to stay where it is.
     let rect = rig.shell.popup_rect(popups[0]).expect("a placed card");
-    let (frame_y, frame_height) = (
-        rig.comp.number(frame, "y"),
-        rig.comp.number(frame, "height"),
+    assert_eq!(rig.comp.number(node.0, "pivot_y"), 0.0, "the top edge");
+    assert_eq!(rig.comp.number(node.0, "pivot_x"), 0.5, "its middle");
+    assert_eq!(rig.comp.number(node.0, "y"), rect.y, "where the card is");
+    assert!(
+        sets(node.0, "y", true).is_empty() && sets(node.0, "y", false).len() <= 1,
+        "the card is placed once and never lifted: {:?}",
+        sets(node.0, "y", false)
     );
-    assert_eq!(
-        frame_y + frame_height / 2.0,
-        rect.y,
-        "the pivot is the top edge"
-    );
-    assert_eq!(
-        frame_y + rig.comp.number(node.0, "y"),
-        rect.y,
-        "where the card is"
-    );
-    for target in [frame, node.0] {
-        assert!(
-            sets(target, "y", true).is_empty() && sets(target, "y", false).len() <= 1,
-            "the card is placed once and never lifted: {:?}",
-            sets(target, "y", false)
-        );
-    }
 }
 
 #[test]
@@ -160,10 +146,11 @@ fn a_renderer_that_cannot_blur_opens_and_closes_the_card_at_once() {
     rig.turn();
     let popups = rig.shell.open_popups();
     let node = rig.shell.popup_node(popups[0]).expect("the card's node");
-    let frame = rig.comp.parent_of(node.0).expect("the card's frame");
-    let timed = rig.comp.ops().into_iter().any(
-        |op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == node.0 || n == frame),
-    );
+    let timed = rig
+        .comp
+        .ops()
+        .into_iter()
+        .any(|op| matches!(op, TxOp::Set { node: n, seconds: Some(_), .. } if n == node.0));
     assert!(!timed, "no timed write: it is there at once");
     let hidden = rig.comp.ops().into_iter().any(|op| {
         matches!(op, TxOp::Set { node: n, key, value: MirrorValue::Double(v), .. }
@@ -429,7 +416,7 @@ fn the_card_keeps_clear_of_the_dock_the_dock_reports_also_while_it_is_open() {
     rig.turn();
     let cut = rig.shell.popup_rect(popups[0]).expect("a placed card");
     assert_eq!((cut.y, foot(cut)), (40.0, 1080.0 - 700.0 - 8.0));
-    // The dock goes: the card has its room back, as for a session with no dock report.
+    // The dock goes: the card has its room back, as in the QML with `desktop.dock` off (`max(104, 96)`, `shell.qml:541`).
     plugin.follow_dock(&Edge::absent());
     rig.turn();
     let back = rig.shell.popup_rect(popups[0]).expect("a placed card");

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -151,11 +152,14 @@ class Screenshot:
         with tempfile.TemporaryDirectory(prefix="bxocr-") as directory:
             source = Path(directory) / "crop.png"
             crop.save(source)
+            # One OpenMP thread: Tesseract's own team of four spins on its barriers, and on a machine with more runnable threads than
+            # cores a single read of a small crop then takes minutes where the one-thread read takes seconds.
             done = subprocess.run(
                 [tesseract, str(source), "stdout", "--psm", str(psm), "tsv"],
                 capture_output=True,
                 text=True,
                 check=False,
+                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
             )
         found = []
         for row in csv.DictReader(io.StringIO(done.stdout), delimiter="\t", quoting=csv.QUOTE_NONE):

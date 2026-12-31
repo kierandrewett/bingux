@@ -851,8 +851,12 @@ fn the_card_animates_to_the_height_of_the_page_it_shows() {
     let mut view = moved.model.view;
     view.set(page(Some(Page::Network)));
     let mut heights = Vec::new();
+    // The animation's clock stands on manual time and moves a frame at 60 Hz for each frame drawn: the motion follows the clock, so
+    // a frame the machine draws slowly would otherwise land it at its end.
+    let clock = moved.root.animation_clock();
+    clock.use_manual_time();
     for _ in 0..24 {
-        std::thread::sleep(Duration::from_millis(20));
+        clock.advance(Duration::from_micros(16_667));
         moved.root.tick(Instant::now());
         moved.root.render(&mut moved.pixels);
         heights.push(moved.card_height());
@@ -873,5 +877,48 @@ fn the_card_animates_to_the_height_of_the_page_it_shows() {
         *heights.last().unwrap(),
         network,
         "and ends at the page's height: {heights:?}"
+    );
+}
+
+/// The way back from a page: the card grows from the page's height to the overview's and never goes below the page's on the way,
+/// whatever the overview's first layout measures.
+#[test]
+fn the_card_grows_back_to_the_overview_without_dipping_below_the_page() {
+    let look = &LOOKS[0];
+    let page = |page| View {
+        page,
+        ..View::default()
+    };
+    let overview = frame(reference(), page(None), look, 1.0).card_height();
+    let network = frame(reference(), page(Some(Page::Network)), look, 1.0).card_height();
+    let mut moved = frame_with(reference(), page(Some(Page::Network)), look, 1.0, false);
+    std::thread::sleep(Duration::from_millis(300));
+    moved.paint();
+    assert_eq!(moved.card_height(), network);
+    let mut view = moved.model.view;
+    view.set(page(None));
+    let mut heights = Vec::new();
+    // The animation's clock stands on manual time and moves a frame at 60 Hz for each frame drawn: the motion follows the clock, so
+    // a frame the machine draws slowly would otherwise land it at its end.
+    let clock = moved.root.animation_clock();
+    clock.use_manual_time();
+    for _ in 0..24 {
+        clock.advance(Duration::from_micros(16_667));
+        moved.root.tick(Instant::now());
+        moved.root.render(&mut moved.pixels);
+        heights.push(moved.card_height());
+    }
+    assert!(
+        heights.iter().all(|h| *h >= network - 0.5),
+        "it never goes below the page's height {network}: {heights:?}"
+    );
+    assert!(
+        heights.windows(2).all(|pair| pair[1] >= pair[0] - 0.5),
+        "it only grows: {heights:?}"
+    );
+    assert_eq!(
+        *heights.last().unwrap(),
+        overview,
+        "and ends at the overview's height: {heights:?}"
     );
 }

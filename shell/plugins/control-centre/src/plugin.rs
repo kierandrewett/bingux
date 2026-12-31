@@ -496,9 +496,18 @@ impl Plugin {
             return;
         }
         open.height = content;
+        let moved = (rect.x != open.rect.x, rect.y != open.rect.y);
         open.rect = rect;
         if let Some(handle) = self.handle() {
+            // A card that reaches the dock's clearance moves up as it grows: its place goes out with its size, which the host
+            // writes together with the picture drawn for it.
             handle.resize_popup(open.id, (rect.width, rect.height));
+            if moved.0 {
+                handle.set_popup_number(open.id, "x", rect.x);
+            }
+            if moved.1 {
+                handle.set_popup_number(open.id, "y", rect.y);
+            }
         }
     }
 

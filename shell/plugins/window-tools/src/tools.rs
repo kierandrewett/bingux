@@ -235,7 +235,13 @@ impl Tools {
             .output_holding(x, y)
             .or_else(|| self.carriers.borrow().values().next().cloned());
         if let Some(carrier) = carrier {
-            let _ = self.show_menu(window, x, y, &carrier);
+            if let Err(why) = self.show_menu(window, x, y, &carrier) {
+                crate::trace(&format!("window-menu: not opened: {why}"));
+            }
+        } else {
+            crate::trace(&format!(
+                "window-menu: the request for window {window} at ({x:.0}, {y:.0}) is dropped: no output carrier"
+            ));
         }
     }
 

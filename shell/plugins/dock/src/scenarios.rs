@@ -279,6 +279,116 @@ fn a_click_on_the_focused_app_minimises_it_and_the_next_brings_it_back() {
 }
 
 #[test]
+fn a_minimised_window_is_never_the_one_in_front_even_while_it_still_has_the_keyboard() {
+    let mut rig = Rig::new(&["files"], vec![window(1, "files", true)]);
+    let before = rig.dock.view(rig.now);
+    assert_eq!(before.tiles[0].plate, Plate::Active);
+    let dots = &before.tiles[0].indicators;
+    assert_eq!(dots.dots.len(), 1);
+    // The focused window is a wide accent pill: 16 wide, the accent all the way, in a strip 18 + 10 wide.
+    assert_eq!((dots.dots[0].width, dots.dots[0].mix), (16.0, 1.0));
+    assert_eq!(dots.width, 28.0);
+
+    // A window whose flag was written alone is minimised and still holds the keyboard.
+    let mut hidden = window(1, "files", true);
+    hidden.minimised = true;
+    rig.dock.set_windows(vec![hidden.clone()], rig.now);
+    rig.advance(400);
+    let after = rig.dock.view(rig.now);
+    assert_eq!(after.tiles[0].plate, Plate::Clear);
+    let dots = &after.tiles[0].indicators;
+    // It keeps its dot, one window is one dot, but the dot is a narrow muted one and the strip has no pill's room.
+    assert_eq!(dots.dots.len(), 1);
+    assert_eq!((dots.dots[0].width, dots.dots[0].mix), (6.0, 0.0));
+    assert_eq!(dots.width, 18.0);
+    assert_eq!(dots.label, "1 windows");
+
+    // Brought back, it is in front again.
+    hidden.minimised = false;
+    rig.dock.set_windows(vec![hidden], rig.now);
+    rig.advance(400);
+    let back = rig.dock.view(rig.now);
+    assert_eq!(back.tiles[0].plate, Plate::Active);
+    assert_eq!(
+        (
+            back.tiles[0].indicators.dots[0].width,
+            back.tiles[0].indicators.dots[0].mix
+        ),
+        (16.0, 1.0)
+    );
+}
+
+#[test]
+fn when_the_keyboard_moves_on_from_a_minimised_window_its_dot_goes_narrow_and_the_other_dot_lights()
+{
+    let mut rig = Rig::new(
+        &["files"],
+        vec![window(1, "files", true), window(2, "files", false)],
+    );
+    // The compositor hands the keyboard to the next window when the focused one is minimised: the dots follow it.
+    let first = {
+        let mut window = window(1, "files", false);
+        window.minimised = true;
+        window
+    };
+    rig.dock
+        .set_windows(vec![first, window(2, "files", true)], rig.now);
+    rig.advance(400);
+    let dots = &rig.dock.view(rig.now).tiles[0].indicators.dots;
+    assert_eq!(dots.len(), 2);
+    assert_eq!((dots[0].width, dots[0].mix), (6.0, 0.0));
+    assert_eq!((dots[1].width, dots[1].mix), (16.0, 1.0));
+}
+
+#[test]
+fn each_window_is_told_where_its_tile_is_so_it_minimises_toward_it_and_is_restored_from_it() {
+    let mut minimised = window(3, "terminal", false);
+    minimised.minimised = true;
+    let rig = Rig::new(
+        &["files", "terminal"],
+        vec![
+            window(1, "files", true),
+            window(2, "files", false),
+            minimised,
+            window(4, "browser", false),
+        ],
+    );
+    let place = |id: &str| {
+        let tile = rig.dock.tile_place(id, rig.now).expect("a tile");
+        [tile.x, tile.y, tile.width, tile.height]
+    };
+    let targets = rig.dock.minimise_targets(rig.now);
+    let of = |which: u64| {
+        targets
+            .iter()
+            .find(|(id, _)| *id == WindowId(which))
+            .map(|(_, rect)| *rect)
+    };
+    assert_eq!(targets.len(), 4, "every window the dock follows has one");
+    assert_eq!(of(1), Some(place("files")));
+    assert_eq!(
+        of(2),
+        Some(place("files")),
+        "two windows of an app share its tile"
+    );
+    assert_eq!(
+        of(3),
+        Some(place("terminal")),
+        "a minimised window is restored from its tile"
+    );
+    assert_eq!(
+        of(4),
+        Some(place("browser")),
+        "an app that is not pinned has a tile while it has a window"
+    );
+    assert_ne!(
+        place("files"),
+        place("terminal"),
+        "each tile has its own place"
+    );
+}
+
+#[test]
 fn the_middle_button_opens_a_new_window_and_the_plate_follows_the_pointer_and_the_focus() {
     let mut rig = Rig::new(&["files", "terminal"], vec![window(1, "terminal", true)]);
     let view = rig.dock.view(rig.now);

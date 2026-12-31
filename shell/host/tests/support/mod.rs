@@ -60,6 +60,7 @@ fn value(value: Val) -> MirrorValue {
         Val::Text(value) => MirrorValue::Text(value),
         Val::Node(value) => MirrorValue::Node(value.0),
         Val::List(value) => MirrorValue::List(value),
+        Val::Texts(value) => MirrorValue::Texts(value),
     }
 }
 
@@ -98,7 +99,9 @@ impl Fake {
         );
         for (index, (id, name, rect, scale)) in outputs.iter().enumerate() {
             comp.add_screen(*id, name, *rect, index == 0);
+            // No supersampling here: both scales are the one given.
             comp.preset(*id, "output_scale", MirrorValue::Double(*scale));
+            comp.preset(*id, "effective_scale", MirrorValue::Double(*scale));
         }
         comp.preset(
             SEAT,
@@ -357,7 +360,7 @@ impl Stage for Fake {
                 y: num("y", 0.0),
                 width: num("width", 0.0),
                 height: num("height", 0.0),
-                scale: num("output_scale", 1.0),
+                scale: num("effective_scale", 1.0),
                 enabled: !matches!(
                     self.session.get(id, "enabled"),
                     Some(MirrorValue::Bool(false))
@@ -676,14 +679,15 @@ fn effect_properties(fx: &Fx) -> gnoblin_tree_client::tree_mirror::effect::Prope
             colour: colour.hex(),
             ..Properties::default()
         },
-        Fx::Program { passes, pad } => Properties {
+        Fx::Blur(plan) => Properties {
             kind: "program".to_owned(),
-            pad: *pad,
-            program: passes
+            pad: plan.pad,
+            program: plan
+                .passes
                 .iter()
                 .map(|pass| gnoblin_proto::tree::effect_pass::Properties {
                     source: pass.source.clone(),
-                    first: pass.first.clone(),
+                    first: pass.first.spelling(),
                     downscale: u64::from(pass.downscale),
                     params: pass.params.clone(),
                     ..Default::default()
@@ -729,9 +733,14 @@ impl Rig {
         }
     }
 
+    /// Starts the shell and takes the turns that make its surfaces and first pictures (the plugin host's own loop takes them after
+    /// the entry returns).
     pub fn start(&mut self) {
         self.shell.start(self.now);
         self.shell.stage().sync();
+        for _ in 0..4 {
+            self.turn();
+        }
     }
 
     /// Moves the clock by `by`, takes a turn and lets the compositor answer.
@@ -763,6 +772,27 @@ impl Rig {
             if self.now >= end {
                 return false;
             }
+            self.now = (self.now + TURN).max(Instant::now());
+            self.turn();
+        }
+        true
+    }
+
+    /// Takes a turn, then more, until the shell asks for no more (every frame a card wanted is painted, every animation it ran has
+    /// ended), and answers whether that happened within `within` of real time. The first turn reads what the compositor has delivered
+    /// and the shell has not yet seen, which is what the first answer depends on.
+    ///
+    /// A root's animations (a tween, a caret's fade) run on the machine's clock, not on the clock this rig moves by hand, so they
+    /// end after enough real time however many turns were taken. Each later turn waits 2 ms of real time and moves the clock as
+    /// [`Rig::until`] does.
+    pub fn rest(&mut self, within: Duration) -> bool {
+        let end = Instant::now() + within;
+        self.turn();
+        while self.shell.next_wake().is_some() {
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
             self.now = (self.now + TURN).max(Instant::now());
             self.turn();
         }

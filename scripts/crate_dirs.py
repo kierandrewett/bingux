@@ -20,6 +20,8 @@ CRATE_DIRS = {
     "bingux-calendar-core": "crates/calendar",
     "bingux-browser": "apps/browser",
     "bingux-taxonomy": "apps/taxonomy",
+    "bingux-media-app": "apps/media",
+    "bingux-media": "crates/media",
     "bingux-ui": "crates/ui",
     "bingux-files": "crates/files",
     "bingux-weather": "crates/weather",

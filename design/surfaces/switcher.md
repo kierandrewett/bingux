@@ -13,17 +13,17 @@ Turn Gnoblin's bundled `window-switcher` (and `window-menu`, `alerts`) off in `c
 
 ## Opening and closing
 
-| What                       | Value                                                                                      | QML                          |
-| -------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------- |
-| Chords                     | `Alt+Tab`, `Alt+Shift+Tab`, `Super+Tab`, `Super+Shift+Tab`; the session holds Alt or Super | `WindowSwitcher.qml:380-405` |
-| First step                 | the second window of the focus history, or the last going backwards, or the only one       | `:164-187`                   |
-| Later steps                | Tab again, Right or Left; wrap                                                             | `:200-214`                   |
-| Use the choice             | the held modifier let go, Return or Enter, a left press on a card                          | `:413,207,433`               |
-| Change nothing             | Escape, a press anywhere else (the host's outside-click catcher; it acts on the release)   | `:204,437`                   |
-| A window closes while open | it leaves the strip; the choice stays on its window; an empty list ends the session        | `:157-162`                   |
-| `showDelay`                | 0 to 500 ms in `bingux/switcher.json`; a tap shorter than it switches with no strip        | `:301-306,450-467`           |
-| `enabled`                  | false leaves the chords unbound                                                            | `:379`                       |
-| History                    | Gnoblin's focus history, focused window first                                              | `:118-163`                   |
+| What                       | Value                                                                                                                                                   | QML                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Chords                     | `Alt+Tab`, `Alt+Shift+Tab`, `Super+Tab`, `Super+Shift+Tab`; the session holds Alt or Super                                                              | `WindowSwitcher.qml:380-405` |
+| First step                 | the window used before the current one: the second of the history, or the first when no window has the keyboard; the last going backwards; the only one | `:164-187`                   |
+| Later steps                | Tab again, Right or Left; wrap                                                                                                                          | `:200-214`                   |
+| Use the choice             | the held modifier let go, Return or Enter, a left press on a card                                                                                       | `:413,207,433`               |
+| Change nothing             | Escape, a press anywhere else (the host's outside-click catcher; it acts on the release)                                                                | `:204,437`                   |
+| A window closes while open | it leaves the strip; the choice stays on its window; an empty list ends the session                                                                     | `:157-162`                   |
+| `showDelay`                | 0 to 500 ms in `bingux/switcher.json`; a tap shorter than it switches with no strip                                                                     | `:301-306,450-467`           |
+| `enabled`                  | false leaves the chords unbound                                                                                                                         | `:379`                       |
+| History                    | Gnoblin's focus history (the only list: most recently focused first, windows that never had the keyboard after them)                                    | `:118-163`                   |
 
 ## Geometry
 
@@ -46,6 +46,8 @@ One popup of the host at the overlay band, centred on the focused window's outpu
 - Header: the application's 24 px icon, 8 px gap, the window's title (or the application's name) in 14 px text, cut with an ellipsis (`:597-627`).
 - Picture frame: radius 5 on `DeskPaint::Background`, with a `view` node of the window over it, cropped to the window's size and clipped to the frame's corners (`:629-654`). The application's icon at 36 px and 30 % opacity stands in only when the window reports no size.
 - Fade: the strip is whole at once and fades out over 100 ms out cubic; instant under reduced motion (`BINGUX_REDUCED_MOTION=1`, the compositor's `reduced-motion`, or a renderer with no program effects) (`:102-117`).
+- What a card says is known before the strip shows: the plugin looks a window's application up (its entry's name and its icon's file) when the window comes or changes its application, on the lookup thread, so the first strip finds each card's title and the file of its icon. The icon's image still loads asynchronously (`ImageViewer`, `icons::off_thread`), so the very first picture of an application's first strip may show an empty icon tile for a few frames; titles are in the first picture. A card whose application is not known yet (a window a moment old) shows the generic icon and the window's title and takes the application's when the answer arrives.
+- One root draws every strip, so a second Alt+Tab finds its tree laid out and its text shaped. The newest strip owns the root: a strip that is still fading out keeps the picture it had, and the new strip's buffer is drawn whole in its first frame (`EmbedContent::resize`), so a strip shown again for the same windows is not drawn without its headers.
 
 ## Panels
 
@@ -95,9 +97,13 @@ the same spelling), so the plugin binds `Alt+Shift+ISO_Left_Tab` as well as `Alt
 holds Alt between commands (`tests/lib/virtual-keyboard.c`) and the virtual pointer. It covers: Alt+Tab through the input filter opening a
 session; live `view` nodes of the windows in the strip, following a window that changes colour; the first step, Tab, Shift+Tab
 and the wrap; the plate; release focusing the chosen window; Return; Escape; a press outside; a press on a card; one window and none;
-keys taken while open; `showDelay` and `enabled`; the strip appearing whole; the fade ending in nothing.
+keys taken while open; `showDelay` and `enabled`; the strip appearing whole; the fade ending in nothing; every card's icon and title in the
+first picture of the strip (titles; icons once settled), the first time, again for the same windows and while the last strip fades (desktop entries with icon files
+of one flat colour); the order of the cards after real clicks, after Alt+Tab itself, quick taps, a window that closed and a window that opened.
 
 Remaining differences (besides the list above):
+
+- With no window holding the keyboard (a shell popup has it), the first forward step chooses the first window of the history, not the second as `WindowSwitcher.qml:174` does: the owner asked for the previous window first, and with nothing focused the most recently used window is the previous one, which index 1 would skip. Deliberate, decided with the owner's E3 report.
 
 - Under the software renderer a `view` of a window is drawn about gamma 2.2 darker than the window (a 38, 69, 235 window is 5, 15,
   212 in its card). The gles renderer draws it exactly. `test_the_pictures_are_the_windows_own_colours` is a strict `xfail` there.

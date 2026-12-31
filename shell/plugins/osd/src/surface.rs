@@ -292,7 +292,6 @@ impl OsdContent {
             .appearance()
             .is_some_and(|appearance| appearance.reduced_motion);
         inner.follow_look(look);
-        inner.attached(attach);
         // Fully transparent until a record shows.
         attach.handle.set_number(attach.node, "opacity", 0.0);
         Self {
@@ -442,6 +441,10 @@ impl Content for OsdContent {
 
     fn motion_ended(&mut self, property: &str, completed: bool) {
         self.inner.motion_ended(property, completed);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
     }
 
     fn set_waker(&mut self, waker: Waker) {

@@ -1251,7 +1251,13 @@ impl Component for OptionRow {
                 .flat()
                 .into_element()
         });
-        let chevron = self.navigation.map(|turn| {
+        // The chevron turns over `Theme.motion` along out cubic (`ControlRow.qml:186-191`), as a navigation row's does.
+        let turn = use_tween_curve(
+            self.navigation.unwrap_or(0.0),
+            DeskMotion::Quick.duration(&tokens),
+            DeskMotion::Quick.curve(),
+        );
+        let chevron = self.navigation.map(|_| {
             rect()
                 .rotate(turn)
                 .child(

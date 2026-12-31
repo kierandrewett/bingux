@@ -1,0 +1,20 @@
+[package]
+name = "bingux-test-frame-probe"
+description = "A test-only Gnoblin plugin: logs each frame the compositor presents, with its time on the monotonic clock, for the tests that measure a motion."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+workspace = "../../../../shell"
+
+[lib]
+name = "bingux_test_frame_probe"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+gnoblin.workspace = true
+
+[lints]
+workspace = true

@@ -10,10 +10,10 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bingux_shell_host::Say;
-use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look};
+use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
 use bingux_shell_host::panels;
 use bingux_shell_host::{
-    Anchor, Attach, Band, Content, Edge, LateWaker, Outputs, Rect, Size, SurfaceSpec,
+    Anchor, Attach, Band, Blur, Content, Edge, LateWaker, Look, Outputs, Rect, Size, SurfaceSpec,
 };
 use bingux_shell_panes::calendar_state::View;
 use bingux_shell_panes::desk::{self, Desk};
@@ -21,7 +21,7 @@ use bingux_shell_panes::tooltip::{Place, Tooltips};
 use bingux_shell_panes::ui::{
     Actions as PaneActions, CalendarCommand, MetricsCommand, ServicesCommand, Tip,
 };
-use bingux_ui::desktop::{AnchorRect, desktop_scope};
+use bingux_ui::desktop::{AnchorRect, desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::view::*;
 use bingux_ui::embed::{Appearance, Shared};
 use gnoblin::services::Val;
@@ -836,6 +836,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             let shape = Shared::new(Shape {
                 width,
                 join: join_of(insets),
+                flat: !attach.handle.caps().program,
             });
             *plugin.shape.borrow_mut() = Some(shape.clone());
             let ctx = ctx.clone();
@@ -848,19 +849,25 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             let mut content = EmbedContent::new(
                 move || {
                     let shape = reader.use_value();
-                    desktop_scope(
-                        Bar {
-                            ctx: ctx.clone(),
-                            width: shape.width,
-                            join: shape.join,
-                        }
-                        .into_element(),
-                    )
+                    let bar = Bar {
+                        ctx: ctx.clone(),
+                        width: shape.width,
+                        join: shape.join,
+                    }
+                    .into_element();
+                    // Opaque surfaces when the renderer cannot blur: the QML bar turns the glass off with `softwareRendering`.
+                    if shape.flat {
+                        flat_desktop_scope(bar).into_element()
+                    } else {
+                        desktop_scope(bar).into_element()
+                    }
                 },
                 (width, BAR_HEIGHT as f32),
                 attach.output.scale,
                 Appearance::default(),
             );
+            // The blur behind the bar is a look of its node, kept in step with the appearance and the renderer.
+            content.follow_look(bar_look);
             // The tray items answer the middle and right buttons, and the metrics readout the right one.
             content.forward_secondary_buttons(true);
             popups.bind(content.id(), attach);
@@ -902,6 +909,18 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
 struct Shape {
     width: f32,
     join: Join,
+    /// Whether the renderer cannot blur, so the bar is opaque.
+    flat: bool,
+}
+
+/// The look of the bar's node: square corners, and the blur behind it (`StatusBar.qml`: a `BackgroundEffect` on the bar's
+/// translucent fill, which the picture holds) unless the renderer cannot draw one or the user asked for opaque surfaces. It is the
+/// blur every card of the shell asks for.
+fn bar_look(appearance: &Appearance, caps: &bingux_shell_host::Caps) -> Look {
+    Look {
+        blur: (!menu_tokens(appearance, caps).reduce_transparency).then(Blur::default),
+        ..Look::default()
+    }
 }
 
 /// The divider's ends: stopped short of a sidebar by its corner join, and hidden under a sidebar along the top.
@@ -926,9 +945,14 @@ impl Content for Sized {
         self.plugin.bar_width.set(width as f32);
         self.shape.set(Shape {
             width: width as f32,
+            flat: !caps.program,
             ..self.shape.get()
         });
         self.inner.resize(width, height, scale, caps);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
     }
 
     fn input(&mut self, input: &bingux_shell_host::Input) {

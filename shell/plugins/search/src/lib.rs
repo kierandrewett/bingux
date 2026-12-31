@@ -10,8 +10,8 @@
 //! ```
 //!
 //! The room the dock reserves under the card is not a setting: the dock publishes its top edge and the card keeps clear of it
-//! (`bingux_shell_host::dock_edge`), the larger of 104 and the edge while the dock is shown, 0 while it is hidden, and 104 while no
-//! dock reports, as the QML did (`dockSafeInset`, `shell.qml:211`).
+//! (`bingux_shell_host::dock_edge`), the larger of 104 and the edge while the dock is shown, 0 while it is hidden, and 0 while no
+//! dock reports (the QML with `desktop.dock` off, `dockSafeInset`, `shell.qml:209`). An open card follows it as it changes.
 //!
 //! The card is a popup of the shell host, tight to the card: its corners, outlines, shadows and the blur behind it are node
 //! effects. It is opened by a bare Super tap (the plugin's own input filter, [`tap`]), by the top bar's search button

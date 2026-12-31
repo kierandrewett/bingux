@@ -271,6 +271,10 @@ impl Component for CompactMediaCard {
                     on_action.call(CompactMediaAction::Seek(value));
                 })
                 .range(0.0, length)
+                .wheel(
+                    super::slider::MEDIA_SEEK_WHEEL,
+                    super::slider::MEDIA_SEEK_SECONDS,
+                )
                 .label(words::POSITION)
             });
         let time = |value: f64| {
