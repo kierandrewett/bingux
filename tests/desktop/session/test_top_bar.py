@@ -18,6 +18,7 @@ reason, are listed in `DIFFERENCES` below and checked by nothing: they are what 
 
 from __future__ import annotations
 
+import json
 import stat
 import time
 
@@ -616,6 +617,36 @@ def test_super_space_cycles_the_keyboard_layouts_and_the_selector_shows_the_one_
     session.log_report().assert_clean()
 
 
+def call_export(session: Session, name: str, *arguments: str) -> dict:
+    """What `gnoblinctl plugin call NAME` answers, read as the JSON text the bar's exports give."""
+    answer = session._gnoblin_json("plugin", "call", "--", name, *arguments)["answer"]
+    return json.loads(answer) if isinstance(answer, str) else answer
+
+
+def current_layout(session: Session) -> str:
+    return call_export(session, "top-bar::keyboard")["currentInputSource"]["id"]
+
+
+def test_a_client_outside_the_session_lists_the_layouts_and_selects_one_through_the_bars_exports(start):
+    """`top-bar::keyboard` answers the seat's layouts and the one in use; `top-bar::keyboard-select TYPE ID` makes the seat switch
+    (the lock screen, which is not a plugin, reads and changes the layout this way), and a layout the list lacks is refused."""
+    session = start(layouts=("us", "de", "fr"), metrics=False)
+    listed = call_export(session, "top-bar::keyboard")
+    assert listed["desktopStateAvailable"] is True
+    assert [source["id"] for source in listed["inputSources"]] == ["us", "de", "fr"]
+    assert {source["type"] for source in listed["inputSources"]} == {"xkb"}
+    assert all(source["shortName"] and source["displayName"] for source in listed["inputSources"])
+    assert current_layout(session) == "us"
+    first = layout_bar(session)
+    assert call_export(session, "top-bar::keyboard-select", "xkb", "de") == {"ok": True}
+    session.wait_until(lambda: current_layout(session) == "de", 10, "the seat to switch to the second layout")
+    session.wait_until(lambda: layout_differs(session, first), 10, "the bar's selector to follow the seat")
+    refused = call_export(session, "top-bar::keyboard-select", "xkb", "zz")
+    assert refused["ok"] is False and "zz" in refused["error"], refused
+    assert current_layout(session) == "de", "a refused choice leaves the layout"
+    session.log_report().assert_clean()
+
+
 def test_the_selector_names_the_layout_in_its_tooltip_and_a_click_opens_the_menu_of_them(start):
     """The tooltip says the layout's name and "Super + Space to switch"; a press on the selector opens the menu (a heading and a row for
     each layout, the one in use ticked), and choosing a row changes the layout."""
@@ -690,7 +721,6 @@ def test_super_space_holds_the_layout_menu_open_while_super_is_down_and_closes_i
             lambda: lit_layout_row(session) == "French", 10, "the light to move to French after the second Space"
         )
         session.wait_until(lambda: layout_differs(session, german), 10, "the label to change to French")
-        french = layout_bar(session)
         session.screenshot("layout-menu-held")
         assert lit_layout_row(session) == "French", "the menu is still up while Super is down"
     finally:
@@ -700,7 +730,9 @@ def test_super_space_holds_the_layout_menu_open_while_super_is_down_and_closes_i
         10,
         "the menu to close when Super is let go",
     )
-    assert not layout_differs(session, french), "the layout reached stays when Super is let go"
+    # The selector's pill is lit while the menu is held and unlit after it, so the layout in use is read from the seat.
+    assert current_layout(session) == "fr", "the layout reached stays when Super is let go"
+    assert layout_differs(session, first), "the label is not the first layout's"
     session.log_report().assert_clean()
 
 

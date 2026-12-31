@@ -172,7 +172,7 @@ microphone tab on the audio page. Audio device IDs are PipeWire node names
 from `audio devices`; pass `--input` to select a microphone.
 
 `audio devices` and `audio select` work now. `network`, `bluetooth`, `vpn`, `power`, `night-light`, `awake`, `controls list`,
-`show` and `hide`, and `keyboard list`, `select`, `next` and `previous` have no plugin form
+`show` and `hide` have no plugin form
 yet: each fails and names the export that would carry it (see the table in the design page). The commands keep the arguments
 they always had, and the values they check before calling anything (a Bluetooth address, a connection UUID, a power profile).
 `privacy status` prints what the bar knows of the microphone and camera.
@@ -185,6 +185,21 @@ binguxctl apps list "Text Editor"
 binguxctl apps launch org.gnome.Nautilus
 binguxctl apps launch org.gnome.Nautilus --new-window
 ```
+
+```sh
+binguxctl keyboard list
+binguxctl keyboard select xkb de
+binguxctl keyboard next
+binguxctl keyboard previous
+```
+
+The keyboard commands go through the top bar's `top-bar::keyboard` and `top-bar::keyboard-select` exports, so the bar must be
+running. `keyboard list` prints `{"ready":BOOL,"busy":false,"error":null,"sources":[{"type","id","name","selected"}]}` (`ready` is
+whether the seat tells its layouts; `busy` and `error` are fixed, because a choice is sent and not awaited). `keyboard select TYPE ID`
+takes a type and an ID from the list, and `next` and `previous` move one layout from the one in use, wrapping at the ends. All three
+print `{"ok":true,"pending":true}` once the seat has been asked, and the change shows in the next `keyboard list`. A layout the
+list lacks fails with `Keyboard source not found; use keyboard list`, and a seat that lists none with `Keyboard controls are
+unavailable or busy`.
 
 `apps list` returns installed applications in name order. Its optional search
 text matches app IDs, names and generic names, without case sensitivity. The list is what a menu shows: applications that are

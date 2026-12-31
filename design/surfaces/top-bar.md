@@ -152,6 +152,9 @@ A row of the Processes or Services table has a tooltip of its own (`ProcessTable
   when the binding fires could come after a quick tap's release, so the press checks the held keys when it is handled and closes
   the menu at once when none is down; otherwise the wake closes it in the plugin's next turn (`finishCycle`). A press
   that comes while a call is out replaces any layout still waiting (`pendingSource`), and the last one goes when the call returns.
+  The lock screen is a program and has no seat to read, so the plugin exports the same list as `top-bar::keyboard` (the layouts
+  with the words above, and the one in use) and takes a choice as `top-bar::keyboard-select TYPE ID`, which asks the seat for that
+  layout and leaves the bar's menu and selection state alone (`Plugin::select_layout`).
 - Screen sharing, recordings by other applications and location need a capture list and a location-in-use property the SDK
   lacks (Gnoblin issue #964). Their indicators and stop actions are not drawn. `Privacy.camera_in_use` also turns on while a screen
   is shared (Gnoblin issue #959), so the camera mark shows for a screen share until that is fixed.

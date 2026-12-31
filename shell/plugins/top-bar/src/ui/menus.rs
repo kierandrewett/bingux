@@ -17,7 +17,7 @@ use bingux_ui::style::{Align, DESK_CAPTION, S1, S2, Tw, flex_col, justify, px, p
 use bingux_ui::surface::tokens_now;
 
 use super::{Actions, Ctx};
-use crate::model::Keyboard;
+use crate::model::{Keyboard, Panel};
 
 /// How wide the keyboard layouts' menu is (`InputSourceSelector.qml`, `popupWidth`).
 const KEYBOARD_MENU_WIDTH: f32 = 260.0;
@@ -54,7 +54,19 @@ impl Component for MenuHost {
                     overlays
                         .show_desk_menu(DeskMenuAt::Below(menu.anchor), build(&menu.kind, &ctx));
                 }
-                None => overlays.close_desk_menu(),
+                None => {
+                    overlays.close_desk_menu();
+                    // The plugin closed the menu (Super let go, a card opening): its control is no longer selected. A card that
+                    // opened in its place owns `open` and is left alone.
+                    let mut open = ctx.model().open;
+                    if open
+                        .peek()
+                        .iter()
+                        .any(|panel| matches!(panel, Panel::Keyboard | Panel::Tray(_)))
+                    {
+                        open.set(Vec::new());
+                    }
+                }
             }
         });
         // A menu that closed by itself (an outside press, Escape, a row) leaves the bar's control unselected.

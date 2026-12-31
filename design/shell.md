@@ -808,7 +808,7 @@ and prints nothing, as the old command did; the ones that answer JSON print it.
 | `emoji open\|close\|status`                                     | `emoji::open`, `close`, `status`                                                                   | none                                                                                      |
 | `network`, `vpn`, `bluetooth`, `power`, `night-light`, `awake`  | none                                                                                               | `controls::network`, `vpn`, `bluetooth`, `power`, `night_light`, `awake` (control-centre) |
 | `controls list\|show\|hide`                                     | none                                                                                               | `controls::visibility` (control-centre)                                                   |
-| `keyboard list\|select\|next\|previous`                         | none (the bar reads the sources, but a plugin cannot select one)                                   | `top-bar::keyboard`, and Gnoblin input-source selection                                   |
+| `keyboard list\|select\|next\|previous`                         | `top-bar::keyboard`, `top-bar::keyboard-select` (new)                                              | none                                                                                      |
 | `privacy status`                                                | `top-bar::privacy` (new)                                                                           | none                                                                                      |
 | `ipc shortcuts requestShortcuts\|requestResult\|cancelRequest`  | `window-tools::shortcuts request\|result\|cancel` (new): the approval dialog the portal asks for   | none                                                                                      |
 | `ipc extensions ...`                                            | none: QML shell extensions are not ported                                                          | none                                                                                      |
@@ -831,6 +831,13 @@ The exports marked new are the plugins' own, each with a contract or scenario te
 - **`top-bar::privacy`** answers `{"available","microphoneCaptures","cameraInUse","microphoneApps":[{"name","detail"}]}` from the
   bar's privacy indicator. Screen sharing and recording are not in the plugin's model yet, so the old `screenSharing*`,
   `recording` and `elapsed` keys are not answered.
+- **`top-bar::keyboard`** answers the seat's layouts as `{"desktopStateAvailable":BOOL,"inputSources":[{"type","id","shortName",
+"displayName"}],"currentInputSource":SOURCE|null}` (`Keyboard::answer`; `bingux_statusd_client::input::layouts_of` reads it).
+  **`top-bar::keyboard-select TYPE ID`** asks the seat for that layout of the list and answers `{"ok":true}` as soon as the call
+  is sent, or `{"ok":false,"error":TEXT}` when the list has no such layout; the change shows in the next `top-bar::keyboard`. The
+  lock screen, which is a program and not a plugin, is the other caller (`design/surfaces/session-lock.md`). `binguxctl keyboard list`
+  (`{"ready","busy","error","sources":[{"type","id","name","selected"}]}`), `select TYPE ID`, `next` and `previous` call them: `select`
+  and the cycle read the list first, so a layout the list lacks is refused as `Keyboard source not found; use keyboard list`.
 - **`window-tools::shortcuts request ID JSON`**, **`result ID`** and **`cancel ID`** are the approval of global shortcuts that
   `services/portal` asks for. `request` opens a dialog (`Allow shortcuts for NAME`, or `Change shortcuts for NAME` for mode
   `configure`) that lists each shortcut as a row, its description over its keys with a switch (a row without keys has a
