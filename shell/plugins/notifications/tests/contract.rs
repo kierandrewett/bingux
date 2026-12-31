@@ -785,7 +785,7 @@ fn the_history_list_keeps_clear_of_the_dock_the_dock_reports() {
 
 use bingux_shell_host::Nid;
 use bingux_ui::desktop::Swipe;
-use gnoblin_tree_client::tree_mirror::{MirrorValue, TxOp};
+use gnoblin_tree_client::tree_mirror::TxOp;
 
 /// The node of the `index`th toast, newest first.
 fn toast_node(s: &Setup, index: usize) -> Nid {
