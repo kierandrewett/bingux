@@ -2820,9 +2820,9 @@ pub static ENTRIES: &[Entry] = &[
         name: "Animated count",
         category: Category::Controls,
         page: "Desktop controls",
-        api: "animated_count(n).style(TextStyle).format(fn(i64) -> String).labels(names).step_values(bool).colour(Color): AnimatedCount.qml, one label that rolls, through every value for a change of up to five; labels(names) makes the count an index into names",
+        api: "animated_count(n).style(TextStyle).format(fn(i64) -> String).labels(names).step_values(bool).colour(Color): AnimatedCount.qml, one label that rolls, through every value for a change of up to five; labels(names) makes the count an index into names; rolling_text(text, TextStyle) is text whose runs of digits each roll where they change (RollingNumber.qml: the bars' and the lock screen's clock and date)",
         doc: "desktop-components",
-        covers: &["AnimatedCount", "animated_count"],
+        covers: &["AnimatedCount", "animated_count", "rolling_text"],
         body: Body::States(desktop::COUNT),
     },
     Entry {
@@ -3313,7 +3313,7 @@ pub static ENTRIES: &[Entry] = &[
         name: "Menu cards",
         category: Category::Containers,
         page: "Desktop surfaces",
-        api: "media_card(MediaView { title, artist, art, playing, position, length, can_previous, can_toggle, can_next, can_seek, seeks }, on_action: MediaAction).accent(Color); notification_card(CardData).in_menu(width); notification_list(width, [(key, card)]).max_height(px): the cards 8 px apart in one viewport that scrolls past NOTIFICATION_LIST_MAX (320); notification_list_height(&[CardData], width, max); MEDIA_HEIGHT; menu_card_height(&data, width); icon_accent(icon, card, fallback) -> IconAccent { color, foreground }; prefetch_icon_accent(icon): reads an icon's palette on a worker, so icon_accent never reads a file; time_label(seconds): the whole-width content of the dock's app menu (MediaControls.qml, the notification stack in history mode), passed to desk_menu_content with the height it takes; a card's accent is its application's icon",
+        api: "media_card(MediaView { title, artist, art, playing, position, length, can_previous, can_toggle, can_next, can_seek, seeks }, on_action: MediaAction).accent(Color); notification_card(CardData).in_menu(width); notification_list(width, [(key, card)]).max_height(px): the cards 8 px apart in one viewport that scrolls past NOTIFICATION_LIST_MAX (320); notification_list_height(&[CardData], width, max); MEDIA_HEIGHT; menu_card_height(&data, width); icon_accent(icon, card, fallback) -> IconAccent { color, foreground }; prefetch_icon_accent(icon): reads an icon's palette on a worker, so icon_accent never reads a file; icon_accent_read(icon): whether that palette has been read; time_label(seconds): the whole-width content of the dock's app menu (MediaControls.qml, the notification stack in history mode), passed to desk_menu_content with the height it takes; a card's accent is its application's icon",
         doc: "desktop-components",
         covers: &[
             "MEDIA_HEIGHT",
@@ -3329,6 +3329,7 @@ pub static ENTRIES: &[Entry] = &[
             "IconAccent",
             "icon_accent",
             "prefetch_icon_accent",
+            "icon_accent_read",
             "media_card",
             "menu_card_height",
             "time_label",
