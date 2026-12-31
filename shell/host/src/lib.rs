@@ -24,6 +24,7 @@ pub mod args;
 pub mod chores;
 pub mod content;
 pub mod curve;
+pub mod desktop;
 pub mod dock_edge;
 #[cfg(feature = "embed")]
 pub mod embed;
@@ -34,6 +35,7 @@ pub mod input;
 pub mod inset;
 pub mod install;
 pub mod late_waker;
+pub mod launch;
 pub mod log;
 mod look;
 pub mod notifications;

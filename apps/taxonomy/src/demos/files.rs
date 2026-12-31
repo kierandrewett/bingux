@@ -10,9 +10,10 @@ use std::sync::{Arc, LazyLock};
 use bingux_ui::controls::OmniDraft;
 use bingux_ui::files::model::{Places, Selection, Sort};
 use bingux_ui::files::{
-    AddressBar, Browse, ChooserRequest, ColourIcon, FileIcon, FileKind, FileView, Find, Load,
-    PlacesMenu, PlacesSidebar, TabMemory, Where, browse, choose, colour_icon_view, default_zoom_px,
-    empty_state, error_state, file_icon_view, home_folder, loading_state, skeleton, use_directory,
+    AddressBar, Browse, ChooserRequest, ColourIcon, DesktopFolder, FileIcon, FileKind, FileView,
+    Find, Load, PlacesMenu, PlacesSidebar, TabMemory, Where, browse, choose, colour_icon_view,
+    default_zoom_px, empty_state, error_state, file_icon_view, home_folder, loading_state,
+    skeleton, use_directory,
 };
 use bingux_ui::prelude::*;
 use bingux_ui::preview::{
@@ -240,6 +241,23 @@ pub const FILE_VIEW: &[Spec] = &[
         }
         .into_element()
     })
+    .page(LIST_HEIGHT),
+    Spec::live(
+        "Desktop: the files on a free grid, a place of their own each",
+        || {
+            // Two files have places of their own; the rest take the first free cells going down the columns.
+            let cells = std::collections::BTreeMap::from([
+                ("Notes.txt".to_owned(), (3, 0)),
+                ("Photos".to_owned(), (3, 1)),
+            ]);
+            DesktopFolder::new(
+                fixture().join("Documents"),
+                State::create_global(Arc::new(cells)),
+            )
+            .icon_px(64)
+            .into_element()
+        },
+    )
     .page(LIST_HEIGHT),
     Spec::forced("Hidden files shown", || {
         FolderView {
@@ -1131,13 +1149,18 @@ fn crop_demo() -> Element {
     rect()
         .tw(&tokens, &[w_full(), h_full(), flex_col(), grow_children()])
         .child(
-            rect()
-                .tw(&tokens, &[w_full(), h_flex()])
-                .child(CropOverlay::new(crop).autofocus(false).content(picture.into_element())),
+            rect().tw(&tokens, &[w_full(), h_flex()]).child(
+                CropOverlay::new(crop)
+                    .autofocus(false)
+                    .content(picture.into_element()),
+            ),
         )
         .child(
             rect()
-                .tw(&tokens, &[w_full(), flex_row(), justify(Align::Center), p(S2)])
+                .tw(
+                    &tokens,
+                    &[w_full(), flex_row(), justify(Align::Center), p(S2)],
+                )
                 .child(
                     CropBar::new(crop)
                         .commit_label("Crop")
@@ -1177,7 +1200,10 @@ fn crop_avatar_demo() -> Element {
         )
         .child(
             rect()
-                .tw(&tokens, &[w_full(), flex_row(), justify(Align::Center), p(S2)])
+                .tw(
+                    &tokens,
+                    &[w_full(), flex_row(), justify(Align::Center), p(S2)],
+                )
                 .child(
                     CropBar::new(crop)
                         .aspects([Aspect::SQUARE])

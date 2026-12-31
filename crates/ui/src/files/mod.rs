@@ -63,6 +63,7 @@ mod address_target;
 #[cfg(all(test, feature = "testing"))]
 mod address_tests;
 mod address_trail;
+mod arrange;
 mod batch_rename;
 mod batch_rename_model;
 mod browser;
@@ -78,6 +79,9 @@ mod compress_run;
 #[cfg(all(test, feature = "testing"))]
 mod compress_tests;
 mod context_menu;
+mod desktop_folder;
+#[cfg(all(test, feature = "testing"))]
+mod desktop_pixels_tests;
 mod directory;
 pub(crate) mod display;
 mod drag;
@@ -146,6 +150,7 @@ mod zoom;
 pub use actions::Capabilities;
 pub use actions::operations_running;
 pub use address_bar::AddressBar;
+pub use arrange::{Arrangement, Cell, Launcher, cell_at};
 pub use bingux_files as model;
 pub use bingux_files::places::user_dir;
 pub use bingux_files::{
@@ -159,6 +164,7 @@ pub use colour::{
     colour_tone,
 };
 pub use compress::{CompressPreview, compress_preview};
+pub use desktop_folder::DesktopFolder;
 pub use directory::{Load, Where, home_folder, use_directory, use_places};
 pub use drag::{FileDrag, file_drag, provide_file_drag};
 pub use file_icon::{

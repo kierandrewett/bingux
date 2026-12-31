@@ -718,6 +718,32 @@ wallpaper {
   and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
 
+## Desktop items plugin
+
+The `desktop-items` plugin (`shell/plugins/desktop-items`, facts in `design/surfaces/desktop-items.md`) shows the contents of the
+desktop folder (`xdg-user-dir DESKTOP`, usually `~/Desktop`) on the desktop, as the Files app's icon view draws a folder. Switch
+it on in `~/.config/gnoblin/config.kdl`, after the wallpaper:
+
+```kdl
+desktop-items {
+    path "/usr/lib/bingux/plugins/libbingux_shell_desktop_items.so"
+    prefix "/usr"
+    outputs "primary"   // "primary": the primary output; "all": every output, each with the places of its own files
+    icon-size 64        // 48, 64, 96, 128 or 192
+    folder "/path"      // another folder than the desktop folder
+}
+```
+
+- Files: a `.desktop` file that names an application is drawn as that application (its icon and name) and a double click or
+  Enter starts it through the launcher the dock uses; any other file opens with its default application (`xdg-open`).
+  Selection, the rubber band, the arrow keys, rename (F2), Delete (to the Trash) and the item menu are the Files app's.
+- Places: each file keeps its cell on a grid; a drag moves it by whole cells and the place is kept in
+  `$XDG_STATE_HOME/bingux/desktop-items.json` across restarts. A file added from another program shows at once and takes the first
+  free cell going down the first column.
+- Apps: carry an app out of the dock and let go over the desktop, and its launcher is written into the folder.
+- Empty desktop: a left press clears the selection and starts a rubber band; a right press opens the wallpaper's desktop menu.
+- Environment: `BINGUX_DESKTOP_DIR` and `BINGUX_DESKTOP_STATE` name another folder and state file; `BINGUX_REDUCED_MOTION=1`.
+
 ## Control Centre plugin
 
 The `control-centre` plugin (`shell/plugins/control-centre`, facts in `design/surfaces/control-centre.md`) is the quick-settings
