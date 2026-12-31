@@ -1964,6 +1964,121 @@ fn history_empty() -> Element {
     notification_history(Vec::new()).into_element()
 }
 
+thread_local! {
+    static HISTORY_DISMISSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn history_stack(clickable: bool) -> Element {
+    let group = HistoryGroup {
+        key: "files".to_owned(),
+        cards: vec![
+            ("a".to_owned(), note(clickable)),
+            ("b".to_owned(), note(clickable)),
+            ("c".to_owned(), note(clickable)),
+        ],
+        expanded: false,
+    };
+    notification_history(vec![group])
+        .on_dismiss(|key: String| HISTORY_DISMISSED.with(|keys| keys.borrow_mut().push(key)))
+        .into_element()
+}
+
+fn history_stack_plain() -> Element {
+    history_stack(false)
+}
+
+fn history_stack_clickable() -> Element {
+    history_stack(true)
+}
+
+/// The left edge of the head card: the card of the stack that is furthest right (the card under it, once revealed, stays).
+fn head_left(shot: &mut Shot) -> f32 {
+    let tree = shot.tree();
+    tree.nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("NotificationCard"))
+        .filter_map(|node| node.area.map(|area| area.min_x()))
+        .fold(f32::MIN, f32::max)
+}
+
+/// Presses the head of a stack on its summary line and moves it to the right in `steps` of `step` px, each one given 50 ms; returns
+/// where the head was at rest and the point the pointer ended on.
+fn drag_the_head(shot: &mut Shot, steps: u32, step: f32) -> (f32, (f32, f32)) {
+    let rest = head_left(shot);
+    let (x, y) = (rest + 60.0, 60.0);
+    shot.shot.hover(x, y);
+    shot.shot.settle(Duration::from_millis(100));
+    shot.shot.press((x, y));
+    for at in 1..=steps {
+        shot.shot.move_to((x + step * at as f32, y));
+        shot.shot.settle(Duration::from_millis(50));
+    }
+    (rest, (x + step * steps as f32, y))
+}
+
+/// `NotificationStack.qml`: the head of a collapsed stack follows the pointer to the right, and let go short of
+/// `Theme.notificationDismissDistance` (48 px) it slides back and stays.
+#[test]
+fn the_head_of_a_stack_follows_the_pointer_and_goes_back_when_let_go_short_of_48_px() {
+    for (name, build) in [
+        ("plain", history_stack_plain as fn() -> Element),
+        ("clickable", history_stack_clickable as fn() -> Element),
+    ] {
+        HISTORY_DISMISSED.with(|keys| keys.borrow_mut().clear());
+        let mut shot = render_bare("history-stack", build, (420.0, 400.0), Scheme::PreferDark);
+        let rest = head_left(&mut shot);
+        let (x, y) = (rest + 60.0, 60.0);
+        shot.shot.hover(x, y);
+        shot.shot.settle(Duration::from_millis(100));
+        shot.shot.press((x, y));
+        for step in 1..=8 {
+            shot.shot.move_to((x + 5.0 * step as f32, y));
+            shot.shot.settle(Duration::from_millis(50));
+            let travelled = head_left(&mut shot) - rest;
+            assert!(
+                (travelled - 5.0 * step as f32).abs() < 1.5,
+                "{name}: after {step} moves of 5 px the head is {travelled} px along, as far as the pointer went"
+            );
+        }
+        shot.shot.release((x + 40.0, y));
+        shot.shot.settle(Duration::from_millis(800));
+        let back = head_left(&mut shot) - rest;
+        assert!(
+            back.abs() < 0.5,
+            "{name}: let go at 40 px the head is back in its place, not {back} px along"
+        );
+        assert!(
+            HISTORY_DISMISSED.with(|keys| keys.borrow().is_empty()),
+            "{name}: nothing was dismissed"
+        );
+    }
+}
+
+/// The other side of the same rule: let go past 48 px the head slides out and is dismissed.
+#[test]
+fn the_head_of_a_stack_let_go_past_48_px_is_dismissed() {
+    HISTORY_DISMISSED.with(|keys| keys.borrow_mut().clear());
+    let mut shot = render_bare(
+        "history-stack",
+        history_stack_plain,
+        (420.0, 400.0),
+        Scheme::PreferDark,
+    );
+    let (rest, (x, y)) = drag_the_head(&mut shot, 6, 10.0);
+    let held = head_left(&mut shot) - rest;
+    assert!(
+        (held - 60.0).abs() < 1.5,
+        "the head is 60 px along, as far as the pointer went, not {held}"
+    );
+    shot.shot.release((x, y));
+    shot.shot.settle(Duration::from_millis(800));
+    assert_eq!(
+        HISTORY_DISMISSED.with(|keys| keys.borrow().clone()),
+        ["a"],
+        "the head that was let go past 48 px is dismissed"
+    );
+}
+
 /// `NotificationStack.qml`: a card is filled with the opaque popup surface, 16 px in from the stage's edge there is
 /// padding, and hovering a card a click does something to lays the press colour over it at 0.4.
 #[test]

@@ -298,7 +298,9 @@ impl NotificationCard {
         self
     }
 
-    /// How far the card is swiped, so the pointer's drag is measured from it.
+    /// How far a swipe has moved the card's own window, for a card alone in a popup that the host moves (a toast). The pointer's
+    /// coordinates in that window shift by it, so the drag adds it back. A card the tree moves (`offset_x`) sits in a window that
+    /// stays where it is and takes no offset.
     pub fn offset(mut self, offset: f32) -> Self {
         self.offset = offset;
         self
@@ -786,7 +788,7 @@ impl Component for NotificationCard {
             .on_pointer_down(move |event: Event<PointerEventData>| {
                 pressing.set(true);
                 swiping.set(false);
-                origin.set(event.element_location().x as f32);
+                origin.set(event.global_location().x as f32);
                 press.begin(&event, None);
                 let _ = &swipe_down;
             })
@@ -798,10 +800,10 @@ impl Component for NotificationCard {
                 let Some(handler) = &swipe_move else {
                     return;
                 };
-                // The pointer is measured in the card's own frame, which moves with the card: the offset
-                // already applied is added back.
-                let local = event.element_location().x as f32;
-                let moved = local - origin() + applied;
+                // The pointer is read in the root's own coordinates, which no layout of the card shifts. A host that moves the
+                // card's window moves those coordinates under the pointer, so the move adds the offset back.
+                let at = event.global_location().x as f32;
+                let moved = at - origin() + applied;
                 if swiping() || moved.abs() >= SWIPE_THRESHOLD && moved > 0.0 {
                     swiping.set(true);
                     handler.call(Swipe::Moved(moved.max(0.0)));
