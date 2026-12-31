@@ -35,9 +35,6 @@ use crate::shell::{Handle, Hooks, PopupId, PopupMotion, PopupSpec, Waker};
 use crate::stage::{Nid, OutputInfo, Rgba};
 use crate::worker::Worker;
 
-/// How many units of the compositor's scroll value are one wheel notch (libinput's 15 per click).
-const SCROLL_PER_NOTCH: f64 = 15.0;
-
 /// How long a popup root is kept after its menu closed, for the next time the menu opens.
 const KEEP: Duration = Duration::from_secs(60);
 
@@ -415,6 +412,13 @@ impl Content for EmbedContent {
     fn resize(&mut self, width: f64, height: f64, scale: f64, _caps: &Caps) {
         self.root.resize((width as f32, height as f32));
         self.root.set_scale(scale);
+        // The host calls this for every buffer it makes for the content, and owes the compositor the whole of it. A root that
+        // is shown again in a new buffer of the size and scale it had reports no change from either call above, and its next
+        // frame would be empty: the new buffer would stay blank. A kept popup root with a frame saved for it puts that frame
+        // in the buffer instead (`render`).
+        if self.restore.is_none() {
+            self.root.invalidate();
+        }
     }
 
     fn input(&mut self, input: &Input) {
@@ -444,8 +448,8 @@ impl Content for EmbedContent {
                 self.root.scroll(
                     *x as f32,
                     *y as f32,
-                    -dx / SCROLL_PER_NOTCH,
-                    -dy / SCROLL_PER_NOTCH,
+                    -crate::content::notches(*dx),
+                    -crate::content::notches(*dy),
                     ScrollUnit::Notches,
                     ScrollPhase::None,
                 );

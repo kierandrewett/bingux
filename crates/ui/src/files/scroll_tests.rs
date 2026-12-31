@@ -3,10 +3,12 @@
 //!
 //! Regression for a list that went back to the top a moment after every
 //! wheel notch, key press or scrollbar drag. The view reset the scroll from an
-//! effect on the search text; `scroll_to_y` reads the controller's bounds, the
+//! effect on the search text; `scroll_to_y` read the controller's bounds, the
 //! scroll view rewrites them on every layout, so the effect re-ran after each
-//! layout and put the offset back at 0. Every check below idles for several
-//! seconds of frames after the input, which is where the old code lost it.
+//! layout and put the offset back at 0. The vendored controller now peeks at
+//! the bounds (`vendor/README.md`), which removes that cause for every caller;
+//! these checks stay as the proof for this view. Every check below idles for
+//! several seconds of frames after the input, which is where the old code lost it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

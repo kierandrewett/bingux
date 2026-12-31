@@ -248,6 +248,19 @@ fn wait_for(shot: &mut Snapshot, text: &str) -> Drawn {
     panic!("no bubble was drawn for {text:?}");
 }
 
+/// Brings row 8 of the scrolled case, which starts below the 200 px view, into view.
+///
+/// The wheel turns over the top of the view, which is an empty row once the content has moved. The harness leaves
+/// the pointer where the wheel turned, and whatever the content moved under it is hovered from then on: a wheel over
+/// the control leaves the pointer on it, and its tip opens by itself once the content has been still for 200 ms and
+/// the pointer has rested for 500 ms. A settle runs a number of frames as well as a time, so on a busy machine one of
+/// 400 ms takes longer than that: the frame taken as the baseline would already hold the bubble, and the pixels could
+/// not say whether the bubble that opens is painted.
+fn scroll_into_view(shot: &mut Snapshot) {
+    shot.scroll(222.0, 140.0, -240.0);
+    shot.settle(Duration::from_millis(400));
+}
+
 /// The frame's pixels, for asking what is painted where.
 struct Pixels {
     bytes: Vec<u8>,
@@ -326,9 +339,7 @@ fn check(label: &str, place: Place, poison: bool, window: (f32, f32)) {
     let mut shot = mount(page);
     shot.settle(Duration::from_millis(300));
     if place == Place::Scrolled {
-        // Row 8 is below the 200 px view: bring it in.
-        shot.scroll(220.0, 200.0, -240.0);
-        shot.settle(Duration::from_millis(400));
+        scroll_into_view(&mut shot);
     }
     let anchor = if place == Place::Wide {
         Area::new((x, y).into(), (400.0, 44.0).into())
@@ -339,6 +350,12 @@ fn check(label: &str, place: Place, poison: bool, window: (f32, f32)) {
             .unwrap_or_else(|| panic!("{name}: no button named {text:?}"))
             .area
     };
+    // The baseline has no bubble: one that is already up is in both frames, and the pixels below could not say
+    // whether the bubble that opens is painted.
+    assert!(
+        drawn(&mut shot, text).is_none(),
+        "{name}: a bubble is up before the pointer is on the control"
+    );
     let before = Pixels::of(&mut shot);
     shot.runner()
         .move_cursor((anchor.center().x as f64, anchor.center().y as f64));
@@ -538,8 +555,7 @@ fn the_check_passes_every_control_of_the_cases() {
         });
         shot.settle(Duration::from_millis(300));
         if place == Place::Scrolled {
-            shot.scroll(220.0, 200.0, -240.0);
-            shot.settle(Duration::from_millis(400));
+            scroll_into_view(&mut shot);
         }
         let report = shot.tooltip_findings();
         assert!(
@@ -548,6 +564,61 @@ fn the_check_passes_every_control_of_the_cases() {
         );
         assert!(report.findings.is_empty(), "{place:?}: {report:?}");
     }
+}
+
+/// A wheel that stops with the pointer on a control leaves it hovered, and nothing moves the pointer again: once the
+/// content has been still for 200 ms its tip rests the usual 500 ms and opens by itself. It hangs below the control,
+/// outside the view that scrolled, and is painted there.
+#[test]
+fn a_tip_opens_by_itself_under_a_pointer_a_scroll_left_on_its_control() {
+    let mut shot = mount(Page {
+        text: LABELS[0].to_owned(),
+        place: Place::Scrolled,
+        poison: false,
+        window: WINDOW,
+    });
+    shot.settle(Duration::from_millis(300));
+    let before = Pixels::of(&mut shot);
+    // An empty row of the view is under this point until the wheel turns; row 8's button is under it after.
+    let pointer = (222.0_f32, 220.0_f32);
+    let wheel = std::time::Instant::now();
+    shot.scroll(pointer.0, pointer.1, -240.0);
+    let found = wait_for(&mut shot, LABELS[0]);
+    eprintln!(
+        "Scrolled {:?}: the bubble is drawn {} ms after the wheel, at ({:.1}, {:.1})",
+        LABELS[0],
+        wheel.elapsed().as_millis(),
+        found.bubble.min_x(),
+        found.bubble.min_y(),
+    );
+    let anchor = shot
+        .icon_buttons()
+        .into_iter()
+        .find(|button| button.name == LABELS[0])
+        .expect("the scrolled case's button")
+        .area;
+    assert!(
+        anchor.min_x() <= pointer.0
+            && pointer.0 <= anchor.max_x()
+            && anchor.min_y() <= pointer.1
+            && pointer.1 <= anchor.max_y(),
+        "the wheel left the pointer {pointer:?} off the control {anchor:?}"
+    );
+    assert!(
+        found.bubble.min_y() >= anchor.max_y(),
+        "the bubble {:?} is not below its control {anchor:?}",
+        found.bubble
+    );
+    let after = Pixels::of(&mut shot);
+    let probe = (
+        found.bubble.min_x() + 3.0,
+        found.bubble.min_y() + found.bubble.height() / 2.0,
+    );
+    assert_ne!(
+        after.at(probe.0, probe.1),
+        before.at(probe.0, probe.1),
+        "nothing is painted where the bubble is ({probe:?}); it is clipped or hidden"
+    );
 }
 
 /// A footer bar as the media player has one: a 320 x 100 box whose top is the

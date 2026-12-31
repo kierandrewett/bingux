@@ -375,8 +375,8 @@ impl PointerButton {
 /// What a scroll's numbers are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollUnit {
-    /// Notches of a wheel. Each is [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
-    /// window.
+    /// Notches of a wheel. Each reaches a view as [`BINGUX_WHEEL_STEP`] logical pixels (64 by default), as in a
+    /// window; a view that declares a [`WheelStep`](crate::wheel::WheelStep) moves by that rule's distance instead.
     ///
     /// [`BINGUX_WHEEL_STEP`]: freya_core::bingux_input::wheel_step
     Notches,

@@ -10,6 +10,16 @@ use std::time::Instant;
 use crate::look::Caps;
 use crate::stage::Nid;
 
+/// How many units of the compositor's scroll axis are one wheel notch (libinput's 15 per click). The one place the host
+/// knows it: [`notches`] turns an axis value into notches for every surface.
+pub const SCROLL_PER_NOTCH: f64 = 15.0;
+
+/// The notches a compositor scroll axis value is worth (positive down, as the axis is). A surface multiplies them by its
+/// own wheel rule (`bingux_ui::wheel::WheelStep::units_for_notches`).
+pub fn notches(axis: f64) -> f64 {
+    axis / SCROLL_PER_NOTCH
+}
+
 /// A picture the host owns and a content paints into: premultiplied RGBA8, rows packed at `width * 4`, top-left first.
 #[derive(Clone, Debug)]
 pub struct Frame {

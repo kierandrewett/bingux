@@ -7,11 +7,10 @@
 //! return to their own place.
 //!
 //! The rules here are plain data so they can be tested without a window. The
-//! view applies them from its render, never from an effect: an effect that
-//! calls `ScrollController::scroll_to_y` reads the controller's bounds, which
-//! the scroll view rewrites on every layout, so the effect runs again after
-//! every wheel notch and key press and throws the list back to where it
-//! started.
+//! view applies them from its render. The vendored `ScrollController::scroll_to_y`
+//! no longer listens to the controller's bounds (it peeks), so an effect could
+//! call it without running again after every wheel notch; the render keeps the
+//! rules next to the data they read and runs them once per change.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
