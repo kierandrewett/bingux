@@ -15,13 +15,13 @@ Singleton {
     function request(args) {
         const id = String(++serial);
         const message = {
-            op: "request",
-            id: id,
-            args: args
+            "op": "request",
+            "id": id,
+            "args": args
         };
         pending = Object.assign({}, pending, {
-            [id]: message
-        });
+                [id]: message
+            });
         if (ready)
             worker.write(JSON.stringify(message) + "\n");
         return id;
@@ -34,18 +34,18 @@ Singleton {
         pending = next;
         if (ready)
             worker.write(JSON.stringify({
-                op: "cancel",
-                id: id
-            }) + "\n");
+                        "op": "cancel",
+                        "id": id
+                    }) + "\n");
     }
     function preload(paths) {
         paths = BinguxPreferences.data.previews.prewarm && BinguxPreferences.data.previews.enabled ? paths : [];
         preloadPaths = paths;
         if (ready)
             worker.write(JSON.stringify({
-                op: "preload",
-                paths: paths
-            }) + "\n");
+                        "op": "preload",
+                        "paths": paths
+                    }) + "\n");
     }
     Connections {
         target: BinguxPreferences
@@ -71,9 +71,9 @@ Singleton {
                     for (const message of Object.values(root.pending))
                         worker.write(JSON.stringify(message) + "\n");
                     worker.write(JSON.stringify({
-                        op: "preload",
-                        paths: root.preloadPaths
-                    }) + "\n");
+                                "op": "preload",
+                                "paths": root.preloadPaths
+                            }) + "\n");
                 } else if (root.pending[record.id]) {
                     const next = Object.assign({}, root.pending);
                     delete next[record.id];
@@ -88,8 +88,8 @@ Singleton {
             root.pending = ({});
             for (const id of requests)
                 root.response(id, {
-                    error: "The preview service stopped. Try this file again."
-                });
+                        "error": "The preview service stopped. Try this file again."
+                    });
             restart.restart();
         }
     }

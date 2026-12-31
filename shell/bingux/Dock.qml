@@ -29,10 +29,10 @@ PanelWindow {
             return null;
         }
         return appMenuComponent.createObject(button, {
-            dock: root,
-            button,
-            appIcon: icon
-        });
+                "dock": root,
+                "button": button,
+                "appIcon": icon
+            });
     }
     readonly property var folderPopup: folderPopupLoader.item
     signal applicationInteracted
@@ -62,7 +62,8 @@ PanelWindow {
     property var notifications: []
     readonly property var notificationIndex: MediaMatch.notificationIndex(notifications)
     property var notificationStore: null
-    property var activity: DockActivity {}
+    property var activity: DockActivity {
+    }
     property var appGroups: []
     property var folderMemberGroups: ({})
     readonly property var folders: preferences.dockFolders || []
@@ -86,7 +87,7 @@ PanelWindow {
     property real dragRailX: 0
     property real dragRailY: 0
     property real dragLift: 0
-    Behavior on dragLift {
+    Behavior on dragLift  {
         NumberAnimation {
             duration: Theme.reducedMotion ? 0 : 115
             easing.type: Easing.OutCubic
@@ -96,7 +97,7 @@ PanelWindow {
     // the saved layout, applies one operation and saves the result, or changes
     // nothing when the model refuses it.
     readonly property var folderContext: ({
-            identityOf: id => root.pinIdentity(id)
+            "identityOf": id => root.pinIdentity(id)
         })
     function folderById(id) {
         return DockFolders.find(folders, id);
@@ -107,9 +108,9 @@ PanelWindow {
             return existing;
         const entry = desktopEntryFor(normaliseAppId(id));
         return entry ? {
-            id: normaliseAppId(entry.startupClass || entry.id),
-            desktopEntry: entry,
-            windows: []
+            "id": normaliseAppId(entry.startupClass || entry.id),
+            "desktopEntry": entry,
+            "windows": []
         } : null;
     }
     function memberPresentation(id) {
@@ -125,9 +126,9 @@ PanelWindow {
     function folderAppState(id) {
         if (!id)
             return {
-                active: false,
-                running: false,
-                windows: 0
+                "active": false,
+                "running": false,
+                "windows": 0
             };
         const group = memberGroup(id);
         const windows = group?.windows || [];
@@ -136,9 +137,9 @@ PanelWindow {
             if (window?.activated || window === lastActiveWindow)
                 active = true;
         return {
-            active,
-            running: windows.length > 0,
-            windows: windows.length
+            "active": active,
+            "running": windows.length > 0,
+            "windows": windows.length
         };
     }
     function activeFolderApp(id) {
@@ -152,11 +153,11 @@ PanelWindow {
     }
     function savedLayout() {
         return {
-            pinned: pinnedApps.slice(),
-            order: appOrder.slice(),
-            folders: folders.map(folder => Object.assign({}, folder, {
-                    apps: folder.apps.slice()
-                }))
+            "pinned": pinnedApps.slice(),
+            "order": appOrder.slice(),
+            "folders": folders.map(folder => Object.assign({}, folder, {
+                            "apps": folder.apps.slice()
+                        }))
         };
     }
     // The one place the dock layout is written: the pinned apps, their order
@@ -170,8 +171,8 @@ PanelWindow {
             changes.dockFolders = next.folders;
         if (preferences.dockApps) {
             changes.dockApps = {
-                pinnedApps: next.pinned,
-                order: next.order
+                "pinnedApps": next.pinned,
+                "order": next.order
             };
         } else {
             const touched = value => added.indexOf(pinIdentity(value)) >= 0 || removed.indexOf(pinIdentity(value)) >= 0;
@@ -216,13 +217,13 @@ PanelWindow {
             return false;
         const id = DockFolders.newId(folders, Date.now());
         const next = DockFolders.create(savedLayout(), folderContext, {
-            id,
-            name: DockFolders.DEFAULT_NAME,
-            color: Theme.gnomeAccentName,
-            source: source.desktopEntry.id,
-            target: target.desktopEntry.id,
-            visible: appGroups.filter(group => !group.exiting).map(group => group.folder ? group.id : pinIdentity(group.desktopEntry?.id || group.id))
-        });
+                "id": id,
+                "name": DockFolders.DEFAULT_NAME,
+                "color": Theme.gnomeAccentName,
+                "source": source.desktopEntry.id,
+                "target": target.desktopEntry.id,
+                "visible": appGroups.filter(group => !group.exiting).map(group => group.folder ? group.id : pinIdentity(group.desktopEntry?.id || group.id))
+            });
         if (!applyFolderEdit(next))
             return false;
         openFolderId = id;
@@ -272,7 +273,7 @@ PanelWindow {
     property string startupLayoutKey: ""
     // The dock slides up from below the screen edge once, when it first maps.
     property real enterOffset: startupReady ? 0 : (root.height + root.itemSize + 16) / 2
-    Behavior on enterOffset {
+    Behavior on enterOffset  {
         NumberAnimation {
             duration: Theme.reducedMotion ? 0 : 360
             easing.type: Easing.OutCubic
@@ -316,9 +317,9 @@ PanelWindow {
         startupDeadline.stop();
         // Let the Repeater and RowLayout polish their final sizes before map.
         Qt.callLater(() => {
-            root.startupReady = true;
-            orderCache.restart();
-        });
+                root.startupReady = true;
+                orderCache.restart();
+            });
     }
     Timer {
         id: orderCache
@@ -517,10 +518,10 @@ PanelWindow {
     readonly property var windowMenu: windowMenuLoader.item
     function ensureWindowMenu() {
         return loadLazily(windowMenuLoader, "DockWindowMenu.qml", {
-            objectName: "dockWindowMenu",
-            bridge: windowBridge,
-            screen: Qt.binding(() => root.screen)
-        });
+                "objectName": "dockWindowMenu",
+                "bridge": windowBridge,
+                "screen": Qt.binding(() => root.screen)
+            });
     }
     // point is in screen coordinates: the window menu's popup is screen-sized.
     function openWindowActions(toplevel, x, y) {
@@ -536,10 +537,10 @@ PanelWindow {
     }
     function openFolderMenu(id, x, y) {
         const menu = loadLazily(folderMenuLoader, "DockFolderMenu.qml", {
-            objectName: "dockFolderMenu",
-            dock: root,
-            screen: Qt.binding(() => root.screen)
-        });
+                "objectName": "dockFolderMenu",
+                "dock": root,
+                "screen": Qt.binding(() => root.screen)
+            });
         if (!menu)
             return;
         closeMenus();
@@ -552,12 +553,12 @@ PanelWindow {
     }
     function ensureFolderPopup() {
         return loadLazily(folderPopupLoader, "DockFolderPopup.qml", {
-            objectName: "dockFolderPopup",
-            dock: root,
-            folderId: Qt.binding(() => root.openFolderId),
-            screen: Qt.binding(() => root.screen),
-            anchorBottom: Qt.binding(() => root.dockTopFromBottom)
-        });
+                "objectName": "dockFolderPopup",
+                "dock": root,
+                "folderId": Qt.binding(() => root.openFolderId),
+                "screen": Qt.binding(() => root.screen),
+                "anchorBottom": Qt.binding(() => root.dockTopFromBottom)
+            });
     }
     PanelWindow {
         id: folderDragOverlay
@@ -574,7 +575,8 @@ PanelWindow {
             left: true
             right: true
         }
-        mask: Region {}
+        mask: Region {
+        }
         OsIconImage {
             x: root.dragRailX + (root.dragPointerX - root.dragRailX) * root.dragLift - width / 2
             y: root.dragRailY + (root.dragPointerY - root.dragRailY) * root.dragLift - height / 2
@@ -646,7 +648,8 @@ PanelWindow {
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "gnoblin-dock-launch"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        mask: Region {}
+        mask: Region {
+        }
 
         function play(icon) {
             if (Theme.reducedMotion)
@@ -678,7 +681,6 @@ PanelWindow {
     function showTooltip(owner) {
         if (!owner || owner.menuOpen || root.draggedId.length > 0)
             return;
-
         root.tooltipOwner = owner;
         dockTooltip.text = owner.tooltipText;
         root.updateTooltipPosition();
@@ -694,7 +696,6 @@ PanelWindow {
     function leaveTooltip(owner) {
         if (root.tooltipOwner !== owner)
             return;
-
         root.tooltipOwner = null;
         tooltipHideDelay.restart();
     }
@@ -716,12 +717,12 @@ PanelWindow {
 
     function snapshotLayout() {
         return {
-            pinnedApps: pinnedApps.slice(),
-            order: appOrder.slice(),
-            applications: appGroups.filter(group => isPinned(group)).map(group => ({
-                        id: group.id,
-                        desktopId: group.desktopEntry ? group.desktopEntry.id : group.id
-                    }))
+            "pinnedApps": pinnedApps.slice(),
+            "order": appOrder.slice(),
+            "applications": appGroups.filter(group => isPinned(group)).map(group => ({
+                            "id": group.id,
+                            "desktopId": group.desktopEntry ? group.desktopEntry.id : group.id
+                        }))
         };
     }
 
@@ -969,7 +970,6 @@ PanelWindow {
         const movingIndex = root.groupIndex(root.draggedId);
         if (movingIndex < 0 || root.previewIndex < 0 || id === root.draggedId)
             return 0;
-
         let destination = index;
         if (movingIndex < root.previewIndex && index > movingIndex && index <= root.previewIndex)
             destination--;
@@ -997,20 +997,20 @@ PanelWindow {
         if (group && group.windows.some(window => !attempt.windows.includes(window)))
             return;
         launchFailures = Object.assign({}, launchFailures, {
-            [id]: {
-                message: message,
-                windows: attempt.windows,
-                expiresAt: Date.now() + root.launchFailureTimeout
-            }
-        });
+                [id]: {
+                    "message": message,
+                    "windows": attempt.windows,
+                    "expiresAt": Date.now() + root.launchFailureTimeout
+                }
+            });
         const attempts = Object.assign({}, launchAttempts);
         delete attempts[id];
         launchAttempts = attempts;
         if (pendingLaunchGroupId === id)
             pendingLaunchGroupId = "";
         ShellNotifications.send("Could not open " + (group?.desktopEntry?.name || attempt.name || id), message, {
-            retryDesktopId: id
-        });
+                "retryDesktopId": id
+            });
     }
 
     function animateLaunchFor(groupId) {
@@ -1036,14 +1036,14 @@ PanelWindow {
         clearLaunchFailure(groupId);
         const serial = ++root.launchSequence;
         root.launchAttempts = Object.assign({}, root.launchAttempts, {
-            [groupId]: {
-                serial: serial,
-                name: name || entry.name || groupId,
-                windows: windows,
-                deadline: Date.now() + Theme.launchTimeout,
-                reportFailure: false
-            }
-        });
+                [groupId]: {
+                    "serial": serial,
+                    "name": name || entry.name || groupId,
+                    "windows": windows,
+                    "deadline": Date.now() + Theme.launchTimeout,
+                    "reportFailure": false
+                }
+            });
         // The initiating surface owns the growing icon animation.
         return true;
     }
@@ -1065,11 +1065,9 @@ PanelWindow {
     function cancelLaunch(groupId) {
         if (!groupId || !launchAttempts[groupId])
             return false;
-
         const attempts = Object.assign({}, launchAttempts);
         delete attempts[groupId];
         launchAttempts = attempts;
-
         if (pendingLaunchGroupId === groupId) {
             pendingLaunchTimer.stop();
             if (pendingLaunchToplevel) {
@@ -1134,7 +1132,6 @@ PanelWindow {
     function normaliseAppId(appId) {
         if (!appId || appId.length === 0)
             return "";
-
         return appId.endsWith(".desktop") ? appId.slice(0, -8) : appId;
     }
 
@@ -1172,7 +1169,6 @@ PanelWindow {
             return exactEntry;
         if (id && cache.has(id))
             return cache.get(id);
-
         const steamEntries = DesktopEntries.applications.values;
         const steamShortcut = SteamApplications.entryForWindow(steamEntries, id, title, exactEntry);
         const steamGame = SteamApplications.gameForWindow(root.installedSteamGames, id, title, exactEntry);
@@ -1181,7 +1177,6 @@ PanelWindow {
             steamEntry = SteamApplications.wrappedDesktopEntry(steamShortcut, steamGame);
         else if (!steamEntry && steamGame)
             steamEntry = root.steamGameEntry(steamGame);
-
         if (steamEntry) {
             if (id) {
                 const updatedCache = new Map(cache);
@@ -1190,10 +1185,8 @@ PanelWindow {
             }
             return steamEntry;
         }
-
         if (exactEntry)
             return exactEntry;
-
         return id ? DesktopEntries.heuristicLookup(id) || null : null;
     }
     function menuLabel(value, fallback) {
@@ -1214,7 +1207,6 @@ PanelWindow {
     function toplevelGroupId(toplevel) {
         const appId = toplevel && typeof toplevel.appId === "string" ? toplevel.appId : "";
         const normalisedAppId = root.normaliseAppId(appId);
-
         const desktopEntry = root.desktopEntryForWindow(normalisedAppId, toplevel.title);
         const desktopEntryIdentity = desktopEntry ? root.normaliseAppId(desktopEntry.startupClass || desktopEntry.id) : "";
         return desktopEntryIdentity.length > 0 ? desktopEntryIdentity : normalisedAppId;
@@ -1224,11 +1216,9 @@ PanelWindow {
         const toplevelGroupId = root.toplevelGroupId(toplevel);
         if (!toplevel || root.pendingLaunchGroupId.length === 0)
             return;
-
         if (toplevelGroupId.length > 0) {
             if (toplevelGroupId !== root.pendingLaunchGroupId)
                 return;
-
             if (root.pendingLaunchToplevel) {
                 root.removeToplevelAssociation(root.pendingLaunchToplevel);
                 root.pendingLaunchToplevel = null;
@@ -1237,16 +1227,14 @@ PanelWindow {
             pendingLaunchTimer.stop();
             return;
         }
-
         if (root.pendingLaunchToplevel || root.associatedGroupIdFor(toplevel).length > 0)
             return;
-
         const groupId = root.pendingLaunchGroupId;
         const associations = root.emptyAppIdGroupAssociations.slice();
         associations.push({
-            "toplevel": toplevel,
-            "groupId": groupId
-        });
+                "toplevel": toplevel,
+                "groupId": groupId
+            });
         root.emptyAppIdGroupAssociations = associations;
         root.pendingLaunchToplevel = toplevel;
     }
@@ -1306,7 +1294,6 @@ PanelWindow {
             previousGroupsById[previousGroup.id] = previousGroup;
         }
         const observedOrder = root.observedGroupOrder.length > 0 ? root.observedGroupOrder.slice() : previousGroups.map(group => group.id);
-
         const groups = [];
         const groupIndexes = {};
         const discoveryIndexes = {};
@@ -1314,7 +1301,6 @@ PanelWindow {
             const normalisedAppId = root.normaliseAppId(appId);
             if (normalisedAppId.length === 0 && fallbackId.length === 0)
                 return -1;
-
             const desktopEntry = root.desktopEntryForWindow(normalisedAppId, title);
             const desktopEntryIdentity = desktopEntry ? root.normaliseAppId(desktopEntry.startupClass || desktopEntry.id) : "";
             const groupId = desktopEntryIdentity.length > 0 ? desktopEntryIdentity : normalisedAppId.length > 0 ? normalisedAppId : fallbackId;
@@ -1355,7 +1341,6 @@ PanelWindow {
             const toplevel = toplevels[index];
             if (!toplevel)
                 continue;
-
             const hasAppId = typeof toplevel.appId === "string" && toplevel.appId.length > 0;
             const associatedGroupId = root.associatedGroupIdFor(toplevel);
             const title = typeof toplevel.title === "string" ? toplevel.title.trim() : "";
@@ -1363,7 +1348,6 @@ PanelWindow {
             // An empty screens list says nothing about window visibility.
             if (toplevel.parent || (!hasAppId && title.length === 0 && associatedGroupId.length === 0))
                 continue;
-
             const fallbackId = !hasAppId && associatedGroupId.length > 0 ? associatedGroupId : "window-" + root.windowSerial(toplevel);
             const groupIndex = addGroup(toplevel.appId, fallbackId, title);
             if (groupIndex >= 0)
@@ -1387,13 +1371,13 @@ PanelWindow {
             for (const id of folder.apps || [])
                 windows.push(...(memberGroups[root.pinIdentity(id)]?.windows || []));
             groups.push({
-                id: folder.id,
-                desktopEntry: null,
-                windows,
-                entering: false,
-                exiting: false,
-                folder: true
-            });
+                    "id": folder.id,
+                    "desktopEntry": null,
+                    "windows": windows,
+                    "entering": false,
+                    "exiting": false,
+                    "folder": true
+                });
             discoveryIndexes[folder.id] = groups.length - 1;
             groupIndexes[folder.id] = groups.length - 1;
         }
@@ -1405,31 +1389,30 @@ PanelWindow {
             const identity = pinIdentity(group.desktopEntry ? group.desktopEntry.id : group.id);
             const index = order.findIndex((id, i) => id === group.id || orderIdentities[i] === identity);
             ranks.set(group, {
-                pinned: group.folder || pinnedApps.indexOf(identity) >= 0,
-                order: index < 0 ? order.length : index
-            });
+                    "pinned": group.folder || pinnedApps.indexOf(identity) >= 0,
+                    "order": index < 0 ? order.length : index
+                });
         }
         visibleGroups.sort((a, b) => {
-            const aRank = ranks.get(a), bRank = ranks.get(b);
-            const sectionDifference = Number(bRank.pinned) - Number(aRank.pinned);
-            if (sectionDifference !== 0)
-                return sectionDifference;
-            // Running apps keep the order their windows opened in. A drag
-            // (moveGroup) and a new window both rewrite openOrder.
-            if (!aRank.pinned) {
-                const aOpen = root.openOrder.indexOf(a.id), bOpen = root.openOrder.indexOf(b.id);
-                const openDifference = (aOpen < 0 ? root.openOrder.length : aOpen) - (bOpen < 0 ? root.openOrder.length : bOpen);
-                if (openDifference !== 0)
-                    return openDifference;
-            }
-            const configuredDifference = aRank.order - bRank.order;
-            if (configuredDifference !== 0)
-                return configuredDifference;
-
-            const observedAi = observedOrder.indexOf(a.id), observedBi = observedOrder.indexOf(b.id);
-            const observedDifference = (observedAi < 0 ? observedOrder.length : observedAi) - (observedBi < 0 ? observedOrder.length : observedBi);
-            return observedDifference !== 0 ? observedDifference : discoveryIndexes[a.id] - discoveryIndexes[b.id];
-        });
+                const aRank = ranks.get(a), bRank = ranks.get(b);
+                const sectionDifference = Number(bRank.pinned) - Number(aRank.pinned);
+                if (sectionDifference !== 0)
+                    return sectionDifference;
+                // Running apps keep the order their windows opened in. A drag
+                // (moveGroup) and a new window both rewrite openOrder.
+                if (!aRank.pinned) {
+                    const aOpen = root.openOrder.indexOf(a.id), bOpen = root.openOrder.indexOf(b.id);
+                    const openDifference = (aOpen < 0 ? root.openOrder.length : aOpen) - (bOpen < 0 ? root.openOrder.length : bOpen);
+                    if (openDifference !== 0)
+                        return openDifference;
+                }
+                const configuredDifference = aRank.order - bRank.order;
+                if (configuredDifference !== 0)
+                    return configuredDifference;
+                const observedAi = observedOrder.indexOf(a.id), observedBi = observedOrder.indexOf(b.id);
+                const observedDifference = (observedAi < 0 ? observedOrder.length : observedAi) - (observedBi < 0 ? observedOrder.length : observedBi);
+                return observedDifference !== 0 ? observedDifference : discoveryIndexes[a.id] - discoveryIndexes[b.id];
+            });
         // A group that gained a window since the last pass moves behind every
         // other unpinned group, in the order its newest windows opened. Until
         // start-up has settled the serials are only recorded, so the saved
@@ -1441,9 +1424,9 @@ PanelWindow {
             const newest = root.newestWindowSerial(group);
             if (root.startupReady && newest > (root.groupNewestSerial[group.id] || 0))
                 bumped.push({
-                    newest,
-                    group
-                });
+                        "newest": newest,
+                        "group": group
+                    });
             root.groupNewestSerial[group.id] = newest;
         }
         if (bumped.length > 0) {
@@ -1455,20 +1438,18 @@ PanelWindow {
         }
         if (root.startupReady)
             root.openOrder = visibleGroups.filter(group => !group.folder && !ranks.get(group).pinned).map(group => group.id);
-
         for (const group of visibleGroups) {
             const previousGroup = previousGroupsById[group.id];
             if (previousGroup) {
                 const previousWindows = previousGroup.windows;
                 const discoveredWindows = group.windows.slice();
                 group.windows.sort((a, b) => {
-                    const ai = previousWindows.indexOf(a), bi = previousWindows.indexOf(b);
-                    return (ai < 0 ? previousWindows.length : ai) - (bi < 0 ? previousWindows.length : bi) || discoveredWindows.indexOf(a) - discoveredWindows.indexOf(b);
-                });
+                        const ai = previousWindows.indexOf(a), bi = previousWindows.indexOf(b);
+                        return (ai < 0 ? previousWindows.length : ai) - (bi < 0 ? previousWindows.length : bi) || discoveredWindows.indexOf(a) - discoveredWindows.indexOf(b);
+                    });
             }
             group.entering = root.startupReady && !previousIds[group.id];
         }
-
         const nextObservedOrder = observedOrder.slice();
         for (const group of visibleGroups) {
             if (nextObservedOrder.indexOf(group.id) < 0)
@@ -1488,14 +1469,14 @@ PanelWindow {
             if (root.exitStartedAt[previous.id] === undefined)
                 root.exitStartedAt[previous.id] = Date.now();
             visibleGroups.splice(Math.min(index, visibleGroups.length), 0, {
-                id: previous.id,
-                desktopEntry: previous.desktopEntry,
-                displayName: previous.displayName,
-                windows: [],
-                entering: false,
-                exiting: true,
-                folder: previous.folder === true
-            });
+                    "id": previous.id,
+                    "desktopEntry": previous.desktopEntry,
+                    "displayName": previous.displayName,
+                    "windows": [],
+                    "entering": false,
+                    "exiting": true,
+                    "folder": previous.folder === true
+                });
         }
         // Retiring slots also belong to their section, including an idle app
         // that has just been unpinned and is animating out.
@@ -1602,8 +1583,8 @@ PanelWindow {
             return;
         const desktopId = group.desktopEntry.id;
         root.withLaunchActivation(source, token => {
-            Quickshell.execDetached(root.applicationLaunchCommand(desktopId, ["--notify-errors", "--action=" + actionId], token));
-        });
+                Quickshell.execDetached(root.applicationLaunchCommand(desktopId, ["--notify-errors", "--action=" + actionId], token));
+            });
     }
 
     function launch(group, newWindow, source) {
@@ -1612,18 +1593,17 @@ PanelWindow {
         const serial = ++root.launchSequence;
         root.clearLaunchFailure(group.id);
         root.launchAttempts = Object.assign({}, root.launchAttempts, {
-            [group.id]: {
-                serial: serial,
-                name: group.desktopEntry?.name || group.id,
-                windows: (group.windows || []).slice(),
-                deadline: Date.now() + Theme.dockLaunchTimeout
-            }
-        });
+                [group.id]: {
+                    "serial": serial,
+                    "name": group.desktopEntry?.name || group.id,
+                    "windows": (group.windows || []).slice(),
+                    "deadline": Date.now() + Theme.dockLaunchTimeout
+                }
+            });
         if (!group.desktopEntry) {
             root.failLaunch(group.id, serial, "The installed application could not be found. It may have been removed.");
             return;
         }
-
         if (root.pendingLaunchToplevel) {
             root.removeToplevelAssociation(root.pendingLaunchToplevel);
             root.pendingLaunchToplevel = null;
@@ -1632,24 +1612,24 @@ PanelWindow {
         LaunchFeedback.end(root.launchFeedbackToken);
         // Capture the input context before the asynchronous feedback call.
         root.withLaunchActivation(source, token => {
-            const attempt = root.launchAttempts[group.id];
-            if (root.pendingLaunchGroupId !== group.id || !attempt || attempt.serial !== serial)
-                return;
-            root.launchFeedbackToken = LaunchFeedback.begin(group.id, () => {
-                // The menu can cancel while either activation or feedback is
-                // queued. Do not dispatch the application after that.
-                const current = root.launchAttempts[group.id];
-                if (root.pendingLaunchGroupId !== group.id || !current || current.serial !== serial)
+                const attempt = root.launchAttempts[group.id];
+                if (root.pendingLaunchGroupId !== group.id || !attempt || attempt.serial !== serial)
                     return;
-                const options = newWindow ? ["--dock-feedback", "--new-window"] : ["--dock-feedback"];
-                const process = applicationLaunchProcess.createObject(root, {
-                    command: root.applicationLaunchCommand(group.desktopEntry.id, options, token),
-                    groupId: group.id,
-                    serial: serial
-                });
-                process.running = true;
+                root.launchFeedbackToken = LaunchFeedback.begin(group.id, () => {
+                        // The menu can cancel while either activation or feedback is
+                        // queued. Do not dispatch the application after that.
+                        const current = root.launchAttempts[group.id];
+                        if (root.pendingLaunchGroupId !== group.id || !current || current.serial !== serial)
+                            return;
+                        const options = newWindow ? ["--dock-feedback", "--new-window"] : ["--dock-feedback"];
+                        const process = applicationLaunchProcess.createObject(root, {
+                                "command": root.applicationLaunchCommand(group.desktopEntry.id, options, token),
+                                "groupId": group.id,
+                                "serial": serial
+                            });
+                        process.running = true;
+                    });
             });
-        });
         pendingLaunchTimer.restart();
         root.dismissTooltip();
         animateLaunchFor(group.id);
@@ -1690,12 +1670,11 @@ PanelWindow {
             root.launch(group, false, source);
             return;
         }
-
         const active = root.activeWindow(group);
         if (active) {
             root.groupRestoreTargets = Object.assign({}, root.groupRestoreTargets, {
-                [group.id]: active
-            });
+                    [group.id]: active
+                });
             // Record synchronously as well as through onMinimizedChanged. A
             // second click or wheel event can arrive before the protocol emits
             // the property change, and should still restore this exact window.
@@ -1766,7 +1745,6 @@ PanelWindow {
         const extent = Math.max(0, dockLiveWidgets.contentWidth - dockLiveWidgets.width);
         if (!delta || extent === 0)
             return false;
-
         dockLiveWidgets.cancelFlick();
         const origin = dockLiveWidgets.originX || 0;
         dockLiveWidgets.contentX = origin + Math.max(0, Math.min(extent, dockLiveWidgets.contentX - origin - delta));
@@ -1782,7 +1760,7 @@ PanelWindow {
     surfaceFormat.opaque: false
     WlrLayershell.layer: DesktopEditing.active ? WlrLayer.Overlay : WlrLayer.Top
     margins.bottom: DesktopEditing.active ? 64 : 0
-    Behavior on margins.bottom {
+    Behavior on margins.bottom  {
         NumberAnimation {
             duration: Theme.reducedMotion ? 0 : 220
             easing.type: Easing.OutCubic
@@ -1837,7 +1815,6 @@ PanelWindow {
     function finishDrag() {
         if (root.settlingDrag)
             return;
-
         const id = root.draggedId;
         const folderTarget = root.folderDropId || (root.folderById(root.folderHoverId) ? root.folderHoverId : root.folderHoverReady ? root.folderHoverId : "");
         const folder = root.folderById(folderTarget);
@@ -1854,10 +1831,10 @@ PanelWindow {
             const createdId = root.openFolderId;
             root.cancelDrag();
             Qt.callLater(() => {
-                root.refreshAppGroupsNow();
-                // A new folder opens with its name selected.
-                root.openFolder(createdId, "rename");
-            });
+                    root.refreshAppGroupsNow();
+                    // A new folder opens with its name selected.
+                    root.openFolder(createdId, "rename");
+                });
             return;
         }
         const target = root.dropIndex;
@@ -1866,7 +1843,6 @@ PanelWindow {
             root.cancelDrag();
             return;
         }
-
         previewDelay.stop();
         root.previewIndex = target;
         root.settlingId = id;
@@ -1882,7 +1858,6 @@ PanelWindow {
     function completeDrag() {
         if (!root.settlingDrag)
             return;
-
         const id = root.settlingId;
         const target = root.settlingTarget;
         root.committingReorder = true;
@@ -1901,8 +1876,8 @@ PanelWindow {
         root.dropIndex = -1;
         root.previewIndex = -1;
         Qt.callLater(() => {
-            root.committingReorder = false;
-        });
+                root.committingReorder = false;
+            });
     }
 
     function cancelDrag() {
@@ -2063,8 +2038,8 @@ PanelWindow {
                         // Keep metadata updates out of reorder operations so each
                         // app retains its button and animation state while moving.
                         values: root.appGroups.map(group => ({
-                                    id: group.id
-                                }))
+                                        "id": group.id
+                                    }))
                         objectProp: "id"
                     }
 
@@ -2073,9 +2048,9 @@ PanelWindow {
 
                         required property var modelData
                         readonly property var currentGroup: root.appGroups.find(group => group.id === modelData.id) ?? {
-                            id: modelData.id,
-                            desktopEntry: null,
-                            windows: []
+                            "id": modelData.id,
+                            "desktopEntry": null,
+                            "windows": []
                         }
                         required property int index
                         property var appMenu: null
@@ -2162,7 +2137,7 @@ PanelWindow {
                         ]
                         transformOrigin: Item.Center
                         scale: root.draggedId === dockButton.currentGroup.id ? 1.06 : 1
-                        Behavior on scale {
+                        Behavior on scale  {
                             enabled: !dockButton.entering && !dockButton.exiting
                             NumberAnimation {
                                 duration: Theme.reducedMotion ? 0 : (Theme.motion)
@@ -2173,7 +2148,7 @@ PanelWindow {
                         // the departing icon reaches its neighbour.
                         readonly property real presenceOpacity: exiting ? Math.max(0, (transitionProgress - 0.7) / 0.3) : transitionProgress
                         opacity: presenceOpacity * (root.draggedId === modelData.id && dockButton.currentGroup.desktopEntry ? 1 - root.dragLift : root.draggedId.length > 0 && root.draggedId !== modelData.id ? 0.65 : 1)
-                        Behavior on opacity {
+                        Behavior on opacity  {
                             enabled: !dockButton.entering && !dockButton.exiting && root.draggedId !== dockButton.currentGroup.id
                             NumberAnimation {
                                 duration: Theme.reducedMotion ? 0 : (Theme.motion)
@@ -2259,7 +2234,7 @@ PanelWindow {
                                 color: "transparent"
                                 property real pulse: 1
                                 opacity: root.draggedId && root.folderHoverId === dockButton.currentGroup.id && !dockButton.currentGroup.folder ? pulse : 0
-                                SequentialAnimation on pulse {
+                                SequentialAnimation on pulse  {
                                     running: root.draggedId && root.folderHoverId === dockButton.currentGroup.id && !dockButton.currentGroup.folder && !Theme.reducedMotion
                                     loops: Animation.Infinite
                                     NumberAnimation {

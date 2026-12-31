@@ -83,11 +83,11 @@ Scope {
         const updates = capturedImages;
         capturedImages = new Map();
         allEntries = allEntries.map(entry => {
-            const update = updates.get(entry.historyKey || String(entry.notification.id));
-            return update && entry.image === update.source ? Object.assign({}, entry, {
-                image: update.path
-            }) : entry;
-        });
+                const update = updates.get(entry.historyKey || String(entry.notification.id));
+                return update && entry.image === update.source ? Object.assign({}, entry, {
+                        "image": update.path
+                    }) : entry;
+            });
         for (const key of updates.keys())
             imageCaptures.delete(key);
     }
@@ -102,18 +102,18 @@ Scope {
         const source = entry.image;
         const path = historyDirectory + "/" + key.replace(/[^a-zA-Z0-9_-]/g, "_") + ".png";
         const started = item.grabToImage(result => {
-            if (!result.saveToFile(path)) {
-                root.imageCaptures.delete(key);
-                return;
-            }
-            root.capturedImages.set(key, {
-                source: source,
-                path: "file://" + path
+                if (!result.saveToFile(path)) {
+                    root.imageCaptures.delete(key);
+                    return;
+                }
+                root.capturedImages.set(key, {
+                        "source": source,
+                        "path": "file://" + path
+                    });
+                // Batch completed captures into one history/delegate update.
+                if (!imageCaptureCommit.running)
+                    imageCaptureCommit.start();
             });
-            // Batch completed captures into one history/delegate update.
-            if (!imageCaptureCommit.running)
-                imageCaptureCommit.start();
-        });
         if (!started)
             imageCaptures.delete(key);
     }
@@ -123,7 +123,6 @@ Scope {
         const text = String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
         if (text.length <= maxLength)
             return text;
-
         return text.slice(0, Math.max(0, maxLength - 3)) + "...";
     }
 
@@ -146,10 +145,8 @@ Scope {
                 projected.push(entry);
             }
         }
-
         if (defaultAction !== null)
             projected.unshift(defaultAction);
-
         return projected;
     }
 
@@ -182,8 +179,8 @@ Scope {
         const identities = [entry.desktopEntry, application ? application.id : "", application ? application.startupClass : ""].map(value => String(value || "").replace(/\.desktop$/, "").toLowerCase()).filter(Boolean);
         const windows = ToplevelManager.toplevels.values.filter(window => identities.includes(String(window.appId || "").replace(/\.desktop$/, "").toLowerCase()));
         return {
-            application: application,
-            window: windows.find(window => window.activated) || windows[0]
+            "application": application,
+            "window": windows.find(window => window.activated) || windows[0]
         };
     }
 
@@ -260,17 +257,17 @@ Scope {
     function refreshApplicationMetadata() {
         let changed = false;
         const refreshed = allEntries.map(entry => {
-            const application = applicationFor(entry.notification);
-            const appName = boundedText(application ? application.name : entry.notification.appName, maxApplicationNameLength);
-            const appIcon = boundedText((application ? application.icon : "") || entry.notification.appIcon, maxIconNameLength);
-            if (appName === entry.appName && appIcon === entry.appIcon)
-                return entry;
-            changed = true;
-            return Object.assign({}, entry, {
-                appName: appName,
-                appIcon: appIcon
+                const application = applicationFor(entry.notification);
+                const appName = boundedText(application ? application.name : entry.notification.appName, maxApplicationNameLength);
+                const appIcon = boundedText((application ? application.icon : "") || entry.notification.appIcon, maxIconNameLength);
+                if (appName === entry.appName && appIcon === entry.appIcon)
+                    return entry;
+                changed = true;
+                return Object.assign({}, entry, {
+                        "appName": appName,
+                        "appIcon": appIcon
+                    });
             });
-        });
         if (changed)
             allEntries = refreshed;
     }
@@ -324,8 +321,8 @@ Scope {
                     replacedNotifications.push(entry.notification);
                 if (!replaced) {
                     visible.push(entryFor(notification, replacement.deadline, notification.lastGeneration ? entry : Object.assign({}, entry, {
-                        toastVisible: true
-                    })));
+                                    "toastVisible": true
+                                })));
                     replaced = true;
                 }
             } else {
@@ -334,11 +331,9 @@ Scope {
         }
         if (!replaced)
             return false;
-
         allEntries = visible;
         for (let index = 0; index < replacedNotifications.length; index += 1)
             unwatchNotification(replacedNotifications[index]);
-
         return true;
     }
 
@@ -371,7 +366,6 @@ Scope {
                 retained.push(watcher);
                 continue;
             }
-
             changed = true;
             for (let signalIndex = 0; signalIndex < watcher.resetSignals.length; signalIndex += 1) {
                 const signal = watcher.resetSignals[signalIndex];
@@ -390,7 +384,6 @@ Scope {
             if (notificationWatchers[index].notification === notification)
                 return;
         }
-
         const reset = function reset() {
             root.resetExpiry(notification);
         };
@@ -404,7 +397,6 @@ Scope {
             "resetSignals": []
         };
         notificationWatchers = notificationWatchers.concat([watcher]);
-
         const changeSignals = ["expireTimeoutChanged", "appNameChanged", "appIconChanged", "summaryChanged", "bodyChanged", "urgencyChanged", "actionsChanged", "hasActionIconsChanged", "residentChanged", "transientChanged", "desktopEntryChanged", "imageChanged", "hasInlineReplyChanged", "inlineReplyPlaceholderChanged", "hintsChanged"];
         for (let index = 0; index < changeSignals.length; index += 1) {
             const signal = notification[changeSignals[index]];
@@ -480,7 +472,6 @@ Scope {
         const hidden = JSON.parse(retainedState.hiddenIdsJson || "{}");
         delete hidden[String(notification.id)];
         retainedState.hiddenIdsJson = JSON.stringify(hidden);
-
         scheduleExpiry();
     }
 
@@ -495,25 +486,25 @@ Scope {
         hidden[String(notification.id)] = true;
         retainedState.hiddenIdsJson = JSON.stringify(hidden);
         allEntries = allEntries.map(entry => entry.notification === notification ? Object.assign({}, entry, {
-                toastVisible: false,
-                deadline: 0,
-                remainingMs: 0,
-                paused: false
-            }) : entry);
+                        "toastVisible": false,
+                        "deadline": 0,
+                        "remainingMs": 0,
+                        "paused": false
+                    }) : entry);
         scheduleExpiry();
     }
 
     function archiveToasts() {
         const hidden = JSON.parse(retainedState.hiddenIdsJson || "{}");
         allEntries = allEntries.map(entry => {
-            hidden[String(entry.notification.id)] = true;
-            return Object.assign({}, entry, {
-                toastVisible: false,
-                deadline: 0,
-                remainingMs: 0,
-                paused: false
+                hidden[String(entry.notification.id)] = true;
+                return Object.assign({}, entry, {
+                        "toastVisible": false,
+                        "deadline": 0,
+                        "remainingMs": 0,
+                        "paused": false
+                    });
             });
-        });
         retainedState.hiddenIdsJson = JSON.stringify(hidden);
         scheduleExpiry();
     }
@@ -556,10 +547,10 @@ Scope {
             const times = JSON.parse(receivedTimesJson);
             const hidden = JSON.parse(hiddenIdsJson);
             const restore = entry => Object.assign({}, entry, {
-                    receivedAt: times[String(entry.notification.id)] || entry.receivedAt,
-                    toastVisible: !hidden[String(entry.notification.id)] && entry.toastVisible,
-                    deadline: hidden[String(entry.notification.id)] ? 0 : entry.deadline
-                });
+                        "receivedAt": times[String(entry.notification.id)] || entry.receivedAt,
+                        "toastVisible": !hidden[String(entry.notification.id)] && entry.toastVisible,
+                        "deadline": hidden[String(entry.notification.id)] ? 0 : entry.deadline
+                    });
             root.allEntries = root.allEntries.map(restore);
             root.scheduleExpiry();
         }
