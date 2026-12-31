@@ -291,8 +291,6 @@ impl Plugin {
         match effect {
             Effect::AppMenu { group, tile } => {
                 self.trace("app-menu-effect");
-                self.dock.borrow_mut().set_players(self.backend.players());
-                self.media_read.set(now);
                 let data = self.dock.borrow().app_menu(&group);
                 self.trace("app-menu-data");
                 if let Some(data) = data {
@@ -1901,6 +1899,8 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             &format!("dock: the media players could not be watched: {error}"),
         );
     }
+    // The players as they are now: the model keeps them from here on (`media_changed`), so a menu opening reads nothing.
+    plugin.media_changed();
     steps.lap("watch-media");
     let (workers, sound) = start_workers(&host);
     steps.lap("workers");

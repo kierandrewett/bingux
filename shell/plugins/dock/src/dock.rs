@@ -42,8 +42,6 @@ const REORDER_MS: u64 = 180;
 const AUDIO_FADE_MS: u64 = 2000;
 /// The refresh waits this long for the compositor's updates to settle (`refreshDebounce`).
 const DEBOUNCE: Duration = Duration::from_millis(16);
-/// A menu is made ready this long before it opens (`menuPrepare`).
-pub(crate) const MENU_PREPARE: Duration = Duration::from_millis(32);
 /// The order the tiles show is kept in the state file this long after the dock first shows (`orderCache`).
 const OBSERVE_AFTER: Duration = Duration::from_millis(500);
 
@@ -116,8 +114,8 @@ pub struct Dock {
     pub(crate) hold: Hold,
     pub(crate) drag: Drag,
     pub(crate) tips: Tips,
-    /// The tile whose menu is open, or is being made ready.
-    pub(crate) menu: Option<(String, Option<Instant>)>,
+    /// The tile whose menu is open.
+    pub(crate) menu: Option<String>,
     pub(crate) folder: FolderDock,
     /// How far the row is scrolled when it is wider than the surface.
     pub(crate) scroll: f64,
@@ -566,7 +564,7 @@ impl Dock {
 
     fn tick_tooltip(&mut self, now: Instant) {
         let dragging = self.drag.is_active();
-        let menu = self.menu.as_ref().map(|(id, _)| id.clone());
+        let menu = self.menu.clone();
         let changes = self
             .tips
             .tick(now, &|tile| !dragging && menu.as_deref() != Some(tile));
@@ -831,7 +829,6 @@ impl Dock {
         due = sooner(due, self.tips.next_wake());
         due = sooner(due, self.launches.next_sweep(self.sweep_at));
         due = sooner(due, self.pending.as_ref().map(|(_, deadline)| *deadline));
-        due = sooner(due, self.menu.as_ref().and_then(|(_, at)| *at));
         due = sooner(due, self.observed_due);
         due = sooner(due, self.drag.next_wake());
         due = sooner(due, self.folder.next_wake());
@@ -1091,7 +1088,7 @@ impl Dock {
             return Plate::Pressed;
         }
         let hovered = self.pointer.tile() == Some(group.id.as_str())
-            || self.menu.as_ref().is_some_and(|(id, _)| id == &group.id);
+            || self.menu.as_ref().is_some_and(|id| id == &group.id);
         if hovered && !self.drag.is_active() {
             return Plate::Hover;
         }

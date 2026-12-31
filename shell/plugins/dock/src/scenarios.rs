@@ -321,15 +321,9 @@ fn a_tooltip_shows_after_500_ms_on_a_tile_and_goes_when_the_pointer_leaves() {
 }
 
 #[test]
-fn a_right_click_opens_the_apps_menu_over_its_tile_after_a_moment() {
+fn a_right_click_opens_the_apps_menu_over_its_tile_with_the_click() {
     let mut rig = Rig::new(&["files", "terminal"], Vec::new());
     rig.click(1, Button::Right);
-    assert!(
-        !rig.effects()
-            .iter()
-            .any(|effect| matches!(effect, Effect::AppMenu { .. }))
-    );
-    rig.advance(40);
     let effects = rig.effects();
     let menu = effects
         .iter()
