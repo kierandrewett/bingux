@@ -46,8 +46,16 @@ pytestmark = pytest.mark.needs_gnoblin
 
 OPENINGS = 3
 FRAME_MS = 1000.0 / 60.0
+# The first picture of a menu is written within this many frames of the pointer event that asks for it: the same turn of the plugin
+# thread, with no timer or data read in between.
+PROMPT_FRAMES = 3
 # A pixel of the card differs from the empty screen by more than this in a frame that shows it.
 TOLERANCE = 10
+# How much one channel of a card's pixel has changed in the first frame of its fade in, and how many pixels have.
+FIRST_CHANGE = 3
+FIRST_PIXELS = 20
+# How long the fake tray item takes to answer for its menu, as an application that builds the menu on demand does.
+TRAY_MENU_DELAY_MS = 60
 
 
 def monotonic_us() -> int:
@@ -77,21 +85,35 @@ class Reading:
         }
 
 
-def card_box(idle, final, tolerance: int = TOLERANCE):
-    difference = np.abs(final[..., :3].astype(np.int16) - idle[..., :3].astype(np.int16)).max(axis=-1) > tolerance
-    rows, columns = np.where(difference)
+def changed(pixels, base, tolerance: int = TOLERANCE):
+    """Where `pixels` differ from `base` by more than `tolerance` in a channel."""
+    return np.abs(pixels[..., :3].astype(np.int16) - base[..., :3].astype(np.int16)).max(axis=-1) > tolerance
+
+
+def first_frame(frames, final, since: float, tolerance: int = TOLERANCE) -> int | None:
+    """When the first recorded frame after `since` (the pointer event that makes the host open the menu) that shows the card was on
+    the screen, as the middle of its bracket (microseconds).
+
+    The card is what the open menu (`final`, settled) changes over the last frame before `since`: a tooltip that goes with the press
+    or a tile that lights is already as it will be then, so it is not the card. The card is the pixels `final` changes by more than
+    `tolerance`; a frame shows it as soon as `FIRST_PIXELS` of them have changed by `FIRST_CHANGE`, which the first frames of the fade
+    in have (the card's own opening motion does not delay what this reads).
+    """
+    before = [frame for frame in frames if frame.end <= since]
+    after = [frame for frame in frames if frame.end > since]
+    if not after:
+        return None
+    resting = (before[-1] if before else after[0]).shot.pixels
+    card = changed(final, resting, tolerance)
+    rows, columns = np.where(card)
     if rows.size == 0:
         return None
-    return int(columns.min()), int(rows.min()), int(columns.max()) + 1, int(rows.max()) + 1
-
-
-def first_frame(frames, idle, box, tolerance: int = TOLERANCE) -> int | None:
-    """When the first recorded frame that shows the card was on the screen, as the middle of its bracket (microseconds)."""
-    left, top, right, bottom = box
-    base = idle[top:bottom, left:right, :3].astype(np.int16)
-    for frame in frames:
-        shown = np.abs(frame.shot.pixels[top:bottom, left:right, :3].astype(np.int16) - base).max(axis=-1) > tolerance
-        if int(shown.sum()) > 40:
+    top, bottom, left, right = int(rows.min()), int(rows.max()) + 1, int(columns.min()), int(columns.max()) + 1
+    mask = card[top:bottom, left:right]
+    base = resting[top:bottom, left:right]
+    for frame in after:
+        shown = changed(frame.shot.pixels[top:bottom, left:right], base, FIRST_CHANGE) & mask
+        if int(shown.sum()) >= FIRST_PIXELS:
             return round((frame.begin + frame.end) / 2 * 1e6)
     return None
 
@@ -101,7 +123,6 @@ def open_many(session: Session, x: int, y: int, close, count: int = OPENINGS) ->
     readings = []
     for index in range(count):
         session.move(x, y, settle=0.6)
-        idle = session.capture().pixels.copy()
         recorder = session.frame_recorder()
         recorder.limit = 120
         recorder.start()
@@ -110,19 +131,15 @@ def open_many(session: Session, x: int, y: int, close, count: int = OPENINGS) ->
         time.sleep(0.08)
         up = monotonic_us()
         session._pointer.send("release right")
-        shown = session.wait_until(
-            lambda: card_box(idle, session.capture().pixels), 20, "the menu to show", interval=0.15
-        )
-        time.sleep(0.5)
+        time.sleep(1.2)
         frames = list(recorder.stop())
-        final = session.settled().pixels
-        box = card_box(idle, final) or shown
-        found = [o for o in menu_trace.openings(log_lines(session), since_us=down - 50_000)]
+        final = session.settled().pixels.copy()
+        found = menu_trace.openings(log_lines(session), since_us=down - 50_000)
         assert found, "the host logged no popup for the right click"
-        opening = found[0]
-        readings.append(Reading("cold" if index == 0 else "warm", opening, first_frame(frames, idle, box), down, up))
         close()
         time.sleep(0.8)
+        first = first_frame(frames, final, found[0].trigger_us / 1e6)
+        readings.append(Reading("cold" if index == 0 else "warm", found[0], first, down, up))
     return readings
 
 
@@ -135,6 +152,14 @@ def report(session: Session, name: str, readings: list[Reading]) -> None:
             f"menu-latency {name} {row['kind']}: first frame {row['first_frame_ms']} ms = "
             f"{row['first_frame_frames']} frames; {steps}"
         )
+    # A stall of a busy machine hits one opening and not every one, so the best of the warm openings is held to the limit.
+    warm = [row["steps"].get("first-picture") for row in rows if row["kind"] == "warm"]
+    pictures = [step["ms"] for step in warm if step is not None]
+    assert pictures, f"{name}: no warm opening wrote a picture"
+    assert min(pictures) <= PROMPT_FRAMES * FRAME_MS, (
+        f"{name}: the first picture of the card came {min(pictures):.1f} ms after the pointer event in the best of the warm "
+        f"openings, more than {PROMPT_FRAMES} frames ({PROMPT_FRAMES * FRAME_MS:.0f} ms)"
+    )
 
 
 def escape(session: Session):
@@ -169,7 +194,12 @@ def test_the_dock_folder_menu_shows_on_the_frame_after_the_press(dock_start):  #
 
 def test_the_tray_menu_shows_on_the_frame_after_the_press(bar_start, tray_item):  # noqa: F811
     session = bar_start()
-    session.spawn([str(tray_item), "/tmp/tray.log"], name="tray-item")
+    # An application that builds its menu when it is asked takes a while to answer `GetLayout`.
+    session.spawn(
+        [str(tray_item), "/tmp/tray.log"],
+        name="tray-item",
+        env={"BINGUX_TEST_TRAY_MENU_DELAY_MS": str(TRAY_MENU_DELAY_MS)},
+    )
     x, y = tray_icon(session)
     bar_idle(session)
     readings = open_many(session, x, y, escape(session))
