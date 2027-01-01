@@ -494,7 +494,23 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     done("system fonts");
     warm_other_scripts(&SharedFonts::new());
     done("other scripts");
+    release_free_memory();
 }
+
+/// Gives the allocator's free pages back to the kernel. The warm-up is the process's largest burst of short-lived allocations
+/// (parsing the catalogue, laying text out, reading font tables), made on a thread of its own: glibc keeps what that thread
+/// freed in its arena, resident, after the thread has ended, and a compositor with a plugin library for each surface has a
+/// warm-up thread for each. `malloc_trim` walks every arena of the process, so the last warm-up to end releases what all left.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn release_free_memory() {
+    // SAFETY: `malloc_trim` takes no pointer and may be called from any thread at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn release_free_memory() {}
 
 /// Lays `text` out in `size` and `weight` with `engine` and drops the paragraph: what the engine and the text libraries keep of it
 /// (the typeface of the style, its glyph caches, the libraries' tables) is what a later layout of the style does not make again.
