@@ -1,4 +1,4 @@
-//! The slide frame by frame on the animation clock's manual time: a frame is 1/60 s of motion whatever the machine is doing.
+//! The slide frame by frame on the test clock: a frame is 1/60 s of motion whatever the machine is doing.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -50,7 +50,6 @@ impl Component for Scene {
 fn scene() -> Snapshot {
     let mut shot = Snapshot::new(|| Scene.into(), (400.0, 200.0));
     shot.settle(Duration::from_millis(100));
-    shot.use_manual_time();
     shot
 }
 

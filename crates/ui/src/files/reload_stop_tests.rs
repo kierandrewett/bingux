@@ -158,6 +158,16 @@ fn shows(shot: &mut Snapshot, text: &str) -> bool {
         .any(|found| found.contains(text))
 }
 
+/// Steps the window until every text in `texts` is on show. A folder is read on a thread of its own, which the test clock
+/// does not move: a listing takes as many steps as the machine needs to give that thread the CPU, so a test waits for what
+/// it names and not for a span of the clock.
+fn until_shows(shot: &mut Snapshot, texts: &[&str], what: &str) {
+    let shown = shot.settle_until(Duration::from_secs(60), |shot| {
+        texts.iter().all(|text| shows(shot, text))
+    });
+    assert!(shown, "{what}");
+}
+
 fn key(shot: &mut Snapshot, key: NamedKey) {
     shot.key(Key::Named(key));
 }
@@ -166,12 +176,14 @@ fn key(shot: &mut Snapshot, key: NamedKey) {
 fn escape_while_a_re_read_is_going_stops_it_and_keeps_the_listing() {
     let slow = Slow::new("escape-keeps", false);
     let mut shot = open(&slow.root);
-    rest(&mut shot, 1200);
-    assert!(
-        shows(&mut shot, "alpha.txt") && shows(&mut shot, "beta.txt"),
-        "the folder is listed"
+    until_shows(
+        &mut shot,
+        &["alpha.txt", "beta.txt"],
+        "the folder is listed",
     );
-    assert_eq!(stop_button(&mut shot), None, "nothing is reading");
+    // The read that listed it ends on its thread, not on the clock.
+    let done = shot.settle_until(Duration::from_secs(60), |shot| stop_button(shot).is_none());
+    assert!(done, "nothing is reading");
 
     // From now on reading the folder stalls. F5 asks for a read.
     slow.stall();
@@ -206,8 +218,13 @@ fn escape_while_a_re_read_is_going_stops_it_and_keeps_the_listing() {
     // And F5 reads the folder again, now that nothing stalls it.
     slow.free();
     key(&mut shot, NamedKey::F5);
-    rest(&mut shot, 500);
-    assert_eq!(stop_button(&mut shot), None);
+    // The read runs on its own thread: wait for Stop to be gone, and at least as long as a read that is quick would take
+    // to show it.
+    let began = crate::clock::now();
+    let done = shot.settle_until(Duration::from_secs(60), |shot| {
+        crate::clock::elapsed(began) >= Duration::from_millis(500) && stop_button(shot).is_none()
+    });
+    assert!(done, "the read ended and Stop went");
     assert!(shows(&mut shot, "alpha.txt"));
 }
 
@@ -215,8 +232,7 @@ fn escape_while_a_re_read_is_going_stops_it_and_keeps_the_listing() {
 fn the_stop_button_stops_a_read_as_escape_does() {
     let slow = Slow::new("click-stops", false);
     let mut shot = open(&slow.root);
-    rest(&mut shot, 1200);
-    assert!(shows(&mut shot, "alpha.txt"));
+    until_shows(&mut shot, &["alpha.txt"], "the folder is listed");
     slow.stall();
     rest(&mut shot, 400);
     key(&mut shot, NamedKey::F5);
@@ -247,10 +263,10 @@ fn a_first_load_stopped_before_anything_came_in_says_so_and_reads_again_on_reque
     assert!(!shows(&mut shot, "alpha.txt"), "nothing has been read");
 
     key(&mut shot, NamedKey::Escape);
-    rest(&mut shot, 200);
-    assert!(
-        shows(&mut shot, "Loading stopped"),
-        "the empty folder says the load was stopped"
+    until_shows(
+        &mut shot,
+        &["Loading stopped"],
+        "the empty folder says the load was stopped",
     );
     assert!(!shows(&mut shot, "Folder is empty"));
     rest(&mut shot, 600);
@@ -258,10 +274,10 @@ fn a_first_load_stopped_before_anything_came_in_says_so_and_reads_again_on_reque
 
     slow.free();
     key(&mut shot, NamedKey::F5);
-    rest(&mut shot, 800);
-    assert!(
-        shows(&mut shot, "alpha.txt") && shows(&mut shot, "beta.txt"),
-        "the folder is read after all"
+    until_shows(
+        &mut shot,
+        &["alpha.txt", "beta.txt"],
+        "the folder is read after all",
     );
     assert!(!shows(&mut shot, "Loading stopped"));
 }
@@ -278,15 +294,14 @@ fn a_folder_that_opens_at_once_never_shows_stop() {
             "no flash of Stop while a quick folder loads"
         );
     }
-    assert!(shows(&mut shot, "alpha.txt"));
+    until_shows(&mut shot, &["alpha.txt"], "the folder is listed");
 }
 
 #[test]
 fn escape_with_no_read_going_does_nothing_to_the_listing() {
     let slow = Slow::new("idle-escape", false);
     let mut shot = open(&slow.root);
-    rest(&mut shot, 1200);
-    assert!(shows(&mut shot, "alpha.txt"));
+    until_shows(&mut shot, &["alpha.txt"], "the folder is listed");
     key(&mut shot, NamedKey::Escape);
     rest(&mut shot, 200);
     assert!(shows(&mut shot, "alpha.txt") && shows(&mut shot, "beta.txt"));

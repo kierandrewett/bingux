@@ -235,7 +235,7 @@ pub(crate) fn begin(dragged: &Entry, pointer: (f32, f32), press: (f32, f32)) {
     let session = Session {
         dragged: dragged.id,
         inside,
-        started: Instant::now(),
+        started: crate::clock::now(),
         poller: locator.map(poll),
         over: None,
     };
@@ -263,7 +263,7 @@ fn tick() -> bool {
                 session.inside,
                 learned,
                 session.over,
-                session.started.elapsed(),
+                crate::clock::elapsed(session.started),
             )
         })
     }) else {
@@ -370,7 +370,7 @@ fn clear_marker(over: Option<(WindowId, usize)>) {
 pub(crate) fn pointer_arrived() {
     let over = SESSION.with_borrow(|slot| {
         slot.as_ref()
-            .filter(|session| session.started.elapsed() >= SETTLE)
+            .filter(|session| crate::clock::elapsed(session.started) >= SETTLE)
             .map(|session| session.over)
     });
     if let Some(over) = over {

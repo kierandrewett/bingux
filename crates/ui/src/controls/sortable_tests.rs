@@ -234,20 +234,9 @@ fn grip(shot: &mut Snapshot, name: &str) -> Grip {
 }
 
 fn frames(shot: &mut Snapshot, count: u32) {
-    if shot.runner().animation_clock().is_manual() {
-        for _ in 0..count {
-            shot.frame(FRAME);
-        }
-    } else {
-        shot.runner().poll_n(FRAME, count);
+    for _ in 0..count {
+        shot.frame(FRAME);
     }
-}
-
-/// From here on [`frames`] are frames of 16 ms on the animation clock's manual time, whatever the load of the machine: a drag
-/// moves the row by the time since the last frame, so frames of the load's making are not the frames a test that reads each one
-/// is about.
-fn steady(shot: &mut Snapshot) {
-    shot.use_manual_time();
 }
 
 /// The accent drop line: a 2 px band wider than 100 px below the list's first row.
@@ -444,7 +433,6 @@ fn pull_down(
 #[test]
 fn a_dragged_row_lifts_follows_the_pointer_and_the_next_row_slides_up() {
     let (mut shot, log) = start(DESKTOP, false, 4);
-    steady(&mut shot);
     let home = label(&mut shot, "Sound").min_y();
     let next = label(&mut shot, "Network").min_y();
     let footer = label(&mut shot, AFTER).min_y();

@@ -1476,7 +1476,7 @@ fn selected(shot: &mut Snapshot) -> String {
         .unwrap_or_default()
 }
 
-/// Lets every motion of the strip end: 15 [`frame`]s are 240 ms of the manual time, longer than the 160 ms of a tab's motion,
+/// Lets every motion of the strip end: 15 [`frame`]s are 240 ms of the test clock, longer than the 160 ms of a tab's motion,
 /// whatever the machine does.
 fn rest(shot: &mut Snapshot) {
     for _ in 0..15 {
@@ -1490,10 +1490,10 @@ const STEP: Duration = Duration::from_millis(16);
 /// A slow animation clock: one [`slow_frame`] is 3.4 ms of motion, so the 160 ms motion of a tab takes about 50 frames. A
 /// tab's motion runs like this when the animation clock is slowed down.
 const SLOW: f32 = 0.1;
-/// The length of a [`slow_frame`] on the manual time.
+/// The length of a [`slow_frame`] on the test clock.
 const SLOW_STEP: Duration = Duration::from_millis(34);
 
-/// One frame of [`STEP`] on the manual time, whatever the load of the machine: a test that limits the size of a step needs the
+/// One frame of [`STEP`] on the test clock, whatever the load of the machine: a test that limits the size of a step needs the
 /// step not to be the load's.
 fn frame(shot: &mut Snapshot) {
     frame_of(shot, STEP);
@@ -1505,9 +1505,6 @@ fn slow_frame(shot: &mut Snapshot) {
 }
 
 fn frame_of(shot: &mut Snapshot, by: Duration) {
-    if !shot.runner().animation_clock().is_manual() {
-        shot.use_manual_time();
-    }
     shot.frame(by);
 }
 
@@ -2204,7 +2201,6 @@ fn closing_a_tab_with_its_button_shrinks_it_away_and_the_others_widen() {
     // The selected tab shows its close button.
     let close = close_buttons(&mut shot)[0];
     let before = named(&mut shot, "Tab")[1].width();
-    shot.use_manual_time();
     shot.click(
         close.min_x() + close.width() / 2.0,
         close.min_y() + close.height() / 2.0,
@@ -2243,7 +2239,6 @@ fn closing_a_tab_with_its_button_shrinks_it_away_and_the_others_widen() {
 fn a_closing_tab_shrinks_all_the_way_away_when_the_motion_runs_slower_than_the_wall_clock() {
     let mut shot = live(600.0);
     let close = close_buttons(&mut shot)[0];
-    shot.use_manual_time();
     shot.runner().animation_clock().set_speed(SLOW);
     shot.click(
         close.min_x() + close.width() / 2.0,
@@ -3099,7 +3094,7 @@ fn a_tab_let_go_beyond_the_threshold_in_one_move_is_torn_as_it_is_released() {
     // A frame of the strip is due by the time the pointer moves: the press armed
     // the frame clock, and a loaded machine is late to the next sync as a matter
     // of course. The tab must be torn by the release all the same.
-    std::thread::sleep(3 * crate::drag::FRAME);
+    shot.advance(3 * crate::drag::FRAME);
     move_and_release(&mut shot, far);
     rest(&mut shot);
     let log = host.log.borrow().clone();

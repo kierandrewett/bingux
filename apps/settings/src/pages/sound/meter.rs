@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::prelude::*;
 
@@ -205,7 +205,7 @@ async fn pace(mut sample: impl FnMut() -> f32, mut level: State<f32>, window: Pl
     let ticker = RenderingTicker::get();
     let mut shown = 0.0_f32;
     let mut target = 0.0_f32;
-    let mut last = Instant::now();
+    let mut last = bingux_ui::clock::now();
     loop {
         let quiet = shown <= 0.0 && target <= 0.0;
         if quiet {
@@ -214,7 +214,7 @@ async fn pace(mut sample: impl FnMut() -> f32, mut level: State<f32>, window: Pl
             window.request_redraw();
             ticker.tick().await;
         }
-        let now = Instant::now();
+        let now = bingux_ui::clock::now();
         let elapsed = now.duration_since(last);
         if !quiet && elapsed < FRAME {
             continue;

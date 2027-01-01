@@ -439,8 +439,12 @@ mod tests {
             .expect("index")
             .upsert([Document::new("m2").title("Mouse pointer")])
             .expect("upsert");
-        snap.settle(Duration::from_millis(400));
-        assert!(snap.click_text("Mouse pointer"));
+        // The update comes from the index's own thread, in real time: wait for the hit, not for a stretch of the test clock.
+        assert!(
+            snap.settle_until(Duration::from_secs(60), |snap| snap
+                .click_text("Mouse pointer")),
+            "the new document reaches the hook"
+        );
     }
 
     #[test]

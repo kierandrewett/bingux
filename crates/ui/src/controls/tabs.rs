@@ -193,7 +193,7 @@ const MARKER_LAYER: i16 = HELD_LAYER + 1;
 const ARMED_OPACITY: f32 = 0.7;
 
 /// The time on the animation clock since a strip mounted, which the rapid-closure widths are held and grown back by. It reads the
-/// same clock as every motion, so a slowed or manual clock moves it with them.
+/// same clock as every motion, so a slowed or test clock moves it with them.
 #[derive(Clone)]
 struct Since {
     clock: AnimationClock,
@@ -207,7 +207,7 @@ impl Since {
         Self { clock, at }
     }
 
-    fn elapsed(&self) -> Duration {
+    fn age(&self) -> Duration {
         self.clock.now().saturating_duration_since(self.at)
     }
 }
@@ -1501,7 +1501,7 @@ impl Component for TabStrip {
         let reaction = Duration::from_millis(tokens.motion(MOVE_MS));
         let held = rapid
             .borrow()
-            .tab_width(natural.tab, started.elapsed(), reaction);
+            .tab_width(natural.tab, started.age(), reaction);
         let fit = natural.held_at(geometry, held, effective, add);
         let content = geometry.content(effective, fit.tab).max(0.0);
         let range = (content - fit.region).max(0.0);
@@ -2198,7 +2198,7 @@ impl Component for TabStrip {
             let rapid = rapid.clone();
             let started = started.clone();
             move |_: Event<PointerEventData>| {
-                rapid.borrow_mut().pointer_in_strip(true, started.elapsed())
+                rapid.borrow_mut().pointer_in_strip(true, started.age())
             }
         };
         let leave = {
@@ -2209,7 +2209,7 @@ impl Component for TabStrip {
             let mut tick = tick;
             move |_: Event<PointerEventData>| {
                 env.pointer_gone();
-                let now = started.elapsed();
+                let now = started.age();
                 if !rapid.borrow().is_held() {
                     return;
                 }
@@ -2224,11 +2224,11 @@ impl Component for TabStrip {
                         // The widths are grown back `reaction` after the pointer left, on the animation clock: a frame comes
                         // until then, and one more to draw them settled.
                         let until = now + reaction;
-                        while started.elapsed() < until {
+                        while started.age() < until {
                             window.request_redraw();
                             ticker.tick().await;
                         }
-                        if rapid.borrow_mut().settle(started.elapsed(), reaction) {
+                        if rapid.borrow_mut().settle(started.age(), reaction) {
                             let next = tick.peek().wrapping_add(1);
                             tick.set(next);
                         }

@@ -1,7 +1,7 @@
 use std::{
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        Arc,
+        atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -10,13 +10,8 @@ use tracing::info;
 
 use crate::prelude::consume_root_context;
 
-/// Bingux patch: the clock reads real time (`REAL`) or, for a test, a time that only moves when [`AnimationClock::advance`] says so.
-const REAL: u64 = u64::MAX;
-
 struct Inner {
     speed: AtomicU32,
-    /// Nanoseconds on the manual clock, or [`REAL`].
-    manual: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -42,7 +37,6 @@ impl AnimationClock {
     pub fn new() -> Self {
         Self(Arc::new(Inner {
             speed: AtomicU32::new(Self::DEFAULT_SPEED.to_bits()),
-            manual: AtomicU64::new(REAL),
         }))
     }
 
@@ -76,44 +70,33 @@ impl AnimationClock {
         Duration::from_secs_f32(scaled_secs)
     }
 
-    /// Bingux patch: what time it is for the animations of this window: the system's, or the manual clock's. Every animation reads
-    /// its frames' times here, so a test that drives the manual clock sees the same motion whatever load the machine is under.
+    /// Bingux patch: what time it is for the animations of this window: [`crate::clock::now`], the one clock of the app, which
+    /// is the system's in a window and the test clock under a test. Every animation reads its frames' times here, so a test that
+    /// moves the test clock sees the same motion whatever load the machine is under.
     pub fn now(&self) -> Instant {
-        match self.0.manual.load(Ordering::Relaxed) {
-            REAL => Instant::now(),
-            nanoseconds => epoch() + Duration::from_nanos(nanoseconds),
+        crate::clock::now()
+    }
+
+    /// Bingux patch: puts the calling thread on the test clock for good, for a root that is driven outside a `Snapshot` (which
+    /// installs the test clock itself). The clock starts at the system's time of the first install, so an animation already
+    /// running sees no jump.
+    #[cfg(feature = "test-harness")]
+    pub fn use_manual_time(&self) {
+        std::mem::forget(crate::clock::test::install());
+    }
+
+    /// Bingux patch: whether the calling thread reads the test clock, which stands still until [`advance`](Self::advance) moves it.
+    #[cfg(feature = "test-harness")]
+    pub fn is_manual(&self) -> bool {
+        crate::clock::test::active()
+    }
+
+    /// Bingux patch: moves the test clock on by `by`, and wakes the timers that come due. Nothing moves on a thread that reads
+    /// the system's time.
+    #[cfg(feature = "test-harness")]
+    pub fn advance(&self, by: Duration) {
+        if crate::clock::test::active() {
+            crate::clock::test::advance(by);
         }
     }
-
-    /// Bingux patch: stops reading the system's time. From now on [`now`](Self::now) is where [`advance`](Self::advance) puts it;
-    /// it starts at the system's time of this call, so an animation already running sees no jump.
-    pub fn use_manual_time(&self) {
-        let now = Instant::now().saturating_duration_since(epoch());
-        let nanoseconds = u64::try_from(now.as_nanos()).unwrap_or(u64::MAX - 1);
-        self.0
-            .manual
-            .store(nanoseconds.min(REAL - 1), Ordering::Relaxed);
-    }
-
-    /// Bingux patch: whether the clock stands still until [`advance`](Self::advance) moves it.
-    pub fn is_manual(&self) -> bool {
-        self.0.manual.load(Ordering::Relaxed) != REAL
-    }
-
-    /// Bingux patch: moves the manual clock on by `by`. Nothing happens on a clock that reads the system's time.
-    pub fn advance(&self, by: Duration) {
-        let nanoseconds = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX - 1);
-        let _ = self
-            .0
-            .manual
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |now| {
-                (now != REAL).then(|| now.saturating_add(nanoseconds).min(REAL - 1))
-            });
-    }
-}
-
-/// Where the manual clock's zero is: the first time anything asked.
-fn epoch() -> Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
 }

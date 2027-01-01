@@ -2213,9 +2213,8 @@ fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
 }
 
 /// How far the history's list has gone, as a share of where one wheel notch takes it, after each 16 ms step of the animation clock,
-/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of real time, and a motion plays the time
-/// between two ticks with no cap, so on a loaded machine `hi` is the real time since the notch, a tenth of it: the list is never
-/// ahead of that, and a step that took a second of real time still leaves it on its way.
+/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of the test clock, and a motion plays the time
+/// between two ticks with no cap, so `hi` is the test clock's time since the notch, a tenth of it: the list is never ahead of that.
 fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     const SPEED: f32 = 0.1;
     let mut shot = render(
@@ -2231,7 +2230,7 @@ fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     let start = top(&mut shot);
     let at = (M + 100.0) * shot.scale;
     // A notched wheel (`Line`) glides; the harness's own `scroll` is a touchpad's pixel delta, which jumps.
-    let began = std::time::Instant::now();
+    let began = crate::clock::now();
     shot.shot.platform_event(PlatformEvent::Wheel {
         name: WheelEventName::Wheel,
         scroll: CursorPoint::new(0.0, -100.0),
@@ -2242,7 +2241,10 @@ fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     for _ in 0..24 {
         shot.shot.settle(Duration::from_millis(16));
         let y = top(&mut shot);
-        moved.push((start - y, began.elapsed().as_secs_f32() * 1000.0 * SPEED));
+        moved.push((
+            start - y,
+            crate::clock::elapsed(began).as_secs_f32() * 1000.0 * SPEED,
+        ));
     }
     shot.shot.settle(Duration::from_millis(3000));
     let end = start - top(&mut shot);

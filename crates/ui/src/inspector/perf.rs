@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::prelude::*;
 use freya_winit::plugins::PluginEvent;
@@ -170,7 +170,7 @@ pub fn on_event(id: InstanceId, event: &PluginEvent<'_>, history: &mut FrameHist
         PluginEvent::AfterRedraw { .. } => {
             let now = perf_sample::now_ns();
             if let Some(ns) = write(id, |r| r.end_frame(now)) {
-                history.record_frame(Instant::now(), Duration::from_nanos(ns), &[]);
+                history.record_frame(crate::clock::now(), Duration::from_nanos(ns), &[]);
             }
             // The sampler stops itself when its buffer fills; keep the tab in step.
             if is_recording(id) && !perf_sample::is_active() {

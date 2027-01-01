@@ -3,6 +3,14 @@ use std::time::Duration;
 /// Waits for the given duration.
 #[cfg(not(target_os = "emscripten"))]
 pub async fn timer(duration: Duration) {
+    // Bingux patch: a test that installed the test clock moves its timers by moving the clock.
+    #[cfg(feature = "test-harness")]
+    {
+        if let Some(wait) = crate::clock::test::timer(duration) {
+            wait.await;
+            return;
+        }
+    }
     async_io::Timer::after(duration).await;
 }
 

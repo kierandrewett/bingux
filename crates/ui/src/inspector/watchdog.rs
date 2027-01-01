@@ -149,9 +149,9 @@ fn capture(tid: c_int) -> Vec<usize> {
     READY.store(false, Ordering::Release);
     // SAFETY: tgkill to a thread of this process.
     unsafe { libc::syscall(libc::SYS_tgkill, libc::getpid(), tid, libc::SIGUSR2) };
-    let until = Instant::now() + Duration::from_millis(20);
+    let until = crate::clock::real_now() + Duration::from_millis(20);
     while !READY.load(Ordering::Acquire) {
-        if Instant::now() > until {
+        if crate::clock::real_now() > until {
             return Vec::new();
         }
         std::thread::sleep(Duration::from_micros(200));
@@ -207,7 +207,7 @@ fn active_ms(since: Instant, wait_at_start: u64, tid: c_int) -> u64 {
     let waited = queue_wait_ns(tid)
         .unwrap_or(wait_at_start)
         .saturating_sub(wait_at_start);
-    let total = since.elapsed().as_nanos() as u64;
+    let total = crate::clock::real_elapsed(since).as_nanos() as u64;
     total.saturating_sub(waited) / 1_000_000
 }
 
@@ -245,7 +245,7 @@ fn monitor(tid: c_int, config: &'static Config) {
         }
         let since = *busy_since.get_or_insert_with(|| {
             wait_at_start = queue_wait_ns(tid).unwrap_or(0);
-            Instant::now()
+            crate::clock::real_now()
         });
         let over = active_ms(since, wait_at_start, tid) / config.threshold.as_millis() as u64;
         if over > u64::from(reported) && reported < 4 {

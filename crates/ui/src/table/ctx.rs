@@ -331,7 +331,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Ctx<T, K> {
     /// The press on a row finished: a second one in a beat on the same row
     /// activates it.
     pub fn press_done(&self, display: usize, held: Modifiers) {
-        let now = Instant::now();
+        let now = crate::clock::now();
         let double = matches!(
             self.last_press.get(),
             Some((at, row)) if row == display && now.duration_since(at) < DOUBLE_PRESS
@@ -746,7 +746,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Ctx<T, K> {
     fn typed_text(&self) -> String {
         let typed = self.typed.borrow();
         match typed.1 {
-            Some(at) if at.elapsed() < TYPE_AHEAD => typed.0.clone(),
+            Some(at) if crate::clock::elapsed(at) < TYPE_AHEAD => typed.0.clone(),
             _ => String::new(),
         }
     }
@@ -760,7 +760,7 @@ impl<T: 'static, K: Clone + Eq + Hash + 'static> Ctx<T, K> {
         let mut typed = self.typed_text();
         let fresh = typed.is_empty();
         typed.push_str(text);
-        *self.typed.borrow_mut() = (typed.clone(), Some(Instant::now()));
+        *self.typed.borrow_mut() = (typed.clone(), Some(crate::clock::now()));
         let from = cursor
             .row
             .map_or(0, |row| if fresh { row + 1 } else { row });
