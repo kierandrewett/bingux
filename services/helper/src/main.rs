@@ -6,15 +6,22 @@
 //! This binary replaces the Python helpers in `shell/bingux`, one at a time;
 //! see TODO.md ("Shell maintenance").
 
+mod launch_application;
+mod preview_document;
+mod process;
 mod process_action;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: bingux-helper <helper> [arguments]\nhelpers: process-action";
+const USAGE: &str = "usage: bingux-helper <helper> [arguments]\nhelpers: launch-application, preview-document, process-action";
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
     let result = match arguments.next().as_deref() {
+        // Its own exit status and output: the launcher reports failures as `BINGUX_LAUNCH_ERROR` lines.
+        Some("launch-application") => return launch_application::run(arguments.collect()),
+        // Prints one JSON answer (or serves lines of them) and exits 0: what went wrong is in the JSON.
+        Some("preview-document") => return preview_document::run(arguments.collect()),
         Some("process-action") => process_action::run(arguments.collect()),
         Some("--help" | "-h") => {
             println!("{USAGE}");

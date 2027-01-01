@@ -11,6 +11,7 @@ user presses Retry). Shell messages never use private popups.
 import argparse
 import html
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -62,7 +63,12 @@ def notify(payload):
             loop.quit()
         elif value == "retry" and retry:
             subprocess.Popen(
-                [sys.executable, str(Path(__file__).with_name("launch-application.py")), "--notify-errors", retry],
+                [
+                    os.environ.get("BINGUX_HELPER_BIN") or "bingux-helper",
+                    "launch-application",
+                    "--notify-errors",
+                    retry,
+                ],
                 start_new_session=True,
             )
             loop.quit()

@@ -243,6 +243,22 @@ impl Lock {
         }
     }
 
+    /// The status daemon's feed said something at `now_ms`. A record says whether the desktop state is available and lists the
+    /// layouts if it is; a feed that went quiet takes the selector with it, as the pill (`Metrics.qml`: `desktopStateAvailable`
+    /// needs `available`).
+    fn on_statusd(&mut self, message: FeedMessage, now_ms: i64) {
+        self.layouts = match &message {
+            FeedMessage::Record(record) => record.layouts.clone(),
+            FeedMessage::Down => None,
+        };
+        self.metrics.apply(message, &mut self.last_sampled, now_ms);
+    }
+
+    /// The tick that keeps a quiet feed's graphs sliding.
+    fn on_tick(&mut self, now_ms: i64) {
+        self.metrics.advance(now_ms);
+    }
+
     /// The bar: the system monitors while the status daemon's feed is fresh, the date and the time of the clock pill (`ddd d MMM`
     /// and `hh:mm`, never 12 hour), the keyboard layouts and the cluster.
     fn bar(&self, now: Moment) -> BarView {
@@ -640,18 +656,9 @@ impl LockApp for Lock {
                 self.feed(Event::Biometrics { fingerprint, face }, control)
             }
             Msg::Indicators(icons) => self.indicators = icons,
-            Msg::Statusd(message) => {
-                // A record says whether the desktop state is available and lists the layouts if it is; a feed that went quiet
-                // takes the selector with it, as the pill (`Metrics.qml`: `desktopStateAvailable` needs `available`).
-                self.layouts = match &message {
-                    FeedMessage::Record(record) => record.layouts.clone(),
-                    FeedMessage::Down => None,
-                };
-                self.metrics
-                    .apply(message, &mut self.last_sampled, statusd::now_ms());
-            }
+            Msg::Statusd(message) => self.on_statusd(message, statusd::now_ms()),
             Msg::Tick => {
-                self.metrics.advance(statusd::now_ms());
+                self.on_tick(statusd::now_ms());
                 control.after(statusd::TICK, Msg::Tick);
             }
             Msg::LayoutChosen(index) => self.choose_layout(index, control),
@@ -720,6 +727,13 @@ mod tests {
         FeedMessage::Record(Box::new(parse(RECORD).expect("a record")))
     }
 
+    /// The record of the next sample.
+    fn next_record() -> FeedMessage {
+        FeedMessage::Record(Box::new(
+            parse(&RECORD.replace("\"sampledAtMs\":1", "\"sampledAtMs\":2")).expect("a record"),
+        ))
+    }
+
     #[test]
     fn the_bar_has_no_monitor_pill_until_the_feed_has_a_record() {
         let lock = lock();
@@ -731,11 +745,7 @@ mod tests {
     #[test]
     fn a_record_gives_the_pill_its_readings_and_the_selector_its_layouts() {
         let mut lock = lock();
-        lock.layouts = match &record() {
-            FeedMessage::Record(record) => record.layouts.clone(),
-            FeedMessage::Down => None,
-        };
-        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        lock.on_statusd(record(), 5_000);
         let bar = lock.bar(Moment::now());
         let readouts = bar.metrics.expect("the pill");
         let shown: Vec<(&str, &str)> = readouts
@@ -747,20 +757,25 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_that_went_quiet_takes_the_pill_away() {
+    fn a_feed_that_went_quiet_takes_the_pill_and_the_selector_away_and_a_record_brings_them_back() {
         let mut lock = lock();
-        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        lock.on_statusd(record(), 5_000);
         assert!(lock.bar(Moment::now()).metrics.is_some());
-        lock.metrics
-            .apply(FeedMessage::Down, &mut lock.last_sampled, 11_000);
-        assert_eq!(lock.bar(Moment::now()).metrics, None);
+        lock.on_statusd(FeedMessage::Down, 11_000);
+        let bar = lock.bar(Moment::now());
+        assert_eq!(bar.metrics, None);
+        assert_eq!(bar.keyboard, None);
+        lock.on_statusd(next_record(), 13_000);
+        let bar = lock.bar(Moment::now());
+        assert!(bar.metrics.is_some());
+        assert!(bar.keyboard.is_some());
     }
 
     #[test]
     fn the_tick_moves_the_end_of_the_graphs() {
         let mut lock = lock();
-        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
-        assert!(lock.metrics.advance(7_000));
+        lock.on_statusd(record(), 5_000);
+        lock.on_tick(7_000);
         let readouts = lock.bar(Moment::now()).metrics.expect("the pill");
         assert_eq!(readouts[0].end, 7_000.0);
     }

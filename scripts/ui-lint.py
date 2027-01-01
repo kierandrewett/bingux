@@ -389,6 +389,7 @@ BLOCKING_ALLOWED: dict[str, str] = {
     "crates/ui/src/files/place_tests.rs": "test fixtures: two temporary folders written before the headless window mounts, no window thread",
     "crates/ui/src/files/search_tests.rs": "test fixtures: a folder tree written before the headless window mounts, no window thread",
     "crates/ui/src/files/preview_step_tests.rs": "test fixtures: a folder of small files written before the headless window mounts, no window thread",
+    "crates/ui/src/files/desktop_pixels_tests.rs": "test: waits real time, a frame at a time, for the icons a worker rasterises before it compares the two pictures; headless runner, no window thread",
     "crates/ui/src/files/colour_tests.rs": "test: writes the tones JSON to a path the test run names (BINGUX_COLOUR_TONES), no window thread",
     "crates/ui/src/motion_stress/mod.rs": "test rig (cfg(test)): waits a frame of real time per step so timers that count real time run, headless runner, no window thread",
     "crates/ui/src/files/file_icon_surfaces.rs": 'test (cfg(all(test, feature = "testing"))): deletes the probe PNG it wrote to a path of its own, headless runner, no window thread',

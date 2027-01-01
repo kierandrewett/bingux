@@ -9,9 +9,8 @@ mod support;
 
 use std::time::Duration;
 
-use bingux_shell_host::Nid;
 use bingux_shell_host::dock_edge::Edge;
-use bingux_shell_host::inset::Insets;
+use bingux_shell_host::{Insets, Nid};
 use bingux_shell_osd::Osd;
 use bingux_shell_osd::state::Targets;
 use bingux_ui::desktop::OsdReading;
@@ -557,40 +556,101 @@ fn width_settles_at(rig: &mut Rig, node: Nid, width: f64) -> f64 {
     rig.comp.number(node.0, "width")
 }
 
-/// A removed output no longer narrows the card, and a card on show follows an output that changes its mode: the width is the
-/// narrowest of the outputs there are now, not of every output the plugin ever saw.
+/// The width is each output's own: a narrow output's card is cut to what that output leaves, a mode change re-fits it with no new
+/// card, and a removed output narrows nothing (`OsdSurface.qml:22-25`: `availableWidth` is read per output window).
 #[test]
-fn the_card_width_follows_the_outputs_there_are() {
+fn the_card_width_is_each_outputs_own_and_follows_its_mode() {
     let mut rig = Rig::new(&[
         (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
-        (TWO, "", (1920.0, 0.0, 300.0, 600.0), 1.0),
+        (TWO, "HDMI-A-1", (1920.0, 0.0, 300.0, 600.0), 1.0),
     ]);
     let osd = setup(&mut rig);
     let wide = rig.node("bingux-osd DP-1");
-    osd.show(0, Targets::All, volume(0.5), rig.now);
+    let narrow = rig.node("bingux-osd HDMI-A-1");
+    assert_eq!(rig.comp.number(wide.0, "width"), 360.0);
     assert_eq!(
-        width_settles_at(&mut rig, wide, 268.0),
+        width_settles_at(&mut rig, narrow, 268.0),
         268.0,
-        "the narrow output (which names no connector) sets the width"
+        "the narrow output cuts only its own card"
     );
-    // The narrow output widens: the card on show follows, with no new card.
+    // The narrow output widens: its card follows, with no new card.
     rig.comp
         .external_set(TWO, "width", MirrorValue::Double(1280.0));
     assert_eq!(
-        width_settles_at(&mut rig, wide, 360.0),
+        width_settles_at(&mut rig, narrow, 360.0),
         360.0,
         "a mode change re-fits"
     );
-    // The output narrows again and then goes: nothing remembers it.
+    // The output narrows again: the other output's card is as it was.
     rig.comp
         .external_set(TWO, "width", MirrorValue::Double(300.0));
-    assert_eq!(width_settles_at(&mut rig, wide, 268.0), 268.0);
+    assert_eq!(width_settles_at(&mut rig, narrow, 268.0), 268.0);
+    assert_eq!(rig.comp.number(wide.0, "width"), 360.0);
+    // It goes: nothing remembers it.
     rig.comp.destroy(TWO);
     rig.turn();
     osd.show(0, Targets::All, volume(0.6), rig.now);
-    assert_eq!(
-        width_settles_at(&mut rig, wide, 360.0),
-        360.0,
-        "the removed output no longer narrows the card"
+    assert_eq!(width_settles_at(&mut rig, wide, 360.0), 360.0);
+}
+
+/// `OsdSurface.qml:22-25`: a sidebar on an output covers part of it, and the card there is centred in what it leaves and no wider
+/// than that less a padding unit at each side; another output's card does not move. Contract of `set_output_insets`, which the
+/// sidebar sets and clears.
+#[test]
+fn an_output_inset_moves_and_narrows_the_card_on_that_output_only() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    osd.show(0, Targets::All, volume(0.5), rig.now);
+    let (first, second) = (rig.node("bingux-osd DP-1"), rig.node("bingux-osd HDMI-A-1"));
+    width_settles_at(&mut rig, first, 360.0);
+    let rect = |rig: &Rig, node: Nid| {
+        (
+            rig.comp.number(node.0, "x"),
+            rig.comp.number(node.0, "width"),
+        )
+    };
+    assert_eq!(rect(&rig, first), (780.0, 360.0));
+    let before = rect(&rig, second);
+
+    // A sidebar of 576 on the right: the card is centred in the 1344 that are left.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            right: 576,
+            ..Insets::default()
+        },
     );
+    rig.turn();
+    assert_eq!(rect(&rig, first), (492.0, 360.0));
+    assert_eq!(rect(&rig, second), before, "another output is not covered");
+
+    // On the left it moves the other way.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            left: 300,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect(&rig, first), (300.0 + (1620.0 - 360.0) / 2.0, 360.0));
+
+    // A sidebar that leaves 320: the card is 288 wide in what is left.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            right: 1600,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect(&rig, first), (16.0, 288.0));
+
+    // It goes: the card is centred on the output again.
+    rig.shell
+        .handle()
+        .set_output_insets("DP-1", Insets::default());
+    rig.turn();
+    assert_eq!(rect(&rig, first), (780.0, 360.0));
+    assert_eq!(rig.warnings(), Vec::<String>::new());
 }

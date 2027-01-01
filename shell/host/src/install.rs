@@ -7,8 +7,8 @@
 //! program says the prefix (`prefix "/usr"`; the installer writes the install's own), and [`init`] reads it. One rule for every
 //! plugin:
 //!
-//! - a variable (`BINGUX_SETTINGS_BIN`, `BINGUX_AUDIO_METER`, `BINGUX_HELPER_BIN`, `BINGUX_HELPER_DIR`) names the program or
-//!   folder when it is set and not empty: an override for tests and development;
+//! - a variable (`BINGUX_SETTINGS_BIN`, `BINGUX_AUDIO_METER`, `BINGUX_HELPER_BIN`) names the program
+//!   when it is set and not empty: an override for tests and development;
 //! - else the copy under the block's `prefix`, when there is one (`<prefix>/bin/NAME` for a command, `<prefix>/libexec/bingux/NAME`
 //!   for a private program such as `bingux-shell-client`);
 //! - else the bare name, which `PATH` resolves (a block with no `prefix`, as in a build folder's own config).
@@ -17,9 +17,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use gnoblin::Gnoblin;
-
-/// The folder under `<prefix>` that holds the Python helpers (`preview-document.py`, `launch-application.py`).
-const HELPERS: &str = "libexec/bingux/shell";
 
 /// The folder under `<prefix>` that holds the private programs (`bingux-shell-client`, `bingux-image-clipboard`).
 const LIBEXEC: &str = "libexec/bingux";
@@ -86,23 +83,9 @@ impl Install {
         }
         name.to_owned()
     }
-
-    /// The folder of the Python helpers: `BINGUX_HELPER_DIR` when set, else `<prefix>/libexec/bingux/shell` when it exists.
-    #[must_use]
-    pub fn helper_dir(&self) -> Option<String> {
-        self.helper_dir_with(std::env::var("BINGUX_HELPER_DIR").ok())
-    }
-
-    fn helper_dir_with(&self, set: Option<String>) -> Option<String> {
-        if let Some(dir) = set.filter(|dir| !dir.is_empty()) {
-            return Some(dir);
-        }
-        let dir = self.prefix.as_ref()?.join(HELPERS);
-        dir.is_dir().then(|| dir.to_string_lossy().into_owned())
-    }
 }
 
-/// Reads `prefix` from the plugin's own block in `config.kdl` and keeps it for [`program`] and [`helper_dir`]. A plugin's `run`
+/// Reads `prefix` from the plugin's own block in `config.kdl` and keeps it for [`program`] and [`libexec_program`]. A plugin's `run`
 /// calls it before it makes anything that starts a program, and [`start`](crate::start) calls it too; the first call decides. A
 /// block with no `prefix`, or one the plugin cannot read, leaves the lookups to the variables and `PATH`.
 pub fn init(g: &Gnoblin) {
@@ -146,12 +129,6 @@ pub fn libexec_program(var: &str, name: &str) -> String {
     current().libexec(var, name)
 }
 
-/// The folder of the Python helpers for this plugin: see [`Install::helper_dir`].
-#[must_use]
-pub fn helper_dir() -> Option<String> {
-    current().helper_dir()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,7 +137,6 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("bingux-install-{name}-{}", std::process::id()));
         std::fs::create_dir_all(root.join("bin")).expect("bin");
-        std::fs::create_dir_all(root.join(HELPERS)).expect("helpers");
         std::fs::write(root.join("bin/bingux-settings"), "").expect("program");
         let install = Install::from_prefix(&root.to_string_lossy());
         (root, install)
@@ -231,19 +207,6 @@ mod tests {
             Install::default().libexec_with(None, "bingux-shell-client"),
             "bingux-shell-client"
         );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn the_helper_folder_is_the_variable_then_the_installed_one() {
-        let (root, install) = install_in("helpers");
-        let installed = root.join(HELPERS).to_string_lossy().into_owned();
-        assert_eq!(
-            install.helper_dir_with(Some("/dev/helpers".into())),
-            Some("/dev/helpers".into())
-        );
-        assert_eq!(install.helper_dir_with(None), Some(installed));
-        assert_eq!(Install::default().helper_dir_with(None), None);
         let _ = std::fs::remove_dir_all(root);
     }
 

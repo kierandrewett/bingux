@@ -165,14 +165,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
     let early = Early::new(late.clone());
     let daemon = Daemon::connect(config.socket.clone(), late.clone());
     let feedback = Feedback::start(late.clone(), true);
-    let preview = Controller::new(
-        block
-            .get("helper-dir")
-            .ok()
-            .flatten()
-            .and_then(|node| node.string().ok()),
-        late.clone(),
-    );
+    let preview = Controller::new(late.clone());
     let thumbs = Thumbs::start(late.clone(), thumbs::desktop());
     let host = g.host().clone();
     let events_g = g.clone();
@@ -344,7 +337,7 @@ pub fn install<S: Stage>(
     let workers = Workers {
         daemon,
         feedback: Feedback::start(late.clone(), false),
-        preview: Controller::new(None, late.clone()),
+        preview: Controller::new(late.clone()),
         thumbs: Thumbs::start(late.clone(), resolver),
     };
     let core = Core::new(

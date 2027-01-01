@@ -187,6 +187,7 @@ mod stacking {
             contexts: ContextSnapshot::default(),
             origin: (0.0, 0.0),
             on_event: Rc::new(|_| {}),
+            keyboard: true,
             gutter: 0.0,
             window: None,
         })

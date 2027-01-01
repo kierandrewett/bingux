@@ -1215,6 +1215,7 @@ mod desk_menu {
     #[derive(Clone)]
     struct DeskPage {
         log: Log,
+        passive: bool,
     }
 
     impl PartialEq for DeskPage {
@@ -1249,6 +1250,7 @@ mod desk_menu {
             let _ = use_tokens();
             let overlays = use_overlays();
             let log = self.log.clone();
+            let passive = self.passive;
             rect()
                 .expanded()
                 .on_pointer_down(move |event: Event<PointerEventData>| {
@@ -1262,7 +1264,11 @@ mod desk_menu {
                     let at = event.global_location();
                     overlays.show_desk_menu(
                         DeskMenuAt::Desktop((at.x as f32, at.y as f32)),
-                        menu(&log),
+                        if passive {
+                            menu(&log).passive()
+                        } else {
+                            menu(&log)
+                        },
                     );
                 })
         }
@@ -1297,9 +1303,17 @@ mod desk_menu {
 
     /// The opener is a root of `size` and the right click is at `at` in it.
     fn open_in(size: (f32, f32), at: (f32, f32), scale: f64) -> Open {
+        open_with(size, at, scale, false)
+    }
+
+    /// As [`open_in`], the menu being [passive](crate::desktop::DeskMenu::passive) or not.
+    fn open_with(size: (f32, f32), at: (f32, f32), scale: f64, passive: bool) -> Open {
         let host = Rc::new(TestHost::default());
         let log = Log::default();
-        let page = DeskPage { log: log.clone() };
+        let page = DeskPage {
+            log: log.clone(),
+            passive,
+        };
         let mut root = EmbedRoot::new(
             move || page.clone().into_element(),
             size,
@@ -1424,6 +1438,22 @@ mod desk_menu {
                 assert_eq!(*size, 14, "{row:?} at {scale}x");
             }
         }
+    }
+
+    /// A menu that is only shown (`DeskMenu::passive`) takes no keyboard: its root does not ask for it, and the popup the host is
+    /// asked for says so, where a menu that is not passive does both.
+    #[test]
+    fn a_passive_menu_takes_no_keyboard_where_another_menu_takes_it() {
+        let taken = open();
+        assert!(taken.root.wants_keyboard());
+        assert!(taken.host.asked.borrow()[0].1.takes_keyboard());
+        let shown = open_with((800.0, 600.0), (300.0, 200.0), 1.0, true);
+        assert!(shown.root.menus_open(), "the menu is up");
+        assert!(
+            !shown.root.wants_keyboard(),
+            "and the root does not want the keyboard for it"
+        );
+        assert!(!shown.host.asked.borrow()[0].1.takes_keyboard());
     }
 
     /// The same for a root the host makes as a surface: a 220 px wide one draws 14 px text.

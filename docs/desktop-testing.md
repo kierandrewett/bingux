@@ -85,14 +85,16 @@ holds its PID, `session.leftover_report` describes it, and the session fixtures 
 fails the test with that report. `session/test_teardown.py` stops clients in each of these ways and checks both
 outcomes.
 
-Every process the harness starts dies with its test (`bxdesktop/procguard.py`). A process is started with `procguard.popen`, which
-puts it in its own process group, asks the kernel to kill it when the test process dies (`prctl(PR_SET_PDEATHSIG)` in the child, so
-a pytest killed by `SIGKILL` or a timeout takes its loaders and helpers with it) and lists it for an exit hook; the code that started
-it ends it in a `finally` with `procguard.terminate` or `terminate_all`, which signal the whole group (a stopped program is woken
-first, one that ignores `SIGTERM` is killed after a grace). The kernel's signal follows the thread that started the child and is not
-inherited by a child's own children, so a shell loop that runs `dd` writes `procguard.DIE_WITH_PARENT_PREFIX` before it. The load
-generators (`load.ColdBusyMachine`, `load.CpuLoad`) end with their `with` block, with a block that raised, and with a start that
-failed half way. `fast/test_procguard.py` kills a stand-in for the test process and checks that nothing it started is left.
+Every process the harness starts dies with its test (`bxdesktop/procguard.py`). A process is started with `procguard.popen`, which puts
+it in its own process group, asks the kernel to kill it when the test process dies (`prctl(PR_SET_PDEATHSIG)` in the child, so a pytest
+killed by `SIGKILL` or a timeout takes its loaders and helpers with it) and lists it for an exit hook; the code that started it ends it
+in a `finally` with `procguard.terminate` or `terminate_all`, which signal the whole group (a stopped program is woken first, one that
+ignores `SIGTERM` is killed after a grace, and the call returns once the group is empty). The kernel's signal follows the thread that
+started the child and is not inherited by a child's own children, so a shell loop that runs `dd` writes
+`procguard.DIE_WITH_PARENT_PREFIX` before it (the prefix also checks that the shell is still the parent once the signal is set, because
+a shell that died first never sends it). The load generators (`load.ColdBusyMachine`, `load.CpuLoad`) end with their `with` block, with
+a block that raised, and with a start that failed half way. `fast/test_procguard.py` kills a stand-in for the test process and checks
+that nothing it started is left.
 
 ## How Gnoblin runs
 
@@ -794,7 +796,7 @@ differ by a few levels), and do not take a colour seen through the glass for the
 behind the switcher's strip is tinted, not painted over). Find a card by what differs from the screen before it came, tell the
 shadow (the old colour scaled down) from the card, and read a card's text, which is light on both.
 
-Three things the harness has learned the hard way, the first two handled in `Session` and worth knowing:
+Four things the harness has learned the hard way, the first two handled in `Session` and worth knowing:
 
 - Mutter drops the first few key events of a new RemoteDesktop session. The harness sends four harmless Shift taps
   before it hands over.
@@ -804,7 +806,7 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   the first capture of a frame that changed (the GLES renderer's copy). A duration taken between the return of the first capture
   that has the card and the return of the first that has not measured up to 0.4 s less than what was on screen. A test of how long something
   is on show, or how soon it comes up, takes captures of its region back to back from a loop inside the session that stamps each
-  with its start and end (`Watch` in `session/test_osd.py`), and reasons with the bounds those stamps give: it was on show at
+  with its start and end (`Watch` in `bxdesktop/watch.py`), and reasons with the bounds those stamps give: it was on show at
   least from the end of the first capture that has it to the start of the last, and at most from the start of the capture before
   to the end of the first without it. A motion of a few hundred milliseconds (a window going into the dock) is too short for
   `grim` at all: `frame_recorder()` is a client in the session that asks the compositor for its latest frame again and again
@@ -815,6 +817,10 @@ Three things the harness has learned the hard way, the first two handled in `Ses
   (`session/test_window_state.py`, `seen_in_time`). The same recording holds the first frames of a new window to the place it
   stays at (`shown_where_it_stays`): a frame part of the way through the fade in is read with the difference that counts scaled
   by how much of itself the window shows, so a faint window at its place and a whole one are the same box.
+- An effect shorter than a capture (260 ms against a `grim` run of 100 ms or more) is not caught by counting the frames taken in a
+  fixed window: how many fall inside it depends on how busy the machine is. `Session.frames_around(action, seconds)` takes frames
+  from several threads that start apart, and a test that needs a frame of the effect plays it again until one has it
+  (`LAUNCH_ATTEMPTS` in `session/test_search.py`).
 
 A card is right in a frame only when the picture on its node was drawn for the node's size, because the compositor stretches a
 picture over its node. Two switches let a test see that. With `BINGUX_SHELL_PROBE=1` the host stamps four pixels near the top left
