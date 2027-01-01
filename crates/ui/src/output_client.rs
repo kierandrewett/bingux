@@ -404,7 +404,7 @@ pub(crate) fn run_role<R: Role>(
     while !core.exit {
         let wait = core
             .next_frame()
-            .map(|at| at.saturating_duration_since(Instant::now()));
+            .map(|at| at.saturating_duration_since(crate::clock::real_now()));
         event_loop
             .dispatch(wait, &mut core)
             .map_err(|error| fail("the event loop", error))?;
@@ -582,12 +582,12 @@ impl<R: Role> Core<R> {
     pub(crate) fn configured(&mut self, index: usize, size: (u32, u32)) {
         self.faces[index].size = size;
         self.prepare(index);
-        self.draw(index, Instant::now());
+        self.draw(index, crate::clock::real_now());
     }
 
     /// Ticks every root and sends the frames that changed.
     pub(crate) fn draw_all(&mut self) {
-        let now = Instant::now();
+        let now = crate::clock::real_now();
         for index in 0..self.faces.len() {
             self.draw(index, now);
         }

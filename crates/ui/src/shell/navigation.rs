@@ -1195,7 +1195,7 @@ impl Component for NavigationSplitView {
 
         // The back swipe.
         let gesture = use_hook(|| Rc::new(RefCell::new(BackGesture::default())));
-        // The gesture's clock is the animation clock's, so a swipe that a test drives on the manual time has the speed the frames say.
+        // The gesture's clock is the animation clock's, so a swipe that a test drives on the test clock has the speed the frames say.
         let clock = use_hook(crate::drag::clock_now);
         let mut redraw = use_state(|| 0u32);
         let _ = redraw();

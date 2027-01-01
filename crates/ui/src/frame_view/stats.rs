@@ -98,7 +98,7 @@ fn stats() -> &'static Stats {
             last_arrival: None,
             last_shown: None,
             input_at: None,
-            printed: Instant::now(),
+            printed: crate::clock::real_now(),
             presented: 0,
         }),
         dropped: AtomicU64::new(0),
@@ -119,7 +119,7 @@ pub fn arrived() {
     if !enabled() {
         return;
     }
-    let now = Instant::now();
+    let now = crate::clock::real_now();
     with(|state| {
         if let Some(last) = state.last_arrival.replace(now) {
             state.arrival.0.push(ms(now - last));
@@ -140,7 +140,7 @@ pub(crate) fn input() {
         return;
     }
     with(|state| {
-        state.input_at.get_or_insert_with(Instant::now);
+        state.input_at.get_or_insert_with(crate::clock::real_now);
     });
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn shown() {
     if !enabled() {
         return;
     }
-    let now = Instant::now();
+    let now = crate::clock::real_now();
     with(|state| {
         state.presented += 1;
         if let Some(last) = state.last_shown.replace(now) {

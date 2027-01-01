@@ -389,7 +389,7 @@ pub fn apply(
             let mut state = state.borrow_mut();
             // `step` counts detents; the axes' own pixels are put back below.
             state.px_per_detent = 1.0;
-            let (delta, next) = step(state.clone(), WheelEvent { kind, dx, dy }, Instant::now());
+            let (delta, next) = step(state.clone(), WheelEvent { kind, dx, dy }, freya_core::clock::now());
             *state = next;
             let (out_x, out_y) = if line {
                 (delta.x * per_detent.0, delta.y * per_detent.1)

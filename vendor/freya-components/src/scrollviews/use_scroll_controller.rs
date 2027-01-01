@@ -417,15 +417,15 @@ impl Default for Drag {
     fn default() -> Self {
         Self {
             velocity: Vector2D::zero(),
-            last_move: Instant::now(),
+            last_move: freya_core::clock::now(),
         }
     }
 }
 
 impl Drag {
     fn track(&mut self, delta: Vector2D) {
-        let now = Instant::now();
-        let elapsed_seconds = now.duration_since(self.last_move).as_secs_f32();
+        let now = freya_core::clock::now();
+        let elapsed_seconds = now.saturating_duration_since(self.last_move).as_secs_f32();
         if elapsed_seconds > 0.0 {
             self.velocity = self.velocity.lerp(-delta / elapsed_seconds, 0.5);
         }
@@ -541,7 +541,7 @@ impl ScrollController {
         let caught_velocity = self.stop();
         self.drag.set(Drag {
             velocity: caught_velocity,
-            last_move: Instant::now(),
+            last_move: freya_core::clock::now(),
         });
     }
 

@@ -140,7 +140,7 @@ impl Component for Crumbs {
         let on_open = self.on_open.clone();
         let on_edit = self.on_edit.clone();
         let open_or_edit = EventHandler::new(move |to: Where| {
-            let now = Instant::now();
+            let now = crate::clock::now();
             let double = last_press
                 .peek()
                 .is_some_and(|before| now.duration_since(before) < DOUBLE_CLICK);

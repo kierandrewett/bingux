@@ -29,7 +29,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use freya::prelude::*;
 
@@ -151,10 +151,10 @@ pub fn use_dwell(active: bool, dwell: Dwell) -> bool {
     let mut wake = use_state(|| 0_u32);
     // Reading it subscribes: the timer below bumps it.
     let _ = wake.read();
-    let started = use_hook(Instant::now);
+    let started = use_hook(crate::clock::now);
     let gate = use_hook(|| Rc::new(RefCell::new(DwellGate::new(dwell))));
     let pending = use_hook(|| Rc::new(RefCell::new(None::<(Duration, TaskHandle)>)));
-    let now = started.elapsed();
+    let now = crate::clock::elapsed(started);
     let (shown, wake_at) = {
         let mut gate = gate.borrow_mut();
         (gate.update(active, now), gate.wake_at())

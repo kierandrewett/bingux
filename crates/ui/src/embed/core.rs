@@ -683,7 +683,7 @@ impl Core {
     ) -> Self {
         // Not marked yet: the first root of a process reads the configuration, the fonts and the icon directories while it
         // mounts, which is what a start-up is for. The thread is the UI thread from the end of this function on.
-        let began = Instant::now();
+        let began = crate::clock::real_now();
         crate::resilience::install();
         crate::motion::install_probe();
         ensure_globals();
@@ -742,7 +742,7 @@ impl Core {
         runner.provide_root_context(|| tree.borrow().accessibility_generator.clone());
         setup(&mut runner);
 
-        let began = Instant::now();
+        let began = crate::clock::real_now();
         let fonts = Fonts::new();
         let pending = !fonts.complete;
         super::pump_stage(8, began);
@@ -780,7 +780,7 @@ impl Core {
             last: Vec::new(),
             last_render: None,
             frame: FRAME,
-            clock: Instant::now(),
+            clock: crate::clock::now(),
             // ui-lint: allow(the buffer's clear colour, not a box: a shell surface is transparent)
             clear: Color::TRANSPARENT,
             reads: None,
@@ -792,7 +792,7 @@ impl Core {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(Arc::downgrade(&core.wake));
         }
-        let began = Instant::now();
+        let began = crate::clock::real_now();
         core.pump();
         super::pump_stage(9, began);
         crate::runtime::mark_ui_thread();
@@ -929,6 +929,18 @@ impl Core {
             && self
                 .runner
                 .run_in(|| AssetCacher::try_get().is_none_or(|cacher| cacher.loading() == 0))
+    }
+
+    /// Whether work the root handed to another thread is still out (tests): the root waits for the process's font
+    /// warm-up, a job of the task pool it submitted has not finished, or a picture (an icon on a worker) has not landed.
+    /// A test on the test clock gives that work the real time it needs, since no step of the clock does.
+    #[cfg(all(test, feature = "testing"))]
+    pub(crate) fn workers_busy(&self) -> bool {
+        self.pending
+            || crate::task::jobs_in_flight() > 0
+            || self
+                .runner
+                .run_in(|| AssetCacher::try_get().is_some_and(|cacher| cacher.loading() > 0))
     }
 
     /// Where the pixels of each picture in the asset cache are (icons and graphs rasterised on a worker): what the cache holds is the
@@ -1162,7 +1174,7 @@ impl Core {
             // The host is turning: what this turn does to the runner's channel needs no wake.
             let _quiet = Muted::new(&self.wake);
             // A ready task or dirty scope ends the wait at once, which is what `sync_and_update` is for.
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             let _ = self.poll_wait();
             super::pump_stage(4, began);
             self.settle_passes();
@@ -1194,7 +1206,7 @@ impl Core {
         if !self.pending {
             return true;
         }
-        let began = Instant::now();
+        let began = crate::clock::real_now();
         if !complete_shared_fonts() {
             return false;
         }
@@ -1227,7 +1239,7 @@ impl Core {
     /// host that sleeps until it is woken with no reason to turn again: a motion that started in it stops after a frame.
     fn park(&mut self) {
         for _ in 0..PARK_ROUNDS {
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             let pending = self.poll_wait().is_pending();
             super::pump_stage(4, began);
             if pending {
@@ -1245,18 +1257,18 @@ impl Core {
     fn settle_passes(&mut self) {
         for _ in 0..6 {
             let mut busy = self.process_focus();
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             busy |= self.process_chunks();
             super::pump_stage(5, began);
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             self.runner.handle_events_immediately();
             super::pump_stage(4, began);
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             let mutations = self.runner.sync_and_update();
             super::pump_stage(0, began);
             let empty = mutations.is_empty();
             let scale = self.scale as f32;
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             let result = self
                 .runner
                 .run_in(|| self.tree.borrow_mut().apply_mutations(mutations, scale));
@@ -1269,7 +1281,7 @@ impl Core {
                 self.link.focus.borrow_mut().replace(strategy);
                 busy = true;
             }
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             if self.fonts.catch_up() {
                 let mut tree = self.tree.borrow_mut();
                 tree.layout.reset();
@@ -1277,10 +1289,10 @@ impl Core {
                 self.render_needed = true;
             }
             super::pump_stage(2, began);
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             self.measure();
             super::pump_stage(3, began);
-            let began = std::time::Instant::now();
+            let began = crate::clock::real_now();
             self.commit_accessibility();
             super::pump_stage(6, began);
             if empty && !busy && !result.needs_render {
@@ -1327,7 +1339,7 @@ impl Core {
     }
 
     fn measure(&mut self) {
-        let started = freya_core::bingux_frame::enabled().then(Instant::now);
+        let started = freya_core::bingux_frame::enabled().then(crate::clock::real_now);
         let size = self.physical();
         self.tree.borrow_mut().measure_layout(
             size,
@@ -1341,7 +1353,7 @@ impl Core {
         if let Some(started) = started {
             freya_core::bingux_frame::record(
                 freya_core::bingux_frame::Stage::Layout,
-                started.elapsed(),
+                crate::clock::real_elapsed(started),
             );
         }
     }
@@ -1426,10 +1438,10 @@ impl Core {
         self.render_needed = false;
         // The next frame is due a frame interval after this one began, not after it ended: a frame that takes 8 ms does not make
         // the next one 8 ms late, and with the host's frames moved to the start of a refresh each one lands in its own refresh.
-        let frame_began = Instant::now();
+        let frame_began = crate::clock::now();
         let pixels = &mut pixels[..w * h * 4];
 
-        let started = freya_core::bingux_frame::enabled().then(Instant::now);
+        let started = freya_core::bingux_frame::enabled().then(crate::clock::real_now);
         let info = ImageInfo::new(
             (width as i32, height as i32),
             ColorType::RGBA8888,
@@ -1458,7 +1470,7 @@ impl Core {
         if let Some(started) = started {
             freya_core::bingux_frame::record(
                 freya_core::bingux_frame::Stage::Render,
-                started.elapsed(),
+                crate::clock::real_elapsed(started),
             );
         }
         // Animations and loads that waited for a frame go on. The tasks this makes ready are the root's own, and
@@ -1472,12 +1484,12 @@ impl Core {
         self.last_render = Some(frame_began);
 
         let full = std::mem::take(&mut self.full_damage);
-        let compare_started = freya_core::bingux_frame::enabled().then(Instant::now);
+        let compare_started = freya_core::bingux_frame::enabled().then(crate::clock::real_now);
         let damage = super::damage::compare(&mut self.last, pixels, w, h, full);
         if let Some(started) = compare_started {
             freya_core::bingux_frame::record(
                 freya_core::bingux_frame::Stage::Present,
-                started.elapsed(),
+                crate::clock::real_elapsed(started),
             );
         }
         damage

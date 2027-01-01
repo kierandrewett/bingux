@@ -52,7 +52,7 @@ impl<'a> Rig<'a> {
             scale,
             window: Area::zero(),
             speed,
-            started: Instant::now(),
+            started: crate::clock::now(),
             budget,
             per_kind,
         };
@@ -64,7 +64,7 @@ impl<'a> Rig<'a> {
     /// taxonomy page takes a second a frame, so the long parts stop here and
     /// say so.
     pub fn over_budget(&self) -> bool {
-        self.started.elapsed() > self.budget
+        crate::clock::elapsed(self.started) > self.budget
     }
 
     pub fn tree(&mut self) -> Tree {
@@ -76,7 +76,7 @@ impl<'a> Rig<'a> {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(1);
-        self.shot.runner().poll_n(STEP, frames * more);
+        self.shot.poll_n(STEP, frames * more);
     }
 
     pub fn frame(&mut self) -> Frame {

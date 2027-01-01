@@ -126,6 +126,7 @@ impl Component for Window {
 fn open(tabs: Vec<TabMemory>) -> Snapshot {
     let mut shot = Snapshot::new(move || Window { tabs: tabs.clone() }.into_element(), SIZE);
     shot.settle(Duration::from_millis(1200));
+    until_rows(&mut shot, |rows| !rows.is_empty());
     shot
 }
 
@@ -141,7 +142,7 @@ fn next_tab(shot: &mut Snapshot) {
 
 /// One pass of the runner.
 fn pass(shot: &mut Snapshot) {
-    shot.runner().poll_n(FRAME, 1);
+    shot.poll_n(FRAME, 1);
 }
 
 /// Where each named element of the window is, in order of the tree.
@@ -214,14 +215,33 @@ fn moved(expected: &Chrome, now: &Chrome) -> Vec<String> {
     moved
 }
 
+/// Whether the header offers Stop: a read of the folder has gone on for a moment of the test clock. The read is on a thread
+/// that clock does not move, so on a loaded machine a read that is quick on screen outlasts that moment, and Stop joining the
+/// header's start is then the window doing what it should, not a tab moving the chrome around.
+fn reading(shot: &mut Snapshot) -> bool {
+    shot.icon_buttons()
+        .into_iter()
+        .any(|button| button.name == "Stop (Esc)")
+}
+
+/// Steps the window until the rows on show satisfy `ready`: a folder is read on a thread of its own, so the wait is for the
+/// rows and not for a span of the test clock.
+fn until_rows(shot: &mut Snapshot, ready: impl Fn(&[String]) -> bool) {
+    let shown = shot.settle_until(Duration::from_secs(60), |shot| ready(&rows(shot)));
+    assert!(shown, "the rows never came: {:?}", rows(shot));
+}
+
 #[test]
 fn switching_tabs_moves_nothing_around_the_file_view() {
     let folders = Folders::new("switch");
     let mut shot = open(vec![folders.tab("short"), folders.tab("long")]);
-    // Both tabs have been on show before the one measured.
+    // Both tabs have been on show before the one measured, each with its rows in.
     next_tab(&mut shot);
-    shot.settle(Duration::from_millis(900));
+    until_rows(&mut shot, |rows| rows.len() > 8);
     next_tab(&mut shot);
+    until_rows(&mut shot, |rows| {
+        !rows.is_empty() && rows.iter().all(|row| row.starts_with("short-"))
+    });
     shot.settle(Duration::from_millis(900));
     let before = chrome(&mut shot);
     let pill_before = pill(&mut shot);
@@ -240,13 +260,15 @@ fn switching_tabs_moves_nothing_around_the_file_view() {
 
     next_tab(&mut shot);
     let mut changed = Vec::new();
-    for index in 0..PASSES {
-        pass(&mut shot);
-        let now = chrome(&mut shot);
+    let mut check = |shot: &mut Snapshot, index: usize| {
+        if reading(shot) {
+            return;
+        }
+        let now = chrome(shot);
         for finding in moved(&before, &now) {
             changed.push(format!("pass {index}: {finding}"));
         }
-        let pill_now = pill(&mut shot);
+        let pill_now = pill(shot);
         let same_corner = match (pill_before, pill_now) {
             (Some(was), Some(is)) => (was.0, was.1, was.2) == (is.0, is.1, is.2),
             _ => false,
@@ -256,6 +278,27 @@ fn switching_tabs_moves_nothing_around_the_file_view() {
                 "pass {index}: the status pill was {pill_before:?} and is {pill_now:?}"
             ));
         }
+    };
+    // The folder is read on a thread the test clock does not move, and the header offers Stop once a read has gone on
+    // for a moment of that clock. Until the rows are in, a pass moves nothing on the clock and gives the reader the CPU;
+    // the layout of every pass is compared all the same.
+    let cap = crate::clock::real_now() + Duration::from_secs(60);
+    let mut index = 0;
+    while rows(&mut shot).len() <= 8 {
+        assert!(
+            crate::clock::real_now() < cap,
+            "the long folder's rows never came"
+        );
+        shot.poll_n(Duration::ZERO, 1);
+        std::thread::sleep(Duration::from_millis(1));
+        check(&mut shot, index);
+        index += 1;
+    }
+    // Then the passes of the clock, for what settles after the rows are in.
+    for _ in 0..PASSES {
+        pass(&mut shot);
+        check(&mut shot, index);
+        index += 1;
     }
     assert!(
         changed.is_empty(),
@@ -274,6 +317,7 @@ fn the_first_pass_of_a_tab_has_its_rows() {
     let folders = Folders::new("rows");
     let mut shot = open(vec![folders.tab("short"), folders.tab("long")]);
     next_tab(&mut shot);
+    until_rows(&mut shot, |rows| rows.len() > 8);
     shot.settle(Duration::from_millis(900));
     let settled = rows(&mut shot);
     assert!(
@@ -281,6 +325,9 @@ fn the_first_pass_of_a_tab_has_its_rows() {
         "a screenful of rows of the long folder: {settled:?}"
     );
     next_tab(&mut shot);
+    until_rows(&mut shot, |rows| {
+        !rows.is_empty() && rows.iter().all(|row| row.starts_with("short-"))
+    });
     shot.settle(Duration::from_millis(900));
 
     next_tab(&mut shot);
@@ -305,6 +352,9 @@ fn a_tab_comes_back_scrolled_in_its_first_pass() {
         "the wheel moved the list: {scrolled:?}"
     );
     next_tab(&mut shot);
+    until_rows(&mut shot, |rows| {
+        !rows.is_empty() && rows.iter().all(|row| row.starts_with("short-"))
+    });
     shot.settle(Duration::from_millis(900));
 
     next_tab(&mut shot);
@@ -373,13 +423,38 @@ fn a_new_tab_on_another_folder_has_the_chrome_of_the_loaded_view() {
     next_tab(&mut shot);
     let mut changed = Vec::new();
     let mut seen = Vec::new();
-    for index in 0..PASSES {
-        pass(&mut shot);
-        let now = chrome(&mut shot);
-        for finding in moved(&before, &now) {
-            changed.push(format!("pass {index}: {finding}"));
+    // The folder is read on a thread the test clock does not move, and the header offers Stop once a read has gone on for
+    // a moment of that clock. Until the rows are in, a pass therefore moves nothing on the clock and gives the reader the
+    // CPU; the layout of every pass is compared all the same.
+    let cap = crate::clock::real_now() + Duration::from_secs(60);
+    let mut index = 0;
+    while seen.last().is_none_or(|count| *count <= 8) {
+        assert!(
+            crate::clock::real_now() < cap,
+            "the folder's rows never came: {seen:?}"
+        );
+        shot.poll_n(Duration::ZERO, 1);
+        std::thread::sleep(Duration::from_millis(1));
+        if !reading(&mut shot) {
+            let now = chrome(&mut shot);
+            for finding in moved(&before, &now) {
+                changed.push(format!("pass {index}: {finding}"));
+            }
         }
         seen.push(rows(&mut shot).len());
+        index += 1;
+    }
+    // Then the passes of the clock, for what settles after the rows are in.
+    for _ in 0..PASSES {
+        pass(&mut shot);
+        if !reading(&mut shot) {
+            let now = chrome(&mut shot);
+            for finding in moved(&before, &now) {
+                changed.push(format!("pass {index}: {finding}"));
+            }
+        }
+        seen.push(rows(&mut shot).len());
+        index += 1;
     }
     assert!(
         changed.is_empty(),

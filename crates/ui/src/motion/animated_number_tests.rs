@@ -16,7 +16,7 @@ use crate::snapshot::Snapshot;
 use crate::theme::{Scheme, SharedTokens, Tokens};
 use crate::typography::{CAPTION, HERO};
 
-/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+/// A frame at 60 Hz on the test clock: every frame moves every animation by exactly 16 ms.
 const STEP: Duration = Duration::from_millis(16);
 const SIZE: (f32, f32) = (420.0, 90.0);
 /// The frames a roll of [`ROLL_MS`] needs, and a couple more.
@@ -103,7 +103,6 @@ fn shot(scene: Scene) -> Snapshot {
 fn shot_sized(scene: Scene, size: (f32, f32)) -> Snapshot {
     let mut shot = Snapshot::new(move || scene.clone().into(), size);
     shot.settle(Duration::from_millis(200));
-    shot.use_manual_time();
     shot
 }
 

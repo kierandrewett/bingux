@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bingux_files::{Place, PlaceKind, Places};
 use freya::prelude::*;
@@ -676,7 +676,7 @@ impl Component for PlaceList {
                 .map(|key| *pool.entry(key).or_insert_with(AccessibilityId::new_unique))
                 .collect()
         };
-        let typed = use_hook(|| Rc::new(RefCell::new((String::new(), Instant::now()))));
+        let typed = use_hook(|| Rc::new(RefCell::new((String::new(), crate::clock::now()))));
         // The name typed into the rename dialog of a bookmark.
         let rename_draft = use_state(String::new);
 
@@ -818,11 +818,11 @@ impl Component for PlaceList {
                         return;
                     }
                     let mut typed = typed.borrow_mut();
-                    if typed.1.elapsed() > TYPE_AHEAD_RESET {
+                    if crate::clock::elapsed(typed.1) > TYPE_AHEAD_RESET {
                         typed.0.clear();
                     }
                     typed.0.push_str(text);
-                    typed.1 = Instant::now();
+                    typed.1 = crate::clock::now();
                     if let Some(found) = type_ahead(&labels, at, &typed.0) {
                         event.stop_propagation();
                         focus_node(ids[found]);

@@ -54,7 +54,8 @@ All numbers are logical pixels.
   as `bingux.dock.edge` (no arguments; JSON `{"version":1,"output":CONNECTOR,"top":PX,"visible":BOOL}`) and emits
   `bingux.dock.edge-changed` whenever the answer changes and when the plugin goes (`bingux_shell_host::dock_edge`; the same pair of
   an export and an event as `bingux.notifications.apps`, each reader listens first and asks second). `visible` is the QML's
-  `dock.visible`: the first data is in and `desktop.dock` is on. The value is in logical pixels, so the output's scale does not change
+  `dock.visible`: the first data is in, `desktop.dock` is on, and the dock is on an output. Until its node attaches, the edge has an
+  empty output and `visible` false; the dock publishes it again, naming the output, when the node attaches. The value is in logical pixels, so the output's scale does not change
   it, and it applies to every output, as the QML's one number did. It is the settled edge: the QML's value moved with the 360 ms slide-in
   (`verticalCenterOffset`), which no card placed in the first moments of a session can show. A session with no dock report (the plugin
   is not loaded, has not answered yet, or has gone) lays out as the QML with `desktop.dock` off, the only no-dock state the QML had

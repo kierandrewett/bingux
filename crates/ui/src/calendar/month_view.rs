@@ -505,7 +505,7 @@ impl Component for MonthCell {
             .on_pointer_leave(move |_| hovering.set_if_modified(false))
             .on_press(move |_: Event<PressEventData>| {
                 on_select.call(date);
-                let now = Instant::now();
+                let now = crate::clock::now();
                 if last
                     .get()
                     .is_some_and(|at| now.duration_since(at) < DOUBLE_PRESS)

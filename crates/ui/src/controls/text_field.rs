@@ -1171,7 +1171,7 @@ impl Component for TextField {
                     return;
                 }
                 let at = *pressed_at.read();
-                let now = Instant::now();
+                let now = crate::clock::now();
                 let previous = *last_tap.read();
                 last_tap.set(Some((now, at)));
                 let near = previous
@@ -1251,3 +1251,7 @@ mod focus_tests;
 #[cfg(all(test, feature = "testing"))]
 #[path = "text_field_chord_tests.rs"]
 mod chord_tests;
+
+#[cfg(all(test, feature = "testing"))]
+#[path = "text_field_undo_tests.rs"]
+mod undo_tests;

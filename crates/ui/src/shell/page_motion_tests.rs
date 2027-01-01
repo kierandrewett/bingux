@@ -1,6 +1,6 @@
 //! A subpage opening and closing, rendered frame by frame.
 //!
-//! The animation clock stands on its manual time and each step is a frame of 16 ms on it, so every step moves the animation by the
+//! The animation clock stands on the test clock and each step is a frame of 16 ms on it, so every step moves the animation by the
 //! same 16 ms whatever the machine's load, and the table of where the page is
 //! at each step is the same on every run. A bar the page carries is its
 //! visible position: the bar's centre, in pixels from where the page rests.
@@ -29,7 +29,7 @@ use crate::theme::provide_tokens;
 
 const DESKTOP: (f32, f32) = (1100.0, 760.0);
 const PHONE: (f32, f32) = (390.0, 800.0);
-/// What the animation moves each step, in milliseconds: a frame at 60 Hz on the manual time. A slide is a whole number of steps.
+/// What the animation moves each step, in milliseconds: a frame at 60 Hz on the test clock. A slide is a whole number of steps.
 const STEP_MS: u64 = 16;
 const STEPS: usize = (SLIDE_MS / STEP_MS) as usize;
 
@@ -117,7 +117,6 @@ impl Component for Window {
 fn open(at: &'static str, size: (f32, f32)) -> Snapshot {
     let mut shot = Snapshot::new(move || Window { at }.into_element(), size);
     shot.settle(Duration::from_millis(900));
-    shot.use_manual_time();
     shot
 }
 
@@ -135,7 +134,7 @@ fn centre(area: Area) -> f32 {
     area.min_x() + area.width() / 2.0
 }
 
-/// One step of the animation clock: a frame of [`STEP_MS`] on the manual time.
+/// One step of the animation clock: a frame of [`STEP_MS`] on the test clock.
 fn step(shot: &mut Snapshot) {
     shot.advance(Duration::from_millis(STEP_MS));
 }

@@ -327,7 +327,7 @@ impl Component for RichEditorView {
                 timer(BLINK_WAIT).await;
                 loop {
                     timer(BLINK_HALF).await;
-                    if *lit.peek() && Instant::now().duration_since(moved) < BLINK_WAIT {
+                    if *lit.peek() && crate::clock::now().duration_since(moved) < BLINK_WAIT {
                         continue;
                     }
                     let next = !*lit.peek();
@@ -462,7 +462,7 @@ impl Component for RichEditorView {
                 return;
             }
             let mut state = down_presses.borrow_mut();
-            let now = Instant::now();
+            let now = crate::clock::now();
             let count = match state.last {
                 Some((when, (x, y), count))
                     if now.duration_since(when) < MULTI_CLICK

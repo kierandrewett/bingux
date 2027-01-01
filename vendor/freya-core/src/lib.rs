@@ -2,6 +2,7 @@ pub mod accessibility;
 pub mod animation_clock;
 pub mod bingux_frame;
 pub mod bingux_input;
+pub mod clock;
 pub mod current_context;
 pub mod data;
 pub mod debug;
