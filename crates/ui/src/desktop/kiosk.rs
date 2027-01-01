@@ -834,21 +834,19 @@ impl Component for KioskScreen {
                     .stop(GradientStop::new(qt_darker(accent, 3.6), 100.0)),
             );
             let picture = self.picture.as_ref().map(|path| {
+                // The viewer is the scrim's sibling, not inside a box of its own: the tree paints a layer at a time and a node one level
+                // down is a layer above, so a picture one box deeper than the scrim would be drawn over it.
                 let viewer = ImageViewer::new(path.clone())
+                    .position(Position::new_absolute().top(0.0).left(0.0))
                     .width(Size::px(width))
                     .height(Size::px(height))
                     .aspect_ratio(AspectRatio::Max)
                     .image_cover(ImageCover::Center);
-                let viewer = if self.pre_blurred {
+                if self.pre_blurred {
                     viewer
                 } else {
                     viewer.blur(BACKDROP_BLUR)
-                };
-                rect()
-                    .position(Position::new_absolute().top(0.0).left(0.0))
-                    .width(Size::px(width))
-                    .height(Size::px(height))
-                    .child(viewer)
+                }
             });
             let scrim = filled_round(
                 rect()

@@ -1292,3 +1292,61 @@ fn escape_leaves_the_keyboard_in_the_field() {
     shot.shot.key(Key::Character("x".to_owned()));
     assert_eq!(last_text(), Some("binguxx".to_owned()));
 }
+
+// ---- The backdrop under the scrim --------------------------------------------------------------------------------------------
+
+/// The picture the backdrop tests draw: one flat colour, so any pixel of it is the same.
+const BACKDROP_PICTURE: (u8, u8, u8) = (200, 100, 50);
+
+fn backdrop_picture_path() -> &'static std::path::Path {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        use freya::engine::prelude::{EncodedImageFormat, raster_n32_premul};
+        let mut surface = raster_n32_premul((64, 48)).expect("a surface");
+        let (r, g, b) = BACKDROP_PICTURE;
+        surface.canvas().clear(Color::from_rgb(r, g, b));
+        #[allow(deprecated)]
+        let png = surface
+            .image_snapshot()
+            .encode_to_data(EncodedImageFormat::PNG)
+            .expect("a PNG");
+        let path =
+            std::env::temp_dir().join(format!("bingux-kiosk-backdrop-{}.png", std::process::id()));
+        std::fs::write(&path, png.as_bytes()).expect("write the picture");
+        path
+    })
+}
+
+fn backdrop_with_picture() -> Element {
+    kiosk_backdrop(KioskMetrics::wide(DISPLAY, BAR))
+        .picture(Some(backdrop_picture_path().to_path_buf()))
+        .pre_blurred(true)
+        .into_element()
+}
+
+/// `KioskScreen.qml`: the picture is under a black scrim at 0.18, so a pixel of it reads the picture times 0.82. The same scrim
+/// darkens the tint where there is no picture; the picture must not sit above it.
+#[test]
+fn the_picture_behind_the_card_is_under_the_scrim() {
+    let (r, g, b) = BACKDROP_PICTURE;
+    let want = over(Color::from_af32rgb(0.18, 0, 0, 0), Color::from_rgb(r, g, b));
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_lock_bare(
+            "kiosk-picture",
+            backdrop_with_picture,
+            DISPLAY,
+            scale,
+            scheme,
+            flat,
+        );
+        // The picture loads and decodes after the first frames.
+        shot.shot.settle(Duration::from_millis(800));
+        assert_near("the picture under the scrim", shot.at(8.0, 400.0), want, 3);
+        assert_near(
+            "the picture under the scrim, low down",
+            shot.at(640.0, 790.0),
+            want,
+            3,
+        );
+    }
+}
