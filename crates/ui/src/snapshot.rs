@@ -276,6 +276,10 @@ impl Snapshot {
             }
             self.step();
             std::thread::sleep(Duration::from_millis(1));
+            // What another thread has sent in that millisecond (a packet of a helper process, a listing) reaches the tasks
+            // that wait for it on the next turn, as it does in `drain_workers`; a step alone, which waits for nothing, does not take it.
+            self.runner.handle_events_immediately();
+            self.runner.sync_and_update();
         }
     }
 
