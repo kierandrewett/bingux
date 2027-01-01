@@ -106,6 +106,12 @@ impl Context {
         }
     }
 
+    /// Whether the bar draws its own glass and divider. The kiosk screen's bar (`KioskScreen.qml`, `chrome: false`) is the
+    /// greeter's and the installer's, and it leaves both out: the picture behind shows through.
+    pub fn chrome(self) -> bool {
+        matches!(self, Context::Desktop | Context::Locked)
+    }
+
     /// Whether the bar hangs tooltips on its controls. The kiosk's `StatusBar.qml`, which is the greeter's bar and the installer's,
     /// has none; the `BarTooltip`s are in `shell.qml`, the desktop's and the lock screen's.
     pub fn tooltips(self) -> bool {
