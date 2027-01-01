@@ -172,8 +172,15 @@ These are the differences that are meant. The parity index names them, and each 
 
 - `crates/ui/src/desktop/kiosk_tests.rs`: the kiosk components at 1x and 2x, both schemes and the flat palette, with the geometry of
   the table above read back from the frame.
-- `shell/plugins/installer/tests/contract.rs`: the plugin on Gnoblin's test compositor against a fake daemon on a socket (a
-  scripted probe, progress, a failure, a cancel).
+- `shell/plugins/installer/tests/contract.rs`: the plugin on Gnoblin's test compositor against a fake daemon on a socket. The
+  daemon answers by the computer name of the plan, so the tests script it through the wizard's own state: the card's place and
+  keyboard, every page's title on a walk through the manual path, Back keeping the choices, a probe on every opening of the
+  Disk page and after a failed probe, the plan the daemon hears for an erase with every option on, free space, an install
+  alongside and a manual layout, a result, Cancel before and after the commit (including a Cancel the daemon refuses), each
+  error code the daemon can send with its page, button and sentence about the disk, a service that stops after the partition
+  phase, a retry that needs a new yes, the saved log, and the programs (`nmcli` with the password on its standard input,
+  `bingux-live-switch`, `reboot`, and one that is not there).
 - `tests/desktop/session/test_installer.py`: the whole wizard with the virtual keyboard and pointer on the software and the gles
-  renderers, to the Finished page, and the Error page and Cancel.
+  renderers: to the Finished page, the Error page and Cancel, and one walk that makes a choice on every page with the pointer
+  and the keys and stops on the Summary with the consent on and no install asked of the daemon.
 - `distro/installer/tests/unit`: the daemon's own tests, unchanged.

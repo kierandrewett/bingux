@@ -502,12 +502,12 @@ def press_text(session: Session, phrase: str, box=CARD, timeout: float = 10.0) -
 CONSENT_SWITCH_X = CARD[2] - 82
 
 
-def switch_consent_on(session: Session) -> None:
-    """Presses the consent switch, in the row of the words `CONSENT`."""
+def switch_consent_on(session: Session, words: str = CONSENT) -> None:
+    """Presses the consent switch, in the row of the words `words` (an erase's, by default)."""
     spot = []
 
     def found():
-        box_of = session.capture().find_text(CONSENT, box=CARD)
+        box_of = session.capture().find_text(words, box=CARD)
         if box_of is not None:
             spot.append(box_of)
             return True
@@ -723,6 +723,78 @@ def test_escape_goes_back_and_the_back_button_too(start):
     on_page(session, "Network")
     session.key("Escape")
     on_page(session, "Keyboard")
+    session.log_report().assert_clean()
+
+
+RIGHT_HALF = ((CARD[0] + CARD[2]) // 2, CARD[1], CARD[2], CARD[3])
+
+
+def test_a_walk_with_pointer_and_keys_reaches_the_last_page_before_the_install_and_goes_no_further(start):
+    """Every page from Welcome to the Summary, with choices made on each by the virtual pointer and the virtual keyboard (a
+    language, a layout, a network and its password, a place on the map, a computer name, a disk, a partition added by hand, a file
+    system and the account), and then the consent switch on: the last page before the destructive step. The install button is not
+    pressed, so the daemon must have heard a probe or two and no install; the Summary must show what was chosen."""
+    session, daemon = start()
+    on_page(session, "Welcome to Bingux")
+    press_text(session, "Deutsch")
+    session.key("Return")
+    on_page(session, "Keyboard")
+    press_text(session, "Dutch")
+    field(session, "Try the layout", "hallo", below=44)
+    go_on(session)
+    on_page(session, "Network")
+    wait_for_text(session, "Cafe Guest", timeout=20)
+    press_text(session, "Cafe Guest")
+    wait_for_text(session, "Password for Cafe Guest")
+    field(session, "Password for Cafe Guest", "hunter2hunter2", below=44)
+    press_text(session, "Join", box=RIGHT_HALF)
+    wait_for_text(session, "Connected to Cafe Guest", timeout=20)
+    go_on(session)
+    on_page(session, "Time zone")
+    session.click(*on_the_map(139.7447, 35.6544))
+    wait_for_text(session, "Time zone: Asia/Tokyo")
+    session.key("Return")
+    on_page(session, "Computer name")
+    field(session, "Computer name", "walker", below=44)
+    session.key("Return")
+    on_page(session, "Disk")
+    session.wait_until(lambda: session.capture().find_text("/dev/vda", box=CARD) is not None, 20, "the disks to list")
+    press_text(session, "/dev/vda")
+    press_text(session, "Partition by hand")
+    go_on(session)
+    on_page(session, "Partitions", name="walk-partitions")
+    # The "Add a partition" buttons are under the rows: the wheel brings them up, and takes the new row back into view after.
+    session.move(*centre(CARD))
+    session.scroll(15, settle=0.8)
+    session.screenshot("walk-partitions-scrolled")
+    press_text(session, "swap")
+    session.scroll(-15, settle=0.8)
+    session.screenshot("walk-partitions-added")
+    # The new swap row sits under the fold; the root row, which follows the space the others leave, shrank from 63 GiB to 59.
+    wait_for_text(session, "Creates /dev/vda2, 59.0 GiB")
+    go_on(session)
+    on_page(session, "Storage", name="walk-storage")
+    press_text(session, "Subvolumes")  # the btrfs row: its name is one the OCR reads badly
+    go_on(session)
+    on_page(session, "Your account")
+    field(session, "Full name", "Alex Morgan")
+    field(session, "Password", "correct horse battery", below=44, box=LEFT_HALF)
+    field(session, "Confirm password", "correct horse battery", below=44)
+    go_on(session)
+    on_page(session, "Ready to install", name="walk-summary")
+    for phrase in ("walker", "Asia/Tokyo", "de_DE.UTF-8"):
+        wait_for_text(session, phrase, timeout=15)
+    switch_consent_on(session, "understand the changes above")  # a layout that formats nothing: the other wording
+    session.screenshot("walk-consent-on")
+    # Nothing asked for the install: the last page was reached and left alone.
+    time.sleep(1.0)
+    assert not daemon.of("install"), daemon.of("install")
+    assert not daemon.of("cancel")
+    # The Disk page asked for the disks when it opened. (The probe at the plugin's start may come before the stand-in listens.)
+    assert daemon.of("probe"), daemon.heard
+    # The wizard is alive and Back still goes one page back.
+    session.key("Escape")
+    on_page(session, "Your account")
     session.log_report().assert_clean()
 
 
