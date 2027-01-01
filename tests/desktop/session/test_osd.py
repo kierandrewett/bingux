@@ -32,11 +32,11 @@ from __future__ import annotations
 
 import shutil
 import time
-from typing import NamedTuple
 
 import numpy as np
 import pytest
 from bxdesktop import Session, backdrop
+from bxdesktop.watch import Watch
 from bxdesktop.kdl import SessionConfig, native_plugin
 from bxdesktop.load import ColdBusyMachine, fontconfig_files
 from PIL import Image
@@ -133,62 +133,6 @@ def card_box(
     time.sleep(0.5)
     shot = session.capture()
     return shot, changed_box(blank, shot.pixels)
-
-
-class Frame(NamedTuple):
-    """One capture of a [`Watch`]: when it started and ended (seconds since the epoch) and what it has."""
-
-    started: float
-    ended: float
-    pixels: np.ndarray
-
-
-class Watch:
-    """A grim loop inside the session that captures one region of the output again and again, back to back, and stamps each
-    capture with the time it started and the time it ended. A capture is written raw (PPM) and is of a region the size of the card,
-    so it is the wait for the compositor's frame and little else; what it has was in the compositor's frame at some moment between
-    the two stamps."""
-
-    def __init__(self, session: Session, region: tuple[int, int, int, int]) -> None:
-        x, y, width, height = region
-        self.directory = session.root / "tmp" / "watch"
-        shutil.rmtree(self.directory, ignore_errors=True)
-        self.directory.mkdir(parents=True)
-        script = (
-            "i=0; while [ ! -e /tmp/watch/stop ]; do i=$((i+1)); s=$(date +%s%N); "
-            f"grim -t ppm -g '{x},{y} {width}x{height}' /tmp/watch/$i.ppm; "
-            "e=$(date +%s%N); echo $i $s $e >> /tmp/watch/times; done"
-        )
-        self.loop = session.spawn(["sh", "-c", script], name="watch")
-        self.frames: list[Frame] = []
-        self._lines = 0
-
-    def read(self) -> list[Frame]:
-        """The captures made so far."""
-        try:
-            lines = (self.directory / "times").read_text().splitlines()
-        except FileNotFoundError:
-            return self.frames
-        for line in lines[self._lines :]:
-            fields = line.split()
-            if len(fields) != 3:
-                break  # a line still being written
-            self._lines += 1
-            index, started, ended = fields
-            picture = self.directory / f"{index}.ppm"
-            if not picture.exists():
-                continue  # a capture grim did not make
-            with Image.open(picture) as image:
-                pixels = np.asarray(image.convert("RGB")).copy()
-            picture.unlink()
-            self.frames.append(Frame(int(started) / 1e9, int(ended) / 1e9, pixels))
-        return self.frames
-
-    def stop(self) -> list[Frame]:
-        """Ends the loop after its capture in progress and returns every capture."""
-        (self.directory / "stop").touch()
-        self.loop.process.wait(timeout=60)
-        return self.read()
 
 
 def card_region(session: Session) -> tuple[int, int, int, int]:
@@ -477,6 +421,29 @@ def test_a_status_card_has_no_bar_and_a_muted_card_has_a_dim_icon(start):
     tile = muted.pixels[top + 28 : top + 52, left + 28 : left + 52, :3].astype(int)
     assert tile.max() > 140 and not (tile[..., 2] - tile[..., 0] > 60).any(), "the muted icon is grey, not the accent"
     session.screenshot("muted")
+
+
+def test_the_card_on_an_output_narrower_than_392_is_as_wide_as_the_output_less_32(start):
+    """`OsdCard.qml:66-67`: the free width is the output's less a padding unit of 16 at each side.
+
+    A virtual output takes any mode with pixels (`Backend::test_output` of the headless backend refuses only a zero edge or a
+    virtual surface over 8192 px), so 360x300 needs no listed mode. It is 32 px narrower than the card's 392 with its margins, so the
+    card has to narrow."""
+    session = start()
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", "mode=360x300@60.000", "scale=1")
+    session.relayout()
+    time.sleep(1.0)
+    blank = session.settled().pixels.copy()
+    _, _, width, height = session.size
+    assert width == 360, session.size
+    _, box = card_box(session, blank, "audio-volume-high-symbolic", "Speakers", 0.8, 1.0)
+    session.screenshot("narrow-output")
+    assert box is not None
+    x0, _, x1, _ = box
+    assert abs((x1 - x0) - (360 - 32 + 2)) <= 3, box
+    assert abs((x0 + x1) / 2 - width / 2) <= 2, "centred"
+    session.log_report().assert_clean()
 
 
 @pytest.mark.parametrize("scale", [1.25, 1.5, 2.0])

@@ -11,8 +11,29 @@ name = "bingux-helper"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
+bzip2 = "0.5"
+# `png` is `write_to_png`: a page of a PDF is sent as a PNG.
+cairo-rs = { version = "0.21", features = ["png"] }
+csv = "1"
+flate2 = "1"
+gdk-pixbuf = "0.21"
+gio = "0.21"
+glib = "0.21"
+html-escape = "0.2"
+# The date a picture was taken and its resolution, from the EXIF block of any container.
 libc = "0.2"
-serde_json = "1"
-
-[dev-dependencies]
+mailparse = "0.15"
+poppler-rs = "0.25"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+rusqlite = { version = "0.40", features = ["bundled", "hooks"] }
+# `preserve_order` keeps a JSON document's keys in the order it had them when the preview prints it indented.
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tar = "0.4"
 tempfile = "3"
+toml = "1"
+xz2 = "0.1"
+yaml-rust2 = "0.10"
+# Only the central directory is read: nothing is inflated.
+zip = { version = "2", default-features = false }

@@ -67,6 +67,8 @@ pub enum Effect {
     Notify(Notice),
     /// A tile was used: the search panel, if it is up, closes.
     Interacted,
+    /// An app was carried up out of the dock and let go over the desktop: `at` is where, in global logical pixels.
+    DropOnDesktop { desktop_id: String, at: (f64, f64) },
     /// Open the app's menu over the tile; `tile` is what it hangs from ([`Dock::menu_anchor`](crate::dock::Dock::menu_anchor)).
     AppMenu { group: String, tile: Place },
     /// Close the app menu.

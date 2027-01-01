@@ -119,6 +119,11 @@ fn on_a_renderer_with_no_programs_the_card_is_opaque_has_no_blur_and_appears_at_
         matches!(op, TxOp::Set { node, key, seconds: Some(_), .. } if node == card.0 && key == "opacity")
     });
     assert!(!fades, "motion is off with software rendering");
+    let zooms =
+        rig.comp.ops().into_iter().any(
+            |op| matches!(op, TxOp::Set { node, key, .. } if node == card.0 && key == "scale"),
+        );
+    assert!(!zooms, "and so is the zoom");
 
     let (width, _, bytes) = last_picture(&rig, card);
     let at = ((87 * width + 4) * 4) as usize;

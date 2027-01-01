@@ -167,6 +167,8 @@ pub(super) struct Band {
     pub additive: bool,
     pub base: Vec<PathBuf>,
     pub last: Option<Hits>,
+    /// The rows an arranged view's band covered at its last move.
+    pub last_rows: Option<Vec<usize>>,
     /// The pointer has left the slop circle.
     pub moved: bool,
 }
@@ -240,6 +242,10 @@ pub(super) struct Ctx {
     pub pane_keys: State<bool>,
     /// The row that holds the list and the pane, in window coordinates.
     pub pane_row: State<Area>,
+    /// Where the tiles of an arranged view (the desktop) sit, as of the last render.
+    pub placed: Rc<RefCell<Option<super::arrange::Placed>>>,
+    /// The arrangement, for a view that is one.
+    pub arranged: Option<super::arrange::Arrangement>,
 }
 
 /// The latest [`Ctx`], shared by the view and its rows. Equality is identity,
@@ -408,6 +414,24 @@ impl Ctx {
         selection.cursor().and_then(|path| self.rows.row_of(path))
     }
 
+    /// Where row `row`'s tile starts, in content coordinates.
+    fn row_origin(&self, row: usize) -> Option<(f32, f32)> {
+        if let Some(placed) = self.placed.borrow().as_ref() {
+            return Some(placed.origin(row));
+        }
+        let lattice = self.lattice.get()?;
+        let columns = lattice.columns.max(1);
+        Some((
+            lattice.pad_x + (row % columns) as f32 * (lattice.item_w + lattice.gap_x),
+            lattice.pad_y + (row / columns) as f32 * (lattice.item_h + lattice.gap_y),
+        ))
+    }
+
+    /// The launcher a file is, when the view is a desktop that shows applications by their own icon and name.
+    pub fn launcher(&self, path: &Path) -> Option<&super::arrange::Launcher> {
+        self.arranged.as_ref()?.launcher(path)
+    }
+
     /// Ctrl+A.
     pub fn select_all(&self) {
         if self.multiple {
@@ -433,6 +457,10 @@ impl Ctx {
 
     /// Scrolls so `row` is fully in view.
     pub fn reveal(&self, row: usize) {
+        if self.placed.borrow().is_some() {
+            // A desktop does not scroll.
+            return;
+        }
         let Some(lattice) = self.lattice.get() else {
             return;
         };
@@ -488,6 +516,13 @@ impl Ctx {
     }
 
     pub fn empty_menu(&self, trigger: PanelTrigger, keyboard: bool) {
+        if let Some(arranged) = &self.arranged {
+            // The host owns the menu of its empty space.
+            let anchor = trigger.anchor();
+            let at = (anchor.x, anchor.y);
+            arranged.on_background_menu.call(at);
+            return;
+        }
         self.show_menu(trigger, context_menu::menu_for_empty(&self.env), keyboard);
     }
 
@@ -520,15 +555,12 @@ impl Ctx {
             );
             return;
         };
-        let columns = lattice.columns.max(1);
+        let Some((origin_x, origin_y)) = self.row_origin(row) else {
+            return;
+        };
         let scroll = <(i32, i32)>::from(self.scroll).1 as f32;
-        let x = area.min_x()
-            + lattice.pad_x
-            + (row % columns) as f32 * (lattice.item_w + lattice.gap_x);
-        let y = area.min_y()
-            + lattice.pad_y
-            + (row / columns) as f32 * (lattice.item_h + lattice.gap_y)
-            + scroll;
+        let x = area.min_x() + origin_x;
+        let y = area.min_y() + origin_y + scroll;
         let rect = PanelRect {
             x,
             y: y.clamp(
@@ -551,7 +583,8 @@ impl Ctx {
         if self.env.ui.rename.peek().is_some() {
             return false;
         }
-        if self.zoom.key(event) {
+        // A desktop has one size of icon and no list to switch to.
+        if self.arranged.is_none() && self.zoom.key(event) {
             return true;
         }
         match &event.key {
@@ -603,11 +636,11 @@ impl Ctx {
                         }
                         return true;
                     }
-                    "1" => {
+                    "1" if self.arranged.is_none() => {
                         view.zoom.show(ViewKind::List);
                         return true;
                     }
-                    "2" => {
+                    "2" if self.arranged.is_none() => {
                         view.zoom.show(ViewKind::Grid);
                         return true;
                     }
@@ -725,8 +758,8 @@ impl Ctx {
         };
         let at = point_of(event);
         let area = *self.viewport.peek();
-        // The scrollbar belongs to the scroll view.
-        if at.0 > area.max_x() - S4.px() {
+        // The scrollbar belongs to the scroll view; a desktop has none.
+        if self.arranged.is_none() && at.0 > area.max_x() - S4.px() {
             return;
         }
         let held = crate::input::held_modifiers();
@@ -756,6 +789,7 @@ impl Ctx {
                     additive,
                     base,
                     last: None,
+                    last_rows: None,
                     moved: false,
                 }));
             }
@@ -783,6 +817,9 @@ impl Ctx {
             return None;
         }
         let point = self.to_content(at);
+        if let Some(placed) = self.placed.borrow().as_ref() {
+            return placed.row_at(point).filter(|row| *row < self.rows.len());
+        }
         self.lattice
             .get()?
             .hits(Span::between(point, point))?
@@ -861,15 +898,10 @@ impl Ctx {
     fn row_area(&self, row: usize) -> Option<Area> {
         let lattice = self.lattice.get()?;
         let viewport = *self.viewport.peek();
-        let columns = lattice.columns.max(1);
         let scroll = <(i32, i32)>::from(self.scroll).1 as f32;
-        let x = viewport.min_x()
-            + lattice.pad_x
-            + (row % columns) as f32 * (lattice.item_w + lattice.gap_x);
-        let y = viewport.min_y()
-            + scroll
-            + lattice.pad_y
-            + (row / columns) as f32 * (lattice.item_h + lattice.gap_y);
+        let (origin_x, origin_y) = self.row_origin(row)?;
+        let x = viewport.min_x() + origin_x;
+        let y = viewport.min_y() + scroll + origin_y;
         let area = Area::new((x, y).into(), (lattice.item_w, lattice.item_h).into());
         (area.min_y() >= viewport.min_y() && area.max_y() <= viewport.max_y()).then_some(area)
     }
@@ -970,6 +1002,9 @@ impl Ctx {
     /// Scroll while a band or a drag is held past the top or bottom edge.
     fn autoscroll(&self, pointer_y: f32) {
         let area = *self.viewport.peek();
+        if self.placed.borrow().is_some() {
+            return;
+        }
         let Some(lattice) = self.lattice.get() else {
             return;
         };
@@ -987,18 +1022,28 @@ impl Ctx {
     }
 
     fn apply_band(&self, band: &mut Band) {
-        let Some(lattice) = self.lattice.get() else {
-            return;
+        let span = Span::between(band.start, band.current);
+        let hit_rows: Vec<usize> = if let Some(placed) = self.placed.borrow().as_ref() {
+            let rows = placed.rows_in(span);
+            if band.last_rows.as_ref() == Some(&rows) {
+                return;
+            }
+            band.last_rows = Some(rows.clone());
+            rows
+        } else {
+            let Some(lattice) = self.lattice.get() else {
+                return;
+            };
+            let hits = lattice.hits(span);
+            if hits == band.last {
+                return;
+            }
+            band.last = hits;
+            hits.into_iter().flat_map(Hits::indices).collect()
         };
-        let hits = lattice.hits(Span::between(band.start, band.current));
-        if hits == band.last {
-            return;
-        }
-        band.last = hits;
         let mut selection = self.env.selection;
-        let picked: Vec<&Path> = hits
+        let picked: Vec<&Path> = hit_rows
             .into_iter()
-            .flat_map(Hits::indices)
             .filter(|row| *row < self.rows.len() && self.selectable(self.rows.entry(*row)))
             .map(|row| self.rows.entry(row).path.as_path())
             .collect();
@@ -1042,6 +1087,33 @@ impl Ctx {
                 Some(_) => None,
                 None => outside,
             };
+            if dest.is_none()
+                && let Some(arranged) = &self.arranged
+                && let Some(placed) = self.placed.borrow().as_ref()
+            {
+                // Dropped on the empty desktop: the files take the cells under them.
+                let now = *gestures.pointer.peek();
+                let delta = placed.cells_for((now.0 - drag.grab.0, now.1 - drag.grab.1));
+                let moving: Vec<usize> = drag
+                    .paths
+                    .iter()
+                    .filter_map(|path| self.rows.row_of(path))
+                    .collect();
+                let moved = placed.moved(&moving, delta);
+                let changed: Vec<(String, super::arrange::Cell)> = moved
+                    .into_iter()
+                    .filter(|(row, cell)| placed.cells.get(*row) != Some(cell))
+                    .map(|(row, (column, line))| {
+                        (
+                            self.rows.entry(row).name.clone(),
+                            (column as u32, line as u32),
+                        )
+                    })
+                    .collect();
+                if !changed.is_empty() {
+                    arranged.on_place.call(changed);
+                }
+            }
             if let Some(dest) = dest {
                 let copy = crate::input::held_modifiers().contains(Modifiers::CONTROL);
                 let selected = self.selected_owned();
@@ -1112,6 +1184,8 @@ pub struct FileView {
     /// The corners of the view that sit in the window's rounded corners; the
     /// view paints the window's radius there and is square elsewhere.
     corners: Corners,
+    /// Set for a desktop: see [`FileView::arranged`].
+    arranged: Option<super::arrange::Arrangement>,
     show_hidden: bool,
     on_search: Option<EventHandler<String>>,
     caps: Capabilities,
@@ -1148,6 +1222,7 @@ impl FileView {
             folders_only: false,
             autofocus: false,
             corners: Corners::None,
+            arranged: None,
             show_hidden: false,
             on_search: None,
             caps: Capabilities::CHOOSER,
@@ -1213,6 +1288,15 @@ impl FileView {
     /// ring follows; the default is square.
     pub fn corners(mut self, corners: Corners) -> Self {
         self.corners = corners;
+        self
+    }
+
+    /// Show the files on a free grid, each at its own cell, as a desktop does: no list, no zoom, no scrolling, and no menu for the
+    /// empty space (the host's, through [`Arrangement::on_background_menu`](super::Arrangement::on_background_menu)). The tiles, the
+    /// selection, the rubber band, the keys, rename, the Trash and the menu of a file are the grid's own, at the icon size given by
+    /// [`FileView::icon_px`] (a grid level).
+    pub fn arranged(mut self, arrangement: super::arrange::Arrangement) -> Self {
+        self.arranged = Some(arrangement);
         self
     }
 
@@ -1566,6 +1650,7 @@ impl Component for FileView {
                 })
             },
         };
+        let placed = use_hook(|| Rc::new(RefCell::new(None::<super::arrange::Placed>)));
         let shared = use_hook(|| {
             Shared(Rc::new(RefCell::new(Rc::new(Ctx {
                 rows: Rows {
@@ -1594,6 +1679,8 @@ impl Component for FileView {
                 pane,
                 pane_keys,
                 pane_row,
+                placed: placed.clone(),
+                arranged: self.arranged.clone(),
             }))))
         });
         shared.set(Ctx {
@@ -1623,6 +1710,8 @@ impl Component for FileView {
             pane,
             pane_keys,
             pane_row,
+            placed: placed.clone(),
+            arranged: self.arranged.clone(),
         });
         *preview_target.borrow_mut() = Some(shared.downgrade());
         // Files from other windows and programs: onto a folder row, or into
@@ -1801,7 +1890,7 @@ impl Component for FileView {
         let px = zoom.px();
         let grid = kind_of(px) == ViewKind::Grid;
         let compact_list = compact && !grid;
-        let with_header = !grid && !compact;
+        let with_header = !grid && !compact && self.arranged.is_none();
         let header = with_header.then(|| {
             let row_width = viewport.read().width() - 2.0 * row_padding();
             let plan = plan_in(&layout.read(), f32::from(px), row_width, column_set);
@@ -1840,7 +1929,9 @@ impl Component for FileView {
                     event.stop_propagation();
                     return;
                 }
-                let handled = if ctx.zoom.kind() == ViewKind::Grid {
+                let handled = if ctx.arranged.is_some() {
+                    super::arrange::navigate(&ctx, &event, direction)
+                } else if ctx.zoom.kind() == ViewKind::Grid {
                     super::file_grid::navigate(&ctx, &event, direction)
                 } else {
                     super::file_list::navigate(&ctx, &event)
@@ -1853,6 +1944,7 @@ impl Component for FileView {
 
         let body: Element = if self.order.is_empty() {
             lattice.set(None);
+            *placed.borrow_mut() = None;
             rect()
                 .tw(&tokens, &[w_full(), h_full(), center()])
                 .on_sized(move |event: Event<SizedEventData>| {
@@ -1861,6 +1953,14 @@ impl Component for FileView {
                 })
                 .maybe_child(self.placeholder.clone())
                 .into()
+        } else if let Some(arrangement) = self.arranged.clone() {
+            super::arrange::DesktopCanvas {
+                shared: shared.clone(),
+                rows: rows.clone(),
+                icon_px: px,
+                arrangement,
+            }
+            .into()
         } else if grid {
             GridView {
                 shared: shared.clone(),
@@ -1900,7 +2000,7 @@ impl Component for FileView {
             .on_wheel({
                 let shared = shared.clone();
                 move |event: Event<WheelEventData>| {
-                    if event.phase.is_end() {
+                    if event.phase.is_end() || shared.get().arranged.is_some() {
                         return;
                     }
                     let ctx = shared.get();
@@ -1947,8 +2047,10 @@ impl Component for FileView {
                 rows: rows.clone(),
                 origin,
             })
-            .child(zoom_hud(zoom))
-            .maybe_child((!docked).then(|| status_line(info.clone(), ui)));
+            .maybe_child(self.arranged.is_none().then(|| zoom_hud(zoom)))
+            .maybe_child(
+                (!docked && self.arranged.is_none()).then(|| status_line(info.clone(), ui)),
+            );
 
         let view = rect()
             .component("FileView")
@@ -1982,7 +2084,9 @@ impl Component for FileView {
             // The view fills its pane up to the window's edge, so the ring is
             // drawn inside it: outside, the window would cut it off. It takes
             // the view's own painted corners.
-            .focusable_inside(focus());
+            .maybe(self.arranged.is_none(), |view| {
+                view.focusable_inside(focus())
+            });
         // What the view does, for the main menu, the palette and the
         // shortcuts sheet while it has the focus. Its own key handler above
         // answers the keys.

@@ -675,16 +675,16 @@ top-bar {
 (`bingux_shell_host::install`, called by `start` and by a plugin's `run` before it makes anything that starts a program), for a
 system prefix, `/opt/bingux` and a user prefix alike:
 
-| Need                                              | Variable (an override), else                                                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`                                                                |
-| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter`                                                              |
-| The process helper of the top bar                 | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`                                                                    |
-| The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`                                                                 |
-| The dock's application launcher helper            | `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell` |
-| The lock screen of the Control Centre             | `BINGUX_LOCK_BIN`, else `<prefix>/bin/bingux-lock`                                                                        |
-| The capture worker and the notification program   | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`                                                 |
-| The clipboard program of a capture                | `BINGUX_IMAGE_CLIPBOARD`, else `<prefix>/libexec/bingux/bingux-image-clipboard`                                           |
+| Need                                              | Variable (an override), else                                                    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`                      |
+| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter`                    |
+| The helper (process actions, launching, previews) | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`                          |
+| The search preview's worker                       | `BINGUX_PREVIEW_HELPER`, else `bingux-helper preview-document serve`            |
+| The dock's application launcher helper            | `BINGUX_APP_LAUNCHER_HELPER`, else `bingux-helper launch-application`           |
+| The lock screen of the Control Centre             | `BINGUX_LOCK_BIN`, else `<prefix>/bin/bingux-lock`                              |
+| The capture worker and the notification program   | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`       |
+| The clipboard program of a capture                | `BINGUX_IMAGE_CLIPBOARD`, else `<prefix>/libexec/bingux/bingux-image-clipboard` |
 
 A variable that is set and not empty wins; the variables are for tests and development. A block with no `prefix` (a plugin's own test
 config, a build folder) leaves the bare program name to `PATH`. `tests/desktop/session/test_installed_session.py` starts the installed
@@ -717,6 +717,32 @@ wallpaper {
   gives a notification such as "Could not open Terminal". The card is the shell's menu (`bingux_ui::desktop::desk_menu`): Down
   and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
+
+## Desktop items plugin
+
+The `desktop-items` plugin (`shell/plugins/desktop-items`, facts in `design/surfaces/desktop-items.md`) shows the contents of the
+desktop folder (`xdg-user-dir DESKTOP`, usually `~/Desktop`) on the desktop, as the Files app's icon view draws a folder. Switch
+it on in `~/.config/gnoblin/config.kdl`, after the wallpaper:
+
+```kdl
+desktop-items {
+    path "/usr/lib/bingux/plugins/libbingux_shell_desktop_items.so"
+    prefix "/usr"
+    outputs "primary"   // "primary": the primary output; "all": every output, each with the places of its own files
+    icon-size 64        // 48, 64, 96, 128 or 192
+    folder "/path"      // another folder than the desktop folder
+}
+```
+
+- Files: a `.desktop` file that names an application is drawn as that application (its icon and name) and a double click or
+  Enter starts it through the launcher the dock uses; any other file opens with its default application (`xdg-open`).
+  Selection, the rubber band, the arrow keys, rename (F2), Delete (to the Trash) and the item menu are the Files app's.
+- Places: each file keeps its cell on a grid; a drag moves it by whole cells and the place is kept in
+  `$XDG_STATE_HOME/bingux/desktop-items.json` across restarts. A file added from another program shows at once and takes the first
+  free cell going down the first column.
+- Apps: carry an app out of the dock and let go over the desktop, and its launcher is written into the folder.
+- Empty desktop: a left press clears the selection and starts a rubber band; a right press opens the wallpaper's desktop menu.
+- Environment: `BINGUX_DESKTOP_DIR` and `BINGUX_DESKTOP_STATE` name another folder and state file; `BINGUX_REDUCED_MOTION=1`.
 
 ## Control Centre plugin
 

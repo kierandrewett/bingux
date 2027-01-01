@@ -226,14 +226,24 @@ pub(super) fn navigate(
     true
 }
 
+/// The icon of an application in the slot of a tile's picture: the same square as a file's.
+fn launcher_face(icon: &str, px: u16) -> Element {
+    let edge = f32::from(px);
+    rect()
+        .width(Size::px(edge))
+        .height(Size::px(edge))
+        .child(crate::app_icon::app_icon(icon, IconSize::App).edge(edge))
+        .into()
+}
+
 #[derive(PartialEq)]
-struct Tile {
-    shared: Shared,
-    rows: Rows,
-    row: usize,
-    metrics: Metrics,
-    icon_px: u16,
-    bucket: u32,
+pub(super) struct Tile {
+    pub shared: Shared,
+    pub rows: Rows,
+    pub row: usize,
+    pub metrics: Metrics,
+    pub icon_px: u16,
+    pub bucket: u32,
 }
 
 impl Component for Tile {
@@ -274,7 +284,12 @@ impl Component for Tile {
         } else {
             Preview::Off
         };
-        let face = face(&tokens, entry, self.icon_px, self.bucket, preview, selected);
+        // An application's launcher on the desktop is drawn as the application: its icon and its own name.
+        let launcher = ctx.launcher(&entry.path);
+        let face = match launcher {
+            Some(launcher) => launcher_face(&launcher.icon, self.icon_px),
+            None => face(&tokens, entry, self.icon_px, self.bucket, preview, selected),
+        };
         let name_room = metrics.tile - 2.0 * S1.px();
         let caption: Element = if renaming {
             RenameField::new(&ctx.env, entry)
@@ -282,7 +297,8 @@ impl Component for Tile {
                 .width(name_room)
                 .into()
         } else {
-            name_label(&tokens, &entry.name, name_room, true)
+            let shown = launcher.map_or(entry.name.as_str(), |launcher| launcher.name.as_str());
+            name_label(&tokens, shown, name_room, true)
         };
         rect()
             .component("Tile")

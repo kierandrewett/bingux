@@ -20,6 +20,10 @@ pub fn tip_for(slot: &Slot, model: &Model) -> Option<Tip> {
         }
         Slot::Keyboard => {
             let keyboard = model.keyboard.peek();
+            // The QML asks for the bubble only while the selector can choose a layout (`canSelect`).
+            if !keyboard.available || keyboard.sources.is_empty() || keyboard.busy {
+                return None;
+            }
             let name = keyboard
                 .current
                 .and_then(|index| keyboard.sources.get(index))

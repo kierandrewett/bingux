@@ -195,6 +195,22 @@ pub const CONTENT_SHADOW: ShadowLayer = ShadowLayer {
     opacity: 1.0,
 };
 
+/// The drop shadow under a notification card: `NotificationStack.qml:542-549`, a `MultiEffect` of `shadowOpacity: 0.22`,
+/// `shadowBlur: 0.5` of a 12 px `blurMax` and `shadowVerticalOffset: 3`. Qt draws that mostly as the card's own shape moved
+/// down (the first levels of its blur pyramid carry most of the weight at this blur) with a short soft fringe, which no
+/// Gaussian with the QML's numbers draws. The numbers here are those of one Gaussian shadow (`blur` is twice its sigma, as the
+/// tree's shadows take it; `spread` moves the edge where it is half dark), fitted to the reference capture of a toast over a
+/// gradient together on its three sides: below the card the picture is 39 % darker in the row under it and 35, 16, 8, 4, 2
+/// and 1 % darker in each row after, beside it 3.5 and 1 %, and above it there is none (the host's test of the conversion
+/// holds the rows). The fit is within 4 points of each of them. Flat surfaces have none.
+pub const NOTIFICATION_SHADOW: ShadowLayer = ShadowLayer {
+    x: 0.0,
+    y: 3.0,
+    blur: 2.66,
+    spread: -0.75,
+    opacity: 0.45,
+};
+
 /// The drop shadow of a docked app icon, as `MultiEffect { shadowEnabled, shadowBlur: 0.28, shadowVerticalOffset: 1.2, shadowColor:
 /// Theme.contentShadow }` draws it (`AppIcon.qml:33-39`): [`DeskPaint::ContentShadow`]'s black at 34 %, 1.2 px down. Qt does not
 /// blur it with one Gaussian: the shadow is the icon's alpha mixed from the unblurred picture and three progressively blurred
@@ -1036,6 +1052,30 @@ pub(crate) fn card_frame(rect: Rect, tokens: &Tokens, radius: f32) -> Rect {
         }
     }
     rect
+}
+
+/// `rect` framed as a notification card drawn in the tree (`NotificationStack.qml`'s card): rounded by
+/// [`Desk::NOTIFICATION_RADIUS`], the two outlines of [`card_frame`] and the shadow of [`NOTIFICATION_SHADOW`] unless the
+/// surface is flat. Paints no fill, as [`card_frame`] does not.
+pub(crate) fn notification_frame(rect: Rect, tokens: &Tokens) -> Rect {
+    let rect = outlined_frame(
+        rect,
+        Desk::NOTIFICATION_RADIUS,
+        DeskPaint::Outline.color(tokens),
+        Some(DeskPaint::OuterOutline.color(tokens)),
+    );
+    if tokens.reduce_transparency {
+        return rect;
+    }
+    rect.shadow(
+        Shadow::new()
+            .position(ShadowPosition::Normal)
+            .x(NOTIFICATION_SHADOW.x)
+            .y(NOTIFICATION_SHADOW.y)
+            .blur(NOTIFICATION_SHADOW.blur)
+            .spread(NOTIFICATION_SHADOW.spread)
+            .color(Color::BLACK.with_af32(NOTIFICATION_SHADOW.opacity)),
+    )
 }
 
 /// `rect` rounded by `radius` with a 1 px line of `inner` just inside its edge and, when `outer` is

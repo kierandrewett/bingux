@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-/// The catalogue file, as the QML read it.
-const DATA: &str = include_str!("../../../bingux/emoji-data.json");
+/// The catalogue file (`data/emoji-data.json`, its licence beside it), as the QML read it.
+const DATA: &str = include_str!("../data/emoji-data.json");
 
 /// How many emoji the recents keep.
 pub const RECENT_MOST: usize = 32;

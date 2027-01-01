@@ -21,7 +21,7 @@ makedepends=('cargo' 'gcc' 'make' 'cmake' 'ninja' 'pkgconf' 'qt6-base' 'qt6-decl
 depends=('gnoblin' 'greetd' 'qt6-declarative' 'qt6-wayland' 'qt6-svg' 'jemalloc' 'libarchive'
     'libpipewire' 'libxcb' 'libdrm' 'mesa' 'polkit' 'pam'
     'gnome-control-center' 'gnome-session' 'gnome-settings-daemon' 'gtk3' 'gtk4' 'libadwaita'
-    'python' 'python-cairo' 'python-gobject' 'python-pillow' 'python-yaml' 'ffmpeg'
+    'python' 'python-gobject' 'ffmpeg'
     'wl-clipboard' 'xdg-utils' 'networkmanager' 'upower' 'pipewire' 'fprintd' 'polkit'
     'fontconfig' 'freetype2' 'libxkbcommon' 'vulkan-icd-loader' 'xdg-desktop-portal')
 # !lto: bingux-searchd bundles SQLite through the cc crate; with makepkg's

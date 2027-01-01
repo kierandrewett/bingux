@@ -40,6 +40,7 @@ pub mod apps;
 pub mod clock;
 pub mod hub;
 pub mod model;
+pub mod motion;
 pub mod senders;
 pub mod service;
 pub mod view;
@@ -123,6 +124,17 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             );
         }
     })?;
+    let outputs_changed: Rc<dyn Fn()> = Rc::new(|| {
+        if let Some(hub) = active() {
+            hub.outputs_changed(Instant::now());
+        }
+    });
+    if let Err(error) = bingux_shell_host::on_outputs_change(&host, &outputs_changed) {
+        host.say(
+            LogLevel::Warn,
+            &format!("notifications: the outputs are not followed, so a toast waits for the next one to be placed: {error}"),
+        );
+    }
     if let Ok(text) = std::fs::read_to_string(state_dir().join("history.json")) {
         hub.restore(&text);
     }

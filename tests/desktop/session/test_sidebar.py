@@ -1,8 +1,8 @@
 """The sidebar plugin in a real Gnoblin session (design/surfaces/sidebar.md).
 
-Each test starts its own headless Gnoblin with the `top-bar` and `sidebar` plugins. What is checked is read from `sidebar::status`
-(the same keys the QML's `status()` answered) and from screenshots: the top bar's clock is centred in the desktop area the sidebar
-leaves, so where the clock is says where the bar is.
+Each test starts its own headless Gnoblin with the `top-bar` and `sidebar` plugins (and `dock` or `osd` where a test asks for one).
+What is checked is read from `sidebar::status` (the same keys the QML's `status()` answered) and from screenshots: the top bar's
+clock is centred in the desktop area the sidebar leaves, so where the clock is says where the bar is.
 
 The edge gesture is driven with the virtual pointer: it rests 300 ms on the middle 40 % of the edge, the pill shows, a press on the
 strip and a drag inward past 6 px starts a drag, and a release of 150 px or more opens the panel.
@@ -78,6 +78,8 @@ DOCK_FILES = {
 DOCK_WIDTH = 3 * 72 + 2 * 4 + 16
 # The dock's middle row: 8 px above the output's bottom edge, then half of the 88 px strip.
 DOCK_ROW = HEIGHT - 8 - 44
+# The rows a volume card covers over the default dock: 100 tall, 120 up from the bottom edge, and its outline.
+OSD_ROWS = (HEIGHT - 120 - 100 - 4, HEIGHT - 120 + 4)
 
 
 @pytest.fixture
@@ -85,6 +87,7 @@ def start(request, plugin_stack, artifact_root):
     sidebar = plugin_stack.shell_plugin("bingux-shell-sidebar")
     bar = plugin_stack.shell_plugin("bingux-shell-top-bar")
     dock = plugin_stack.shell_plugin("bingux-shell-dock")
+    osd = plugin_stack.shell_plugin("bingux-shell-osd")
     capture = plugin_stack.shell_plugin("bingux-shell-capture")
     if sidebar is None or bar is None:
         pytest.skip(
@@ -92,11 +95,18 @@ def start(request, plugin_stack, artifact_root):
         )
     sessions: list[Session] = []
 
-    def start(files: dict[str, str] | None = None, with_dock: bool = False, with_capture: bool = False) -> Session:
+    def start(
+        files: dict[str, str] | None = None,
+        with_dock: bool = False,
+        with_osd: bool = False,
+        with_capture: bool = False,
+    ) -> Session:
         if with_capture and capture is None:
             pytest.skip("bingux-shell-capture is not built: `cargo build --manifest-path shell/Cargo.toml`")
         if with_dock and dock is None:
             pytest.skip("bingux-shell-dock is not built: `cargo build --manifest-path shell/Cargo.toml`")
+        if with_osd and osd is None:
+            pytest.skip("bingux-shell-osd is not built: `cargo build --manifest-path shell/Cargo.toml`")
         label = f"sidebar-{request.node.name}"
         plugins = [
             Block("safe-areas", switch=True),
@@ -109,6 +119,8 @@ def start(request, plugin_stack, artifact_root):
         if with_dock:
             plugins.append(native_plugin("dock", dock))
             home.update(DOCK_FILES)
+        if with_osd:
+            plugins.append(native_plugin("osd", osd))
         session = Session(
             plugin_stack,
             artifact_root / label,
@@ -127,6 +139,7 @@ def start(request, plugin_stack, artifact_root):
             "sidebar",
             *(("bingux-capture",) if with_capture else ()),
             *(("dock",) if with_dock else ()),
+            *(("osd",) if with_osd else ()),
         )
         for name in names:
             session.wait_until(lambda name=name: plugin_state(session, name) == "running", 30, f"{name} to run")
@@ -255,6 +268,47 @@ def test_the_dock_keeps_to_the_desktop_area_beside_a_sidebar_on_each_edge(start,
     wait_open(session, False, "the sidebar to close")
     settle(session)
     session.wait_until(lambda: dock_is_centred_in(session, 8, WIDTH - 8), 10, "the dock to come back to the middle")
+
+
+def osd_card_extent(session: Session, left: int, right: int) -> tuple[int, int] | None:
+    """The first and last column plus one that a volume card changes in the bottom rows between the columns `left` and `right`: the
+    desktop without a card (the card of an earlier call has gone after 1.7 s), then with one."""
+    time.sleep(2.0)
+    rows = slice(OSD_ROWS[0], OSD_ROWS[1])
+    blank = session.capture().pixels[rows, left:right, :3].astype(int)
+    session.gnoblinctl("plugin", "call", "osd::show", "audio-volume-medium-symbolic", "Speakers", "0.5", "1.0")
+    time.sleep(0.5)
+    now = session.capture().pixels[rows, left:right, :3].astype(int)
+    columns = np.flatnonzero((np.abs(now - blank).max(axis=2) > 6).any(axis=0))
+    return (left + int(columns.min()), left + int(columns.max()) + 1) if columns.size else None
+
+
+def test_the_osd_card_is_centred_in_what_a_sidebar_opened_by_its_edge_gesture_leaves(start):
+    """`OsdSurface.qml:22-25`: the card on the sidebar's output is centred in the area the sidebar leaves, and is as it was when the
+    sidebar closes. The panel is opened with the virtual pointer, from the edge, so it keeps the width the drag gave it (338 px
+    here, not the 576 px of a panel opened by `open`): the area it leaves is read from the panel's own `contentX`."""
+    session = start(with_osd=True)
+    settle(session)
+    extent = osd_card_extent(session, 8, WIDTH - 8)
+    assert extent is not None and abs((extent[0] + extent[1]) / 2 - WIDTH / 2) <= 3, extent
+    middle = HEIGHT // 2
+    session.move(WIDTH - 2, middle)
+    session.wait_until(lambda: status(session)["pillVisible"], 5, "the pill after 300 ms at rest")
+    session.drag((WIDTH - 2, middle), (WIDTH - 340, middle))
+    wait_open(session, True, "the sidebar to open after the drag")
+    settle(session)
+    left = int(status(session)["contentX"])
+    assert abs(WIDTH - left - 338) <= 2, f"the panel keeps the width of the drag, its content starts at {left}"
+    extent = osd_card_extent(session, 8, left - 8)
+    assert extent is not None, "a card is drawn beside the sidebar"
+    assert abs(extent[1] - extent[0] - 362) <= 4, extent
+    assert abs((extent[0] + extent[1]) / 2 - left / 2) <= 3, extent
+    session.screenshot("osd-beside-the-sidebar")
+    call(session, "hide")
+    wait_open(session, False, "the sidebar to close")
+    settle(session)
+    extent = osd_card_extent(session, 8, WIDTH - 8)
+    assert extent is not None and abs((extent[0] + extent[1]) / 2 - WIDTH / 2) <= 3, extent
 
 
 def test_a_drag_from_the_edge_that_ends_past_150_px_opens_and_one_that_ends_short_does_not(start):

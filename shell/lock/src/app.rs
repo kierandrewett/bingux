@@ -248,6 +248,17 @@ impl Lock {
         }
     }
 
+    /// The status daemon's feed said something at `now_ms`. The monitor pill reads it; the keyboard layouts do not come from it,
+    /// so a feed that went quiet leaves the selector as the seat last told it.
+    fn on_statusd(&mut self, message: FeedMessage, now_ms: i64) {
+        self.metrics.apply(message, &mut self.last_sampled, now_ms);
+    }
+
+    /// The tick that keeps a quiet feed's graphs sliding.
+    fn on_tick(&mut self, now_ms: i64) {
+        self.metrics.advance(now_ms);
+    }
+
     /// The bar: the system monitors while the status daemon's feed is fresh, the date and the time of the clock pill (`ddd d MMM`
     /// and `hh:mm`, never 12 hour), the keyboard layouts and the cluster.
     fn bar(&self, now: Moment) -> BarView {
@@ -658,12 +669,9 @@ impl LockApp for Lock {
                 self.feed(Event::Biometrics { fingerprint, face }, control)
             }
             Msg::Indicators(icons) => self.indicators = icons,
-            Msg::Statusd(message) => {
-                self.metrics
-                    .apply(message, &mut self.last_sampled, statusd::now_ms());
-            }
+            Msg::Statusd(message) => self.on_statusd(message, statusd::now_ms()),
             Msg::Tick => {
-                self.metrics.advance(statusd::now_ms());
+                self.on_tick(statusd::now_ms());
                 control.after(statusd::TICK, Msg::Tick);
             }
             Msg::Layouts(layouts) => self.layouts = layouts,
@@ -742,6 +750,13 @@ mod tests {
         FeedMessage::Record(Box::new(parse(RECORD).expect("a record")))
     }
 
+    /// The record of the next sample.
+    fn next_record() -> FeedMessage {
+        FeedMessage::Record(Box::new(
+            parse(&RECORD.replace("\"sampledAtMs\":1", "\"sampledAtMs\":2")).expect("a record"),
+        ))
+    }
+
     #[test]
     fn the_bar_has_no_monitor_pill_until_the_feed_has_a_record() {
         let lock = lock();
@@ -753,7 +768,7 @@ mod tests {
     #[test]
     fn a_record_gives_the_pill_its_readings() {
         let mut lock = lock();
-        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        lock.on_statusd(record(), 5_000);
         let bar = lock.bar(Moment::now());
         let readouts = bar.metrics.expect("the pill");
         let shown: Vec<(&str, &str)> = readouts
@@ -781,8 +796,7 @@ mod tests {
         let keyboard = lock.bar(Moment::now()).keyboard.expect("the selector");
         assert_eq!(keyboard.choices.len(), 2);
         assert_eq!(keyboard.current, Some(1));
-        lock.metrics
-            .apply(FeedMessage::Down, &mut lock.last_sampled, 11_000);
+        lock.on_statusd(FeedMessage::Down, 11_000);
         assert!(
             lock.bar(Moment::now()).keyboard.is_some(),
             "a quiet feed is no reason to hide what the seat said"
@@ -790,20 +804,21 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_that_went_quiet_takes_the_pill_away() {
+    fn a_feed_that_went_quiet_takes_the_pill_away_and_a_record_brings_it_back() {
         let mut lock = lock();
-        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
+        lock.on_statusd(record(), 5_000);
         assert!(lock.bar(Moment::now()).metrics.is_some());
-        lock.metrics
-            .apply(FeedMessage::Down, &mut lock.last_sampled, 11_000);
+        lock.on_statusd(FeedMessage::Down, 11_000);
         assert_eq!(lock.bar(Moment::now()).metrics, None);
+        lock.on_statusd(next_record(), 13_000);
+        assert!(lock.bar(Moment::now()).metrics.is_some());
     }
 
     #[test]
     fn the_tick_moves_the_end_of_the_graphs() {
         let mut lock = lock();
-        lock.metrics.apply(record(), &mut lock.last_sampled, 5_000);
-        assert!(lock.metrics.advance(7_000));
+        lock.on_statusd(record(), 5_000);
+        lock.on_tick(7_000);
         let readouts = lock.bar(Moment::now()).metrics.expect("the pill");
         assert_eq!(readouts[0].end, 7_000.0);
     }

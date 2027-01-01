@@ -690,6 +690,23 @@ impl Dock {
                 return;
             }
         }
+        // An app carried up out of the dock and let go over the desktop is dropped there: the desktop plugin writes its launcher.
+        let dropped = self
+            .group(&id)
+            .and_then(|group| group.entry.as_ref())
+            .map(|entry| entry.id.clone());
+        if let Some(desktop_id) = dropped
+            && active.lift.value(now) >= 1.0
+            && active.pointer.1 < self.surface_rect(now).y
+        {
+            let at = (
+                self.output.x + active.pointer.0,
+                self.output.y + active.pointer.1,
+            );
+            self.cancel_drag(now);
+            self.effects.push(Effect::DropOnDesktop { desktop_id, at });
+            return;
+        }
         let source = self.group_index(&id);
         let Some(target) = active.drop_index else {
             self.cancel_drag(now);

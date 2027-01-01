@@ -2,8 +2,8 @@
 
 Each test starts its own headless Gnoblin with only the `dock` plugin, a private home that holds `bingux.toml`, the desktop entries
 of three applications (`alpha`, `beta`, `gamma`: each starts `foot` with its own app id) and the virtual keyboard and pointer. The
-launch helper the dock starts (`BINGUX_APP_LAUNCHER_HELPER`) is a small script that starts that program, as `launch-application.py`
-does. What a test checks is read from screenshots and from the compositor's windows: the tiles are drawn where the geometry of the
+launch helper the dock starts (`BINGUX_APP_LAUNCHER_HELPER`) is a small script that starts that program, as
+`bingux-helper launch-application` does. What a test checks is read from screenshots and from the compositor's windows: the tiles are drawn where the geometry of the
 page says, a window of an app shows in its tile, a hover shows the tooltip, a click starts, minimises and brings back, and a drag
 reorders the tiles and saves the order, also while the pointer is far outside the dock.
 
@@ -47,7 +47,7 @@ def desktop_entry(name: str) -> str:
 
 
 LAUNCHER = """#!/bin/sh
-# What launch-application.py does for the dock: starts the program of the desktop entry, detached.
+# What `bingux-helper launch-application` does for the dock: starts the program of the desktop entry, detached.
 export WAYLAND_DISPLAY={display}
 echo "$@" >> /tmp/launches
 while [ "$1" != "--" ]; do shift; done
@@ -1537,7 +1537,7 @@ FAKE_ENTRY = (
 # The real launch helper, with what it says kept in a file as well: the dock shows a launch failure as a notification, which a
 # session with no notification service drops, and a test that sees no window needs the reason.
 LAUNCH_HELPER = """#!/bin/sh
-out=$(/usr/bin/python3 {helper} "$@" 2>&1)
+out=$({helper} launch-application "$@" 2>&1)
 code=$?
 printf '%s\\n' "$out" >>/tmp/launch-helper.log
 printf '%s\\n' "$out"
@@ -1554,14 +1554,19 @@ def helper_log(session: Session) -> str:
     )
 
 
-def helper_directory(stack) -> Path:
-    """The directory of `launch-application.py` in the checkout the session runs from."""
-    return stack.repo / "shell" / "bingux"
+def helper_binary(stack) -> Path:
+    """The built `bingux-helper` the session runs, or a skip when there is none (`BINGUX_HELPER_BIN`, or the Cargo target)."""
+    binary = stack.binary("bingux-helper")
+    if binary is None:
+        pytest.skip(
+            "bingux-helper is not built: `cargo build --manifest-path services/helper/Cargo.toml` and set BINGUX_HELPER_BIN"
+        )
+    return binary
 
 
 def start_activatable(start, plugin_stack) -> Session:
     """A session whose dock pins `FAKE_ID` and runs the real launch helper, as an installed dock does."""
-    helper = helper_directory(plugin_stack) / "launch-application.py"
+    helper = helper_binary(plugin_stack)
     session = start(
         preferences(pinned=(FAKE_ID,)),
         apps=(),
@@ -1599,14 +1604,14 @@ def wait_for_fake_window(session: Session, title: str | None = None) -> list[dic
 
 def run_helper(session: Session, *options: str) -> subprocess.CompletedProcess:
     """The real launch helper, run by hand in the session (a launch of the host's manager would need a user manager)."""
-    helper = helper_directory(session.stack) / "launch-application.py"
+    helper = helper_binary(session.stack)
     return session.run(
-        ["/usr/bin/python3", str(helper), "--host-launch", *options, "--", f"{FAKE_ID}.desktop"], timeout=40
+        [str(helper), "launch-application", "--host-launch", *options, "--", f"{FAKE_ID}.desktop"], timeout=40
     )
 
 
 def test_a_click_on_the_tile_of_an_app_the_bus_starts_opens_its_window(start, plugin_stack):
-    """The dock starts such an application with `launch-application.py`, which used to exit as soon as GIO had queued the
+    """The dock starts such an application with `bingux-helper launch-application`, which used to exit as soon as GIO had queued the
     `Activate` call: the bus dropped the call with its sender while the application was still starting, and the application
     started, was told nothing and ended. The helper now returns once the application has its name on the bus."""
     session = start_activatable(start, plugin_stack)

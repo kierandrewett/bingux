@@ -699,8 +699,11 @@ def accent_pixels(shot, box):
 def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig):
     desktop = rig.session
     rig.neighbours()
-    rig.feed()
     rig.lock()
+    # The program's history starts with its first record, so the stream starts once the lock is up: however long the lock took on
+    # a slow machine, the pill is read within a few seconds of its first record (the program retries a missing socket, 5 s at most).
+    fed = time.monotonic()
+    rig.feed()
     left, top, width, height = desktop.size
     # The right zone, up to the bell: the pill is about 140 px wide. A seat that tells no layouts draws no selector, as here, so
     # the pill sits beside the bell.
@@ -709,10 +712,14 @@ def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig
         lambda: desktop.capture().find_text("42%", box=bar) is not None, 30, "the processor's reading in the bar"
     )
     shot = desktop.screenshot("monitor-pill")
+    # The history starts with the first record, which came after `fed`, and a screenshot is of the screen at a moment before it
+    # returned: one that returned within 10 s of `fed` shows a history that spans less than 10 s, and so no graph. A screenshot that
+    # came back later (the OCR of the reading takes as long as a loaded machine makes it) says nothing about that, whatever it shows.
+    if time.monotonic() - fed < 10.0:
+        assert accent_pixels(shot, bar) == 0, "no graph before there are 10 s of history"
     assert shot.find_text("CPU", box=bar), "the processor's caption"
     assert shot.find_text("RAM", box=bar), "the memory's caption"
     assert shot.find_text("4.0G", box=bar), "the memory's reading, 4 of 8 GiB used"
-    assert accent_pixels(shot, bar) == 0, "no graph before there are 10 s of history"
     # A graph shows once the history spans 10 s (`SystemMetrics.qml`), the processor's in the accent.
     desktop.wait_until(lambda: accent_pixels(desktop.capture(), bar) > 8, 40, "the processor's graph")
     desktop.screenshot("monitor-pill-graph")

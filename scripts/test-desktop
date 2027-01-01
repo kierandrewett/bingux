@@ -80,7 +80,10 @@ def main():
                     {
                         "protocolVersion": 1,
                         "commands": {
-                            "applicationLauncher": [sys.executable, str(source / "launch-application.py")],
+                            "applicationLauncher": [
+                                shutil.which("bingux-helper") or "/usr/bin/bingux-helper",
+                                "launch-application",
+                            ],
                             "fileOpener": ["/usr/bin/xdg-open"],
                             "clipboard": ["/usr/bin/wl-copy"],
                         },
