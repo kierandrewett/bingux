@@ -33,12 +33,13 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import frames, imaging, procguard, wlinput
-from .kdl import Block, SessionConfig, shipped_switches
+from .kdl import Block, SessionConfig, native_plugin, shipped_switches
 from .logs import Canary, LogReport, TurnVerdict, scan_logs
 from .sandbox import SandboxSpec, bwrap_argv, nsenter_argv
 from .stack import Stack
@@ -50,6 +51,9 @@ TIMEOUT_SCALE = float(os.environ.get("BINGUX_TEST_TIMEOUT_SCALE", "1"))
 
 # The variables of the run's own environment that reach every session in it.
 RUN_VARIABLES = ("RUST_BACKTRACE", "GNOBLIN_LOG", "BINGUX_SHELL_TIMING", "BINGUX_SHELL_STALL_MS", "BINGUX_SHELL_PROBE")
+# With `BINGUX_ANIM_PROBE=1` every process of a session logs each step of its animations to this file in the session's /tmp, which
+# `_collect_logs` copies to the logs (`bingux_ui::motion`, `BINGUX_ANIM_LOG`).
+ANIM_LOG = "bingux-anim.log"
 RENDERERS = ("software", "gles", "vulkan")
 
 
@@ -403,6 +407,8 @@ class Session:
         # thread while a callback runs, so that the log scan can tell a callback that waited from one the machine took time from. The
         # turn judge (`bxdesktop.logs.judge_turns`) needs the number of turns timed to know how many stalls the machine explains.
         env.setdefault("BINGUX_SHELL_TIMING", "1")
+        if os.environ.get("BINGUX_ANIM_PROBE") == "1":
+            env["BINGUX_ANIM_LOG"] = f"/tmp/{ANIM_LOG}"
         env.update(self.env)
         return env
 
@@ -441,11 +447,20 @@ class Session:
 
         A desktop of plugins starts with the bundled Gnoblin plugins off that the installed session switches off
         (`kdl.shipped_switches`, read from `gnoblin/bingux.kdl`), so a test never runs a plugin the real session does not: a
-        block of the test's own with the plugin's name turns it on. The QML shell gets its autostart.
+        block of the test's own with the plugin's name turns it on. With `BINGUX_FRAME_PROBE=1` the session also loads the test
+        plugin that logs each frame the compositor presents (`tests/desktop/plugins/frame-probe`). The QML shell gets its autostart.
         """
         config = config or self.config
         if self.desktop != "quickshell":
-            return replace(config, switched_off=shipped_switches())
+            config = replace(config, switched_off=shipped_switches())
+            probe = (
+                self.stack.shell_plugin("bingux-test-frame-probe")
+                if os.environ.get("BINGUX_FRAME_PROBE") == "1"
+                else None
+            )
+            if probe is not None:
+                config = replace(config, plugins=(*config.plugins, native_plugin("frame-probe", probe)))
+            return config
         # The autostart the Quickshell session had before its surfaces became plugins: the wallpaper first, so it can map while the shell starts.
         entries = (("bingux", "bingux --no-color"), ("bingux-popouts", "bingux-popouts"))
         autostart = Block(
@@ -683,7 +698,8 @@ class Session:
 
         It measures, on this machine in these minutes, how often a thread that is running is charged CPU time it did not use and how
         much, which the turn judge needs to tell the machine's stalls from slow turns (`bxdesktop.logs.judge_turns`). It runs at the
-        priority of the harness, which is the compositor's too, with four threads of 2 ms bursts that use 4% of one CPU on an idle machine. It leads its own process
+        priority of the harness, which is the compositor's too, with four threads of 2 ms bursts and two of 0.5 ms, one burst of each thread about every 100 ms: about 9% of one CPU on an
+        idle machine, a load the canary adds to the machine it measures. It leads its own process
         group and asks the kernel to kill it when the harness dies (`procguard.popen`), and `stop` ends it.
         """
         with (self.root / "logs" / "canary.log").open("wb") as log:
@@ -1226,6 +1242,38 @@ class Session:
         shot.path = path
         return shot
 
+    def frames_around(self, action, seconds: float, samplers: int = 8) -> list[imaging.Screenshot]:
+        """Screenshots taken by `samplers` threads, from before `action` runs until `seconds` after it returned, in the order they came back.
+
+        A screenshot is of the screen at one moment inside a `grim` run, and a run takes 100 ms or more (a few hundred on a loaded
+        machine, and a click or a `gnoblinctl` call takes as long again), so a thread that starts after the action has returned misses
+        a 160 ms motion, and one thread that was already capturing sees it once or twice, or not at all. Threads that start apart
+        read the screen at moments that are spread out, so together they see a motion in most runs of it; a test that needs one frame
+        of it runs the action again, up to a number of attempts of its own.
+        """
+        shots: list[imaging.Screenshot] = []
+        done = threading.Event()
+        lock = threading.Lock()
+
+        def grab(number: int) -> None:
+            time.sleep(0.02 * number)
+            while not done.is_set():
+                shot = self.capture(f"grim-sampler-{number}", level=1)
+                with lock:
+                    shots.append(shot)
+
+        threads = [threading.Thread(target=grab, args=(number,)) for number in range(samplers)]
+        for thread in threads:
+            thread.start()
+        try:
+            action()
+            time.sleep(seconds)
+        finally:
+            done.set()
+            for thread in threads:
+                thread.join()
+        return shots
+
     # -- logs ----------------------------------------------------------------
 
     def log_path(self, name: str) -> Path:
@@ -1244,6 +1292,9 @@ class Session:
         destination.mkdir(exist_ok=True)
         for source in (self.root / "logs").glob("*"):
             shutil.copy2(source, destination / source.name)
+        anim = self.root / "tmp" / ANIM_LOG
+        if anim.is_file():
+            shutil.copy2(anim, destination / ANIM_LOG)
         for source in (self.root / "run" / "quickshell").glob("by-id/*/log.log"):
             shutil.copy2(source, destination / f"quickshell-{source.parent.name}.log")
         (self.artefacts / "stack.json").write_text(json.dumps(self.stack.describe(), indent=2) + "\n")

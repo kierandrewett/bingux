@@ -42,6 +42,7 @@ OS_USER_UNITS = (
 SHELL_PLUGINS = (
     "capture",
     "control-centre",
+    "desktop-items",
     "dock",
     "emoji",
     "installer",
@@ -181,8 +182,8 @@ def migrate_legacy_search_launcher(prefix):
             sys.executable,
             str(prefix / "libexec/bingux/shell/migrate-search-config.py"),
             str(path),
+            str(prefix / "bin/bingux-helper"),
             str(Path(sys.executable)),
-            str(prefix / "libexec/bingux/shell/launch-application.py"),
             str(prefix / "libexec/bingux/shell/steam-games.py"),
         ],
         check=True,
@@ -446,7 +447,7 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
                     # The daemon validates the executable path before it starts.
                     # Use the interpreter that ran this installer so the command
                     # remains valid when the user does not have python3 on PATH.
-                    "applicationLauncher": [str(Path(sys.executable)), str(helpers / "launch-application.py")],
+                    "applicationLauncher": [str(prefix / "bin/bingux-helper"), "launch-application"],
                     "steamGameCatalog": [str(Path(sys.executable)), str(helpers / "steam-games.py"), "--search"],
                     "fileOpener": [resolve_tool("xdg-open")],
                     "clipboard": [resolve_tool("wl-copy")],
@@ -460,7 +461,6 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
 
     search_service = prefix / "libexec/bingux/search-service"
     search_migrator = helpers / "migrate-search-config.py"
-    application_launcher = helpers / "launch-application.py"
     steam_game_catalog = helpers / "steam-games.py"
     write_launcher(
         target(search_service),
@@ -473,9 +473,9 @@ def build_payload(source, build, prefix, qml, target, managed=False, cargo=None,
         + " "
         + shlex.quote(str(search_migrator))
         + ' "$config" '
-        + shlex.quote(str(Path(sys.executable)))
+        + shlex.quote(str(prefix / "bin/bingux-helper"))
         + " "
-        + shlex.quote(str(application_launcher))
+        + shlex.quote(str(Path(sys.executable)))
         + " "
         + shlex.quote(str(steam_game_catalog))
         + "\n"

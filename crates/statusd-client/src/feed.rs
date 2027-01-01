@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::record::{LARGEST_RECORD, Record, parse};
+use crate::record::{Detail, LARGEST_RECORD, Record, parse_with};
 
 /// How long a sample stays good (`Metrics.available`).
 pub const FRESH: Duration = Duration::from_secs(5);
@@ -31,8 +31,22 @@ pub fn socket_path(runtime_dir: Option<&str>) -> Option<PathBuf> {
         .map(|dir| PathBuf::from(dir).join("bingux/metrics-v1.sock"))
 }
 
-/// One connection's life: `false` when the caller is gone.
-fn session(path: &Path, sink: &mut impl FnMut(Message) -> bool, backoff: &mut Duration) -> bool {
+/// How a connection is read.
+#[derive(Clone, Copy)]
+struct Reading {
+    /// How long a connection may go without a new sample before it is dropped.
+    fresh_for: Duration,
+    detail: Detail,
+}
+
+/// One connection's life: `false` when the caller is gone. The connection is dropped when `fresh_for` has passed without a new
+/// sample, whether the daemon stays silent or repeats an old one.
+fn session(
+    path: &Path,
+    sink: &mut impl FnMut(Message) -> bool,
+    backoff: &mut Duration,
+    reading: Reading,
+) -> bool {
     let Ok(stream) = UnixStream::connect(path) else {
         return true;
     };
@@ -41,7 +55,8 @@ fn session(path: &Path, sink: &mut impl FnMut(Message) -> bool, backoff: &mut Du
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     loop {
-        let left = FRESH
+        let left = reading
+            .fresh_for
             .saturating_sub(fresh.elapsed())
             .max(Duration::from_millis(1));
         if reader.get_ref().set_read_timeout(Some(left)).is_err() {
@@ -54,7 +69,7 @@ fn session(path: &Path, sink: &mut impl FnMut(Message) -> bool, backoff: &mut Du
             Ok(0) | Err(_) => return true,
             Ok(_) => {}
         }
-        let Some(record) = parse(line.trim_end()) else {
+        let Some(record) = parse_with(line.trim_end(), reading.detail) else {
             return true;
         };
         *backoff = FIRST_BACKOFF;
@@ -68,11 +83,16 @@ fn session(path: &Path, sink: &mut impl FnMut(Message) -> bool, backoff: &mut Du
     }
 }
 
-/// Reads the feed at `path` until `sink` returns `false`, which it does when nobody reads its messages any more.
-pub fn run(path: &Path, mut sink: impl FnMut(Message) -> bool) {
+/// Reads the feed at `path` until `sink` returns `false`, which it does when nobody reads its messages any more. `detail` is how
+/// much of each record the caller keeps.
+pub fn run(path: &Path, detail: Detail, mut sink: impl FnMut(Message) -> bool) {
+    let reading = Reading {
+        fresh_for: FRESH,
+        detail,
+    };
     let mut backoff = FIRST_BACKOFF;
     loop {
-        if !session(path, &mut sink, &mut backoff) || !sink(Message::Down) {
+        if !session(path, &mut sink, &mut backoff, reading) || !sink(Message::Down) {
             return;
         }
         std::thread::sleep(backoff);
@@ -111,7 +131,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("a directory");
         let (path, server) = serve(directory.path(), vec![record(10.0, 1), record(20.0, 2)]);
         let mut seen = Vec::new();
-        run(&path, |message| {
+        run(&path, Detail::Everything, |message| {
             seen.push(message);
             seen.len() < 3
         });
@@ -132,7 +152,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("a directory");
         let (path, server) = serve(directory.path(), vec!["not json".to_owned()]);
         let mut seen = Vec::new();
-        run(&path, |message| {
+        run(&path, Detail::Everything, |message| {
             seen.push(message);
             false
         });
@@ -144,10 +164,14 @@ mod tests {
     fn no_daemon_is_down() {
         let directory = tempfile::tempdir().expect("a directory");
         let mut seen = Vec::new();
-        run(&directory.path().join("nothing.sock"), |message| {
-            seen.push(message);
-            false
-        });
+        run(
+            &directory.path().join("nothing.sock"),
+            Detail::Everything,
+            |message| {
+                seen.push(message);
+                false
+            },
+        );
         assert_eq!(seen, [Message::Down]);
     }
 
@@ -158,6 +182,46 @@ mod tests {
         assert_eq!(
             socket_path(Some("/run/user/1000")),
             Some(PathBuf::from("/run/user/1000/bingux/metrics-v1.sock"))
+        );
+    }
+
+    #[test]
+    fn a_feed_that_repeats_one_sample_goes_stale_like_a_silent_one() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("metrics-v1.sock");
+        let listener = UnixListener::bind(&path).expect("a socket");
+        // The daemon re-sends its latest record every 20 ms for three seconds: a record comes before any read could end the wait,
+        // and only the sample's age says the feed is stale.
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().expect("a client");
+            let line = format!("{}\n", record(10.0, 1));
+            let end = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < end && client.write_all(line.as_bytes()).is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let mut records = 0;
+        let mut backoff = FIRST_BACKOFF;
+        let alive = session(
+            &path,
+            &mut |message| {
+                records += usize::from(matches!(message, Message::Record(_)));
+                true
+            },
+            &mut backoff,
+            Reading {
+                fresh_for: Duration::from_millis(200),
+                detail: Detail::Everything,
+            },
+        );
+        let waited = started.elapsed();
+        server.join().expect("the server");
+        assert!(alive, "the caller is still there");
+        assert!(records >= 1, "the sample itself was passed on");
+        assert!(
+            waited < Duration::from_millis(2000),
+            "the connection was dropped 200 ms after the only sample, not when the daemon stopped: {waited:?}"
         );
     }
 }

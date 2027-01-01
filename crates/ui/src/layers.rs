@@ -59,6 +59,8 @@ pub(crate) const HOVER_CARD: Layer = Layer::Overlay;
 pub(crate) const INLINE_EDITOR: Layer = Layer::Overlay;
 /// The card an omnibox grows out of its field: over the page under it.
 pub(crate) const OMNIBOX: Layer = Layer::Overlay;
+/// The row of skin tones the emoji picker hangs under its tone button: over the category strip and the grid it covers.
+pub(crate) const EMOJI_TONES: Layer = Layer::Overlay;
 /// A status pill over a view.
 pub(crate) const STATUS_PILL: Layer = Layer::Overlay;
 /// A floating card of a view (drag badge, banner) over its rows.

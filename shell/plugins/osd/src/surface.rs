@@ -174,6 +174,9 @@ pub struct Face {
     pub slide: bool,
     /// The flat palette: the renderer has no programs.
     pub flat: bool,
+    /// The width this output leaves the card inside its padding (`availableWidth - osdPadding * 2`): the surface's own width, which the
+    /// host cuts to the room the output has less what a sidebar covers. `None` until the surface has had its size.
+    pub free: Option<f32>,
 }
 
 /// What every output's card shares.
@@ -260,6 +263,7 @@ impl OsdContent {
             reading: None,
             slide: false,
             flat: false,
+            free: None,
         });
         let reader = face.clone();
         let mut inner = EmbedContent::new(
@@ -273,6 +277,10 @@ impl OsdContent {
                         let card = osd_card(reading)
                             .draw(ChromeDraw::Host)
                             .animate_level(face.slide);
+                        let card = match face.free {
+                            Some(free) => card.width(free),
+                            None => card,
+                        };
                         if face.flat {
                             flat_desktop_scope(card).into_element()
                         } else {
@@ -292,7 +300,6 @@ impl OsdContent {
             .appearance()
             .is_some_and(|appearance| appearance.reduced_motion);
         inner.follow_look(look);
-        inner.attached(attach);
         // Fully transparent until a record shows.
         attach.handle.set_number(attach.node, "opacity", 0.0);
         Self {
@@ -356,10 +363,13 @@ impl Content for OsdContent {
         let flat = !caps.program;
         let reduced = self.asked_reduced || caps.reduced_motion || flat;
         self.life.set_reduced(reduced);
-        if self.flat != Some(flat) {
+        // The surface's width is what this output leaves the card: the host cut it to the output less what a sidebar covers.
+        let free = Some(width as f32);
+        if self.flat != Some(flat) || self.face.get().free != free {
             self.flat = Some(flat);
             let mut face = self.face.get();
             face.flat = flat;
+            face.free = free;
             self.face.set(face);
         }
         // The root keeps the scheme and accent it follows; only its motion changes.
@@ -442,6 +452,10 @@ impl Content for OsdContent {
 
     fn motion_ended(&mut self, property: &str, completed: bool) {
         self.inner.motion_ended(property, completed);
+    }
+
+    fn attached(&mut self, attach: &Attach) {
+        self.inner.attached(attach);
     }
 
     fn set_waker(&mut self, waker: Waker) {

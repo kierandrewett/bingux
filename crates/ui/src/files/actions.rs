@@ -102,6 +102,14 @@ impl Capabilities {
         bookmarks: true,
         properties: true,
     };
+    /// The files of a desktop: opened with any application, changed in place, but with no tabs and no bookmarks to add.
+    pub const DESKTOP: Self = Self {
+        open_with: true,
+        new_tab: false,
+        modify: true,
+        bookmarks: false,
+        properties: true,
+    };
 }
 
 /// A folder or file being renamed in place.

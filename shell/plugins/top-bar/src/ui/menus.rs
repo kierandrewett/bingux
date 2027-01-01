@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use bingux_sni::{MenuEvent, MenuItem};
 use bingux_ui::desktop::{
-    DeskMenuAt, DeskMenuItem, desk_menu, desk_menu_content, desk_menu_item, desk_menu_separator,
-    desk_submenu,
+    DeskMenuAt, DeskMenuItem, desk_button, desk_menu, desk_menu_content, desk_menu_item,
+    desk_menu_separator, desk_submenu,
 };
 use bingux_ui::embed::view::*;
 use bingux_ui::prelude::use_overlays;
@@ -17,7 +17,7 @@ use bingux_ui::style::{Align, DESK_CAPTION, S1, S2, Tw, flex_col, justify, px, p
 use bingux_ui::surface::tokens_now;
 
 use super::{Actions, Ctx};
-use crate::model::Keyboard;
+use crate::model::{Keyboard, Panel};
 
 /// How wide the keyboard layouts' menu is (`InputSourceSelector.qml`, `popupWidth`).
 const KEYBOARD_MENU_WIDTH: f32 = 260.0;
@@ -54,7 +54,19 @@ impl Component for MenuHost {
                     overlays
                         .show_desk_menu(DeskMenuAt::Below(menu.anchor), build(&menu.kind, &ctx));
                 }
-                None => overlays.close_desk_menu(),
+                None => {
+                    overlays.close_desk_menu();
+                    // The plugin closed the menu (Super let go, a card opening): its control is no longer selected. A card that
+                    // opened in its place owns `open` and is left alone.
+                    let mut open = ctx.model().open;
+                    if open
+                        .peek()
+                        .iter()
+                        .any(|panel| matches!(panel, Panel::Keyboard | Panel::Tray(_)))
+                    {
+                        open.set(Vec::new());
+                    }
+                }
             }
         });
         // A menu that closed by itself (an outside press, Escape, a row) leaves the bar's control unselected.
@@ -168,13 +180,60 @@ pub fn keyboard_menu(
         let (line, height) = note(KEYBOARD_ERROR.to_owned(), true);
         rows.push(desk_menu_content(line, height));
     }
-    // The layout in use is lit when the menu opens; the heading is the first row.
+    // The row Super+Space reached is lit, else the layout in use; the heading is the first row. A menu that Super+Space holds open
+    // only shows: the window being typed in keeps the keyboard.
     let menu = desk_menu(rows)
         .compact()
         .fixed_width(KEYBOARD_MENU_WIDTH)
         .name("Keyboard layout");
-    match keyboard.current {
-        Some(current) => menu.choice(current + 1),
+    let menu = if keyboard.cycling {
+        menu.passive()
+    } else {
+        menu
+    };
+    match keyboard
+        .selected
+        .filter(|row| *row < keyboard.sources.len())
+        .or(keyboard.current)
+    {
+        Some(row) => menu.choice(row + 1),
         None => menu,
     }
+}
+
+/// How wide the workspace list is (`popupWidth: 240`, `WorkspaceWidget.qml:67`).
+pub const WORKSPACE_LIST_WIDTH: f32 = 240.0;
+/// The most the list's rows are tall before it scrolls (`Math.min(480, ...)`, `WorkspaceWidget.qml:68,76`).
+pub const WORKSPACE_LIST_MOST: f32 = 480.0;
+/// A row (`ActionButton.qml:30`) and the gap between rows (`spacing: 2`, `WorkspaceWidget.qml:83`).
+const ROW: f32 = 36.0;
+const ROW_GAP: f32 = 2.0;
+
+/// The card's size for `count` workspaces: the rows, 480 px at most, and the popup's 16 px of padding round them.
+pub fn workspace_list_size(count: usize) -> (f64, f64) {
+    let rows = count as f32 * ROW + count.saturating_sub(1) as f32 * ROW_GAP;
+    (
+        f64::from(WORKSPACE_LIST_WIDTH),
+        f64::from(rows.min(WORKSPACE_LIST_MOST) + 32.0),
+    )
+}
+
+/// The workspace list (`WorkspaceWidget.qml:66-107`): a column of buttons 2 px apart, "N  Name" with the grid icon at the left of
+/// each, flat except the active workspace's, which has the button surface; a row shows that workspace and closes the list. The
+/// column scrolls past 480 px.
+pub fn workspace_list(ctx: &Ctx) -> Element {
+    let rows = ctx.model().workspaces.read().clone();
+    let mut column = rect().width(Size::fill()).spacing(ROW_GAP);
+    for row in &rows {
+        let (actions, id) = (Rc::clone(ctx.actions()), row.id.clone());
+        let mut button = desk_button(row.row_label(), move |()| actions.select_workspace(&id))
+            .icon("view-grid-symbolic")
+            .align_left()
+            .fill_width();
+        if !row.active {
+            button = button.flat();
+        }
+        column = column.child(button);
+    }
+    bingux_ui::desktop::capped_scroll(column, WORKSPACE_LIST_MOST).into_element()
 }

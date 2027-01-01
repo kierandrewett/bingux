@@ -1215,6 +1215,7 @@ mod desk_menu {
     #[derive(Clone)]
     struct DeskPage {
         log: Log,
+        passive: bool,
     }
 
     impl PartialEq for DeskPage {
@@ -1249,6 +1250,7 @@ mod desk_menu {
             let _ = use_tokens();
             let overlays = use_overlays();
             let log = self.log.clone();
+            let passive = self.passive;
             rect()
                 .expanded()
                 .on_pointer_down(move |event: Event<PointerEventData>| {
@@ -1262,7 +1264,11 @@ mod desk_menu {
                     let at = event.global_location();
                     overlays.show_desk_menu(
                         DeskMenuAt::Desktop((at.x as f32, at.y as f32)),
-                        menu(&log),
+                        if passive {
+                            menu(&log).passive()
+                        } else {
+                            menu(&log)
+                        },
                     );
                 })
         }
@@ -1297,9 +1303,17 @@ mod desk_menu {
 
     /// The opener is a root of `size` and the right click is at `at` in it.
     fn open_in(size: (f32, f32), at: (f32, f32), scale: f64) -> Open {
+        open_with(size, at, scale, false)
+    }
+
+    /// As [`open_in`], the menu being [passive](crate::desktop::DeskMenu::passive) or not.
+    fn open_with(size: (f32, f32), at: (f32, f32), scale: f64, passive: bool) -> Open {
         let host = Rc::new(TestHost::default());
         let log = Log::default();
-        let page = DeskPage { log: log.clone() };
+        let page = DeskPage {
+            log: log.clone(),
+            passive,
+        };
         let mut root = EmbedRoot::new(
             move || page.clone().into_element(),
             size,
@@ -1424,6 +1438,22 @@ mod desk_menu {
                 assert_eq!(*size, 14, "{row:?} at {scale}x");
             }
         }
+    }
+
+    /// A menu that is only shown (`DeskMenu::passive`) takes no keyboard: its root does not ask for it, and the popup the host is
+    /// asked for says so, where a menu that is not passive does both.
+    #[test]
+    fn a_passive_menu_takes_no_keyboard_where_another_menu_takes_it() {
+        let taken = open();
+        assert!(taken.root.wants_keyboard());
+        assert!(taken.host.asked.borrow()[0].1.takes_keyboard());
+        let shown = open_with((800.0, 600.0), (300.0, 200.0), 1.0, true);
+        assert!(shown.root.menus_open(), "the menu is up");
+        assert!(
+            !shown.root.wants_keyboard(),
+            "and the root does not want the keyboard for it"
+        );
+        assert!(!shown.host.asked.borrow()[0].1.takes_keyboard());
     }
 
     /// The same for a root the host makes as a surface: a 220 px wide one draws 14 px text.
@@ -2997,6 +3027,43 @@ fn an_icon_with_its_effects_baked_into_its_picture_is_the_live_effect_drawn_once
     }
 }
 
+/// The icon's file as the `file://` URI a Steam game's cached icon is named by.
+static FILE_ICON_URI: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| crate::platform::apps::file_uri(std::path::Path::new(file_icon())));
+
+/// An icon named by a `file://` URI draws the file (`AppIcon.qml` takes such a source as a file): its frame is the one the file's
+/// path gives, at 1x and 2x in both schemes, and not the generic tile an unknown name is drawn as.
+#[test]
+fn an_icon_named_by_a_file_uri_draws_the_file_its_path_names() {
+    let uri: &'static str = &FILE_ICON_URI;
+    assert!(uri.starts_with("file:///"), "{uri}");
+    crate::app_icon::resolve(file_icon(), 112);
+    crate::app_icon::resolve(uri, 112);
+    crate::app_icon::resolve("no-such-icon-for-the-uri-test", 112);
+    for scheme in [Scheme::PreferDark, Scheme::PreferLight] {
+        for scale in [1.0, 2.0] {
+            let by_path = frame_when_whole(&mut icon_root(file_icon(), false, scheme, scale));
+            let by_uri = frame_when_whole(&mut icon_root(uri, false, scheme, scale));
+            let generic = frame_when_whole(&mut icon_root(
+                "no-such-icon-for-the-uri-test",
+                false,
+                scheme,
+                scale,
+            ));
+            let (worst, _) = difference(&by_path, &by_uri, 0);
+            assert_eq!(
+                worst, 0,
+                "{scheme:?} x{scale}: the URI draws what the path draws"
+            );
+            let (_, apart) = difference(&by_uri, &generic, 10);
+            assert!(
+                apart > 300,
+                "{scheme:?} x{scale}: the URI draws the file and not the generic tile: {apart} pixels are apart"
+            );
+        }
+    }
+}
+
 /// The tile of an icon the theme has not got is drawn from one picture of the tile and its glyph when it has effects, so they are
 /// baked into it like a file icon's and not drawn live in every frame: a bake lands, the shadow and the cut-out show in the frame,
 /// and the frame stays within a few levels of the live one (the picture's tile and glyph are anti-aliased by another rasteriser).
@@ -3154,6 +3221,35 @@ mod dialog_keys {
         walk_back(false);
     }
 
+    /// A host with another surface to give the keyboard to hears the wrap: Tab off the last control of a trap, Shift+Tab off its
+    /// first (`EmbedRoot::take_focus_left`), and nothing on the presses between.
+    #[test]
+    fn a_trap_that_sends_the_focus_round_reports_the_wrap_to_the_host() {
+        let mut root = card();
+        let mut pixels = Vec::new();
+        settle(&mut root, &mut pixels);
+        let mut forward = Vec::new();
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "Tab", false);
+            forward.push(root.take_focus_left());
+        }
+        assert_eq!(
+            forward.iter().filter(|wrap| **wrap == Some(true)).count(),
+            1,
+            "one Tab of a lap goes past the last control: {forward:?}"
+        );
+        let mut back = Vec::new();
+        for _ in 0..4 {
+            press(&mut root, &mut pixels, "ISO_Left_Tab", true);
+            back.push(root.take_focus_left());
+        }
+        assert_eq!(
+            back.iter().filter(|wrap| **wrap == Some(false)).count(),
+            1,
+            "one Shift+Tab of a lap goes past the first: {back:?}"
+        );
+    }
+
     #[test]
     fn tab_and_shift_tab_are_each_others_undo_and_tab_wraps_at_the_last() {
         let mut root = card();
@@ -3180,4 +3276,37 @@ mod dialog_keys {
             "a lap back visits the controls in the order a lap forward did, reversed"
         );
     }
+}
+
+/// A plain row of two controls with no trap reports the wrap too: Freya's own wrap.
+#[test]
+fn tab_past_the_last_of_two_plain_controls_reports_the_wrap() {
+    use crate::desktop::{desk_icon_button, desktop_scope};
+    let mut root = EmbedRoot::new(
+        || {
+            desktop_scope(
+                rect()
+                    .horizontal()
+                    .child(desk_icon_button("document-open-symbolic", "Open", |()| {}))
+                    .child(desk_icon_button("edit-copy-symbolic", "Copy", |()| {})),
+            )
+            .into_element()
+        },
+        (200.0, 80.0),
+        1.0,
+        appearance(),
+    );
+    let mut pixels = Vec::new();
+    settle(&mut root, &mut pixels);
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        root.key(&KeyEvent::down("Tab", ""));
+        root.key(&KeyEvent::up("Tab"));
+        settle(&mut root, &mut pixels);
+        seen.push(root.take_focus_left());
+    }
+    assert!(
+        seen.contains(&Some(true)),
+        "five Tabs over two controls go past the last at least once: {seen:?}"
+    );
 }

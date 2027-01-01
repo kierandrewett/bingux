@@ -403,7 +403,7 @@ pub const ICON_BUTTON: &[Spec] = &[
                     |_: ()| {},
                 ))
                 .child(
-                    desk_icon_button("system-lock-screen-symbolic", "Lock", |_: ()| {})
+                    desk_icon_button("network-wireless-encrypted-symbolic", "Lock", |_: ()| {})
                         .highlighted(true),
                 )
                 .child(

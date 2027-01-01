@@ -44,7 +44,7 @@ use freya::prelude::*;
 
 use super::{AnchorRect, Reveal};
 use crate::controls::path_label::text_width;
-use crate::popup_windows::place::{Adjust, Edge, Insets, PopupRequest};
+use crate::popup_windows::place::{Adjust, Edge, Insets, PopupRequest, PopupReveal};
 use crate::shell::panel::PanelRect;
 use crate::style::desktop::DESK_TEXT;
 use crate::style::{Curve, Desk, DeskMotion};
@@ -433,6 +433,7 @@ impl DeskMenuAt {
             adjust,
             size,
             keep_clear,
+            reveal: None,
         }
     }
 }
@@ -482,6 +483,19 @@ impl MenuMotion {
         }
     }
 
+    /// How a host that draws the card as a node of its own reveals it: about `origin` (as fractions of `size`), from
+    /// [`from_scale`](Self::from_scale), over [`open_ms`](Self::open_ms).
+    pub fn reveal(&self, size: (f32, f32)) -> PopupReveal {
+        PopupReveal {
+            origin: (
+                self.origin.0 / size.0.max(1.0),
+                self.origin.1 / size.1.max(1.0),
+            ),
+            from_scale: self.from_scale,
+            open_ms: self.open_ms,
+        }
+    }
+
     /// The same motion for a host whose nodes cannot pivot about a point of their own: it fades
     /// in at full size, since a scale about the node's middle would grow the card from the
     /// wrong place.
@@ -506,6 +520,7 @@ pub struct DeskMenu {
     pub(crate) open_ms: Option<u64>,
     pub(crate) name: String,
     pub(crate) choice: Option<usize>,
+    pub(crate) passive: bool,
 }
 
 /// A menu of `items`: the list of `TrayMenu.qml` unless [`DeskMenu::stack`] says otherwise.
@@ -521,6 +536,7 @@ pub fn desk_menu(items: Vec<DeskMenuItem>) -> DeskMenu {
         open_ms: None,
         name: String::new(),
         choice: None,
+        passive: false,
     }
 }
 
@@ -581,6 +597,14 @@ impl DeskMenu {
     /// (`DockPointMenu.qml:18`).
     pub fn open_ms(mut self, ms: u64) -> Self {
         self.open_ms = Some(ms);
+        self
+    }
+
+    /// The menu is only shown: it takes no keyboard and the window that had it keeps it
+    /// (`keyboardInteractive: !root.cycling`, `InputSourceSelector.qml`). A popup of the menu that is already
+    /// open keeps the keyboard it was opened with.
+    pub fn passive(mut self) -> Self {
+        self.passive = true;
         self
     }
 

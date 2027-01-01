@@ -10,9 +10,10 @@ use std::rc::Rc;
 
 use bingux_shell_host::LateWaker;
 use bingux_ui::desktop::AnchorRect;
-use bingux_ui::embed::view::State;
+use bingux_ui::embed::view::{State, WritableUtils};
 
 use crate::config::Config;
+use crate::ui::menus::MenuKind;
 
 /// The date and the time as the bar writes them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -227,7 +228,7 @@ impl Privacy {
 /// The keyboard layouts and the one in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {
-    /// The compositor lists its sources: the selector is drawn at all.
+    /// The compositor has a list of sources to tell (it may be empty): the selector is drawn at all, with `--` for no layout.
     pub available: bool,
     pub sources: Vec<bingux_statusd_client::input::Source>,
     pub current: Option<usize>,
@@ -235,6 +236,33 @@ pub struct Keyboard {
     pub busy: bool,
     /// "Could not change keyboard layout", after a failed selection.
     pub error: bool,
+    /// The row Super+Space reached, lit in the menu until a layout is chosen another way (`selectedIndex` of the QML while the
+    /// selection is explicit); `None` lights the layout in use.
+    pub selected: Option<usize>,
+    /// The menu was opened by Super+Space and stays up until Super is let go; it takes no keyboard (`cycling`).
+    pub cycling: bool,
+}
+
+impl Keyboard {
+    /// The JSON of `top-bar::keyboard`: `desktopStateAvailable`, `inputSources` (type, id, shortName, displayName) and
+    /// `currentInputSource` (one of them, or null). `bingux_statusd_client::input::layouts_of` reads it, as the lock screen
+    /// does: that program is not a plugin and reaches the seat only through this export. An index the list lacks is no
+    /// layout in use.
+    pub fn answer(&self) -> serde_json::Value {
+        let one = |source: &bingux_statusd_client::input::Source| {
+            serde_json::json!({
+                "type": source.kind,
+                "id": source.id,
+                "shortName": source.short_name,
+                "displayName": source.display_name,
+            })
+        };
+        serde_json::json!({
+            "desktopStateAvailable": self.available,
+            "inputSources": self.sources.iter().map(one).collect::<Vec<_>>(),
+            "currentInputSource": self.current.and_then(|index| self.sources.get(index)).map(one),
+        })
+    }
 }
 
 /// One icon of the tray.
@@ -299,6 +327,7 @@ pub enum Panel {
     Notifications,
     Controls,
     Tray(usize),
+    Workspaces,
 }
 
 /// A menu the bar has been asked to open, and the control it hangs from.
@@ -335,6 +364,10 @@ pub struct Model {
     pub notifications: State<(i64, u64)>,
     /// The popups that are open.
     pub open: State<Vec<Panel>>,
+    /// The workspaces, for the workspace button.
+    pub workspaces: State<Vec<WorkspaceRow>>,
+    /// What stands in each zone, which a change of `bingux.toml` or `top-bar.ini` replaces while the bar runs.
+    pub arrangement: State<crate::layout::Arrangement>,
     /// The bar is on its way in: the offset of the slide, 32 to 0 (`enterOffset`), ignored under reduced motion.
     pub entered: State<bool>,
 }
@@ -361,8 +394,38 @@ impl Model {
             capture: State::create_global(Capture::default()),
             notifications: State::create_global((0, 0)),
             open: State::create_global(Vec::new()),
+            workspaces: State::create_global(Vec::new()),
+            arrangement: State::create_global(config.arrangement.clone()),
             entered: State::create_global(config.continuing),
         }
+    }
+}
+
+/// A workspace as the workspace button lists it (`WorkspaceState.workspaces`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceRow {
+    /// The compositor's id, which switching asks for.
+    pub id: String,
+    /// Its place in the list, counted from 1.
+    pub number: u32,
+    pub name: String,
+    /// It is the one an output shows.
+    pub active: bool,
+}
+
+impl WorkspaceRow {
+    /// What the list names it: "2  Mail" (`WorkspaceWidget.qml:99`).
+    pub fn row_label(&self) -> String {
+        format!("{}  {}", self.number, self.name)
+    }
+}
+
+/// What the workspace button says (`buttonLabel`, `WorkspaceWidget.qml:42`): the active workspace's number and name, or why none.
+pub fn workspace_label(rows: &[WorkspaceRow]) -> String {
+    match rows.iter().find(|row| row.active) {
+        Some(row) => format!("{} \u{b7} {}", row.number, row.name),
+        None if rows.is_empty() => "No workspaces".to_owned(),
+        None => "Workspaces unavailable".to_owned(),
     }
 }
 
@@ -386,11 +449,71 @@ impl Hub {
     pub fn wake(&self) {
         self.panes.wake();
     }
+
+    /// Writes the keyboard state. The layouts' menu lists the layouts as they are now (`InputSourceSelector.qml` binds its rows
+    /// to them): when it is up and something it shows changed, it is asked for again from the new state, which keeps it where it
+    /// is and moves its lit row; a change of `busy` alone shows nothing. A list that went empty closes it
+    /// (`reconcileSelection`, `InputSourceSelector.qml:55-60`).
+    pub fn set_keyboard(&self, next: Keyboard) {
+        let mut state = self.model.keyboard;
+        let before = state.peek().clone();
+        if before == next {
+            return;
+        }
+        state.set(next.clone());
+        let mut menus = self.model.menus;
+        let mut now = menus.peek().clone();
+        let changed = if let Some(BarMenu {
+            kind: MenuKind::Keyboard(shown),
+            ..
+        }) = now.open.as_mut()
+        {
+            let seen = Keyboard {
+                busy: before.busy,
+                ..next.clone()
+            };
+            *shown = next.clone();
+            seen != before
+        } else {
+            false
+        };
+        if next.sources.is_empty() && changed {
+            now.open = None;
+        }
+        if changed {
+            now.serial += 1;
+        }
+        if changed || now.open != menus.peek().open {
+            menus.set(now);
+        }
+        self.wake();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(number: u32, name: &str, active: bool) -> WorkspaceRow {
+        WorkspaceRow {
+            id: name.to_lowercase(),
+            number,
+            name: name.to_owned(),
+            active,
+        }
+    }
+
+    #[test]
+    fn the_workspace_button_says_the_active_ones_number_and_name_or_why_none() {
+        let rows = [row(1, "Code", false), row(2, "Web", true)];
+        assert_eq!(workspace_label(&rows), "2 \u{b7} Web");
+        assert_eq!(rows[0].row_label(), "1  Code");
+        assert_eq!(workspace_label(&[]), "No workspaces");
+        assert_eq!(
+            workspace_label(&[row(1, "Code", false)]),
+            "Workspaces unavailable"
+        );
+    }
 
     #[test]
     fn the_privacy_status_names_the_devices_in_use_and_who_records() {
@@ -420,6 +543,63 @@ mod tests {
         assert_eq!(
             status["microphoneApps"],
             serde_json::json!([{ "name": "Recorder", "detail": "Built-in microphone" }])
+        );
+    }
+
+    fn layout(id: &str, short: &str, name: &str) -> bingux_statusd_client::input::Source {
+        bingux_statusd_client::input::Source {
+            kind: "xkb".to_owned(),
+            id: id.to_owned(),
+            short_name: short.to_owned(),
+            display_name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_keyboard_answer_is_what_the_lock_screens_reader_takes_back() {
+        use bingux_statusd_client::input::{Layouts, layouts_of};
+        let keyboard = Keyboard {
+            available: true,
+            sources: vec![
+                layout("gb", "GB", "English (UK)"),
+                layout("de", "DE", "German"),
+            ],
+            current: Some(1),
+            ..Keyboard::default()
+        };
+        let answer = keyboard.answer();
+        assert_eq!(answer["desktopStateAvailable"], true);
+        assert_eq!(answer["inputSources"][0]["displayName"], "English (UK)");
+        assert_eq!(answer["currentInputSource"]["id"], "de");
+        assert_eq!(
+            layouts_of(&answer),
+            Some(Some(Layouts {
+                sources: keyboard.sources.clone(),
+                current: Some(1),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_seat_that_tells_no_layouts_or_cannot_be_read_gives_the_reader_no_layout_in_use() {
+        use bingux_statusd_client::input::{Layouts, layouts_of};
+        let empty = Keyboard {
+            available: true,
+            ..Keyboard::default()
+        };
+        assert_eq!(
+            empty.answer()["currentInputSource"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            layouts_of(&empty.answer()),
+            Some(Some(Layouts::default())),
+            "a seat that lists nothing is a list with no row"
+        );
+        assert_eq!(
+            layouts_of(&Keyboard::default().answer()),
+            Some(None),
+            "a seat that cannot be read has no selector"
         );
     }
 }

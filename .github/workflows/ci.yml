@@ -8,6 +8,8 @@ name: CI
 #   static    `make check-static` (nothing is built), `make package-check` without the licence check, and
 #             `make test-desktop-fast` (the framework's own tests)
 #   snapshot  builds Bingux Settings with --features snapshot and runs the headless app suites
+#   shell     the Gnoblin shell plugins (`shell/`): clippy with warnings denied, and every test that needs no
+#             compositor or display (the contract tests run on Gnoblin's in-process FakeCompositor)
 #   desktop   the isolated Gnoblin + Bingux desktop suite, on a self-hosted runner that has Gnoblin
 #
 # `make check` (the full build and every test) is not run here: it builds every Rust program and the
@@ -117,6 +119,128 @@ jobs:
           name: snapshot-probe-output
           path: build/desktop-test
           if-no-files-found: ignore
+
+  shell:
+    # The shell workspace (`shell/`: host, plugins, panes, tools) on a hosted runner, so it does not wait for a build box.
+    # Clippy and the tests are two jobs of one matrix that run side by side, each with its own cache of `shell/target`.
+    # The tests link the real `libgnoblin-core`, `libgnoblin-std` and `libgnoblin-services` (a plugin records them as
+    # NEEDED and the test binaries cannot start without them), so that job builds them from Gnoblin at the revision
+    # `shell/Cargo.toml` pins (`cargo xtask stage`) and points the link and the loader at them. Clippy links a stub
+    # and needs none. A test that needs a running compositor is `#[ignore]`d (`meter_cost`) or lives in
+    # `tests/desktop/` (the session tier, which `desktop` runs); `cargo test` skips ignored tests.
+    name: shell (${{ matrix.task }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [clippy, test]
+    env:
+      # Debug info is most of what a debug build writes and no gate here reads it.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room on the runner
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: The Gnoblin revision the shell pins
+        id: gnoblin
+        run: |
+          rev="$(grep -m1 -o 'rev = "[0-9a-f]\{40\}"' shell/Cargo.toml | grep -o '[0-9a-f]\{40\}')"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: matrix.task == 'test'
+        with:
+          repository: kierandrewett/gnoblin
+          ref: ${{ steps.gnoblin.outputs.rev }}
+          path: gnoblin-src
+          submodules: false
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang pkg-config libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev \
+            libegl-dev libgl-dev libgles-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+          if [ "${{ matrix.task }}" = test ]; then
+            gnoblin-src/scripts/ci-install-system-libraries.sh
+          fi
+      - uses: actions/checkout@v4
+        if: matrix.task == 'test'
+        with:
+          repository: GNOME/adwaita-fonts
+          ref: "49.0"
+          path: adwaita-fonts
+      - name: The fonts the tests are written against
+        # The contract tests compare the pixels of text, and the interface font is Adwaita Sans (`theme::font_family`). Where it is
+        # not installed the interface draws with the fontconfig default sans-serif, a face of other metrics, and the calendar's
+        # empty agenda showed three blocks of ink where it expects two. The runner therefore gets the fonts of the development
+        # environment: the same Debian packages, and Adwaita Sans and Mono 49.0 from the upstream tag, each file checked against
+        # the hash of the file that environment is provisioned with.
+        if: matrix.task == 'test'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            fonts-inter fonts-noto fonts-noto-cjk fonts-noto-cjk-extra fonts-noto-color-emoji fonts-noto-extra \
+            fonts-noto-ui-core fonts-noto-ui-extra fonts-noto-unhinted
+          (
+            cd adwaita-fonts
+            sha256sum --check --strict - <<'EOF'
+          8381c33b9a44f066f2b99dba3d416a2342891e28c956a35dfd8d16ee2987e6d4  sans/AdwaitaSans-Regular.ttf
+          a3dc55af75f746756596dca37f3ff7c0f0b015f2fd2e87f2cf0ef4a69d4f3015  sans/AdwaitaSans-Italic.ttf
+          3c1b7072fe32be57cd7a603513e6caf5af498011bbf12372aee5fc790a3762f5  mono/AdwaitaMono-Regular.ttf
+          0754849ae9c9c2b672ecacd4a00bfe0b1f2597b28ab4b60607848dcd9322c032  mono/AdwaitaMono-Bold.ttf
+          8106aaea42da7be91722f5afba21d0c0718ec8b75b6ceeae9457f39901d61b10  mono/AdwaitaMono-Italic.ttf
+          5f9d1f301623153afa8d4e6ff71ad3bd4eaf47738e9a8fbe4a0039869ac4fc1a  mono/AdwaitaMono-BoldItalic.ttf
+          EOF
+          )
+          sudo install -d /usr/local/share/fonts/adwaita
+          sudo install -m 0644 adwaita-fonts/sans/*.ttf adwaita-fonts/mono/*.ttf /usr/local/share/fonts/adwaita/
+          sudo fc-cache -f
+          fc-match "Adwaita Sans"
+          fc-match "Adwaita Mono"
+          fc-match sans-serif
+      - name: The Vivarium crates the shell workspace patches in
+        # `shell/Cargo.toml` patches `vivarium` and `vivarium-sys` from the repository next to this one, which is private
+        # and no crate of the workspace uses (the lockfile lists both as unused patches). Cargo still reads the path, so
+        # an empty crate of the same name and version stands in for it.
+        run: |
+          for crate in vivarium vivarium-sys; do
+            dir="$GITHUB_WORKSPACE/../vivarium/bindings/rust/$crate"
+            mkdir -p "$dir/src"
+            printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$crate" > "$dir/Cargo.toml"
+            : > "$dir/src/lib.rs"
+          done
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell -> target
+          key: shell-${{ matrix.task }}
+      - name: Install clippy
+        run: rustup component add clippy
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        working-directory: shell
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.task == 'test'
+        with:
+          workspaces: gnoblin-src -> target
+          key: gnoblin-${{ steps.gnoblin.outputs.rev }}
+      - name: Build and stage Gnoblin's libraries
+        if: matrix.task == 'test'
+        working-directory: gnoblin-src
+        run: |
+          rustup toolchain install
+          cargo xtask stage
+          echo "GNOBLIN_CORE_LIB_DIR=$PWD/target/debug" >> "$GITHUB_ENV"
+          echo "GNOBLIN_STD_LIB_DIR=$PWD/target/debug" >> "$GITHUB_ENV"
+          echo "GNOBLIN_SERVICES_LIB_DIR=$PWD/target/debug" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/target/debug" >> "$GITHUB_ENV"
+      - name: Tests
+        if: matrix.task == 'test'
+        working-directory: shell
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          cargo test --workspace --locked --no-fail-fast
 
   desktop:
     # The isolated desktop needs a Gnoblin install, Quickshell with the Bingux patches, bubblewrap with

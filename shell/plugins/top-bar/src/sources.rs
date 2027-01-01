@@ -1,4 +1,5 @@
-//! The bar's data from Gnoblin's services: the battery, the sound output and the microphone, and the privacy indicator.
+//! The bar's data from Gnoblin's services: the battery, the sound output and the microphone, the privacy indicator, the workspaces
+//! and the keyboard layouts.
 //!
 //! Each source reads its service once, writes what it found to the model and listens for changes. A listener that must follow
 //! a default device (the sound output moves when a headset is plugged in) is bound again when the default changes.
@@ -6,6 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use bingux_shell_host::Say;
 use bingux_ui::embed::view::WritableUtils;
 use gnoblin::Gnoblin;
 use gnoblin::services::Listener;
@@ -15,8 +17,10 @@ use gnoblin::services::prelude::*;
 use gnoblin::services::privacy::Privacy;
 
 use crate::model::{
-    Battery, CaptureApp, Charge, Extra, Hub, Indicators, Privacy as PrivacyState, Sound,
+    Battery, CaptureApp, Charge, Extra, Hub, Indicators, Keyboard, Privacy as PrivacyState, Sound,
+    WorkspaceRow,
 };
+use crate::xkb::{self, Registry};
 
 /// What the sources keep alive: dropping it ends nothing (a listener lives for the generation), it only owns the bindings that
 /// follow a default device.
@@ -118,6 +122,111 @@ fn microphone_apps(audio: &Audio) -> Vec<CaptureApp> {
         .collect()
 }
 
+/// Reads the workspaces into the model (`WorkspaceState.qml`) and follows the list, and each workspace's showing and hiding.
+fn follow_workspaces(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<()> {
+    use gnoblin::stdlib::prelude::*;
+    let workspaces = g.workspaces()?;
+    let refresh = {
+        let (workspaces, hub) = (workspaces.clone(), hub.clone());
+        move || {
+            let rows: Vec<WorkspaceRow> = workspaces
+                .list()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|workspace| {
+                    Some(WorkspaceRow {
+                        id: workspace.id().ok()?,
+                        number: u32::try_from(workspace.index().ok()?).ok()? + 1,
+                        name: workspace.name().unwrap_or_default(),
+                        active: workspace.active().unwrap_or(false),
+                    })
+                })
+                .collect();
+            let mut state = hub.model.workspaces;
+            if rows != *state.peek() {
+                state.set(rows);
+                hub.wake();
+            }
+        }
+    };
+    refresh();
+    let watch = {
+        let refresh = refresh.clone();
+        move |workspace: &gnoblin::stdlib::Workspace| -> gnoblin::Result<()> {
+            let (shown, hidden) = (refresh.clone(), refresh.clone());
+            workspace.on_shown(move |_, _| shown())?.keep();
+            workspace.on_hidden(move |_| hidden())?.keep();
+            Ok(())
+        }
+    };
+    for workspace in workspaces.list()? {
+        watch(&workspace)?;
+    }
+    let host = g.host();
+    let (added, listed) = (refresh.clone(), refresh);
+    workspaces
+        .on_added(move |_, workspace| {
+            if let Err(error) = watch(&workspace) {
+                host.say(
+                    gnoblin::LogLevel::Warn,
+                    &format!("top-bar: a new workspace cannot be followed: {error}"),
+                );
+            }
+            added();
+        })?
+        .keep();
+    workspaces.on_list_changed(move |_, _| listed())?.keep();
+    Ok(())
+}
+
+/// Reads the seat's layouts and the one in use into the model. A seat that tells its list has a selector, drawn `--` while the
+/// list is empty and there is nothing to choose (`desktopStateAvailable`, `InputSourceSelector.qml:26-31`); a seat that cannot be
+/// read leaves it undrawn. A selection under way and the failure of the last one stay, and the row Super+Space reached stays
+/// on its layout (`reconcileSelection`, `InputSourceSelector.qml:46-70`).
+fn read_keyboard(host: &gnoblin::Host, hub: &Hub, registry: &Registry) {
+    let Ok(seat) = host.seat() else {
+        return;
+    };
+    let Ok(items) = seat.input_sources() else {
+        return;
+    };
+    let (sources, current) =
+        xkb::layouts(&items, seat.active_input_source().unwrap_or(0), registry);
+    let before = hub.model.keyboard.peek().clone();
+    let selected = before
+        .selected
+        .and_then(|row| before.sources.get(row))
+        .and_then(|old| {
+            sources
+                .iter()
+                .position(|source| source.kind == old.kind && source.id == old.id)
+        });
+    hub.set_keyboard(Keyboard {
+        available: true,
+        sources,
+        current,
+        selected,
+        ..before
+    });
+}
+
+/// Follows the main seat's `input_sources` and `active_input_source` (Gnoblin PR 878): the active one moves when a layout is chosen
+/// anywhere, and when focus goes to a window that remembers another.
+fn follow_keyboard(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<()> {
+    let host = g.host().clone();
+    let registry = Rc::new(Registry::open());
+    let refresh = {
+        let (host, hub) = (host.clone(), hub.clone());
+        move || read_keyboard(&host, &hub, &registry)
+    };
+    refresh();
+    for property in ["input_sources", "active_input_source"] {
+        let again = refresh.clone();
+        host.on_class_property_changed("seat", property, move |_, _, _| again())?;
+    }
+    Ok(())
+}
+
 /// Starts every source. A service that is missing leaves its part of the bar empty.
 ///
 /// # Errors
@@ -153,6 +262,18 @@ pub fn start(g: &Gnoblin, hub: &Hub) -> gnoblin::Result<Sources> {
         if let Ok(privacy) = Privacy::get(&services) {
             privacy.on_changed(move |_| privacy_refresh())?.keep();
         }
+    }
+    if let Err(error) = follow_workspaces(g, hub) {
+        g.host().say(
+            gnoblin::LogLevel::Warn,
+            &format!("top-bar: the workspaces cannot be followed: {error}"),
+        );
+    }
+    if let Err(error) = follow_keyboard(g, hub) {
+        g.host().say(
+            gnoblin::LogLevel::Warn,
+            &format!("top-bar: the keyboard layouts cannot be followed: {error}"),
+        );
     }
     Ok(Sources { _bound: bound })
 }

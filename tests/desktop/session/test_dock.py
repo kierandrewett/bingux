@@ -2,8 +2,8 @@
 
 Each test starts its own headless Gnoblin with only the `dock` plugin, a private home that holds `bingux.toml`, the desktop entries
 of three applications (`alpha`, `beta`, `gamma`: each starts `foot` with its own app id) and the virtual keyboard and pointer. The
-launch helper the dock starts (`BINGUX_APP_LAUNCHER_HELPER`) is a small script that starts that program, as `launch-application.py`
-does. What a test checks is read from screenshots and from the compositor's windows: the tiles are drawn where the geometry of the
+launch helper the dock starts (`BINGUX_APP_LAUNCHER_HELPER`) is a small script that starts that program, as
+`bingux-helper launch-application` does. What a test checks is read from screenshots and from the compositor's windows: the tiles are drawn where the geometry of the
 page says, a window of an app shows in its tile, a hover shows the tooltip, a click starts, minimises and brings back, and a drag
 reorders the tiles and saves the order, also while the pointer is far outside the dock.
 
@@ -26,7 +26,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from bxdesktop import Session
+from bxdesktop import Session, dock_dots
+from bxdesktop.dock_dots import saturation
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 
 pytestmark = pytest.mark.needs_gnoblin
@@ -45,7 +46,7 @@ def desktop_entry(name: str) -> str:
 
 
 LAUNCHER = """#!/bin/sh
-# What launch-application.py does for the dock: starts the program of the desktop entry, detached.
+# What `bingux-helper launch-application` does for the dock: starts the program of the desktop entry, detached.
 export WAYLAND_DISPLAY={display}
 echo "$@" >> /tmp/launches
 while [ "$1" != "--" ]; do shift; done
@@ -450,6 +451,52 @@ def test_a_click_on_a_tile_with_no_window_starts_the_app_and_a_click_on_its_focu
     wait_minimised(session, "beta", False)
     session.screenshot("beta-restored")
     assert len(apps_windows(session, "beta")) == 1, "a click on a tile with a window started another"
+
+
+def dot_strip(session: Session, geometry: Geometry, index: int = 0) -> tuple[int, list[int]] | None:
+    """The strip of window dots under tile `index` as pixels show it (`bxdesktop.dock_dots`)."""
+    return dock_dots.dot_strip(session.capture(), geometry.tile_x(index), geometry.y)
+
+
+def test_the_dot_of_a_minimised_window_is_a_narrow_muted_one_and_the_restored_window_has_the_accent_pill_again(start):
+    session = start()
+    geometry = Geometry(session, 2)
+    wait_dock(session, geometry)
+    launch(session, "alpha")
+    session.wait_until(lambda: dot_strip(session, geometry), 20, "alpha's dot")
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] >= 12,
+        10,
+        "the focused window's wide dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    session.screenshot("alpha-focused-dot")
+    # The focused window is a 16 px pill in the accent: the accent is saturated, the muted dot is not.
+    assert 12 <= columns <= 18, f"the focused dot is {columns} columns wide"
+    assert saturation(colour) > 0.35, f"the focused dot is not the accent: {colour}"
+    # A click on the focused tile minimises the app, and with no other window nothing has the focus: a 6 px muted dot.
+    session.click(geometry.tile_x(0), geometry.y)
+    wait_minimised(session, "alpha", True)
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] <= 8,
+        10,
+        "the minimised window's narrow dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    session.screenshot("alpha-minimised-dot")
+    assert 3 <= columns <= 8, f"the minimised window's dot is {columns} columns wide"
+    assert saturation(colour) < 0.25, f"the minimised window's dot is still the accent: {colour}"
+    # Brought back, the window has the focus and the accent pill again.
+    session.click(geometry.tile_x(0), geometry.y)
+    wait_minimised(session, "alpha", False)
+    session.wait_until(
+        lambda: (strip := dot_strip(session, geometry)) is not None and strip[0] >= 12,
+        10,
+        "the restored window's wide dot",
+    )
+    columns, colour = dot_strip(session, geometry)
+    assert saturation(colour) > 0.35, f"the restored window's dot is not the accent: {colour}"
+    session.log_report().assert_clean()
 
 
 def test_dragging_a_tile_over_the_next_one_swaps_them_and_saves_the_order(start):
@@ -1489,7 +1536,7 @@ FAKE_ENTRY = (
 # The real launch helper, with what it says kept in a file as well: the dock shows a launch failure as a notification, which a
 # session with no notification service drops, and a test that sees no window needs the reason.
 LAUNCH_HELPER = """#!/bin/sh
-out=$(/usr/bin/python3 {helper} "$@" 2>&1)
+out=$({helper} launch-application "$@" 2>&1)
 code=$?
 printf '%s\\n' "$out" >>/tmp/launch-helper.log
 printf '%s\\n' "$out"
@@ -1506,14 +1553,19 @@ def helper_log(session: Session) -> str:
     )
 
 
-def helper_directory(stack) -> Path:
-    """The directory of `launch-application.py` in the checkout the session runs from."""
-    return stack.repo / "shell" / "bingux"
+def helper_binary(stack) -> Path:
+    """The built `bingux-helper` the session runs, or a skip when there is none (`BINGUX_HELPER_BIN`, or the Cargo target)."""
+    binary = stack.binary("bingux-helper")
+    if binary is None:
+        pytest.skip(
+            "bingux-helper is not built: `cargo build --manifest-path services/helper/Cargo.toml` and set BINGUX_HELPER_BIN"
+        )
+    return binary
 
 
 def start_activatable(start, plugin_stack) -> Session:
     """A session whose dock pins `FAKE_ID` and runs the real launch helper, as an installed dock does."""
-    helper = helper_directory(plugin_stack) / "launch-application.py"
+    helper = helper_binary(plugin_stack)
     session = start(
         preferences(pinned=(FAKE_ID,)),
         apps=(),
@@ -1551,14 +1603,14 @@ def wait_for_fake_window(session: Session, title: str | None = None) -> list[dic
 
 def run_helper(session: Session, *options: str) -> subprocess.CompletedProcess:
     """The real launch helper, run by hand in the session (a launch of the host's manager would need a user manager)."""
-    helper = helper_directory(session.stack) / "launch-application.py"
+    helper = helper_binary(session.stack)
     return session.run(
-        ["/usr/bin/python3", str(helper), "--host-launch", *options, "--", f"{FAKE_ID}.desktop"], timeout=40
+        [str(helper), "launch-application", "--host-launch", *options, "--", f"{FAKE_ID}.desktop"], timeout=40
     )
 
 
 def test_a_click_on_the_tile_of_an_app_the_bus_starts_opens_its_window(start, plugin_stack):
-    """The dock starts such an application with `launch-application.py`, which used to exit as soon as GIO had queued the
+    """The dock starts such an application with `bingux-helper launch-application`, which used to exit as soon as GIO had queued the
     `Activate` call: the bus dropped the call with its sender while the application was still starting, and the application
     started, was told nothing and ended. The helper now returns once the application has its name on the bus."""
     session = start_activatable(start, plugin_stack)

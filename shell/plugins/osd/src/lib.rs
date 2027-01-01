@@ -6,12 +6,15 @@
 //! }
 //! ```
 //!
-//! The block takes no other key. The card is 360 by 100 logical pixels, centred along the bottom of each output, 16 pixels over
-//! the dock: it keeps the room the dock's top edge leaves under it plus the dock's padding of 8, which the dock publishes
-//! (`bingux_shell_host::dock_edge`) and the card follows as the dock's icons grow and shrink, so 120 pixels up with the default
-//! dock, and as the QML did (`dockTopFromBottom + dockPadding`) while no dock reports. It is a tight `overlay` buffer node that
-//! takes no input and never the keyboard, so a click goes through
-//! it to the window below. Its look (corners of 24, the two 1 px outlines) is node effects; the picture is [`OsdCard`].
+//! The block takes no other key. The card is 360 by 100 logical pixels with a level bar, 80 tall without one and 80 square for an
+//! action that is unavailable (the surface takes the size of the card on show, `OsdCard.qml:66-67`), centred along the bottom of each
+//! output, 16 pixels over the dock: it keeps the room the dock's top edge leaves under it plus the dock's padding of 8, which the dock
+//! publishes (`bingux_shell_host::dock_edge`) and the card follows as the dock's icons grow and shrink, so 120 pixels up with the
+//! default dock, and as the QML did (`dockTopFromBottom + dockPadding`) while no dock reports. On each output the card is no wider
+//! than that output leaves it, less the sidebar's inset there and a padding unit of 16 at each side (`OsdSurface.qml:22-25`,
+//! `OsdCard.qml:66`): the host cuts each output's node to its own room (`SurfaceSpec::side_gap`). It is a tight `overlay` buffer node
+//! that takes no input and never the keyboard, so a click goes through it to the window below. Its look (corners of 24, the two 1 px
+//! outlines) is node effects; the picture is [`OsdCard`].
 //!
 //! Environment, read once as the QML shell reads it: `BINGUX_REDUCED_MOTION=1` plays every motion in no time. The
 //! compositor's own reduced-motion setting and a renderer with no programs (the flat palette) do the same.
@@ -56,6 +59,9 @@ use crate::surface::{Hub, OsdContent};
 /// The gap between the card and what is under it, `Theme.gap * 2`.
 const ABOVE_DOCK: f64 = 16.0;
 
+/// The padding unit kept clear at each side of the room an output leaves the card (`Theme.osdPadding`).
+const SIDE_GAP: u32 = 16;
+
 /// Where the card stands over the dock: the room the dock's edge leaves under it, and the surface once it is on a shell.
 struct Placement {
     /// What the dock's edge says (`bingux_shell_host::dock_edge`), as a card keeps clear of it.
@@ -78,6 +84,8 @@ impl Placement {
 pub struct Osd {
     hub: Rc<Hub>,
     placement: Rc<Placement>,
+    /// The size the surface was last given.
+    sized: Rc<Cell<(u32, u32)>>,
 }
 
 impl Default for Osd {
@@ -95,6 +103,7 @@ impl Osd {
                 inset: Cell::new(Edge::absent().card_inset()),
                 surface: RefCell::new(None),
             }),
+            sized: Rc::new(Cell::new(Self::full_size())),
         }
     }
 
@@ -110,6 +119,34 @@ impl Osd {
         }
     }
 
+    fn full_size() -> (u32, u32) {
+        (
+            Dim::DeskOsd.px().round() as u32,
+            Desk::OSD_HEIGHT.round() as u32,
+        )
+    }
+
+    /// Gives the surface the size the card of `reading` has: 100 px tall with a bar and 80 without, the icon alone 80 square
+    /// (`OsdCard.qml:66-67`). The width is the card's own: the host narrows it on each output that leaves less.
+    fn fit(&self, reading: &OsdReading) {
+        let (width, height) = reading.card_size(None);
+        let size = (width.round() as u32, height.round() as u32);
+        if self.sized.get() == size {
+            return;
+        }
+        if let Some((handle, id)) = self.placement.surface.borrow().as_ref() {
+            self.sized.set(size);
+            handle.set_surface(
+                *id,
+                Some(Size {
+                    width: size.0,
+                    height: size.1,
+                }),
+                None,
+            );
+        }
+    }
+
     /// The surface's spec: bottom centre, tight to the card, above the dock, taking no input.
     pub fn spec(&self) -> SurfaceSpec {
         let mut spec = SurfaceSpec::new(
@@ -117,14 +154,15 @@ impl Osd {
             Band::Overlay,
             Anchor::BOTTOM,
             Size {
-                width: Dim::DeskOsd.px().round() as u32,
-                height: Desk::OSD_HEIGHT.round() as u32,
+                width: Self::full_size().0,
+                height: Self::full_size().1,
             },
         );
         spec.margin = self.placement.margin();
         spec.input = false;
         // Centred in the desktop area a sidebar leaves (`OsdSurface.qml:22-25`).
         spec.inset = true;
+        spec.side_gap = SIDE_GAP;
         spec
     }
 
@@ -142,6 +180,7 @@ impl Osd {
 
     /// Shows `reading` on the outputs `targets` names, from `now`.
     pub fn show(&self, monitor: u32, targets: Targets, reading: OsdReading, now: Instant) {
+        self.fit(&reading);
         self.hub.state.borrow_mut().show(
             Record {
                 monitor,

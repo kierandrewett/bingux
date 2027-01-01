@@ -9,8 +9,8 @@ mod support;
 
 use std::time::Duration;
 
-use bingux_shell_host::Nid;
 use bingux_shell_host::dock_edge::Edge;
+use bingux_shell_host::{Insets, Nid};
 use bingux_shell_osd::Osd;
 use bingux_shell_osd::state::Targets;
 use bingux_ui::desktop::OsdReading;
@@ -41,8 +41,11 @@ fn setup(rig: &mut Rig) -> Osd {
     osd
 }
 
-/// Shows `reading` on `targets` and takes turns, in real time, until the cards on `outputs` are up. A card waits for its icon, which a
-/// worker rasterises, before it fades in, so the turn that shows it is not the turn that plays its entrance.
+/// Shows `reading` on `targets` and takes turns, in real time, until the cards on `outputs` are up: each has played its entrance and
+/// the shell has written its picture. A card waits for its icon, which a worker rasterises, before it fades in, so the turn that
+/// shows it is not the turn that plays its entrance. A turn that has used its CPU slice leaves the next card's picture to the
+/// following turn (`timing::SLICE`): on a quick machine the picture follows the entrance in the same turn, on a slower one a turn
+/// later.
 fn show_and_wait(
     rig: &mut Rig,
     osd: &Osd,
@@ -58,9 +61,14 @@ fn show_and_wait(
     let end = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         rig.turn();
-        if nodes.iter().all(|node| {
+        let playing = nodes.iter().all(|node| {
             rig.comp.number(node.0, "opacity") == 1.0 || !timed(rig, *node, "opacity").is_empty()
-        }) {
+        });
+        if playing
+            && nodes
+                .iter()
+                .all(|node| rig.stage().picture_writes(*node) >= 1)
+        {
             return;
         }
         assert!(
@@ -190,10 +198,48 @@ fn the_dock_edge_moves_the_card_with_the_dock_and_back_when_the_dock_goes() {
     osd.follow_dock(&dock_at(72.0));
     rig.turn();
     assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 96.0);
-    // No dock reports: the QML's default.
+    // No dock reports: the QML with `desktop.dock` off, where `dockTopFromBottom` is still the settled dock's 96 (`Dock.qml:446`) and
+    // the card stands 96 + 8 + 16 up (`shell.qml:334`).
     osd.follow_dock(&Edge::absent());
     rig.turn();
     assert_eq!(rig.comp.number(node.0, "y"), 1080.0 - height - 120.0);
+    assert_eq!(rig.warnings(), Vec::<String>::new());
+}
+
+/// The sidebar covers a side of the output: the host centres the card in what it leaves (`OsdSurface.qml:22-25`), and puts it back
+/// when the sidebar goes. The plugin's callback for `inset::follow` is empty because the host moves the node.
+#[test]
+fn a_covered_side_moves_the_card_into_the_room_that_is_left() {
+    let mut rig = Rig::new(&two_outputs());
+    setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let other = rig.node("bingux-osd HDMI-A-1");
+    let (x, y) = (rig.comp.number(node.0, "x"), rig.comp.number(node.0, "y"));
+    assert_eq!(x, 780.0);
+    let handle = rig.shell.handle();
+    handle.set_output_insets(
+        "DP-1",
+        Insets {
+            left: 400,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    // The room is 400..1920 wide: 1520, so the 360 px card stands at 400 + 580.
+    assert_eq!(rig.comp.number(node.0, "x"), 980.0);
+    assert_eq!(
+        rig.comp.number(node.0, "y"),
+        y,
+        "only the covered side moves it"
+    );
+    assert_eq!(
+        rig.comp.number(other.0, "x"),
+        1920.0 + 460.0,
+        "the other output keeps its place"
+    );
+    handle.set_output_insets("DP-1", Insets::default());
+    rig.turn();
+    assert_eq!(rig.comp.number(node.0, "x"), x, "the card goes back");
     assert_eq!(rig.warnings(), Vec::<String>::new());
 }
 
@@ -454,4 +500,157 @@ fn a_status_card_is_a_card_with_no_level() {
         text(&rig, node, "label"),
         Some(MirrorValue::Text("Brightness".to_owned()))
     );
+}
+
+/// `OsdCard.qml:66-67`: the card is 100 px tall with a bar, 80 without, and the icon alone is 80 square. The surface takes the
+/// size of the card on show.
+#[test]
+fn the_surface_takes_the_size_of_the_card_on_show() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    let node = rig.node("bingux-osd DP-1");
+    let size = |rig: &Rig| {
+        (
+            rig.comp.number(node.0, "width"),
+            rig.comp.number(node.0, "height"),
+        )
+    };
+    assert_eq!(size(&rig), (360.0, 100.0));
+    for (reading, wanted) in [
+        (
+            OsdReading::status("display-brightness-symbolic", ""),
+            (360.0, 80.0),
+        ),
+        (
+            OsdReading::status("action-unavailable-symbolic", ""),
+            (80.0, 80.0),
+        ),
+        (volume(0.5), (360.0, 100.0)),
+    ] {
+        osd.show(0, Targets::All, reading, rig.now);
+        for _ in 0..20 {
+            rig.turn();
+        }
+        assert_eq!(size(&rig), wanted);
+    }
+}
+
+/// An output narrower than 392 px leaves less than 360 px: the card is as wide as the output less a padding unit at each side.
+#[test]
+fn a_narrow_output_shrinks_the_card() {
+    let mut rig = Rig::new(&[(ONE, "DP-1", (0.0, 0.0, 300.0, 600.0), 1.0)]);
+    let osd = setup(&mut rig);
+    osd.show(0, Targets::All, volume(0.5), rig.now);
+    for _ in 0..20 {
+        rig.turn();
+    }
+    let node = rig.node("bingux-osd DP-1");
+    assert_eq!(rig.comp.number(node.0, "width"), 268.0);
+}
+
+/// Takes turns until the card `node` is `width` wide, for at most ten seconds of real time, and answers the width it has.
+fn width_settles_at(rig: &mut Rig, node: Nid, width: f64) -> f64 {
+    rig.until(Duration::from_secs(10), |rig| {
+        rig.comp.number(node.0, "width") == width
+    });
+    rig.comp.number(node.0, "width")
+}
+
+/// The width is each output's own: a narrow output's card is cut to what that output leaves, a mode change re-fits it with no new
+/// card, and a removed output narrows nothing (`OsdSurface.qml:22-25`: `availableWidth` is read per output window).
+#[test]
+fn the_card_width_is_each_outputs_own_and_follows_its_mode() {
+    let mut rig = Rig::new(&[
+        (ONE, "DP-1", (0.0, 0.0, 1920.0, 1080.0), 1.0),
+        (TWO, "HDMI-A-1", (1920.0, 0.0, 300.0, 600.0), 1.0),
+    ]);
+    let osd = setup(&mut rig);
+    let wide = rig.node("bingux-osd DP-1");
+    let narrow = rig.node("bingux-osd HDMI-A-1");
+    assert_eq!(rig.comp.number(wide.0, "width"), 360.0);
+    assert_eq!(
+        width_settles_at(&mut rig, narrow, 268.0),
+        268.0,
+        "the narrow output cuts only its own card"
+    );
+    // The narrow output widens: its card follows, with no new card.
+    rig.comp
+        .external_set(TWO, "width", MirrorValue::Double(1280.0));
+    assert_eq!(
+        width_settles_at(&mut rig, narrow, 360.0),
+        360.0,
+        "a mode change re-fits"
+    );
+    // The output narrows again: the other output's card is as it was.
+    rig.comp
+        .external_set(TWO, "width", MirrorValue::Double(300.0));
+    assert_eq!(width_settles_at(&mut rig, narrow, 268.0), 268.0);
+    assert_eq!(rig.comp.number(wide.0, "width"), 360.0);
+    // It goes: nothing remembers it.
+    rig.comp.destroy(TWO);
+    rig.turn();
+    osd.show(0, Targets::All, volume(0.6), rig.now);
+    assert_eq!(width_settles_at(&mut rig, wide, 360.0), 360.0);
+}
+
+/// `OsdSurface.qml:22-25`: a sidebar on an output covers part of it, and the card there is centred in what it leaves and no wider
+/// than that less a padding unit at each side; another output's card does not move. Contract of `set_output_insets`, which the
+/// sidebar sets and clears.
+#[test]
+fn an_output_inset_moves_and_narrows_the_card_on_that_output_only() {
+    let mut rig = Rig::new(&two_outputs());
+    let osd = setup(&mut rig);
+    osd.show(0, Targets::All, volume(0.5), rig.now);
+    let (first, second) = (rig.node("bingux-osd DP-1"), rig.node("bingux-osd HDMI-A-1"));
+    width_settles_at(&mut rig, first, 360.0);
+    let rect = |rig: &Rig, node: Nid| {
+        (
+            rig.comp.number(node.0, "x"),
+            rig.comp.number(node.0, "width"),
+        )
+    };
+    assert_eq!(rect(&rig, first), (780.0, 360.0));
+    let before = rect(&rig, second);
+
+    // A sidebar of 576 on the right: the card is centred in the 1344 that are left.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            right: 576,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect(&rig, first), (492.0, 360.0));
+    assert_eq!(rect(&rig, second), before, "another output is not covered");
+
+    // On the left it moves the other way.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            left: 300,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect(&rig, first), (300.0 + (1620.0 - 360.0) / 2.0, 360.0));
+
+    // A sidebar that leaves 320: the card is 288 wide in what is left.
+    rig.shell.handle().set_output_insets(
+        "DP-1",
+        Insets {
+            right: 1600,
+            ..Insets::default()
+        },
+    );
+    rig.turn();
+    assert_eq!(rect(&rig, first), (16.0, 288.0));
+
+    // It goes: the card is centred on the output again.
+    rig.shell
+        .handle()
+        .set_output_insets("DP-1", Insets::default());
+    rig.turn();
+    assert_eq!(rect(&rig, first), (780.0, 360.0));
+    assert_eq!(rig.warnings(), Vec::<String>::new());
 }

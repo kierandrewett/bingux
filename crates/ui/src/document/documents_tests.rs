@@ -1264,7 +1264,11 @@ fn opening_and_saving_register_the_file_in_the_shared_list_and_the_menu_offers_i
     let path = session.file("a.txt", "A");
     session.open(&path);
     let docs = session.docs();
-    session.wait_until("the menu has it", |_| docs.recent_menu().len() == 1);
+    // An empty list still has one row (the disabled "no recent documents"), so a count of one does not say the file was written.
+    session.wait_until("the menu has it", |_| {
+        let items = docs.recent_menu();
+        items.len() == 1 && items[0].enabled && items[0].label == "a.txt"
+    });
     let xbel = std::fs::read_to_string(session.dir.join("sandbox/recently-used.xbel")).unwrap();
     assert!(
         xbel.contains("a.txt") && xbel.contains("name=\"Test App\""),

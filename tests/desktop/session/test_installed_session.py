@@ -13,7 +13,7 @@ with real input and looks at the screen:
 * `osd::show` draws the card at the bottom;
 * Alt+Space opens the window menu on the focused window, and Escape closes it;
 * the programs the plugins start are found from where the plugins are installed: the session sets none of
-  `BINGUX_HELPER_DIR`, `BINGUX_AUDIO_METER` or `BINGUX_SETTINGS_BIN`, and the search preview's worker, the switcher's sound
+  `BINGUX_HELPER_BIN`, `BINGUX_AUDIO_METER` or `BINGUX_SETTINGS_BIN`, and the search preview's worker, the switcher's sound
   meter and Settings (from the desktop menu) all run from the installed prefix;
 * the volume keys make the bundled `media-keys` plugin run `wpctl`.
 
@@ -106,7 +106,6 @@ def start(request, plugin_stack, artifact_root, installed):
             env={
                 "BINGUX_REDUCED_MOTION": "1",
                 "BINGUX_SETTINGS_BIN": "",
-                "BINGUX_HELPER_DIR": "",
                 "BINGUX_HELPER_BIN": "",
                 "BINGUX_AUDIO_METER": "",
                 "BINGUX_LOCK_BIN": "",
@@ -286,15 +285,11 @@ def write_program(path: Path, body: str) -> None:
 
 def test_the_programs_the_plugins_start_are_found_from_the_install_with_no_environment(start, installed):
     prefix, _ = installed
-    # A test install holds placeholders (or, for the preview worker, a script that needs Python modules the box lacks); these
+    # A test install holds placeholders; these
     # record that they were started and with what. The sandbox's /tmp is the session root's `tmp`.
     write_program(prefix / "bin/bingux-settings", 'echo "settings $*" > /tmp/settings-called')
     write_program(prefix / "bin/bingux-audio-meter", 'echo "meter $*" > /tmp/meter-called; exec sleep 600')
-    helper = prefix / "libexec/bingux/shell/preview-document.py"
-    helper.write_text(
-        "import sys, time\nopen('/tmp/preview-called', 'w').write(' '.join(sys.argv[1:]))\ntime.sleep(600)\n"
-    )
-    helper.chmod(0o755)
+    write_program(prefix / "bin/bingux-helper", 'echo "$*" > /tmp/preview-called; exec sleep 600')
     session = start()
     session.wait_until(
         lambda: all(rows(session).get(name, {}).get("state") == "running" for name in PLUGINS),
@@ -304,8 +299,9 @@ def test_the_programs_the_plugins_start_are_found_from_the_install_with_no_envir
     time.sleep(2.0)
     tmp = session.root / "tmp"
 
-    # The search preview's worker starts with the plugin, from the installed helper folder, as `python3 -u SCRIPT serve`.
-    session.wait_until((tmp / "preview-called").exists, 20, "the preview worker to start from the installed helpers")
+    # The search preview's worker starts with the plugin, from the installed helper, as `bingux-helper preview-document serve`.
+    session.wait_until((tmp / "preview-called").exists, 20, "the preview worker to start from the installed helper")
+    assert (tmp / "preview-called").read_text().strip() == "preview-document serve"
 
     # Settings, from the desktop menu: right click on the bare desktop, the second row, Return.
     _, _, width, height = session.size

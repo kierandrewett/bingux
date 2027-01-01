@@ -7,10 +7,10 @@
 //! }
 //! ```
 //!
-//! `path` loads the plugin; `prefix` says where the typing program is installed (below). `Super+period` opens the picker and closes
-//! it again. It is a card of 440 by 408 logical pixels, 32 %
-//! of the way down the primary output, that takes the keyboard: type to search, the arrow keys move the choice, Tab walks the
-//! field, the skin-tone button and the category strip, Return chooses, Escape closes.
+//! `path` loads the plugin; `prefix` says where the notification program is installed (below). `Super+period` opens the picker and
+//! closes it again. It is a card of 440 by 408 logical pixels that takes the keyboard. It opens above the caret of the focused text
+//! field when that field told the compositor where its caret is, else 32 % of the way down the primary output: type to search, the
+//! arrow keys move the choice, Tab walks the field, the skin-tone button and the category strip, Return chooses, Escape closes.
 //!
 //! What it remembers is in `$XDG_STATE_HOME/bingux/emoji`: `recent.json` (the last 32 chosen, newest first) and `skin-tone.json`.
 //!
@@ -18,21 +18,23 @@
 //! | ----------------------------- | ---------- | -------------------------------------------------------------------------------- |
 //! | `emoji::open`                 | export     | opens the picker if it is closed; answers its status                              |
 //! | `emoji::close`                | export     | closes it                                                                         |
-//! | `emoji::status`               | export     | JSON: `visible`, `count`, `results`, `activations`, `query`, `selected`, `error`, `tone`, `category`, `x`, `y`, `width`, `height` |
+//! | `emoji::status`               | export     | JSON: `visible`, `count`, `results`, `activations`, `query`, `selected`, `error`, `tone`, `category`, `x`, `y`, `width`, `height`, `caret` (the caret that placed the card, or null), `typing` (a choice waits for a text field) |
 //! | `bingux.emoji.chosen`         | event out  | the emoji that was chosen (text)                                                  |
 //! | `bingux.panel.opened/closed`  | event out  | `"emoji"` when the card came or went                                              |
 //! | `bingux.panel.opened`         | event in   | another panel opened, so the picker closes                                        |
 //!
 //! # Inserting the choice
 //!
-//! A choice goes into the text field of the app that had the keyboard before the picker: the picker starts
-//! `bingux-shell-client insert-text EMOJI` and closes. The program is an input method (`zwp_input_method_v2`) for as long as it takes:
-//! when the app's text field is enabled again (`zwp_text_input_v3`), the compositor activates it and it commits the text. A plugin
-//! cannot be a Wayland client of its own compositor, which is why it is a program. When no text field takes the text, or another
-//! input method (IBus, fcitx) is running, the program says so in a notification. The program is found by `BINGUX_SHELL_CLIENT`,
-//! else `<prefix>/libexec/bingux/bingux-shell-client` (the block's `prefix`), else on `PATH`. `design/surfaces/emoji.md` says why.
+//! A choice goes into the text field of the app that had the keyboard before the picker. The picker reads whether that window had an
+//! enabled text field when the card opens; with none, a choice has nothing to type into and a notification says so
+//! (`bingux-shell-client notify-message`, found by `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client` from the
+//! block's `prefix`, else on `PATH`). With one, the picker closes, which gives the keyboard back; when the compositor says the window
+//! has an enabled text field again (the seat's `text_input`), the picker asks it to type the emoji there (`Seat.commit_text`), at the
+//! caret. No clock ends the wait: it ends when another window has the keyboard (the seat's `focus`), and the choice is dropped with
+//! the same notification. `design/surfaces/emoji.md` says more.
 
 pub mod catalogue;
+pub mod insert;
 pub mod model;
 pub mod store;
 pub mod surface;
@@ -42,6 +44,7 @@ use std::rc::{Rc, Weak};
 
 use bingux_shell_host::Say;
 use bingux_shell_host::panels;
+use bingux_shell_host::text_input::{self, Caret};
 
 use gnoblin::process::Stream;
 use gnoblin::{Gnoblin, LogLevel, Val};
@@ -54,15 +57,15 @@ use crate::surface::{Core, Outside};
 /// The chord that opens the picker and closes it again (`<Super>period`).
 const KEY: &str = "Super+period";
 
-/// What the picker tells the rest of the shell and the log, and how it types a choice.
+/// What the picker tells the rest of the shell and the log, and what it asks of the compositor.
 struct Events {
     host: gnoblin::Host,
-    /// The program that types into the focused app.
+    /// The program that tells the person a choice was not typed.
     client: String,
 }
 
 impl Outside for Events {
-    fn chosen(&self, emoji: &str) -> Result<(), String> {
+    fn chosen(&self, emoji: &str) {
         if let Err(error) = self
             .host
             .emit_event("bingux.emoji.chosen", &[Val::Text(emoji.to_owned())])
@@ -71,16 +74,38 @@ impl Outside for Events {
                 "emoji: the choice could not be announced: {error}"
             ));
         }
-        self.host
+    }
+
+    fn caret(&self) -> Option<Caret> {
+        text_input::caret(&self.host)
+    }
+
+    fn text_field(&self) -> bool {
+        text_input::text_field(&self.host)
+    }
+
+    fn commit(&self, text: &str, done: Box<dyn FnOnce(Result<(), String>)>) -> Result<(), String> {
+        text_input::commit_text(&self.host, text, done).map_err(|error| error.to_string())
+    }
+
+    fn focused_window(&self) -> Option<u64> {
+        text_input::focused_window(&self.host)
+    }
+
+    fn failed(&self, reason: &str) {
+        self.warn(&format!("emoji: a choice was not typed: {reason}"));
+        if let Err(error) = self
+            .host
             .command(&self.client)
-            .args(["insert-text", emoji])
+            .args(["notify-message", "Could not insert emoji", reason])
             .stdout(Stream::Discard)
             .stderr(Stream::Inherit)
             .spawn()
-            .map(|_| ())
-            .map_err(|error| {
-                format!("Could not insert: the typing program did not start ({error}).")
-            })
+        {
+            self.warn(&format!(
+                "emoji: the notification could not be shown ({error})"
+            ));
+        }
     }
 
     fn panel(&self, open: bool) {
@@ -100,6 +125,7 @@ impl Outside for Events {
 fn status(core: &Core) -> String {
     let picker = core.picker();
     let rect = core.rect();
+    let caret = core.caret();
     serde_json::json!({
         "visible": core.is_open(),
         "count": picker.catalogue_len(),
@@ -114,6 +140,8 @@ fn status(core: &Core) -> String {
         "y": rect.map_or(0.0, |r| r.y),
         "width": rect.map_or(0.0, |r| r.width),
         "height": rect.map_or(0.0, |r| r.height),
+        "caret": caret.map(|c| serde_json::json!({"x": c.x, "y": c.y, "width": c.width, "height": c.height})),
+        "typing": core.is_typing(),
     })
     .to_string()
 }
@@ -190,7 +218,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
                 move || bingux_shell_host::outputs(&host)
             }),
             Box::new(move || caps_handle.caps()),
-            Box::new(Events {
+            Rc::new(Events {
                 host: host.clone(),
                 client: bingux_shell_host::install::libexec_program(
                     "BINGUX_SHELL_CLIENT",
@@ -254,6 +282,16 @@ fn listen(g: &Gnoblin, core: &Rc<Core>) -> gnoblin::Result<()> {
         let core = Rc::clone(core);
         let changed: Rc<dyn Fn()> = Rc::new(move || core.outputs_changed());
         bingux_shell_host::on_outputs_change(host, &changed)?;
+    }
+    {
+        let core = Rc::clone(core);
+        let changed: Rc<dyn Fn()> = Rc::new(move || core.text_field_changed());
+        text_input::on_text_field_change(host, &changed)?;
+    }
+    {
+        let core = Rc::clone(core);
+        let changed: Rc<dyn Fn()> = Rc::new(move || core.focus_changed());
+        text_input::on_focus_change(host, &changed)?;
     }
     Ok(())
 }

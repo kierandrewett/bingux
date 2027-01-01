@@ -173,7 +173,8 @@ the dock's badges, rolling in the direction of the value change. It separates th
 percentage and level bar. Opening uses the shared scale and fade motion; closing retains the content while fading without scaling.
 Repeated requests replace the content and restart the timeout. Reduced motion skips these animations.
 
-The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels, 120 px above the bottom edge of every
+The desktop's card, the `osd` plugin, is the same design. It is 360 by 100 logical pixels with a level bar, 360 by 80 without one, and 80 by 80 when it is the icon alone (an action the
+hardware cannot do); on an output narrower than 392 px it is as wide as the output less 32. It sits 120 px above the bottom edge of every
 output (the dock and the sidebar are not plugins yet, so it does not move for them). A card shown while another is up keeps the
 same card: its bar slides to the new level over 120 ms and its count rolls, and the 1.5 second clock restarts. It takes no input:
 a click goes through it. `design/surfaces/osd.md` has the geometry, tokens, motion and the differences from the QML that remain.
@@ -649,6 +650,13 @@ they and the file disagree), its settings with their defaults, and a `false` lin
 one did not start. The Control Centre, the sidebar, capture and the emoji picker are plugins with blocks like the others, and the session
 file starts no Quickshell program for any of them.
 
+The emoji picker opens beside the caret of the focused text field and types its choice there. Both come from the compositor's seat,
+which reads the application's `zwp_text_input_v3`: `Seat.caret` is the caret's rectangle, `Seat.text_input` says a field can be typed
+into, and `Seat.commit_text` types into it. The picker reads the caret and whether there is a field when it opens, closes first when a
+choice is made (which gives the keyboard back), and types when the seat says the application's field is enabled again. A card opened
+over no field says so at once, and a wait ends when another window takes the keyboard, in both cases with a notification and no
+typing. `design/surfaces/emoji.md` has the details.
+
 ### Programs the plugins start
 
 A login started by a display manager or by bsm gives the compositor no `BINGUX_*` variable and no command-link folder on `PATH`.
@@ -667,16 +675,16 @@ top-bar {
 (`bingux_shell_host::install`, called by `start` and by a plugin's `run` before it makes anything that starts a program), for a
 system prefix, `/opt/bingux` and a user prefix alike:
 
-| Need                                              | Variable (an override), else                                                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`                                                                |
-| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter`                                                              |
-| The process helper of the top bar                 | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`                                                                    |
-| The Python helpers (the search preview's worker)  | `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell`                                                                 |
-| The dock's application launcher helper            | `BINGUX_APP_LAUNCHER_HELPER`, else `launch-application.py` from `BINGUX_HELPER_DIR`, else `<prefix>/libexec/bingux/shell` |
-| The lock screen of the Control Centre             | `BINGUX_LOCK_BIN`, else `<prefix>/bin/bingux-lock`                                                                        |
-| The capture worker and the typing program         | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`                                                 |
-| The clipboard program of a capture                | `BINGUX_IMAGE_CLIPBOARD`, else `<prefix>/libexec/bingux/bingux-image-clipboard`                                           |
+| Need                                              | Variable (an override), else                                                    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Settings (the desktop menu, the first-login card) | `BINGUX_SETTINGS_BIN`, else `<prefix>/bin/bingux-settings`                      |
+| The sound meter of the switcher's badges          | `BINGUX_AUDIO_METER`, else `<prefix>/bin/bingux-audio-meter`                    |
+| The helper (process actions, launching, previews) | `BINGUX_HELPER_BIN`, else `<prefix>/bin/bingux-helper`                          |
+| The search preview's worker                       | `BINGUX_PREVIEW_HELPER`, else `bingux-helper preview-document serve`            |
+| The dock's application launcher helper            | `BINGUX_APP_LAUNCHER_HELPER`, else `bingux-helper launch-application`           |
+| The lock screen of the Control Centre             | `BINGUX_LOCK_BIN`, else `<prefix>/bin/bingux-lock`                              |
+| The capture worker and the notification program   | `BINGUX_SHELL_CLIENT`, else `<prefix>/libexec/bingux/bingux-shell-client`       |
+| The clipboard program of a capture                | `BINGUX_IMAGE_CLIPBOARD`, else `<prefix>/libexec/bingux/bingux-image-clipboard` |
 
 A variable that is set and not empty wins; the variables are for tests and development. A block with no `prefix` (a plugin's own test
 config, a build folder) leaves the bare program name to `PATH`. `tests/desktop/session/test_installed_session.py` starts the installed
@@ -709,6 +717,32 @@ wallpaper {
   gives a notification such as "Could not open Terminal". The card is the shell's menu (`bingux_ui::desktop::desk_menu`): Down
   and Up light the rows, Enter or Space starts the lit one, Escape and an outside click close it, and it opens on the output
   that was clicked.
+
+## Desktop items plugin
+
+The `desktop-items` plugin (`shell/plugins/desktop-items`, facts in `design/surfaces/desktop-items.md`) shows the contents of the
+desktop folder (`xdg-user-dir DESKTOP`, usually `~/Desktop`) on the desktop, as the Files app's icon view draws a folder. Switch
+it on in `~/.config/gnoblin/config.kdl`, after the wallpaper:
+
+```kdl
+desktop-items {
+    path "/usr/lib/bingux/plugins/libbingux_shell_desktop_items.so"
+    prefix "/usr"
+    outputs "primary"   // "primary": the primary output; "all": every output, each with the places of its own files
+    icon-size 64        // 48, 64, 96, 128 or 192
+    folder "/path"      // another folder than the desktop folder
+}
+```
+
+- Files: a `.desktop` file that names an application is drawn as that application (its icon and name) and a double click or
+  Enter starts it through the launcher the dock uses; any other file opens with its default application (`xdg-open`).
+  Selection, the rubber band, the arrow keys, rename (F2), Delete (to the Trash) and the item menu are the Files app's.
+- Places: each file keeps its cell on a grid; a drag moves it by whole cells and the place is kept in
+  `$XDG_STATE_HOME/bingux/desktop-items.json` across restarts. A file added from another program shows at once and takes the first
+  free cell going down the first column.
+- Apps: carry an app out of the dock and let go over the desktop, and its launcher is written into the folder.
+- Empty desktop: a left press clears the selection and starts a rubber band; a right press opens the wallpaper's desktop menu.
+- Environment: `BINGUX_DESKTOP_DIR` and `BINGUX_DESKTOP_STATE` name another folder and state file; `BINGUX_REDUCED_MOTION=1`.
 
 ## Control Centre plugin
 
@@ -905,8 +939,8 @@ later). Older compositors send no activation event, so no label is shown.
 With the `window-tools` plugin on ([Window tools](#window-tools)) the label is its workspace change card, and the text above is what
 the plugin does too, with these differences: it follows the `shown` signal of each Gnoblin workspace rather than the windows
 subscription (so it needs no API version), it numbers the changes itself as they arrive (a change is never older than the one before),
-and it stands `dock-clearance` (the `window-tools` block's key, default 104 logical pixels, the same key as the OSD's) and 16 pixels
-up from the bottom of the output instead of reading the dock's measured top edge. The card is a free popup that takes no input and
+and it stands 16 pixels over the dock's measured top edge plus the dock's padding of 8 (`bingux_shell_host::dock_edge`: 120 pixels up
+with the default dock, and while no dock reports), as the OSD does. The card is a free popup that takes no input and
 no keyboard, so a click under it reaches the window; it fades in over 160 ms and out over 180 ms, and appears and goes at once when
 the renderer draws no effects or motion is reduced. `tests/desktop/session/test_window_tools.py` has its session tests; the regression
 test below is the Quickshell shell's.

@@ -36,7 +36,7 @@ drag to pan at larger zoom levels, use Ctrl+wheel or the zoom controls, and use
 Fit to return to the viewport width. Pages render on demand in separate helper
 processes. Changing files or closing the pane cancels pending work. Text input is capped at 256 KiB; Markdown and HTML use sanitised rich text. Files over 20 MB are refused before rendering, including cache hits. Encrypted,
 damaged and unsupported files keep their normal open action. The native package
-supplies Poppler, Pillow and the Python helper through `BINGUX_PREVIEW_HELPER`.
+supplies Poppler and `bingux-helper preview-document` (`BINGUX_PREVIEW_HELPER` names another worker).
 
 The preview is 480 pixels tall and centres images at their fitted size. The
 Information table uses aligned labels and values with fine row separators.
@@ -44,6 +44,12 @@ It shows file dates, dimensions or page count, and location. Embedded image
 metadata adds capture date, resolution, colour space and colour profile when
 available. File type and size appear beneath the filename. Show Less collapses
 the table. Files without a creation date do not substitute modification time.
+
+The picture facts are read from the file's own structure for PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, ICNS, TGA, PNM, XBM and XPM.
+A TIFF names its pixel layout (Greyscale, CMYK, RGB with alpha) like the other formats; a file in any other format has no such
+rows. Markdown follows CommonMark with tables, footnotes (listed after the text, numbered by first reference), definition lists
+and heading attributes; abbreviation definitions are not shown. A list with irregular indentation, or a backslash line break, is
+shown by its CommonMark reading.
 
 The background uses Firefox's original light/dark noise textures; attribution
 and MPL 2.0 are in `shell/bingux/preview-assets/`. The toolbar switches between
@@ -294,9 +300,10 @@ file icon. There is no custom PDF artwork.
 The background index skips dependency and cache directories such as node_modules.
 
 Web actions use compact 38px single-line rows: engine icon, query, and engine
-label. DuckDuckGo uses the OS icon if installed, otherwise its unmodified official
-SVG, bundled locally so opening search never fetches an icon over the network.
-The asset source is https://duckduckgo.com/assets/logo_header.v109.svg.
+label. The engine's mark is a full-colour, untinted picture that bingux-ui holds beside its symbolic set
+(`bingux_ui::marks::mark("duckduckgo")`, source `crates/ui/marks/duckduckgo.svg`, the unmodified official
+logo from https://duckduckgo.com/assets/logo_header.v109.svg), so opening search never fetches an icon over the
+network and the plugin bundles no icon file.
 
 ## Custom provider layouts
 

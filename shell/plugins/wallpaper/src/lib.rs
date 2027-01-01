@@ -46,6 +46,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bingux_shell_host::Say;
+use bingux_shell_host::desktop::{self as events, MenuAsks};
 use bingux_shell_host::panels::{self, Dismissals};
 use bingux_shell_host::ready::Ready;
 use bingux_shell_host::{Anchor, Attach, Band, Content, Nid, Shell, Size, SurfaceSpec};
@@ -99,6 +100,8 @@ pub struct Wallpaper {
     launcher: Rc<dyn Launcher>,
     /// The desktop menus, which another plugin's panel closes.
     menus: Dismissals,
+    /// The mailboxes of the desktops, for a menu the desktop-items plugin asks for.
+    asks: MenuAsks,
     /// What the session manager is told, when it hosts the session.
     ready: Option<Ready>,
 }
@@ -127,6 +130,7 @@ impl Wallpaper {
             entries: Rc::new(entries(&env.settings)),
             launcher,
             menus: Dismissals::default(),
+            asks: MenuAsks::default(),
             ready,
         }
     }
@@ -134,6 +138,11 @@ impl Wallpaper {
     /// Another plugin's panel opened: the desktop menu goes.
     pub fn close_menu(&self) {
         self.menus.ask();
+    }
+
+    /// The desktop-items plugin says a right press landed on an output's empty desktop: that output's menu opens there.
+    pub fn open_menu(&self, at: &events::MenuAt) {
+        self.asks.ask(at);
     }
 
     /// The shared state of the output `attach` is on, made when the output first has a tile.
@@ -200,6 +209,7 @@ impl Wallpaper {
         spec.draws = false;
         let (entries, launcher) = (Rc::clone(&self.entries), Rc::clone(&self.launcher));
         let menus = self.menus.clone();
+        let asks = self.asks.clone();
         shell.add_surface(
             spec,
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
@@ -208,6 +218,7 @@ impl Wallpaper {
                     Rc::clone(&entries),
                     Rc::clone(&launcher),
                     menus.register(),
+                    asks.register(&attach.output.connector),
                 ))
             }),
         );
@@ -327,6 +338,19 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             }
         },
     );
+    // The desktop-items plugin owns the files on the desktop, so a right press on the empty desktop reaches it first, and it asks
+    // for the menu that is this plugin's.
+    if let Err(error) = host.on_event(events::MENU, |args| {
+        if let (Some(at), Some(wallpaper)) = (events::menu_of(args), active()) {
+            wallpaper.open_menu(&at);
+        }
+        Ok(())
+    }) {
+        host.say(
+            LogLevel::Warn,
+            &format!("wallpaper: the desktop menu requests cannot be heard: {error}"),
+        );
+    }
     bingux_shell_host::start(g, move |shell| wallpaper.install(shell))
 }
 

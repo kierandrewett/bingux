@@ -45,7 +45,7 @@ PLUGINS = {
 }
 
 LAUNCHER = """#!/bin/sh
-# What launch-application.py does for the dock: starts the program of the desktop entry, detached.
+# What `bingux-helper launch-application` does for the dock: starts the program of the desktop entry, detached.
 export WAYLAND_DISPLAY={display}
 while [ "$1" != "--" ]; do shift; done
 shift
@@ -71,7 +71,9 @@ def start(request, plugin_stack, artifact_root):
     """A function that starts a session with the named plugins and a copy of binguxctl in it; every session is stopped afterwards."""
     sessions: list[Session] = []
 
-    def start(*names: str, files: dict[str, str] | None = None, label: str = "") -> Session:
+    def start(
+        *names: str, files: dict[str, str] | None = None, label: str = "", layouts: tuple[str, ...] = ()
+    ) -> Session:
         blocks: list[Block] = [Block("safe-areas", switch=True)]
         plugins = []
         for name in names:
@@ -87,7 +89,20 @@ def start(request, plugin_stack, artifact_root):
             name=name,
             gpu=request.config.getoption("--gpu"),
             desktop="plugins",
-            config=SessionConfig(renderer=request.config.getoption("--renderer"), plugins=(*blocks, *plugins)),
+            config=SessionConfig(
+                renderer=request.config.getoption("--renderer"),
+                plugins=(*blocks, *plugins),
+                blocks=(
+                    (
+                        Block(
+                            "input-sources",
+                            children=tuple(Block(f'source "{id}"', (("type", "xkb"),)) for id in layouts),
+                        ),
+                    )
+                    if layouts
+                    else ()
+                ),
+            ),
             services=(),
             env={"BINGUX_REDUCED_MOTION": "1", "BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/launch-app"},
             home_files={
@@ -574,6 +589,32 @@ def test_privacy_status_reports_the_devices_in_use(start):
     assert status["microphoneApps"] == []
 
 
+def test_keyboard_lists_selects_and_cycles_the_seats_layouts(start):
+    """`keyboard list|select|next|previous` are the bar's `top-bar::keyboard` and `keyboard-select`: the layout in use is read back
+    from the seat after each command, so a command that only said it was sent would not pass."""
+    session = start("top-bar", layouts=("us", "de", "fr"))
+
+    def in_use() -> str:
+        listed = ok(session, "keyboard", "list")
+        assert listed["ready"] is True and listed["busy"] is False and listed["error"] is None, listed
+        assert [source["id"] for source in listed["sources"]] == ["us", "de", "fr"], listed
+        assert {source["type"] for source in listed["sources"]} == {"xkb"}
+        assert all(source["name"] for source in listed["sources"]), listed
+        (chosen,) = [source["id"] for source in listed["sources"] if source["selected"]]
+        return chosen
+
+    session.wait_until(lambda: ok(session, "keyboard", "list")["ready"], 30, "the bar to read the seat's layouts")
+    assert in_use() == "us"
+    assert ok(session, "keyboard", "select", "xkb", "fr") == {"ok": True, "pending": True}
+    session.wait_until(lambda: in_use() == "fr", 20, "the seat to switch to the layout chosen")
+    ok(session, "keyboard", "next")
+    session.wait_until(lambda: in_use() == "us", 20, "next to wrap round to the first layout")
+    ok(session, "keyboard", "previous")
+    session.wait_until(lambda: in_use() == "fr", 20, "previous to wrap round to the last layout")
+    assert refused(session, "keyboard", "select", "xkb", "zz") == "Keyboard source not found; use keyboard list"
+    assert in_use() == "fr", "a refused choice leaves the layout"
+
+
 SHORTCUTS = json.dumps(
     {
         "mode": "bind",
@@ -789,7 +830,6 @@ def test_a_command_without_a_plugin_form_says_which_export_it_lacks(start):
         (("night-light", "status"), "controls::night_light"),
         (("awake", "status"), "controls::awake"),
         (("controls", "list"), "controls::visibility"),
-        (("keyboard", "list"), "top-bar::keyboard"),
     ):
         message = refused(session, *words)
         assert export in message, (words, message)

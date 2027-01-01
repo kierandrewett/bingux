@@ -76,7 +76,10 @@ class Frames:
 
 
 class FrameRecorder:
-    """A recorder started in the session: `start()`, make something happen, `stop()` returns the frames presented in between."""
+    """A recorder started in the session: `start()`, make something happen, `stop()` returns the frames presented in between.
+
+    `limit` is a ceiling: the recorder keeps its frames in 2 GiB at most, so on a large output (2x of a 1440p screen) it keeps fewer
+    (`tests/lib/frame-recorder.c`). A recording that reaches the ceiling stops asking for frames, the same as one that reaches `limit`."""
 
     def __init__(self, session, limit: int = 240) -> None:
         self.session = session

@@ -102,6 +102,9 @@ def main() -> int:
             session.drag((960, 1060), (700, 600))
             time.sleep(0.6)
             save(session, directory, "x-capture-toolbar-dragged")
+            # Tab puts the focus ring on the first button of the toolbar, and on the close button after the last.
+            session.key("Tab", settle=0.5)
+            save(session, directory, "x-capture-toolbar-focus-ring")
         finally:
             session.stop()
             shutil.rmtree(work, ignore_errors=True)

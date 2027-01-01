@@ -74,22 +74,60 @@ too. The search button and the bell are never left out of their places: where th
 and the keyboard selector are in every context. A word that is not one of the four is reported and the setting stays `desktop`.
 
 The environment variables `BINGUX_REDUCED_MOTION`, `BINGUX_SOFTWARE_RENDERING` and `BINGUX_CONTINUING` are read as the QML
-reads them. Custom layouts (`desktop.layout`), widget options, spacers, panel widgets and extension widgets are not ported:
-the layout is the default one.
+reads them.
+
+The bar's zones follow the files the QML shell read (`StatusBar.qml:58-61`; `orderedControls`, `zoneFor`, `chosen`, the spacing and
+decoration instances of `shell.qml:722-875`): `desktop.layout` and `desktop.widget_options` of `bingux.toml` when a layout is saved,
+else the `order` of `top-bar.ini` that a drag in the QML bar left (`layout::arrange`). The files are watched (a `bingux-config`
+`Watch` on its own thread, 500 ms): it reads them when they change and queues the result, and the plugin thread replaces the
+model's `arrangement` in the turn the wake asks for, so a layout written while the bar runs is drawn at once (the QML re-read on
+change too). A saved layout that is the default one (the search button at the left, the clock in the middle, nothing in the dock,
+no spacer, decoration or other widget in the three zones) is laid out as the native bar is, the controls of its `top-right` in its
+order; any other is laid out as three rows (`leftControls` at the left edge, `centerControls` centred, `rightControls` at the right,
+`Bar::custom`), each 2 px between items, with:
+
+- the search button, the clock and the eight controls in whichever zone the layout puts them (More in the right zone unless the
+  layout puts it elsewhere); a control the layout names nowhere is not drawn;
+- `spacer:N` (a gap of `widget_options["spacer:N"].width`, 20 by default), `spring:N` (a gap that shares the room a zone has left, 8
+  px at least; a zone with a spring is as wide as `zoneBudget` says) and the decorations `label:N` (`widget_options.label`, "Label")
+  and `icon:N` (`widget_options.icon`, "starred-symbolic"), 6 px in from each side;
+- the overflow rule of a custom layout (`overflowItems`, `shell.qml:952-985`): the zone that lacks room moves its tray, then its
+  metrics, then its last items into More: a control, the search button, the clock, the workspace button or a decoration (not a
+  spacer or a spring), and More's list draws whichever moved (`Bar::item`);
+- the workspace button (`workspaces`, `WorkspaceWidget.qml`): the grid icon and "N \u00b7 Name" of the active workspace ("No
+  workspaces" with none), 8 px in from each side and 32 px at least, tooltip "Workspace N: Name"; a press opens the list as a card (`menus::workspace_list`): 240 px wide, the rows 36 px tall and 2 px apart
+  (`ActionButton.qml:30`, `WorkspaceWidget.qml:83`) in the popup's 16 px of padding, scrolling past 480 px, each a `desk_button` with
+  the grid icon and "N Name" at the left, flat except the active workspace's (`flat: !modelData.active`, `:98-99`); a row shows that
+  workspace (`Workspaces::show_by_id`) and closes the list (`:100-104`). The card opens and closes with the popup motion of every
+  card of the bar. A layout that names `workspaces` stays native when the rest is native, as the QML's `nativeTopBarLayout` does
+  (`Control::Workspaces` in the right zone's order). The widget is in no default layout, as in the QML (`chosen`, `shell.qml:803`);
+- the display modes (`DesktopLayout.presentation`, `layout::faces`): the mode is the widget's own `display` in `widget_options`
+  unless it is absent or `inherit`, else its zone's `containers[zone].display`, else `native`; `icons` shows the icon, `text` the
+  text, anything else both, and a set `label` or `icon` makes the widget custom in any mode. It applies to the search button, the clock,
+  the metrics pill, the Control Centre pill, the bell and the tray (each tray item shows its own icon and name unless a person set
+  them), as the QML's `appearance` calls do; the recording indicator, the privacy marks, the keyboard selector and More have no
+  presentation in the QML and none here.
+
+Not drawn, because the surface they belong to is not the bar: the `dock` and `sidebar` zones (the dock and the sidebar are plugins of
+their own and take their layout from their own keys), the `control-centre` zone and the `control-*` and `controls-*` widgets
+(`ControlCentreOverview` places them in the card, see `design/surfaces/control-centre.md`), the sidebar's panel widgets
+(`terminal`, `notes`, ...) and `extension:` widgets. Extensions are out of scope by decision: "QML shell extensions are not ported;
+Gnoblin plugins take their place" (`design/shell.md`, "Native plugins", and the `Extension*.qml` rows of its audit table). A name of
+that kind in a bar zone is left out.
 
 ## Data sources
 
-| Indicator                                    | Source                                                      | Refresh                                                      | Failure                                                                                                                |
-| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Clock                                        | the system clock                                            | each minute (each second with `clock-seconds`)               | none                                                                                                                   |
-| Battery, sound, microphone mute, privacy     | Gnoblin services                                            | change events                                                | the indicator is hidden                                                                                                |
-| Network                                      | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout  | every 5 s                                                    | an unsuccessful run is "unknown": no icon                                                                              |
-| Bluetooth                                    | `bingux-system` (BlueZ)                                     | change events, and every 30 s                                | no adapter or powered off: hidden                                                                                      |
-| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings`                                | every 5 s                                                    | the row is hidden or reads "Unavailable"                                                                               |
-| Tray                                         | `bingux-sni` on the session bus                             | change events, and every 30 s                                | no tray                                                                                                                |
-| Metrics, hardware                            | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
-| Keyboard layouts                             | none (see "Gnoblin gaps")                                   |                                                              | the selector is not drawn, as the QML does while the desktop state is unavailable                                      |
-| Calendar events                              | `org.gnome.Shell.CalendarServer` on the session bus         | signals after `SetTimeRange`                                 | "Calendar service unavailable"                                                                                         |
+| Indicator                                    | Source                                                      | Refresh                                                      | Failure                                                                                                                        |
+| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Clock                                        | the system clock                                            | each minute (each second with `clock-seconds`)               | none                                                                                                                           |
+| Battery, sound, microphone mute, privacy     | Gnoblin services                                            | change events                                                | the indicator is hidden                                                                                                        |
+| Network                                      | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout  | every 5 s                                                    | an unsuccessful run is "unknown": no icon                                                                                      |
+| Bluetooth                                    | `bingux-system` (BlueZ)                                     | change events, and every 30 s                                | no adapter or powered off: hidden                                                                                              |
+| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings`                                | every 5 s                                                    | the row is hidden or reads "Unavailable"                                                                                       |
+| Tray                                         | `bingux-sni` on the session bus                             | change events, and every 30 s                                | no tray                                                                                                                        |
+| Metrics, hardware                            | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable"         |
+| Keyboard layouts                             | the main seat's `input_sources` and `active_input_source`   | their change events                                          | a seat that cannot be read: the selector is not drawn, as the QML does while the desktop state is unavailable; no layout: `--` |
+| Calendar events                              | `org.gnome.Shell.CalendarServer` on the session bus         | signals after `SetTimeRange`                                 | "Calendar service unavailable"                                                                                                 |
 
 Blocking calls run on worker threads that hand their findings to the plugin thread through a queue drained every 250 ms.
 `config.kdl` chooses the optional status icons: `controls "vpn" "dnd" "night-light" "power"` (the first two by default, as in
@@ -105,23 +143,29 @@ A row of the Processes or Services table has a tooltip of its own (`ProcessTable
 
 ## Gnoblin gaps
 
-- Keyboard layouts: the bar cannot list, read or switch the session's layouts, so the selector is not drawn (the QML hides it
-  while the compositor's input state is unavailable, `StatusBar.qml:205`). Gnoblin 0.1 offered them on its control socket, which
-  `bingux-statusd` read and forwarded in its metrics record; Gnoblin 0.2 has no such socket, the pinned SDK's `seat` node has no
-  member for them, and the layouts of `config.kdl`'s `input-sources` are read by the compositor alone. The bar needs three
-  members of the main seat: a read-only list property of the layouts the session switches between, one `kind:id` item each in the
-  configuration's order (`xkb:us`, `xkb:gb+dvorak`); a read-only integer property with the index of the layout in use, with a
-  change event, which also moves when a per-window layout is restored on a focus change; and a method that switches to the layout
-  at an index and that the plugin host may call. Gnoblin's open pull request 878 (branch `js-SeatInputSources`) adds exactly
-  `input_sources`, `active_input_source` and `select_input_source(index)`. After it merges the bar needs the pinned `gnoblin`
-  revision in `shell/Cargo.toml` and the build box's Gnoblin prefix moved past it; `Keyboard` (`available`, `sources`,
-  `current`) filled in `sources.rs` from the property and its change event; `Plugin::select_keyboard` calling the method and
-  setting `Keyboard.error` when the call fails; Super+Space and Super+Shift+Space bound to cycle (`InputSourceSelector.qml:121-143`);
-  and each layout's two names, which the id does not carry: the short label (`US`) and the name the menu shows ("English (US)")
-  come from XKB's registry (`xkeyboard-config`'s `base.xml`). The session test then presses Super+Space and checks that the label
-  and the keysyms of typed keys change.
-- Screen sharing, recordings by other applications and location need a capture list the SDK lacks. Their indicators and
-  stop actions are not drawn.
+- Keyboard layouts are read from the main seat: `input_sources` (a read-only list of `kind:id` items in the configuration's order,
+  such as `xkb:us` and `xkb:gb+dvorak`) and `active_input_source` (the index in use; it also moves when a per-window layout is
+  restored on a focus change), both with change events, and the method `select_input_source(index)` (Gnoblin PR 878, `8c2c04616`,
+  in the pinned revision). `sources.rs` fills `Keyboard` from them and `Plugin::select_keyboard` makes the call. The selector is
+  drawn once the seat tells its list, as the QML draws it once the compositor's input state is available (`StatusBar.qml:205`),
+  and reads `--` while the list is empty (`InputSourceSelector.qml:26-31`). The seat carries only ids, so `xkb.rs` makes each
+  layout's words: the label is the layout code in capitals with its variant after it (`US`, `GB dvorak`), cut to 12 characters as
+  the QML cuts it, and the name in the menu and the tooltip is the one in XKB's registry (`rules/base.xml` of xkeyboard-config,
+  read from `XKB_CONFIG_ROOT` or `/usr/share/X11/xkb`): "English (US)", "English (UK, Dvorak)"; a layout the registry lacks is
+  named by its id. Super+Space and Super+Shift+Space are bindings on the main seat (`bind_cycle`) and work as the QML's shortcut
+  session does (`InputSourceSelector.qml:105-143`): each press lights the next row of the menu (the previous one with Shift) and
+  asks for that layout at once, and the menu stays up while Super is down. A binding hears no release, so the plugin keeps an
+  input filter (`Host::input_filter`) for its whole life that follows the Super keys: it holds which are down, sets a flag and wakes
+  the plugin thread when one goes up, and passes every event on (its cost is a keysym compare on each key). A filter installed
+  when the binding fires could come after a quick tap's release, so the press checks the held keys when it is handled and closes
+  the menu at once when none is down; otherwise the wake closes it in the plugin's next turn (`finishCycle`). A press
+  that comes while a call is out replaces any layout still waiting (`pendingSource`), and the last one goes when the call returns.
+  The lock screen is a program and has no seat to read, so the plugin exports the same list as `top-bar::keyboard` (the layouts
+  with the words above, and the one in use) and takes a choice as `top-bar::keyboard-select TYPE ID`, which asks the seat for that
+  layout and leaves the bar's menu and selection state alone (`Plugin::select_layout`).
+- Screen sharing, recordings by other applications and location need a capture list and a location-in-use property the SDK
+  lacks (Gnoblin issue #964). Their indicators and stop actions are not drawn. `Privacy.camera_in_use` also turns on while a screen
+  is shared (Gnoblin issue #959), so the camera mark shows for a screen share until that is fixed.
 
 ## Done and not done
 
@@ -152,11 +196,16 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   entry is left out, a separator is a line, an entry with children is a page under a Back button, a tick marks a checked entry,
   and a menu with nothing to choose is not opened. Choosing an entry tells the item (`Event` with `clicked`). The layouts menu
   is a compact list 260 px wide: the heading "Keyboard layout", a row for each layout with a tick on the one in use, and under
-  them "Could not change keyboard layout" in amber after a choice that failed. Nothing sets `Keyboard.available` yet (see
-  "Gnoblin gaps"), so the menu never opens and `Plugin::select_keyboard` only logs a call that arrives. The layout in use is
+  them "Could not change keyboard layout" in amber after a choice that failed. `sources.rs` sets `Keyboard.available` once the seat
+  tells its list, and a list with no layout draws `--` and chooses nothing: no tooltip, no menu, and Super+Space does nothing. A
+  row calls `select_input_source` and closes the menu when the seat reports that layout as the one in use (the call is switched at
+  once and has no answer, so the report is what ends it; a layout already in use ends it with no call, and a seat that says nothing
+  for 3 s is a failure), a failure opens it again with the line, and a
+  press on the selector while a call is awaited opens nothing. The layout in use is
   lit with the selection fill when the menu opens and the arrows go on from it (`DeskMenu::choice`, the QML's selection
-  rectangle); the yellow line is a fixed colour as in the QML. The bar's root hears the right and middle buttons too (the host
-  forwards them to it), which is how a tray item gets its menu and its secondary action.
+  rectangle); the yellow line is a fixed colour as in the QML. The menu that Super+Space opens is `DeskMenu::passive`: it takes no
+  keyboard, so the window being typed in keeps it (`keyboardInteractive: !root.cycling`). The bar's root hears the right and
+  middle buttons too (the host forwards them to it), which is how a tray item gets its menu and its secondary action.
 - **Tray reads**: the worker reads the watcher's list and each item's properties at start, and again when its watch fires (an item
   registers or goes, `NewIcon`, `NewStatus`, `NewTitle`, `NewToolTip`, `PropertiesChanged`, a menu change) and every 30 s as a safety
   net; there is no timer after a change. An item that is listed and does not answer keeps what was last read of it, so one failed

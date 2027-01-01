@@ -21,10 +21,10 @@
 //! The crate names no Freya type and no Skia type: a renderer arrives as a [`Content`].
 
 pub mod args;
-pub mod blur;
 pub mod chores;
 pub mod content;
 pub mod curve;
+pub mod desktop;
 pub mod dock_edge;
 #[cfg(feature = "embed")]
 pub mod embed;
@@ -35,10 +35,12 @@ pub mod input;
 pub mod inset;
 pub mod install;
 pub mod late_waker;
+pub mod launch;
 pub mod log;
 mod look;
 pub mod notifications;
 pub mod outputs;
+pub mod pace;
 pub mod panels;
 pub mod place;
 pub mod placeholder;
@@ -49,13 +51,15 @@ pub mod shell;
 pub mod sound;
 pub mod stage;
 pub mod stall;
+pub mod text_input;
 pub mod timing;
 pub mod worker;
 
-pub use blur::Blur;
 pub use chores::Chores;
 pub use content::{Attach, Button, Content, Cursor, Damage, Frame, Input, Modifiers, TouchPhase};
 pub use curve::Curve;
+/// How the blur behind a surface looks: Gnoblin's own blur settings (`gnoblin::blur`).
+pub use gnoblin::blur::Settings as Blur;
 pub use gnoblin_stage::GnoblinStage;
 pub use inset::Insets;
 pub use late_waker::LateWaker;
@@ -66,8 +70,8 @@ pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
 pub use run::{on_shutdown, start, timed_entry, watch};
 pub use shell::{
-    Band, Factory, Handle, Hooks, Motion, MountId, MountSpec, Outputs, PopupId, PopupMotion,
-    PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
+    Band, Entrance, Factory, Handle, Hooks, Motion, MountId, MountSpec, Outputs, PopupId,
+    PopupMotion, PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};
 pub use worker::{Pending, SHUTDOWN_WAIT, Started, Stop, Worker};

@@ -9,7 +9,8 @@ should look at (`session.screenshot`).
 
 A fake `tailscale` is in the session's `PATH` (`/tmp/bin`, first). It prints a fixed `tailscale status --json` document, which is what
 makes the VPN row, the VPN tile and the Tailscale page appear. A session action is a real call of the compositor's session (`reboot`,
-`suspend`...): the sandbox has no login manager behind it, so the compositor refuses it and the card says so. What the plugin asks for
+`suspend`...): a headless session has no power backend (only a hardware session reaches the machine's logind), so the compositor
+refuses every verb `unavailable` and the card says so. What the plugin asks for
 is held by the contract tests (`tests/contract.rs`, `each_session_action_calls_its_method_...`).
 
 Where the QML's card is reached by something other than a control (the Display page has no control that opens it: the QML opens
@@ -25,13 +26,13 @@ import json
 import os
 import re
 import stat
-import threading
 import time
 from pathlib import Path
 
 import pytest
 from PIL import Image
 from bxdesktop import Session
+from bxdesktop.imaging import ocr_available
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
 from bxdesktop.metricsfeed import MetricsFeed
 
@@ -523,28 +524,41 @@ def confirm_restart(session: Session):
 
 
 def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_is_refused(start):
-    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`; the sandbox has no login manager (no system
-    bus), so the compositor refuses the verb and the confirmation says the request could not be completed.
+    """Restart is confirmed; the plugin then asks the compositor's session for `reboot`. A headless session has no power backend
+    (Gnoblin gives the machine's logind to a hardware session only, so a test never reaches the host's), so the compositor refuses
+    the verb `unavailable` and the confirmation says the request could not be completed.
 
-    The screen is black only from the end of the fade until the refusal arrives, which in the sandbox is at once: the black frame is
-    over before a screenshot can see it. That the screen goes black, and only then asks, is the contract tests' (`tests/contract.rs`,
-    `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`); this test proves the call reaches the
-    compositor and its refusal comes back to the card."""
+    The compositor logs nothing for that refusal, and the screen is black only from the end of the fade until it arrives, which is
+    at once: the black frame is over before a screenshot can see it. That the screen goes black, and only then asks, is the
+    contract tests' (`tests/contract.rs`, `each_session_action_calls_its_method_of_the_compositors_session_once_the_screen_is_black`).
+    This test proves the refusal comes back to the card: a request nobody answers leaves the screen black until the plugin gives up
+    after ten seconds, so a screen that is back well before then, showing the failure, was refused."""
     session = start()
     box, confirm = confirm_restart(session)
-    log = session.log_path("gnoblin.log")
+    pressed = time.monotonic()
+    # The fade out and the request take 350 ms and the fade back 180 ms: after a second the screen is back unless the verb was not
+    # answered, which leaves it black until the plugin's ten second deadline, past this wait.
     session.wait_until(
         lambda: (
-            'verb="reboot"' in log.read_text(errors="replace")
-            and "power verb refused" in log.read_text(errors="replace")
+            time.monotonic() - pressed > 1.0
+            and not black(shot := session.capture())
+            and shot.changed_fraction(confirm, box, tolerance=2) > 0.002
         ),
-        20,
-        "the compositor to refuse the reboot verb",
+        8,
+        "the screen to be back with the compositor's refusal",
     )
-    session.wait_until(lambda: not black(session.capture()), 20, "the screen to be back")
+    back = time.monotonic() - pressed
+    assert back < 9.0, f"the screen came back after {back:.1f} s: the plugin gave up, the compositor did not answer"
     refused = session.settled(box)
     session.screenshot("refused")
+    assert not black(refused), "the screen stays back"
     assert refused.changed_fraction(confirm, box) > 0.01, "the confirmation says the request could not be completed"
+    if ocr_available():
+        # The shell's own words, read from the screen: the user is told, not left with a card that merely looks different.
+        assert confirm.find_text("could not complete", box) is None, "the question does not say it yet"
+        assert refused.find_text("could not complete", box) is not None, (
+            "the card says the request could not be completed"
+        )
     time.sleep(0.2)
     session.log_report().assert_clean()
 
@@ -642,42 +656,6 @@ def card_extent(shot, session: Session) -> tuple[int, int]:
     return (rows[0], rows[-1]) if rows else (0, 0)
 
 
-SAMPLERS = 8
-
-
-def frames_around(session: Session, action, seconds: float) -> list:
-    """Screenshots taken by `SAMPLERS` threads, from before `action` runs until `seconds` after it returned, in the order they came back.
-
-    A screenshot is of the screen at one moment inside a `grim` run, and a run takes 100 ms or more (a few hundred on a loaded
-    machine, and a click or a `gnoblinctl` call takes as long again), so a thread that starts after the action has returned misses
-    a 160 ms motion, and one thread that was already capturing sees it once or twice, or not at all. Threads that start apart
-    read the screen at moments that are spread out, so together they see a motion in most openings; a test that needs one frame of
-    it opens the card again, up to `ATTEMPTS` times.
-    """
-    shots: list = []
-    done = threading.Event()
-    lock = threading.Lock()
-
-    def grab(number: int) -> None:
-        time.sleep(0.02 * number)
-        while not done.is_set():
-            shot = session.capture(f"grim-sampler-{number}", level=1)
-            with lock:
-                shots.append(shot)
-
-    threads = [threading.Thread(target=grab, args=(number,)) for number in range(SAMPLERS)]
-    for thread in threads:
-        thread.start()
-    try:
-        action()
-        time.sleep(seconds)
-    finally:
-        done.set()
-        for thread in threads:
-            thread.join()
-    return shots
-
-
 ATTEMPTS = 8
 
 
@@ -699,7 +677,7 @@ def flat(request) -> None:
 
 def opening_extents(session: Session, box, closed) -> list[tuple[int, int]]:
     """The card's extent in each frame of one opening, after it was closed and the screen was `closed`."""
-    shots = frames_around(session, lambda: request(session, "open"), 1.0)
+    shots = session.frames_around(lambda: request(session, "open"), 1.0)
     later(session, box, closed)
     return [card_extent(shot, session) for shot in shots]
 
@@ -759,7 +737,7 @@ def test_the_flat_card_opens_at_once(start, flat):
     assert final.changed_fraction(empty, box) > 0.3, "the card is drawn"
     request(session, "close")
     gone = later(session, box, final)
-    shots = frames_around(session, lambda: request(session, "open"), 1.0)
+    shots = session.frames_around(lambda: request(session, "open"), 1.0)
     later(session, box, gone)
     kinds = [
         "gone"
@@ -785,7 +763,7 @@ def test_the_card_follows_a_page_s_height_by_animating_it(start, glass):
     heights: list[int] = []
     page_bottom = bottom
     for attempt in range(ATTEMPTS):
-        shots = frames_around(session, lambda: press(session, NETWORK_CHEVRON, settle=0.0), 1.0)
+        shots = session.frames_around(lambda: press(session, NETWORK_CHEVRON, settle=0.0), 1.0)
         page = later(session, box, overview)
         _, page_bottom = card_extent(page, session)
         assert page_bottom < bottom - 20, "the Network page is shorter than the overview"

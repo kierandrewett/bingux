@@ -16,6 +16,7 @@ Differences from the QML shell that remain are listed in `design/surfaces/switch
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import stat
@@ -25,11 +26,17 @@ import numpy as np
 import pytest
 from bxdesktop import Session
 from bxdesktop.kdl import SessionConfig, native_plugin
+from PIL import Image
 
 pytestmark = pytest.mark.needs_gnoblin
 
 RED, GREEN, BLUE = (230, 30, 30), (30, 200, 60), (40, 70, 235)
 COLOURS = {"red": RED, "green": GREEN, "blue": BLUE}
+
+# The application of each window, for the sessions that ask for them: a desktop entry named as the window's application id, with an
+# icon file of one flat colour that no window has, so a card's icon is told by its colour. The window's title is the name the
+# terminal is given; the entry's own name differs, so a card that shows the entry's name instead of the title is told too.
+APP_ICONS = {"red": (255, 0, 255), "green": (255, 255, 0), "blue": (0, 255, 255)}
 
 # What each window runs: it fills its terminal with the colour in /tmp/colour-NAME, and again whenever that file changes.
 COLOUR_LOOP = r"""#!/bin/sh
@@ -71,6 +78,7 @@ def start(request, plugin_stack, artifact_root, binaries):
         name: str = "",
         notifications: bool = False,
         notifications_first: bool = False,
+        apps: bool = False,
     ) -> Session:
         plugins = [
             native_plugin("switcher", plugin),
@@ -96,6 +104,8 @@ def start(request, plugin_stack, artifact_root, binaries):
             env=env or {},
             home_files=files or {},
         )
+        if apps:
+            session.home_files = {**session.home_files, **app_files(session.home)}
         sessions.append(session)
         session.start()
         session.wait_until(
@@ -116,6 +126,20 @@ def start(request, plugin_stack, artifact_root, binaries):
     for session in sessions:
         session.stop()
         assert not session.leftover, f"processes left in the session's PID namespace: {session.leftover}"
+
+
+def app_files(home: str) -> dict[str, bytes | str]:
+    """The desktop entries and icon files of `APP_ICONS`, as files of the home directory `home`."""
+    files: dict[str, bytes | str] = {}
+    for name, rgb in APP_ICONS.items():
+        icon = io.BytesIO()
+        Image.new("RGBA", (64, 64), (*rgb, 255)).save(icon, "PNG")
+        files[f".local/share/switcher-icons/{name}.png"] = icon.getvalue()
+        files[f".local/share/applications/{name}.desktop"] = (
+            f"[Desktop Entry]\nType=Application\nName=Application {name}\nExec=foot\n"
+            f"Icon={home}/.local/share/switcher-icons/{name}.png\n"
+        )
+    return files
 
 
 def plugin_state(session: Session, name: str) -> str | None:
@@ -306,11 +330,16 @@ def wait_gone(session: Session, baseline, box, timeout: float = 10.0):
     session.wait_until(lambda: strip_gone(session, baseline, box), timeout, "the strip to go")
 
 
-def open_strip(session: Session, name: str, backwards: bool = False):
-    """Alt+Tab (Alt stays down), wait for the strip to be drawn and still, and look at it: `(baseline, box, shot, pictures)`."""
+def open_strip(session: Session, name: str, backwards: bool = False, first: list | None = None):
+    """Alt+Tab (Alt stays down), wait for the strip to be drawn and still, and look at it: `(baseline, box, shot, pictures)`.
+
+    With a list as `first`, the first picture that has the strip in it is put in the list as well."""
     baseline = session.settled()
     key_chord_open(session, backwards)
-    wait_strip(session, baseline)
+    if first is None:
+        wait_strip(session, baseline)
+    else:
+        first.append(wait_strip_shot(session, baseline))
     shot = session.settled()
     box = strip_box(session, baseline, shot)
     assert box is not None
@@ -527,6 +556,21 @@ def test_a_press_outside_the_strip_changes_nothing_and_closes_it(start):
     time.sleep(0.5)
     assert focused(session) == "blue", "the release of Alt after the click focuses nothing"
     session.screenshot("after-outside-click")
+
+
+def test_the_strip_closes_on_the_press_outside_not_on_the_release(start):
+    """`ShellPopup.qml:177-181`: the catcher's `onPressed` closes it."""
+    session = start()
+    baseline, box, _, _ = open_strip(session, "before-held-press")
+    _, _, width, height = session.size
+    session.move(60, height - 60)
+    session.press(settle=0.3)
+    try:
+        assert status(session)["active"] is False, "the strip is gone while the button is still down"
+        wait_gone(session, baseline, box)
+    finally:
+        session.release()
+    release_alt(session)
 
 
 def test_a_press_on_a_card_focuses_its_window(start):
@@ -801,3 +845,206 @@ def test_a_cards_notification_count_comes_from_the_notifications_plugin_and_foll
     release_alt(session)
     session.wait_until(lambda: status(session)["active"] is False, 10, "the session to end on the release of Alt")
     session.log_report().assert_clean()
+
+
+# ---- what a card says of its window ---------------------------------------------------------------------------------------------
+
+HEADER_HEIGHT, GRID_GAP, CARD_PADDING, CARD_MIN_WIDTH, ICON_SLOT = 24, 4, 8, 124, 24
+
+
+def header_boxes(picture):
+    """Where the card's header is, from where its picture is: `(icon, title)` boxes. The header is `HEADER_HEIGHT` tall and ends
+    `GRID_GAP` above the picture; it starts one `CARD_PADDING` in from the card's left edge, and a card is its picture and twice
+    that padding wide, at least `CARD_MIN_WIDTH`, with the picture in its middle (`crates/ui/src/desktop/switcher.rs`)."""
+    left, top, right, _ = picture
+    width = right - left
+    card = max(CARD_MIN_WIDTH, width + 2 * CARD_PADDING)
+    start = left - (card - width) // 2 + CARD_PADDING
+    band = (top - GRID_GAP - HEADER_HEIGHT, top - GRID_GAP)
+    icon = (start, band[0], start + ICON_SLOT, band[1])
+    title = (start + ICON_SLOT + 8, band[0], start + card - 2 * CARD_PADDING, band[1])
+    return icon, title
+
+
+def card_icon_is(shot, box, rgb) -> bool:
+    """Whether the middle of the icon's slot is the flat colour of the application's icon file."""
+    left, top, right, bottom = box
+    x, y = (left + right) // 2, (top + bottom) // 2
+    patch = shot.pixels[y - 5 : y + 5, x - 5 : x + 5, :3].astype(np.int16)
+    return bool((np.abs(patch - np.array(rgb)).max(axis=2) <= 40).mean() >= 0.9)
+
+
+def card_title_ink(shot, box) -> tuple[int, int]:
+    """How many pixels of the title's box differ strongly from its background (the median colour of the box), and how many
+    columns they span: text has some of both, an empty header none."""
+    left, top, right, bottom = box
+    region = shot.pixels[top:bottom, left:right, :3].astype(np.int16)
+    background = np.median(region.reshape(-1, 3), axis=0)
+    ink = np.abs(region - background).max(axis=2) > 90
+    columns = np.nonzero(ink.any(axis=0))[0]
+    return int(ink.sum()), (int(columns.max() - columns.min()) + 1 if len(columns) else 0)
+
+
+def assert_cards_say_their_windows(shot, pictures, what: str, icons: bool = True) -> None:
+    """Every card has some text for a title and, when `icons`, its application's icon. A first picture is checked for titles only:
+    an icon image decodes asynchronously, so it may land a frame later."""
+    assert set(pictures) == set(APP_ICONS), f"{what}: a picture of each window: found {sorted(pictures)}"
+    for name, picture in pictures.items():
+        icon, title = header_boxes(picture)
+        assert not icons or card_icon_is(shot, icon, APP_ICONS[name]), (
+            f"{what}: the {name} card has not its icon {APP_ICONS[name]} (its slot {icon} is "
+            f"{shot.mean_colour(icon)} on average)"
+        )
+        count, span = card_title_ink(shot, title)
+        assert count >= 20 and span >= 8, (
+            f"{what}: the {name} card has no title ({count} px of text over {span} columns)"
+        )
+
+
+def test_every_card_has_its_icon_and_title_when_the_strip_first_shows(start):
+    """The first picture that has the strip in it already has each card's application icon and its window's title, and the
+    strip does not change in the cards' headers afterwards."""
+    session = start(apps=True)
+    first: list = []
+    _, _, settled, pictures = open_strip(session, "first-show", first=first)
+    assert_cards_say_their_windows(settled, pictures, "the settled strip")
+    assert_cards_say_their_windows(first[0], pictures, "the first picture of the strip", icons=False)
+    release_alt(session)
+
+
+def test_a_strip_that_comes_again_has_its_icons_and_titles(start):
+    """The strip's tree is kept between strips: a strip opened again for the same windows, with the same choice or with another,
+    draws its headers into its new buffer as the first did."""
+    session = start(apps=True)
+    for number in range(3):
+        first: list = []
+        baseline, box, settled, pictures = open_strip(session, f"again-{number}", first=first)
+        assert_cards_say_their_windows(settled, pictures, f"strip {number + 1}")
+        assert_cards_say_their_windows(first[0], pictures, f"the first picture of strip {number + 1}", icons=False)
+        if number == 1:
+            # The next strip starts with another window chosen than this one ends with.
+            step(session)
+        release_alt(session)
+        wait_gone(session, baseline, box)
+
+
+def test_a_strip_opened_while_the_last_one_fades_is_whole(start):
+    """A tap of Alt+Tab, and another before the 100 ms fade of the first has ended: both strips share the root, and the second is
+    drawn whole."""
+    session = start(apps=True)
+    baseline = session.settled()
+    key_chord_open(session)
+    wait_strip(session, baseline)
+    session.key_up("Alt_L", settle=0.0)
+    session.key_down("Alt_L", settle=0.0)
+    session.key_tap("Tab", settle=0.0)
+    session.wait_until(lambda: status(session)["shown"], 10, "the second strip")
+    shot = session.settled()
+    box = strip_box(session, baseline, shot)
+    assert box is not None
+    try:
+        session.wait_until(
+            lambda: len(picture_boxes(session.capture(), strip_box(session, baseline) or box)) == 3,
+            15,
+            "a picture of each window in the second strip",
+            interval=0.4,
+        )
+    except TimeoutError:
+        late = session.screenshot("overlap-timeout")
+        found = sorted(picture_boxes(late, strip_box(session, baseline) or box))
+        raise AssertionError(f"the second strip has pictures of {found} only: {status(session)}") from None
+    shot = session.screenshot("overlap")
+    assert_cards_say_their_windows(
+        shot, picture_boxes(shot, strip_box(session, baseline, shot) or box), "the second strip"
+    )
+    release_alt(session)
+
+
+# ---- the order of the cards ------------------------------------------------------------------------------------------------------
+
+
+def click_window(session: Session, name: str) -> None:
+    """A real click on a place where the window of the colour `name` is on the screen."""
+    pixels = session.capture().pixels[..., :3].astype(np.int16)
+    ys, xs = np.nonzero(np.abs(pixels - np.array(COLOURS[name])).max(axis=2) <= 6)
+    assert len(xs), f"no {name} window to click on"
+    nearest = int(np.argmin((xs - np.median(xs)) ** 2 + (ys - np.median(ys)) ** 2))
+    session.click(int(xs[nearest]), int(ys[nearest]))
+
+
+def open_session(session: Session) -> dict:
+    """Alt+Tab (Alt stays down) and what the session lists: `status`, once the session is open."""
+    key_chord_open(session)
+    return session.wait_until(lambda: status(session) if status(session)["active"] else None, 10, "a session to open")
+
+
+def end_session(session: Session) -> None:
+    release_alt(session)
+    session.wait_until(lambda: status(session)["active"] is False, 10, "the session to end on the release of Alt")
+
+
+def test_the_cards_follow_the_windows_used_last_and_the_one_before_is_chosen(start):
+    """Most recently used first, as the focus has moved by real clicks and by Alt+Tab itself, with the window used before the
+    current one chosen by the first Tab."""
+    session = start()
+    click_window(session, "red")
+    session.wait_until(lambda: focused(session) == "red", 10, "a click to focus red")
+    opened = open_session(session)
+    assert opened["windows"] == ["red", "blue", "green"], opened
+    assert opened["selected"] == "blue"
+    end_session(session)
+    session.wait_until(lambda: focused(session) == "blue", 10, "the choice to take focus")
+    opened = open_session(session)
+    assert opened["windows"] == ["blue", "red", "green"], opened
+    assert opened["selected"] == "red", "Alt+Tab twice goes back to the window left"
+    step(session)
+    assert status(session)["selected"] == "green"
+    end_session(session)
+    session.wait_until(lambda: focused(session) == "green", 10, "the choice to take focus")
+    opened = open_session(session)
+    assert opened["windows"] == ["green", "blue", "red"], opened
+    assert opened["selected"] == "blue"
+    session.key_tap("Escape", settle=0.3)
+    end_session(session)
+    assert focused(session) == "green", "Escape changes nothing"
+    assert open_session(session)["windows"] == ["green", "blue", "red"], "and the order is as it was"
+    end_session(session)
+
+
+def test_quick_taps_of_alt_tab_go_back_and_forth_between_two_windows(start):
+    """Each tap uses the window the one before left: four quick taps end where they began, however soon the next follows the
+    last."""
+    session = start(windows=("red", "green"))
+    assert focused(session) == "green"
+    for _ in range(4):
+        session.key_down("Alt_L", settle=0.0)
+        session.key_tap("Tab", settle=0.03)
+        session.key_up("Alt_L", settle=0.05)
+    session.wait_until(lambda: status(session)["active"] is False, 10, "the last tap to end")
+    session.wait_until(lambda: focused(session) == "green", 10, "four taps to end on green")
+    opened = open_session(session)
+    assert opened["windows"] == ["green", "red"] and opened["selected"] == "red", opened
+    end_session(session)
+
+
+def test_a_window_that_closed_is_not_listed_and_a_window_that_opened_comes_first(start):
+    session = start()
+    blue = next(window for window in session.windows() if window["title"] == "blue")
+    session.close_window(blue)
+    session.wait_until(lambda: "blue" not in [window["title"] for window in session.windows()], 10, "blue to close")
+    session.wait_until(lambda: focused(session) in ("red", "green"), 10, "a window to take the focus")
+    current = focused(session)
+    other = "red" if current == "green" else "green"
+    opened = open_session(session)
+    assert opened["windows"] == [current, other], opened
+    assert opened["selected"] == other
+    end_session(session)
+    # Ending the session on the chosen window moved the focus to it.
+    session.wait_until(lambda: focused(session) == other, 10, "the choice to take focus")
+    open_window(session, "blue")
+    opened = open_session(session)
+    assert opened["windows"][:2] == ["blue", other], (
+        "the window that opened has the focus, the one used before it is next"
+    )
+    assert opened["selected"] == other
+    end_session(session)

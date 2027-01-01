@@ -80,7 +80,7 @@ patterns = ["tests/notification-*", "tests/pad-help*", "tests/audio-*"]
 area = "capture"
 fate = "port"
 note = "screenshot and screen recording"
-patterns = ["tests/capture-*", "tests/document-preview.*", "tests/preview-*"]
+patterns = ["tests/capture-*"]
 
 [[entry]]
 area = "window management"

@@ -292,11 +292,12 @@ Results: `tests/distro-install.py` uefi-luks 24/24, uefi 23/23, bios 24/24; `tes
       archive; the installed command names are symlinks to the binary.
 - [ ] Port the Python helpers (`shell/bingux/*.py`) to the Rust multicall
       binary `bingux-helper` (`services/helper`), one helper at a time.
-      QML runs them as `Helper.command("name", [args])`. Ported: `process-action`.
-      Next: GIO and JSON helpers (launch-application, extensions, steam-games,
+      QML runs them as `Helper.command("name", [args])`. Ported: `process-action`,
+      `launch-application` and `preview-document` (which replace
+      `bingux_runtime.py` for the dock and the search surface).
+      Next: GIO and JSON helpers (extensions, steam-games,
       session-activity, calendar-events, calendar-launch), then fold microphone,
-      camera and control-centre state into `bingux-statusd`, capture and preview
-      last. `Python.helper()` and `BINGUX_HELPER_DIR` go when the last file
+      camera and control-centre state into `bingux-statusd`. `Python.helper()` and `BINGUX_HELPER_DIR` go when the last file
       goes, with `python-gobject` and friends.
 - [x] Replace remaining direct `qs` launches with the installed launcher or an
       explicit `BINGUX_QUICKSHELL` value.

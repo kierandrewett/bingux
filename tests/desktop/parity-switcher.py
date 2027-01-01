@@ -42,12 +42,24 @@ done
 """
 
 
+# The sound meter (`BINGUX_AUDIO_METER`): once /tmp/play exists it reports one playing stream, of the application `blue`.
+METER = r"""#!/bin/sh
+while [ ! -e /tmp/play ]; do sleep 0.2; done
+printf '[{"id":1,"properties":{"application.id":"blue","application.name":"Blue"}}]\n'
+exec sleep 600
+"""
+
+NOTIFICATIONS = "org.freedesktop.Notifications"
+
+
 def start(stack: Stack, out: Path, renderer: str, scale: float, name: str, scheme: str | None = None) -> Session:
     plugin = stack.shell_plugin("bingux-shell-switcher")
     assert plugin is not None, "build the switcher and set BINGUX_SHELL_TARGET"
+    toasts = stack.shell_plugin("bingux-shell-notifications")
+    assert toasts is not None, "build the notifications plugin and set BINGUX_SHELL_TARGET"
     config = SessionConfig(
         renderer=renderer,
-        plugins=(native_plugin("switcher", plugin),),
+        plugins=(native_plugin("switcher", plugin), native_plugin("bingux-notifications", toasts)),
     )
     session = Session(
         stack,
@@ -56,9 +68,13 @@ def start(stack: Stack, out: Path, renderer: str, scale: float, name: str, schem
         desktop="plugins",
         config=config,
         services=(),
-        env={"BINGUX_COLOR_SCHEME": scheme} if scheme else {},
+        env={"BINGUX_AUDIO_METER": "/tmp/bin/fake-meter"} | ({"BINGUX_COLOR_SCHEME": scheme} if scheme else {}),
     )
     session.start()
+    meter = session.root / "tmp" / "bin" / "fake-meter"
+    meter.parent.mkdir(parents=True, exist_ok=True)
+    meter.write_text(METER)
+    meter.chmod(0o755)
     session.wait_until(
         lambda: any(
             row["name"] == "switcher" and row["state"] == "running" for row in session._gnoblin_json("plugin", "list")
@@ -156,6 +172,21 @@ def main() -> int:
             session.key_up("Alt_L", settle=0.3)
             save(session, directory, "31-switcher-cancelled")
             if scale == 1.0:
+                # The sound badge and the notification badge on the blue window's card, and a press outside the strip.
+                (session.root / "tmp" / "play").write_text("")
+                session.run(
+                    ["gdbus", "call", "--session", "--dest", NOTIFICATIONS, "--object-path", "/org/freedesktop/Notifications",
+                     "--method", f"{NOTIFICATIONS}.Notify", "--", "blue", "0", "", "For blue", "", "@as []",
+                     "{'urgency': <byte 1>, 'desktop-entry': <'blue'>}", "0"]
+                )  # fmt: skip
+                time.sleep(3.5)
+                session.key_down("Alt_L")
+                session.key_tap("Tab")
+                time.sleep(1.5)
+                save(session, directory, "x-switcher-badges-first-step")
+                session.click(1700, 100, settle=0.8)
+                save(session, directory, "x-switcher-after-outside-press")
+                session.key_up("Alt_L", settle=0.5)
                 burst(
                     session,
                     directory / "anim-switcher-open",

@@ -39,6 +39,7 @@ impl Actions for Heard {
     fn tray_click(&self, _: &str, _: TrayClick) {}
     fn tray_menu_event(&self, _: &str, _: i32, _: bingux_sni::MenuEvent) {}
     fn select_keyboard(&self, _: usize) {}
+    fn select_workspace(&self, _: &str) {}
     fn tray_scroll(&self, _: &str, _: f64) {}
     fn volume(&self, _: f64) {}
     fn stop_sharing(&self) {}
