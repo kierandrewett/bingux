@@ -539,7 +539,7 @@ impl KioskCard {
         let title = rect()
             .width(Size::flex(1.0))
             .height(Size::px(COMPACT_ROW))
-            .main_align(Alignment::Center)
+            .tw(tokens, &[justify(Align::Center)])
             .child(
                 px_label(
                     DESK_TEXT.semibold(),

@@ -29,7 +29,9 @@ pub fn overview(data: &Data, actions: &Rc<dyn Actions>) -> Element {
             "controls-audio" => content.maybe_child(audio(data, actions)),
             "control-divider" => content.child(separator(0.5)),
             "controls-tiles" => content.child(tiles(data, actions)),
-            "control-media" => content.maybe_child((!data.restricted).then(|| media(data, actions))),
+            "control-media" => {
+                content.maybe_child((!data.restricted).then(|| media(data, actions)))
+            }
             "control-customise" => {
                 content.maybe_child((!data.restricted).then(|| customise(actions)))
             }
