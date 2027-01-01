@@ -855,6 +855,9 @@ impl Plugin {
             } => self.backend.save(patch, state),
             Effect::Notify(notice) => self.backend.notify(&notice),
             Effect::Interacted => self.backend.interacted(),
+            Effect::DropOnDesktop { desktop_id, at } => {
+                self.backend.drop_on_desktop(&desktop_id, at)
+            }
             Effect::Tooltip(card) => self.tooltip_card(card),
             Effect::GrabPointer(grab) => {
                 let surfaces = self.surfaces.borrow();

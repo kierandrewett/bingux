@@ -190,6 +190,14 @@ impl Overlays {
         self.menu.read().is_some() || self.desk_menu.read().is_some()
     }
 
+    /// Whether a dialog or a menu is there (fading out included) that takes the keyboard: the shell's menu does not when it is
+    /// [passive](DeskMenu::passive).
+    fn takes_keyboard(self) -> bool {
+        self.dialog.read().is_some()
+            || self.menu.read().is_some()
+            || matches!(&*self.desk_menu.read(), Some(open) if !open.menu.passive)
+    }
+
     /// Whether a dialog, a menu or the shell's menu is up and not closing: false from the moment one starts to fade out (a
     /// dismissal, Escape, a chosen row), when [`dialog_open`](Self::dialog_open) and the others still say it is there.
     pub(crate) fn showing(self) -> bool {
@@ -478,7 +486,7 @@ impl Component for OverlayHost {
         // A host that gives the keyboard to a surface only while it needs it asks whether a menu
         // or dialog is open.
         if let Some(OverlayProbe { open, showing }) = try_consume_root_context::<OverlayProbe>() {
-            open.set(overlays.dialog_open() || overlays.menu_open() || overlays.desk_menu_open());
+            open.set(overlays.takes_keyboard());
             showing.set(overlays.showing());
         }
         // A vetoed pop asks its question through these overlays.

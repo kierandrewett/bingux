@@ -109,17 +109,17 @@ that kind in a bar zone is left out.
 
 ## Data sources
 
-| Indicator                                    | Source                                                      | Refresh                                                      | Failure                                                                                                                |
-| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Clock                                        | the system clock                                            | each minute (each second with `clock-seconds`)               | none                                                                                                                   |
-| Battery, sound, microphone mute, privacy     | Gnoblin services                                            | change events                                                | the indicator is hidden                                                                                                |
-| Network                                      | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout  | every 5 s                                                    | an unsuccessful run is "unknown": no icon                                                                              |
-| Bluetooth                                    | `bingux-system` (BlueZ)                                     | change events, and every 30 s                                | no adapter or powered off: hidden                                                                                      |
-| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings`                                | every 5 s                                                    | the row is hidden or reads "Unavailable"                                                                               |
-| Tray                                         | `bingux-sni` on the session bus                             | change events, and every 30 s                                | no tray                                                                                                                |
-| Metrics, hardware                            | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable" |
-| Keyboard layouts                             | none (see "Gnoblin gaps")                                   |                                                              | the selector is not drawn, as the QML does while the desktop state is unavailable                                      |
-| Calendar events                              | `org.gnome.Shell.CalendarServer` on the session bus         | signals after `SetTimeRange`                                 | "Calendar service unavailable"                                                                                         |
+| Indicator                                    | Source                                                      | Refresh                                                      | Failure                                                                                                                        |
+| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Clock                                        | the system clock                                            | each minute (each second with `clock-seconds`)               | none                                                                                                                           |
+| Battery, sound, microphone mute, privacy     | Gnoblin services                                            | change events                                                | the indicator is hidden                                                                                                        |
+| Network                                      | `nmcli -t -f DEVICE,TYPE,STATE device` under a 2 s timeout  | every 5 s                                                    | an unsuccessful run is "unknown": no icon                                                                                      |
+| Bluetooth                                    | `bingux-system` (BlueZ)                                     | change events, and every 30 s                                | no adapter or powered off: hidden                                                                                              |
+| VPN, do not disturb, night light, power mode | `bingux-system`, `gsettings`                                | every 5 s                                                    | the row is hidden or reads "Unavailable"                                                                                       |
+| Tray                                         | `bingux-sni` on the session bus                             | change events, and every 30 s                                | no tray                                                                                                                        |
+| Metrics, hardware                            | `bingux-statusd`, `$XDG_RUNTIME_DIR/bingux/metrics-v1.sock` | one record a second; reconnect after 250 ms, doubling to 5 s | a record that breaks the contract or a feed silent for 5 s drops the connection; the readout shows "Usage unavailable"         |
+| Keyboard layouts                             | the main seat's `input_sources` and `active_input_source`   | their change events                                          | a seat that cannot be read: the selector is not drawn, as the QML does while the desktop state is unavailable; no layout: `--` |
+| Calendar events                              | `org.gnome.Shell.CalendarServer` on the session bus         | signals after `SetTimeRange`                                 | "Calendar service unavailable"                                                                                                 |
 
 Blocking calls run on worker threads that hand their findings to the plugin thread through a queue drained every 250 ms.
 `config.kdl` chooses the optional status icons: `controls "vpn" "dnd" "night-light" "power"` (the first two by default, as in
@@ -135,15 +135,26 @@ A row of the Processes or Services table has a tooltip of its own (`ProcessTable
 
 ## Gnoblin gaps
 
-- Keyboard layouts: the main seat has `input_sources` (a read-only list of `kind:id` items in the configuration's order, such as
-  `xkb:us` and `xkb:gb+dvorak`), `active_input_source` (the index in use, with a change event; it also moves when a per-window
-  layout is restored on a focus change) and the method `select_input_source(index)`, from Gnoblin PR 878 (`8c2c04616`, in the pinned
-  revision). The bar does not read them, so the selector is not drawn (the QML hides it while the compositor's input state is
-  unavailable, `StatusBar.qml:205`). Missing in the plugin: `Keyboard` (`available`, `sources`, `current`) filled in `sources.rs` from the
-  property and its change event; call the method from `Plugin::select_keyboard` and set `Keyboard.error` when the call fails; bind
-  Super+Space and Super+Shift+Space to cycle (`InputSourceSelector.qml:121-143`); and take each layout's short label (`US`) and menu
-  name ("English (US)") from XKB's registry (`xkeyboard-config`'s `base.xml`), because the id does not carry them. The session
-  test presses Super+Space and checks that the label and the keysyms of typed keys change.
+- Keyboard layouts are read from the main seat: `input_sources` (a read-only list of `kind:id` items in the configuration's order,
+  such as `xkb:us` and `xkb:gb+dvorak`) and `active_input_source` (the index in use; it also moves when a per-window layout is
+  restored on a focus change), both with change events, and the method `select_input_source(index)` (Gnoblin PR 878, `8c2c04616`,
+  in the pinned revision). `sources.rs` fills `Keyboard` from them and `Plugin::select_keyboard` makes the call. The selector is
+  drawn once the seat tells its list, as the QML draws it once the compositor's input state is available (`StatusBar.qml:205`),
+  and reads `--` while the list is empty (`InputSourceSelector.qml:26-31`). The seat carries only ids, so `xkb.rs` makes each
+  layout's words: the label is the layout code in capitals with its variant after it (`US`, `GB dvorak`), cut to 12 characters as
+  the QML cuts it, and the name in the menu and the tooltip is the one in XKB's registry (`rules/base.xml` of xkeyboard-config,
+  read from `XKB_CONFIG_ROOT` or `/usr/share/X11/xkb`): "English (US)", "English (UK, Dvorak)"; a layout the registry lacks is
+  named by its id. Super+Space and Super+Shift+Space are bindings on the main seat (`bind_cycle`) and work as the QML's shortcut
+  session does (`InputSourceSelector.qml:105-143`): each press lights the next row of the menu (the previous one with Shift) and
+  asks for that layout at once, and the menu stays up while Super is down. A binding hears no release, so the plugin keeps an
+  input filter (`Host::input_filter`) for its whole life that follows the Super keys: it holds which are down, sets a flag and wakes
+  the plugin thread when one goes up, and passes every event on (its cost is a keysym compare on each key). A filter installed
+  when the binding fires could come after a quick tap's release, so the press checks the held keys when it is handled and closes
+  the menu at once when none is down; otherwise the wake closes it in the plugin's next turn (`finishCycle`). A press
+  that comes while a call is out replaces any layout still waiting (`pendingSource`), and the last one goes when the call returns.
+  The lock screen is a program and has no seat to read, so the plugin exports the same list as `top-bar::keyboard` (the layouts
+  with the words above, and the one in use) and takes a choice as `top-bar::keyboard-select TYPE ID`, which asks the seat for that
+  layout and leaves the bar's menu and selection state alone (`Plugin::select_layout`).
 - Screen sharing, recordings by other applications and location need a capture list and a location-in-use property the SDK
   lacks (Gnoblin issue #964). Their indicators and stop actions are not drawn. `Privacy.camera_in_use` also turns on while a screen
   is shared (Gnoblin issue #959), so the camera mark shows for a screen share until that is fixed.
@@ -177,11 +188,16 @@ Not done: parity, QML removal. The calendar, the metrics popup, the keyboard lay
   entry is left out, a separator is a line, an entry with children is a page under a Back button, a tick marks a checked entry,
   and a menu with nothing to choose is not opened. Choosing an entry tells the item (`Event` with `clicked`). The layouts menu
   is a compact list 260 px wide: the heading "Keyboard layout", a row for each layout with a tick on the one in use, and under
-  them "Could not change keyboard layout" in amber after a choice that failed. Nothing sets `Keyboard.available` yet (see
-  "Gnoblin gaps"), so the menu never opens and `Plugin::select_keyboard` only logs a call that arrives. The layout in use is
+  them "Could not change keyboard layout" in amber after a choice that failed. `sources.rs` sets `Keyboard.available` once the seat
+  tells its list, and a list with no layout draws `--` and chooses nothing: no tooltip, no menu, and Super+Space does nothing. A
+  row calls `select_input_source` and closes the menu when the seat reports that layout as the one in use (the call is switched at
+  once and has no answer, so the report is what ends it; a layout already in use ends it with no call, and a seat that says nothing
+  for 3 s is a failure), a failure opens it again with the line, and a
+  press on the selector while a call is awaited opens nothing. The layout in use is
   lit with the selection fill when the menu opens and the arrows go on from it (`DeskMenu::choice`, the QML's selection
-  rectangle); the yellow line is a fixed colour as in the QML. The bar's root hears the right and middle buttons too (the host
-  forwards them to it), which is how a tray item gets its menu and its secondary action.
+  rectangle); the yellow line is a fixed colour as in the QML. The menu that Super+Space opens is `DeskMenu::passive`: it takes no
+  keyboard, so the window being typed in keeps it (`keyboardInteractive: !root.cycling`). The bar's root hears the right and
+  middle buttons too (the host forwards them to it), which is how a tray item gets its menu and its secondary action.
 - **Tray reads**: the worker reads the watcher's list and each item's properties at start, and again when its watch fires (an item
   registers or goes, `NewIcon`, `NewStatus`, `NewTitle`, `NewToolTip`, `PropertiesChanged`, a menu change) and every 30 s as a safety
   net; there is no timer after a change. An item that is listed and does not answer keeps what was last read of it, so one failed

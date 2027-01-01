@@ -24,6 +24,7 @@ pub mod args;
 pub mod chores;
 pub mod content;
 pub mod curve;
+pub mod desktop;
 pub mod dock_edge;
 #[cfg(feature = "embed")]
 pub mod embed;
@@ -34,6 +35,7 @@ pub mod input;
 pub mod inset;
 pub mod install;
 pub mod late_waker;
+pub mod launch;
 pub mod log;
 mod look;
 pub mod notifications;
@@ -68,8 +70,8 @@ pub use place::{Align, Anchor, Edge, Margin, Rect, Side, Size};
 pub use placeholder::{Block, Placeholder};
 pub use run::{on_shutdown, start, timed_entry, watch};
 pub use shell::{
-    Band, Factory, Handle, Hooks, Motion, MountId, MountSpec, Outputs, PopupId, PopupMotion,
-    PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
+    Band, Entrance, Factory, Handle, Hooks, Motion, MountId, MountSpec, Outputs, PopupId,
+    PopupMotion, PopupSpec, Shell, SurfaceId, SurfaceSpec, Waker, WindowView, Zoom,
 };
 pub use stage::{Nid, OutputInfo, Rgba, Stage};
 pub use worker::{Pending, SHUTDOWN_WAIT, Started, Stop, Worker};

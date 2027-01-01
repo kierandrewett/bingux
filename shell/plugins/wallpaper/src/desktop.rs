@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use bingux_shell_host::desktop::MenuAsk;
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
 use bingux_shell_host::panels::Dismissal;
 use bingux_shell_host::{Attach, Caps, Content, Curve, Damage, Frame, Input, PopupMotion, Waker};
@@ -30,6 +31,7 @@ use bingux_ui::embed::view::{
 };
 use bingux_ui::embed::{Appearance, PointerButton};
 use bingux_ui::prelude::use_overlays;
+use bingux_ui::style::Desk;
 
 use crate::menu::{Entry, Launcher, dispatch};
 
@@ -39,6 +41,9 @@ pub struct CardStyle {
     /// How the card appears and goes: it fades in over 160 ms and out over 120 ms, both along out cubic (`Theme.popupOpenMotion`,
     /// `Theme.popupCloseMotion`). None when motion is off.
     pub motion: Option<PopupMotion>,
+    /// The scale the card opens at and grows from along `motion`, about the middle of its top edge (`Theme.popupOpenScale`,
+    /// `ShellPopup.qml:97-98,121-129`). None when motion is off, since the zoom plays with the fade.
+    pub zoom_from: Option<f64>,
     /// The renderer has no `program` effects, so no blur: the card and its rows take the flat palette (opaque, `Theme.flatSurfaces`)
     /// and every motion is off, as the QML does under software rendering (`Theme.qml:82,233`).
     pub flat: bool,
@@ -48,8 +53,8 @@ pub struct CardStyle {
 
 /// The style of the card on a renderer with `caps`, for `appearance`.
 ///
-/// The card only fades. The QML also scales it from 0.9 about its top middle (`ShellPopup.qml:97-98,121-129`), which waits for
-/// Gnoblin to take a pivot on a node: it scales about the node's middle, and the card would grow from the wrong place.
+/// The card fades and grows from 0.9 (`ShellPopup.qml:97-98,121-129`). A menu grows about the point the toolkit names for it (its
+/// corner at the pointer); any other card, about the middle of the edge it hangs from.
 pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
     let flat = !caps.program;
     let mut appearance = appearance.clone();
@@ -62,6 +67,7 @@ pub fn card_style(appearance: &Appearance, caps: &Caps) -> CardStyle {
         close: Some((chrome.close_ms as f64 / 1000.0, Curve::OutCubic)),
     });
     CardStyle {
+        zoom_from: motion.map(|_| f64::from(Desk::POPUP_INITIAL_SCALE)),
         motion,
         flat,
         appearance,
@@ -156,6 +162,8 @@ pub struct Desktop {
     opener: Option<Opener>,
     /// Asked when another plugin's panel opens: the menu goes.
     dismissal: Rc<Dismissal>,
+    /// Asked by the desktop-items plugin, whose files lie over this surface: a right press on the empty desktop there opens the menu.
+    ask: Rc<MenuAsk>,
 }
 
 impl Desktop {
@@ -165,6 +173,7 @@ impl Desktop {
         entries: Rc<Vec<Entry>>,
         launcher: Rc<dyn Launcher>,
         dismissal: Rc<Dismissal>,
+        ask: Rc<MenuAsk>,
     ) -> Self {
         Self {
             attach: attach.clone(),
@@ -175,6 +184,7 @@ impl Desktop {
             waker: None,
             opener: None,
             dismissal,
+            ask,
         }
     }
 
@@ -259,8 +269,12 @@ impl Content for Desktop {
                 ..current
             });
         }
+        let popups = EmbedPopups::new(self.attach.handle.clone(), menu_look, style.motion);
+        if let Some(scale) = style.zoom_from {
+            popups.set_zoom_from(scale);
+        }
         self.styled = Some(Styled {
-            popups: EmbedPopups::new(self.attach.handle.clone(), menu_look, style.motion),
+            popups,
             appearance: style.appearance,
         });
     }
@@ -282,6 +296,9 @@ impl Content for Desktop {
     }
 
     fn tick(&mut self, now: Instant) {
+        if let Some((x, y)) = self.ask.take() {
+            self.right_press(x, y, now);
+        }
         if self.dismissal.take()
             && let Some(styled) = &self.styled
         {
@@ -293,7 +310,7 @@ impl Content for Desktop {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        if self.dismissal.pending() {
+        if self.dismissal.pending() || self.ask.pending() {
             return Some(Instant::now());
         }
         self.opener.as_ref()?.root.next_frame_due()
@@ -309,6 +326,7 @@ impl Content for Desktop {
 
     fn set_waker(&mut self, waker: Waker) {
         self.dismissal.set_waker(waker.clone());
+        self.ask.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 }
@@ -372,6 +390,22 @@ mod tests {
         assert_eq!(motion.curve, Curve::OutCubic);
         assert_eq!(motion.slide, 0.0, "it does not slide");
         assert_eq!(motion.close, Some((0.12, Curve::OutCubic)));
+    }
+
+    #[test]
+    fn the_card_grows_from_0_9_only_while_it_plays_motion() {
+        assert_eq!(Desk::POPUP_INITIAL_SCALE, 0.9, "`Theme.popupOpenScale`");
+        assert_eq!(
+            card_style(&appearance(), &GPU).zoom_from,
+            Some(f64::from(Desk::POPUP_INITIAL_SCALE)),
+            "the card opens from the theme's scale"
+        );
+        assert_eq!(card_style(&appearance(), &SOFTWARE).zoom_from, None);
+        let caps = Caps {
+            reduced_motion: true,
+            ..GPU
+        };
+        assert_eq!(card_style(&appearance(), &caps).zoom_from, None);
     }
 
     #[test]

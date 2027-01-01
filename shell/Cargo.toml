@@ -6,7 +6,7 @@
 [workspace]
 resolver = "3"
 exclude = ["lock", "greeter"]
-members = ["host", "panes", "plugins/capture", "plugins/control-centre", "plugins/dock", "plugins/emoji", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-frames", "plugins/window-tools", "tools/client", "tools/output", "tools/panel-peer", "tools/test-client", "tools/tray-item", "../tests/desktop/plugins/frame-probe", "../tests/desktop/plugins/panel-emitter", "../tests/desktop/plugins/tree-probe"]
+members = ["host", "panes", "plugins/capture", "plugins/control-centre", "plugins/desktop-items", "plugins/dock", "plugins/emoji", "plugins/hello", "plugins/notifications", "plugins/osd", "plugins/search", "plugins/sidebar", "plugins/switcher", "plugins/top-bar", "plugins/wallpaper", "plugins/window-frames", "plugins/window-tools", "tools/client", "tools/output", "tools/panel-peer", "tools/test-client", "tools/tray-item", "../tests/desktop/plugins/frame-probe", "../tests/desktop/plugins/panel-emitter", "../tests/desktop/plugins/tree-probe"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,12 +16,12 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 # The plugin SDK, pinned to the revision the box and the session tests run (docs/desktop-testing.md).
-gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191", default-features = false, features = ["stdlib"] }
+gnoblin = { git = "https://github.com/kierandrewett/gnoblin", rev = "1f4eacfdff8ebbb2d34a2970211f105509e808ed", default-features = false, features = ["stdlib"] }
 # Gnoblin's test compositor and the tree client it speaks, for the contract tests.
-gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
-gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
-gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
-gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "fb67c309cbefcc38bef77a67d68705c001952191" }
+gnoblin-testkit = { git = "https://github.com/kierandrewett/gnoblin", rev = "1f4eacfdff8ebbb2d34a2970211f105509e808ed" }
+gnoblin-proto = { git = "https://github.com/kierandrewett/gnoblin", rev = "1f4eacfdff8ebbb2d34a2970211f105509e808ed" }
+gnoblin-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "1f4eacfdff8ebbb2d34a2970211f105509e808ed" }
+gnoblin-tree-client = { git = "https://github.com/kierandrewett/gnoblin", rev = "1f4eacfdff8ebbb2d34a2970211f105509e808ed" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

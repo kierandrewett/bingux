@@ -780,6 +780,42 @@ def unavailable(command, export):
     return Missing(f"{command} is not available on the plugin session yet: no plugin exports {export}")
 
 
+def keyboard_command(session, action, kind, identity):
+    """`keyboard list`, `select TYPE ID`, `next` and `previous`, as the Quickshell shell answered them, on the bar's exports.
+
+    `list` answers `{"ready","busy","error","sources":[{"type","id","name","selected"}]}`. `top-bar::keyboard-select` answers once the
+    call is sent, so the bar has no selection under way to report: `busy` is always false and `error` null, and a choice the seat did
+    not take shows as the layout still in use in the next `list`. `select`, `next` and `previous` answer `{"ok":true,"pending":true}`
+    when the seat has been asked."""
+    answer = session.call_json("top-bar::keyboard")
+    current = answer.get("currentInputSource")
+    sources = [
+        {
+            "type": source["type"],
+            "id": source["id"],
+            "name": source["displayName"],
+            "selected": bool(current) and (source["type"], source["id"]) == (current["type"], current["id"]),
+        }
+        for source in answer.get("inputSources", [])
+    ]
+    ready = bool(answer.get("desktopStateAvailable"))
+    if action == "list":
+        return {"ready": ready, "busy": False, "error": None, "sources": sources}
+    if not ready or not sources:
+        return refuse("Keyboard controls are unavailable or busy")
+    if action == "select":
+        wanted = next((source for source in sources if (source["type"], source["id"]) == (kind, identity)), None)
+        if wanted is None:
+            return refuse("Keyboard source not found; use keyboard list")
+    else:
+        at = next((index for index, source in enumerate(sources) if source["selected"]), 0)
+        wanted = sources[(at + (1 if action == "next" else -1)) % len(sources)]
+    chosen = session.call_json("top-bar::keyboard-select", wanted["type"], wanted["id"])
+    if chosen.get("ok") is not True:
+        return refuse(str(chosen.get("error", "Keyboard controls are unavailable or busy")))
+    return {"ok": True, "pending": True}
+
+
 def shell_status(session):
     """Every panel's state, as the Quickshell shell's `status` told it: a plugin that is not running leaves its key null."""
     state = {}
@@ -880,9 +916,7 @@ def run_command(session, args, cli):
                 cli.error("keyboard select requires a source type and ID from keyboard list")
         elif args.type is not None or args.id is not None:
             cli.error("Only keyboard select takes a source type and ID")
-        raise unavailable(
-            "keyboard " + action, "top-bar::keyboard (the compositor's input sources cannot be selected from a plugin)"
-        )
+        return keyboard_command(session, action, args.type, args.id)
     if command == "privacy":
         return session.call("top-bar::privacy")
     if command == "dnd":

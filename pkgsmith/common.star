@@ -31,7 +31,7 @@ FORMATS = ["rpm", "deb", "archlinux", "tar"]
 # `python3 scripts/cargo-licenses.py --summary` computes them and `--check` compares them with this table
 # (make package-check).
 LICENSES = {
-    "bingux": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CDLA-Permissive-2.0 AND GPL-3.0-or-later AND ISC AND LGPL-3.0-or-later AND MIT AND Unicode-3.0 AND Zlib",
+    "bingux": "0BSD AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CDLA-Permissive-2.0 AND GPL-3.0-or-later AND ISC AND LGPL-3.0-or-later AND MIT AND Unicode-3.0 AND Zlib",
     "bingux-files": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-3.0-or-later AND ISC AND MIT AND Unicode-3.0 AND Zlib",
     "bingux-calculator": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-3.0-or-later AND ISC AND MIT AND Unicode-3.0 AND Zlib",
     "bingux-weather": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND CDLA-Permissive-2.0 AND GPL-3.0-or-later AND ISC AND MIT AND Unicode-3.0 AND Zlib",

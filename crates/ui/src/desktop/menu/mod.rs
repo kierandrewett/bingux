@@ -520,6 +520,7 @@ pub struct DeskMenu {
     pub(crate) open_ms: Option<u64>,
     pub(crate) name: String,
     pub(crate) choice: Option<usize>,
+    pub(crate) passive: bool,
 }
 
 /// A menu of `items`: the list of `TrayMenu.qml` unless [`DeskMenu::stack`] says otherwise.
@@ -535,6 +536,7 @@ pub fn desk_menu(items: Vec<DeskMenuItem>) -> DeskMenu {
         open_ms: None,
         name: String::new(),
         choice: None,
+        passive: false,
     }
 }
 
@@ -595,6 +597,14 @@ impl DeskMenu {
     /// (`DockPointMenu.qml:18`).
     pub fn open_ms(mut self, ms: u64) -> Self {
         self.open_ms = Some(ms);
+        self
+    }
+
+    /// The menu is only shown: it takes no keyboard and the window that had it keeps it
+    /// (`keyboardInteractive: !root.cycling`, `InputSourceSelector.qml`). A popup of the menu that is already
+    /// open keeps the keyboard it was opened with.
+    pub fn passive(mut self) -> Self {
+        self.passive = true;
         self
     }
 

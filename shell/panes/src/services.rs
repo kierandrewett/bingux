@@ -238,16 +238,33 @@ mod tests {
     }
 
     /// A control program that is a script: it logs its arguments to `log` and then runs `body`.
+    ///
+    /// A child process writes the script, not this one. Tests run on threads of one process, and a thread that forks while this
+    /// process still holds the script open for writing gives its child a copy of that descriptor: running the script then fails
+    /// with "text file busy" until the child has called exec.
     fn fake(dir: &std::path::Path, body: &str) -> (String, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
         let (program, log) = (dir.join("systemctl"), dir.join("calls"));
-        std::fs::write(
-            &program,
-            format!("#!/bin/sh\necho \"$@\" >> '{}'\n{body}\n", log.display()),
-        )
-        .expect("the script is written");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("the script can run");
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&program)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        writer
+            .stdin
+            .take()
+            .expect("its input")
+            .write_all(
+                format!("#!/bin/sh\necho \"$@\" >> '{}'\n{body}\n", log.display()).as_bytes(),
+            )
+            .expect("the script");
+        assert!(
+            writer.wait().expect("sh ends").success(),
+            "the script was written"
+        );
         (program.display().to_string(), log)
     }
 

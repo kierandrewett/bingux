@@ -17,7 +17,7 @@ use bingux_ui::style::{Align, DESK_CAPTION, S1, S2, Tw, flex_col, justify, px, p
 use bingux_ui::surface::tokens_now;
 
 use super::{Actions, Ctx};
-use crate::model::Keyboard;
+use crate::model::{Keyboard, Panel};
 
 /// How wide the keyboard layouts' menu is (`InputSourceSelector.qml`, `popupWidth`).
 const KEYBOARD_MENU_WIDTH: f32 = 260.0;
@@ -54,7 +54,19 @@ impl Component for MenuHost {
                     overlays
                         .show_desk_menu(DeskMenuAt::Below(menu.anchor), build(&menu.kind, &ctx));
                 }
-                None => overlays.close_desk_menu(),
+                None => {
+                    overlays.close_desk_menu();
+                    // The plugin closed the menu (Super let go, a card opening): its control is no longer selected. A card that
+                    // opened in its place owns `open` and is left alone.
+                    let mut open = ctx.model().open;
+                    if open
+                        .peek()
+                        .iter()
+                        .any(|panel| matches!(panel, Panel::Keyboard | Panel::Tray(_)))
+                    {
+                        open.set(Vec::new());
+                    }
+                }
             }
         });
         // A menu that closed by itself (an outside press, Escape, a row) leaves the bar's control unselected.
@@ -168,13 +180,23 @@ pub fn keyboard_menu(
         let (line, height) = note(KEYBOARD_ERROR.to_owned(), true);
         rows.push(desk_menu_content(line, height));
     }
-    // The layout in use is lit when the menu opens; the heading is the first row.
+    // The row Super+Space reached is lit, else the layout in use; the heading is the first row. A menu that Super+Space holds open
+    // only shows: the window being typed in keeps the keyboard.
     let menu = desk_menu(rows)
         .compact()
         .fixed_width(KEYBOARD_MENU_WIDTH)
         .name("Keyboard layout");
-    match keyboard.current {
-        Some(current) => menu.choice(current + 1),
+    let menu = if keyboard.cycling {
+        menu.passive()
+    } else {
+        menu
+    };
+    match keyboard
+        .selected
+        .filter(|row| *row < keyboard.sources.len())
+        .or(keyboard.current)
+    {
+        Some(row) => menu.choice(row + 1),
         None => menu,
     }
 }

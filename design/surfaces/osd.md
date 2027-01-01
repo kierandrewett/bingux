@@ -25,7 +25,8 @@ dockPadding + gap * 2` (`shell.qml:354`, `Dock.qml:446`, `Theme.qml:214`) = 88 +
   QML's number was.
 - The sidebar's inset (`leftInset`, `rightInset`, `:22-25,57-58`) centres the card in the area the sidebar leaves on its output. The
   surface is made with `spec.inset` and `inset::follow` (`osd/src/lib.rs`), so the host re-places it while the sidebar slides. The
-  `follow` callback is empty: the card draws nothing of the insets.
+  `follow` callback is empty: the card draws nothing of the insets. The surface sets `spec.side_gap = 16` (`OsdCard.qml:66` leaves 16
+  free at each side of that area), and the host cuts each output's node to its own room. The plugin keeps no list of output widths.
 
 ## Card
 
@@ -52,7 +53,7 @@ Text comes from the reading's icon name (`OsdReading::title` and `detail`, `:35-
 `action-unavailable-symbolic` "{label} unavailable" (or "Action unavailable"), and anything else its label (or "System control").
 A name containing `muted` adds the detail "Muted"; otherwise a label that differs from the title is the detail. The percentage is
 `round(max(0, level) * 100)`, not scaled by the maximum, so 1.25 reads "125%". A `maximum` of 0 counts as 1. A negative level or
-maximum is a status: no bar and no number, and the card is 80 tall. `action-unavailable-symbolic`, and a status with no label whose icon names no control, is the icon alone in the accent on a transparent tile, 80 by 80, with no text (`OsdCard.qml:30,66,111,125`); a screen reader says "Action unavailable". The surface takes the size of the card on show (`Osd::fit`, `set_surface`), no wider than the narrowest output leaves (its width less 32); the sidebar's inset does not narrow it further. A screen reader gets the title and the percentage.
+maximum is a status: no bar and no number, and the card is 80 tall. `action-unavailable-symbolic`, and a status with no label whose icon names no control, is the icon alone in the accent on a transparent tile, 80 by 80, with no text (`OsdCard.qml:30,66,111,125`); a screen reader says "Action unavailable". The surface takes the size of the card on show (`Osd::fit`, `set_surface`); the host cuts the width on each output to what that output leaves it, its width less the sidebar's inset there and 32 (`SurfaceSpec::side_gap`). A screen reader gets the title and the percentage.
 
 **A card shows whole.** The icon is a raster made on a worker, and the QML's card has its icon in its first frame. Before its first
 record the plugin's root draws `osd_idle`, which rasterises the icons the desktop's senders ask for (the audio service's volume and
@@ -134,5 +135,4 @@ osd {
 - `SessionOsd` (the lock screen's copy: centred in the lock surface, white palette) belongs to the lock (`shell/lock/src/osd.rs`). The lock
   handles the volume and microphone keys itself with `wpctl` (`osd::Action::of`, `app.rs`), because Gnoblin's key bindings do not run while the
   session is locked; the card comes from the daemon's record. This line used to say the keys were missing.
-- The narrowing follows the narrowest output's width, not the room a sidebar leaves on its output: one surface size serves every output.
 - The workspace-change label (`WorkspaceChangeSurface.qml`) is part of the `window-tools` surface, not of this one.

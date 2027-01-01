@@ -1673,6 +1673,7 @@ impl Panel {
                     origin,
                     on_dismiss: dismiss.clone(),
                     content: self.native_content(tokens, origin, gutter),
+                    keyboard: true,
                 },
             );
         }

@@ -24,6 +24,7 @@ pub mod system;
 pub mod tray;
 pub mod ui;
 pub mod words;
+pub mod xkb;
 
 pub use plugin::run;
 

@@ -79,11 +79,9 @@ Some features use optional packages. When one is missing, the helper replies
 with the package name instead of failing, and `make doctor` lists it under
 "Optional features not available".
 
-| Package                           | Feature that needs it                     | What you see without it                                          |
-| --------------------------------- | ----------------------------------------- | ---------------------------------------------------------------- |
-| `python3-gobject`                 | Control Centre, calendar and most helpers | "PyGObject (python3-gobject) is not installed."                  |
-| `python3-cairo`, `python3-pillow` | Document and image previews               | "Python module cairo is missing; install python3-cairo."         |
-| `python3-pyyaml`                  | YAML front matter in Markdown previews    | "YAML frontmatter needs python3-pyyaml, which is not installed." |
-| `gnome-settings-daemon`           | Night Light                               | The Night Light control shows "Unavailable".                     |
+| Package                 | Feature that needs it                     | What you see without it                         |
+| ----------------------- | ----------------------------------------- | ----------------------------------------------- |
+| `python3-gobject`       | Control Centre, calendar and most helpers | "PyGObject (python3-gobject) is not installed." |
+| `gnome-settings-daemon` | Night Light                               | The Night Light control shows "Unavailable".    |
 
-The RPM requires the first two rows and recommends the last two.
+The RPM requires the first row and recommends the second.

@@ -53,6 +53,17 @@ wallpaper {
     prefix "/usr"
 }
 
+// The files of the desktop folder, on the desktop: the tiles of the Files app's icon view, each at its own cell. It is written after
+// the wallpaper so that its surface stacks above the wallpaper's click catcher, and a right click on the empty desktop it asks the
+// wallpaper's menu for. `outputs` is "primary" or "all", `icon-size` one of 48, 64, 96, 128, 192, and `folder` an absolute path
+// (default: the XDG desktop folder). It starts applications through the launcher the dock uses, so it names the `prefix` too.
+desktop-items {
+    path "/usr/lib/bingux/plugins/libbingux_shell_desktop_items.so"
+    prefix "/usr"
+    outputs "primary"
+    icon-size 64
+}
+
 // The notification toasts, the history the bell opens, and the `org.freedesktop.Notifications` server role. The block is not
 // `notifications`: that is the name of Gnoblin's own section for its notification service.
 bingux-notifications {

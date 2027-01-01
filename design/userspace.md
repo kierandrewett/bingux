@@ -200,7 +200,7 @@ command}`; the installer fills `@BINDIR@`. Settings keeps a snapshot index in
   packages require them by name.
 - Licences: the project is GPL-3.0-or-later. The statically linked crates add
   Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MIT, Unicode-3.0 and Zlib
-  (and CDLA-Permissive-2.0 in `bingux-searchd`).
+  (0BSD in `bingux`, CDLA-Permissive-2.0 in `bingux-searchd`).
   `scripts/cargo-licenses.py` lists them per program (it chooses a licence a
   crate already shares with another when a crate offers a choice) and writes
   `<program>.LICENSE.dependencies`, which each package installs as `%license`.
