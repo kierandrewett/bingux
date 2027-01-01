@@ -42,6 +42,7 @@ OS_USER_UNITS = (
 SHELL_PLUGINS = (
     "capture",
     "control-centre",
+    "desktop-items",
     "dock",
     "emoji",
     "notifications",

@@ -110,6 +110,7 @@ class InstallTest(unittest.TestCase):
         prefix = bin_dir.removesuffix("/bin")
         starting = (
             "wallpaper",
+            "desktop-items",
             "top-bar",
             "control-centre",
             "dock",

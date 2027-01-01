@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use bingux_shell_host::desktop::MenuAsk;
 use bingux_shell_host::embed::{EmbedContent, EmbedPopups, menu_look, menu_tokens};
 use bingux_shell_host::panels::Dismissal;
 use bingux_shell_host::{Attach, Caps, Content, Curve, Damage, Frame, Input, PopupMotion, Waker};
@@ -156,6 +157,8 @@ pub struct Desktop {
     opener: Option<Opener>,
     /// Asked when another plugin's panel opens: the menu goes.
     dismissal: Rc<Dismissal>,
+    /// Asked by the desktop-items plugin, whose files lie over this surface: a right press on the empty desktop there opens the menu.
+    ask: Rc<MenuAsk>,
 }
 
 impl Desktop {
@@ -165,6 +168,7 @@ impl Desktop {
         entries: Rc<Vec<Entry>>,
         launcher: Rc<dyn Launcher>,
         dismissal: Rc<Dismissal>,
+        ask: Rc<MenuAsk>,
     ) -> Self {
         Self {
             attach: attach.clone(),
@@ -175,6 +179,7 @@ impl Desktop {
             waker: None,
             opener: None,
             dismissal,
+            ask,
         }
     }
 
@@ -282,6 +287,9 @@ impl Content for Desktop {
     }
 
     fn tick(&mut self, now: Instant) {
+        if let Some((x, y)) = self.ask.take() {
+            self.right_press(x, y, now);
+        }
         if self.dismissal.take()
             && let Some(styled) = &self.styled
         {
@@ -293,7 +301,7 @@ impl Content for Desktop {
     }
 
     fn next_frame_due(&self) -> Option<Instant> {
-        if self.dismissal.pending() {
+        if self.dismissal.pending() || self.ask.pending() {
             return Some(Instant::now());
         }
         self.opener.as_ref()?.root.next_frame_due()
@@ -309,6 +317,7 @@ impl Content for Desktop {
 
     fn set_waker(&mut self, waker: Waker) {
         self.dismissal.set_waker(waker.clone());
+        self.ask.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 }

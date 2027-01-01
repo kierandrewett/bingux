@@ -643,11 +643,26 @@ fn launch_local(args: &Args) -> Result<i32, Usage> {
     refresh_graphical_environment();
     reset_inherited_priority();
     let identity = args.desktop_id.as_str();
-    if identity.contains('/') || identity.is_empty() {
-        return Err(Usage("Expected a desktop entry ID".to_owned()));
+    // A launcher that is not installed (one on the desktop) is named by the absolute path of its file.
+    let from_file = identity.starts_with('/') && identity.ends_with(".desktop");
+    if identity.is_empty() || (identity.contains('/') && !from_file) {
+        return Err(Usage(
+            "Expected a desktop entry ID or the path of a desktop file".to_owned(),
+        ));
     }
     if let Some(game) = steam_game(identity) {
         return Ok(launch_steam(game, identity, args));
+    }
+    if from_file {
+        let Some(entry) = gio::DesktopAppInfo::from_filename(identity) else {
+            let message = if Path::new(identity).is_file() {
+                "The desktop entry exists, but it is invalid or its executable is unavailable."
+            } else {
+                "The desktop entry could not be found."
+            };
+            return Ok(report_failure(identity, message, args.notify_errors));
+        };
+        return Ok(start_entry(&entry, args));
     }
     // The ID may or may not carry the file extension, including when the application ID itself ends in .desktop (for example
     // org.telegram.desktop).
@@ -673,14 +688,19 @@ fn launch_local(args: &Args) -> Result<i32, Usage> {
         };
         return Ok(report_failure(identity, message, args.notify_errors));
     };
+    Ok(start_entry(&entry, args))
+}
+
+/// Starts `entry`, or says it will not start.
+fn start_entry(entry: &gio::DesktopAppInfo, args: &Args) -> i32 {
     let display_name = entry.display_name().to_string();
     if args.report_timeout {
-        return Ok(report_failure(&display_name, NO_WINDOW, true));
+        return report_failure(&display_name, NO_WINDOW, true);
     }
-    Ok(match launch_entry(&entry, &display_name, args) {
+    match launch_entry(entry, &display_name, args) {
         Ok(()) => 0,
         Err(message) => report_failure(&display_name, &message, args.notify_errors),
-    })
+    }
 }
 
 fn launch_entry(entry: &gio::DesktopAppInfo, name: &str, args: &Args) -> Result<(), String> {

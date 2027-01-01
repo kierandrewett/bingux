@@ -150,6 +150,17 @@ fn an_entry_that_exists_but_cannot_start_says_so() {
 }
 
 #[test]
+fn the_path_of_a_desktop_file_that_is_not_there_is_a_failed_launch_not_a_usage_error() {
+    let fixture = Fixture::new();
+    let output = fixture.run(&["/nonexistent/Missing.desktop"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        error_message(&text(&output.stdout)),
+        "The desktop entry could not be found."
+    );
+}
+
+#[test]
 fn an_id_with_a_path_is_a_usage_error_not_a_failed_launch() {
     let fixture = Fixture::new();
     let output = fixture.run(&["../invalid"]);

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bingux_shell_host::Say;
+use bingux_shell_host::launch::{failure_of, helper_program, launch_command};
 use gnoblin::process::Stream;
 use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
@@ -37,6 +38,8 @@ pub trait Backend {
     fn notify(&self, notice: &Notice);
     /// A tile was used: the search panel closes.
     fn interacted(&self);
+    /// An app was dropped on the desktop, at a point in global logical pixels: the desktop plugin puts its launcher there.
+    fn drop_on_desktop(&self, desktop_id: &str, at: (f64, f64));
     /// Whether a window is maximised, and whether it is fullscreen.
     fn window_flags(&self, id: WindowId) -> (bool, bool);
     /// The workspaces a window can be moved to: where each is in the compositor's list, and its name. Empty when there is one
@@ -54,57 +57,6 @@ pub trait Backend {
     fn media_command(&self, bus: &str, command: Command);
     /// Logs a line.
     fn warn(&self, message: &str);
-}
-
-/// The text a launch helper prints before it exits non-zero.
-const ERROR_PREFIX: &str = "BINGUX_LAUNCH_ERROR ";
-
-/// What went wrong in a launch, from what the helper printed: its own message, else the end of its diagnostics.
-pub fn failure_of(code: Option<i32>, stdout: &str, stderr: &str) -> Option<String> {
-    for line in stdout.lines() {
-        if let Some(json) = line.strip_prefix(ERROR_PREFIX)
-            && let Ok(value) = serde_json::from_str::<serde_json::Value>(json)
-            && let Some(message) = value.get("message").and_then(serde_json::Value::as_str)
-        {
-            return Some(message.to_owned());
-        }
-    }
-    if code == Some(0) {
-        return None;
-    }
-    let tail: String = {
-        let chars: Vec<char> = stderr.trim().chars().collect();
-        chars[chars.len().saturating_sub(2000)..].iter().collect()
-    };
-    Some(if tail.is_empty() {
-        "The application launch service failed.".to_owned()
-    } else {
-        tail
-    })
-}
-
-/// The command that starts an application: the program of `BINGUX_APP_LAUNCHER_HELPER`, else `helper` (`bingux-helper`) with its
-/// `launch-application` subcommand.
-pub fn launch_command(
-    env: &dyn Fn(&str) -> Option<String>,
-    helper: &str,
-    options: &[&str],
-    desktop_id: &str,
-) -> Vec<String> {
-    let mut command: Vec<String> =
-        match env("BINGUX_APP_LAUNCHER_HELPER").filter(|helper| !helper.is_empty()) {
-            Some(program) => vec![program],
-            None => vec![helper.to_owned(), "launch-application".to_owned()],
-        };
-    command.extend(options.iter().map(|option| (*option).to_owned()));
-    command.push("--".to_owned());
-    command.push(desktop_id.to_owned());
-    command
-}
-
-/// The `bingux-helper` the plugin starts: `BINGUX_HELPER_BIN`, else the installed copy, else the name on `PATH`.
-fn helper_program() -> String {
-    bingux_shell_host::install::program("BINGUX_HELPER_BIN", "bingux-helper")
 }
 
 /// The dock in a Gnoblin session.
@@ -552,6 +504,22 @@ impl Backend for Live {
         let _ = self.host.emit_event("bingux.dock.interacted", &[]);
     }
 
+    fn drop_on_desktop(&self, desktop_id: &str, at: (f64, f64)) {
+        let dropped = bingux_shell_host::desktop::Dropped {
+            desktop_id: desktop_id.to_owned(),
+            x: at.0,
+            y: at.1,
+        };
+        if let Err(error) = self.host.emit_event(
+            bingux_shell_host::desktop::DROP_APP,
+            &bingux_shell_host::desktop::drop_args(&dropped),
+        ) {
+            self.warn(&format!(
+                "the drop on the desktop could not be told: {error}"
+            ));
+        }
+    }
+
     fn warn(&self, message: &str) {
         self.host.say(LogLevel::Warn, &format!("dock: {message}"));
     }
@@ -622,61 +590,4 @@ fn watch_player(
 /// Where the preferences are, for the worker that watches them.
 pub fn preferences_file() -> PathBuf {
     bingux_config::config_path()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_helper_names_its_own_error_and_a_silent_failure_gets_the_end_of_its_diagnostics() {
-        let json =
-            r#"BINGUX_LAUNCH_ERROR {"name":"X","message":"Application launch was rejected"}"#;
-        assert_eq!(
-            failure_of(Some(1), json, "noise").as_deref(),
-            Some("Application launch was rejected")
-        );
-        assert_eq!(
-            failure_of(Some(1), "", "  broke  ").as_deref(),
-            Some("broke")
-        );
-        assert_eq!(
-            failure_of(Some(1), "", "").as_deref(),
-            Some("The application launch service failed.")
-        );
-        assert_eq!(failure_of(Some(0), "fine", ""), None);
-    }
-
-    #[test]
-    fn the_command_is_the_launcher_override_or_the_helper_subcommand() {
-        let none = |_: &str| None;
-        assert_eq!(
-            launch_command(
-                &none,
-                "/usr/bin/bingux-helper",
-                &["--dock-feedback"],
-                "a.desktop"
-            ),
-            [
-                "/usr/bin/bingux-helper",
-                "launch-application",
-                "--dock-feedback",
-                "--",
-                "a.desktop"
-            ]
-        );
-        let env = |name: &str| match name {
-            "BINGUX_APP_LAUNCHER_HELPER" => Some("/bin/launch".to_owned()),
-            _ => None,
-        };
-        assert_eq!(
-            launch_command(
-                &env,
-                "/usr/bin/bingux-helper",
-                &["--new-window"],
-                "b.desktop"
-            ),
-            ["/bin/launch", "--new-window", "--", "b.desktop"]
-        );
-    }
 }
