@@ -652,8 +652,8 @@ pub(crate) struct Core {
     /// Tab or Shift+Tab wrapped the focus round to the other end of the tree: `true` past the last node, `false` past the first.
     pub(crate) focus_left: Option<bool>,
     pressed_keys: Vec<(Key, Code)>,
-    /// What the buffer held after the last frame, for the damage.
-    last: Vec<u8>,
+    /// What the buffer looked like after the last frame (a hash of each tile), for the damage.
+    last: super::damage::Tiles,
     last_render: Option<Instant>,
     /// The shortest time between the start of one frame and the start of the next ([`FRAME`] until the host says the refresh).
     frame: std::time::Duration,
@@ -780,7 +780,7 @@ impl Core {
             refresh_hover: false,
             focus_left: None,
             pressed_keys: Vec::new(),
-            last: Vec::new(),
+            last: super::damage::Tiles::default(),
             last_render: None,
             frame: FRAME,
             clock: Instant::now(),
