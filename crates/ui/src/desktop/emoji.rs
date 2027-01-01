@@ -523,7 +523,13 @@ impl Component for EmojiPicker {
                     .on_sized(move |event: Event<SizedEventData>| {
                         button_area.set_if_modified(event.area)
                     })
-                    .child(tone_button),
+                    // `ShellTooltip { text: "Skin tone" }`, 500 ms of rest, `visible: toneButton.hovered && !tonePopup.opened`
+                    // (`EmojiPicker.qml:566-570`): none while the tone row is open. The sized box is the anchor the tip rests on.
+                    .child(if view.tone_open {
+                        tone_button.into_element()
+                    } else {
+                        hover_tip(tone_button, crate::tr!("ui-emoji-tone-tip"))
+                    }),
             );
 
         // The category strip: eleven buttons that share the width, 2 px apart.
