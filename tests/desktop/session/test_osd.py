@@ -32,11 +32,11 @@ from __future__ import annotations
 
 import shutil
 import time
-from typing import NamedTuple
 
 import numpy as np
 import pytest
 from bxdesktop import Session, backdrop
+from bxdesktop.watch import Watch
 from bxdesktop.kdl import SessionConfig, native_plugin
 from bxdesktop.load import ColdBusyMachine, fontconfig_files
 from PIL import Image
@@ -133,62 +133,6 @@ def card_box(
     time.sleep(0.5)
     shot = session.capture()
     return shot, changed_box(blank, shot.pixels)
-
-
-class Frame(NamedTuple):
-    """One capture of a [`Watch`]: when it started and ended (seconds since the epoch) and what it has."""
-
-    started: float
-    ended: float
-    pixels: np.ndarray
-
-
-class Watch:
-    """A grim loop inside the session that captures one region of the output again and again, back to back, and stamps each
-    capture with the time it started and the time it ended. A capture is written raw (PPM) and is of a region the size of the card,
-    so it is the wait for the compositor's frame and little else; what it has was in the compositor's frame at some moment between
-    the two stamps."""
-
-    def __init__(self, session: Session, region: tuple[int, int, int, int]) -> None:
-        x, y, width, height = region
-        self.directory = session.root / "tmp" / "watch"
-        shutil.rmtree(self.directory, ignore_errors=True)
-        self.directory.mkdir(parents=True)
-        script = (
-            "i=0; while [ ! -e /tmp/watch/stop ]; do i=$((i+1)); s=$(date +%s%N); "
-            f"grim -t ppm -g '{x},{y} {width}x{height}' /tmp/watch/$i.ppm; "
-            "e=$(date +%s%N); echo $i $s $e >> /tmp/watch/times; done"
-        )
-        self.loop = session.spawn(["sh", "-c", script], name="watch")
-        self.frames: list[Frame] = []
-        self._lines = 0
-
-    def read(self) -> list[Frame]:
-        """The captures made so far."""
-        try:
-            lines = (self.directory / "times").read_text().splitlines()
-        except FileNotFoundError:
-            return self.frames
-        for line in lines[self._lines :]:
-            fields = line.split()
-            if len(fields) != 3:
-                break  # a line still being written
-            self._lines += 1
-            index, started, ended = fields
-            picture = self.directory / f"{index}.ppm"
-            if not picture.exists():
-                continue  # a capture grim did not make
-            with Image.open(picture) as image:
-                pixels = np.asarray(image.convert("RGB")).copy()
-            picture.unlink()
-            self.frames.append(Frame(int(started) / 1e9, int(ended) / 1e9, pixels))
-        return self.frames
-
-    def stop(self) -> list[Frame]:
-        """Ends the loop after its capture in progress and returns every capture."""
-        (self.directory / "stop").touch()
-        self.loop.process.wait(timeout=60)
-        return self.read()
 
 
 def card_region(session: Session) -> tuple[int, int, int, int]:
