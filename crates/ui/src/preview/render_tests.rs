@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bingux_preview_core::PreviewSource;
 use freya::prelude::*;
@@ -23,6 +23,8 @@ use crate::style::*;
 const POPUP: (f32, f32) = (1100.0, 820.0);
 const PHONE: (f32, f32) = (390.0, 800.0);
 const PANE: (f32, f32) = (380.0, 600.0);
+/// One step of the test clock.
+const FRAME: Duration = Duration::from_millis(16);
 /// How long a test waits for the helper to start and decode: a cap on real time, not a pace (a test goes on as soon as
 /// what it waits for is there), so a machine under load costs a slow test and not a failed one.
 const PATIENCE: Duration = Duration::from_secs(180);
@@ -33,7 +35,7 @@ static DIRECTORY: LazyLock<PathBuf> = LazyLock::new(|| {
     dir
 });
 
-/// A three-second 320x180 clip with a ball and a tone: WebM, VP8 and Vorbis.
+/// A thirty-second 320x180 clip (long enough that no test reaches its end, however late it looks) with a ball and a tone: WebM, VP8 and Vorbis.
 static CLIP: LazyLock<PathBuf> = LazyLock::new(|| {
     let path = DIRECTORY.join("Holiday clip.webm");
     let status = Command::new("gst-launch-1.0")
@@ -41,7 +43,7 @@ static CLIP: LazyLock<PathBuf> = LazyLock::new(|| {
         .args([
             "videotestsrc",
             "pattern=ball",
-            "num-buffers=90",
+            "num-buffers=900",
             "!",
             "video/x-raw,width=320,height=180,framerate=30/1",
             "!",
@@ -178,14 +180,12 @@ fn pictures(shot: &mut Snapshot) -> Vec<(i32, i32)> {
     })
 }
 
-/// Settle until `done`, up to [`PATIENCE`]; panics with `what` when it never is.
-fn until(shot: &mut Snapshot, what: &str, done: impl Fn(&mut Snapshot) -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while Instant::now() < deadline {
-        shot.settle(Duration::from_millis(150));
-        if done(shot) {
-            return;
-        }
+/// Steps the window until `done`, up to [`PATIENCE`] of real time; panics with `what` when it never is. The steps are not
+/// `settle`s: a film's frames keep the snapshot's wait for pictures on other threads going, so every `settle` of a playing
+/// film costs seconds of real time, and the film ends before the test looks at it.
+fn until(shot: &mut Snapshot, what: &str, mut done: impl FnMut(&mut Snapshot) -> bool) {
+    if shot.settle_until(PATIENCE, &mut done) {
+        return;
     }
     panic!(
         "{what}: never happened; labels {:?}, pictures {:?}",
@@ -194,12 +194,24 @@ fn until(shot: &mut Snapshot, what: &str, done: impl Fn(&mut Snapshot) -> bool) 
     );
 }
 
+/// [`until`], with the pointer moving over the player on every step. The film plays in real time and the steps of the test
+/// clock come far faster, so a player left alone for 2.5 s of that clock hides its control bar (as it should) long before the
+/// film has played a second, and with the bar the clock label is gone. A person who watches is not still that long.
+fn until_seen(shot: &mut Snapshot, what: &str, done: impl Fn(&mut Snapshot) -> bool) {
+    let mut moves = 0u32;
+    until(shot, what, |shot| {
+        moves += 1;
+        shot.hover(POPUP.0 / 2.0 + (moves % 2) as f32 * 3.0, POPUP.1 / 2.0);
+        done(shot)
+    });
+}
+
 /// Lets `span` of real time go by, and then takes the turns that deliver what the helper said in it. The film plays in a
 /// helper process on the wall clock, so a test that proves a film is paused or idle has to wait out a real stretch; the
 /// steps of the test clock are no time to it.
 fn real_time_passes(shot: &mut Snapshot, span: Duration) {
     std::thread::sleep(span);
-    shot.settle(Duration::from_millis(150));
+    shot.poll(FRAME, Duration::from_millis(150));
 }
 
 /// The clock label that shows the position, "0:01" and so on: the first label
@@ -224,11 +236,11 @@ fn a_film_in_a_popup_plays_pauses_and_seeks() {
     until(&mut shot, "the first picture", |shot| {
         !pictures(shot).is_empty()
     });
-    until(&mut shot, "the bar's clock", |shot| {
+    until_seen(&mut shot, "the bar's clock", |shot| {
         position(shot).is_some()
     });
     // A popup plays at once: the clock moves.
-    until(&mut shot, "playback", |shot| {
+    until_seen(&mut shot, "playback", |shot| {
         position(shot).is_some_and(|text| seconds(&text) >= 1)
     });
     shot_to(&mut shot, "player-popup-playing");
@@ -245,15 +257,14 @@ fn a_film_in_a_popup_plays_pauses_and_seeks() {
     );
     shot_to(&mut shot, "player-popup-paused");
 
-    // 0 goes to the start, Shift+Right seeks forward five seconds, which is
-    // past the end of a three second film: it lands on the end.
+    // 0 goes to the start, Shift+Right seeks forward five seconds.
     shot.key(Key::Character("0".into()));
     until(&mut shot, "the seek to the start", |shot| {
         position(shot).is_some_and(|text| seconds(&text) == 0)
     });
     shot.key_with(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
-    until(&mut shot, "the seek to the end", |shot| {
-        position(shot).is_some_and(|text| seconds(&text) >= 2)
+    until(&mut shot, "the seek forward", |shot| {
+        position(shot).is_some_and(|text| seconds(&text) >= 5)
     });
     shot_to(&mut shot, "player-popup-seeked");
 }
