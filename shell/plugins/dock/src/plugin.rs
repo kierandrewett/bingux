@@ -732,6 +732,9 @@ impl Plugin {
         if self.dock.borrow().output != area {
             self.dock.borrow_mut().set_output(area, now);
         }
+        // The dock is on an output now, or on another one: the edge names it (a dock that was started before its node attached
+        // published an edge with no output, and nothing else would publish it again until the next turn).
+        self.publish_edge();
         let whole_place = Place {
             x: whole.x,
             y: whole.y,
@@ -1047,22 +1050,20 @@ impl Plugin {
     }
 
     /// Tells the plugins that keep clear of the dock where its top edge is (`Dock.qml:446`, `dockTopFromBottom`): the surface's
-    /// height and the room under it, which follow the icon size, and whether the dock is shown. The slide-in is not in it: the
-    /// edge is the settled one, so a card placed while the dock enters does not follow the slide.
+    /// height and the room under it, which follow the icon size, and whether the dock is shown, which it is only on an output. The
+    /// slide-in is not in it: the edge is the settled one, so a card placed while the dock enters does not follow the slide.
     fn publish_edge(&self) {
         let edge = {
             let dock = self.dock.borrow();
             let metrics = dock.metrics();
-            DockEdge {
-                output: self
-                    .output
-                    .borrow()
+            let output = self.output.borrow();
+            DockEdge::measured(
+                output
                     .as_ref()
-                    .map(|output| output.connector.clone())
-                    .unwrap_or_default(),
-                top: metrics.bottom_gap() + metrics.surface_height(),
-                visible: dock.prefs().enabled && self.started.get(),
-            }
+                    .map_or("", |output| output.connector.as_str()),
+                metrics.bottom_gap() + metrics.surface_height(),
+                dock.prefs().enabled && self.started.get(),
+            )
         };
         let mut published = self.edge.borrow_mut();
         match published.as_ref() {
