@@ -252,10 +252,13 @@ fn wake_waiting() {
 /// itself rather than wait for the warm-up thread (see [`crate::computed`]); [`interface_faces_ready`] says whether it would.
 fn interface_faces() -> &'static [SharedFace] {
     INTERFACE_FACES.get_or_compute(|| {
-        crate::theme::interface_font_files()
+        crate::theme::interface_font_paths()
             .iter()
-            .filter_map(|bytes| {
-                let made = FontMgr::default().new_from_data(SkData::new_copy(bytes), None);
+            .filter_map(|path| {
+                // The file is mapped, not read: the pages are the page cache's, shared by every plugin library of the process
+                // (each has its own copy of this crate, so a copy in memory would be paid for once for each).
+                let made = SkData::from_filename(path)
+                    .and_then(|data| FontMgr::default().new_from_data(data, None));
                 if made.is_none() {
                     note(format!(
                         "[embed] could not load the font {}",
