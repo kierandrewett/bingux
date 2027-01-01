@@ -9,7 +9,7 @@ output and drives it with the virtual pointer and keyboard. The shots go to OUT_
 `07-session-list`, `08-control-centre-from-bar` and `09-after-escape-control-centre`. The reference's other states (an account
 locked by PAM, a second prompt, the biometric hint, two outputs) need a greetd that says so, which the stand-in does not.
 
-The reference gave the first account a picture: dark blue-grey with four soft colour blobs. `--wallpaper` names a picture of your own;
+The reference gave the first account a picture: its generated test wallpaper (four soft colour blobs on dark navy). `--wallpaper` names a picture of your own;
 without it the script draws that look (`blobs_picture`), so the backdrop under the card is a picture here too and not the tint
 the greeter shows for an account that has none. The accounts are the stand-in's four (`luna`, `ada`, `mallory`, `rex`).
 """
@@ -38,22 +38,23 @@ def load_session_test():
 
 
 def blobs_picture(width: int = 1920, height: int = 1080) -> Image.Image:
-    """A dark picture with four soft colour blobs: blue at the top left, violet at the top right, teal low in the middle and
-    orange at the bottom right."""
+    """The reference session's test wallpaper: soft blue, violet, teal and orange blobs on dark navy, blurred 2 px. The
+    reference greeter showed the picture of the first account, and this is the picture it had."""
     ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
-    xs /= width
-    ys /= height
+    base = np.array([18, 22, 44], np.float32)
     pixels = np.empty((height, width, 3), np.float32)
-    pixels[:] = (12, 15, 30)
+    pixels[:] = base
     for x, y, radius, colour in (
-        (0.18, 0.25, 0.20, (48, 78, 190)),
-        (0.82, 0.28, 0.17, (130, 56, 160)),
-        (0.55, 0.88, 0.17, (22, 130, 135)),
-        (0.90, 0.92, 0.13, (200, 90, 70)),
+        (0.18, 0.25, 0.55, (70, 90, 200)),
+        (0.82, 0.30, 0.50, (150, 70, 190)),
+        (0.55, 0.85, 0.60, (30, 140, 150)),
+        (0.90, 0.90, 0.35, (210, 110, 90)),
     ):
-        weight = np.exp(-(((xs - x) ** 2 + (ys - y) ** 2) / (2 * radius**2)))[..., None]
-        pixels += weight * (np.array(colour, np.float32) - pixels) * 0.9
-    return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8), "RGB")
+        distance = np.sqrt(((xs / width - x) * (width / height)) ** 2 + (ys / height - y) ** 2) / radius
+        weight = np.clip(1 - distance, 0, 1) ** 1.6
+        pixels += weight[..., None] * (np.array(colour, np.float32) - base) * 0.9
+    picture = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8), "RGB")
+    return picture.filter(ImageFilter.GaussianBlur(2))
 
 
 def start(stack: Stack, out: Path, renderer: str, shared, wallpaper: Path | None) -> Session:
