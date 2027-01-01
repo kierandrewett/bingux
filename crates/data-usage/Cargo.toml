@@ -12,6 +12,8 @@ path = "src/lib.rs"
 [dependencies]
 libc = "0.2"
 parking_lot = "0.12"
-rusqlite = { version = "0.40", features = [ "bundled" ] }
+# The same features as `services/searchd`: the bundled SQLite is a C build of several minutes whose build script runs again for
+# each feature set, so `bundled` alone made statusd compile SQLite a second time beside searchd in a shared target directory.
+rusqlite = { version = "0.40", features = [ "bundled", "hooks" ] }
 serde = { version = "1", features = [ "derive" ] }
 serde_json = "1"

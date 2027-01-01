@@ -23,7 +23,7 @@ OUTPUT ?= dist/bingux-$(VERSION).tar.xz
 SHELL := /bin/bash
 ROOT := $(abspath .)
 
-.PHONY: check-static test-desktop test-desktop-fast test-desktop-fast all native shell shell-archive shell-plugins daemons bsm apps icons icons-check doctor doctor-build check check-session layout-check overflow-check copy-check pixel-check stability-check motion-check ui-motion state-check rules-check install install-user uninstall-user install-apps uninstall-apps install-bsm prefix packages package-check licenses source-archive
+.PHONY: check-static test-desktop test-desktop-fast test-desktop-fast all native shell shell-archive shell-plugins daemons bsm apps icons icons-check doctor doctor-build check check-session layout-check overflow-check copy-check pixel-check stability-check motion-check ui-motion state-check rules-check install install-user uninstall-user install-apps uninstall-apps install-bsm prefix packages package-check licenses source-archive preview
 all: native shell shell-plugins daemons
 
 # The shell's surfaces that are Gnoblin plugins: one library each (libbingux_shell_<name>.so), loaded by the compositor, which
@@ -134,6 +134,12 @@ doctor:
 # (scripts/build-packages.sh). Nothing else builds a package. docs/packaging.md.
 prefix:
 	PREFIX_DIR='$(PREFIX_DIR)' CARGO_TARGET='$(CARGO_TARGET)' BUILD_DIR='$(BUILD_DIR)' JOBS='$(JOBS)' VERSION='$(VERSION)' bash scripts/build-prefix.sh
+
+# What a devkit preview ships (shell plugins, lock screen, services, Calendar, Files, Settings), built at once and collected
+# in PREVIEW_DIR. CONTRIBUTING.md, "Preview builds".
+PREVIEW_DIR ?= $(abspath preview)
+preview:
+	CARGO_TARGET_DIR='$(CARGO_TARGET)-preview' bash scripts/build-preview.sh '$(PREVIEW_DIR)'
 
 packages:
 	PREFIX_DIR='$(PREFIX_DIR)' PACKAGE_DIR='$(PACKAGE_DIR)' VERSION='$(VERSION)' bash scripts/build-packages.sh
