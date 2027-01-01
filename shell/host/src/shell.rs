@@ -136,6 +136,10 @@ pub struct SurfaceSpec {
     /// says is covered (a bar narrower beside a sidebar, a dock or a card centred in what is left), with its anchor, size and margin
     /// read in that area. Its room reserved with the compositor does not change.
     pub inset: bool,
+    /// The gap kept clear at the left and right of the area the surface is laid out in (the output, or what an inset leaves of it):
+    /// a surface wider than the area less twice this is cut to that width on that output (a card on an output narrower than it, or
+    /// narrowed by a sidebar), so each output's node has its own size. 0 leaves the width as it is.
+    pub side_gap: u32,
 }
 
 impl SurfaceSpec {
@@ -155,6 +159,7 @@ impl SurfaceSpec {
             draws: true,
             clip: None,
             inset: false,
+            side_gap: 0,
         }
     }
 }
@@ -1973,6 +1978,7 @@ impl<S: Stage> Shell<S> {
         } else {
             output_rect
         };
+        let spec_size = place::narrowed(spec_size, self.surfaces[index].spec.side_gap, area);
         let rect = place::place(spec_anchor, spec_size, spec_margin, area);
         if self.surfaces[index].spec.cover {
             self.ensure_cover(index, output, rect);

@@ -50,6 +50,9 @@ pub struct OpenRequest {
     /// Added to a pointer position of the popup to get one in the opener's coordinates.
     pub(crate) origin: (f32, f32),
     pub(crate) on_event: Rc<dyn Fn(PopupEvent)>,
+    /// Whether the popup takes the keyboard while it is up. A menu that only shows (the layout menu while Super+Space cycles
+    /// it) leaves the keyboard with the window it was in.
+    pub(crate) keyboard: bool,
     /// The backend's [`gutter`](PopupBackend::gutter) when the popup was asked for.
     #[cfg(feature = "embed")]
     pub(crate) gutter: f32,
@@ -57,6 +60,13 @@ pub struct OpenRequest {
     /// for a popup that is not an embed root's.
     #[cfg(feature = "embed")]
     pub(crate) window: Option<u64>,
+}
+
+impl OpenRequest {
+    /// Whether the popup takes the keyboard while it is up: false for a menu that is only shown (`DeskMenu::passive`).
+    pub fn takes_keyboard(&self) -> bool {
+        self.keyboard
+    }
 }
 
 #[cfg(feature = "embed")]
