@@ -265,6 +265,27 @@ catches it where the code ran, and `bingux_ui::resilience` shows an error card
 - Panic messages are shown to the user and copied into bug reports: say what
   failed and with what, not only `unwrap()` on `None`.
 
+## Preview builds
+
+`make preview` (or `scripts/build-preview.sh OUT_DIR`) builds what a devkit preview ships: the shell plugins, the lock
+screen, the status and search services, the helper the plugins start apps through and the Calendar, Files and Settings
+apps, in the release profile, and collects the stripped files in `OUT_DIR` (`lib/`, `bin/`, `libexec/bingux/`). It
+builds the plugins with the lock screen, the apps and the services at the same time, each group in its own target
+directory under `CARGO_TARGET_DIR` (the script's default is `build/preview-target`; `make preview` uses
+`build/cargo-preview`). Keep that folder between previews: a later preview compiles only the crates that changed.
+
+- `GNOBLIN_PREFIX` names a Gnoblin install whose libraries the plugins link; unset, they link generated stubs.
+- `SKIA_BINARIES_URL` names where Freya's Skia archive comes from. No upstream archive has `embed-freetype`, so an
+  unset variable uses the archives published as assets of the `skia-binaries-*` release of this repository, and the
+  build never compiles Skia. Publish a new set when the Skia version or its features change. Until a release
+  exists, point it at a folder of the archives: `SKIA_BINARIES_URL='file:///path/to/archives/skia-binaries-{key}.tar.gz'`.
+- Build on a machine with libEGL, libGL, libGLESv2, libpulse, libpoppler-glib, cairo, gdk-pixbuf and libwayland development
+  files, and wayland-scanner: the apps, the audio meter, `bingux-helper` and `bingux-image-clipboard` need them.
+  On a Debian or Ubuntu machine: `libegl-dev libgl-dev libgles-dev libpoppler-glib-dev libcairo2-dev
+libgdk-pixbuf-2.0-dev libglib2.0-dev libpulse-dev libwayland-dev wayland-protocols`. Building or testing `crates/ui` on its
+  own also needs the Vivarium Rust bindings, a clone of the `vivarium` repository next to the directory that holds this
+  checkout (`crates/ui/Cargo.toml` patches `../../../vivarium/bindings/rust`); the preview build does not.
+
 ## Packaging
 
 Packages are written by pkgsmith from a prefix that `scripts/build-prefix.sh`
