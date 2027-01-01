@@ -2213,9 +2213,8 @@ fn the_histories_bottom_edge_fades_while_more_of_the_list_is_below() {
 }
 
 /// How far the history's list has gone, as a share of where one wheel notch takes it, after each 16 ms step of the animation clock,
-/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of real time, and a motion plays the time
-/// between two ticks with no cap, so on a loaded machine `hi` is the real time since the notch, a tenth of it: the list is never
-/// ahead of that, and a step that took a second of real time still leaves it on its way.
+/// with the most motion (`hi`) the clock can have played by then. The clock runs at a tenth of the test clock, and a motion plays the time
+/// between two ticks with no cap, so `hi` is the test clock's time since the notch, a tenth of it: the list is never ahead of that.
 fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     const SPEED: f32 = 0.1;
     let mut shot = render(
@@ -2231,7 +2230,7 @@ fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     let start = top(&mut shot);
     let at = (M + 100.0) * shot.scale;
     // A notched wheel (`Line`) glides; the harness's own `scroll` is a touchpad's pixel delta, which jumps.
-    let began = std::time::Instant::now();
+    let began = crate::clock::now();
     shot.shot.platform_event(PlatformEvent::Wheel {
         name: WheelEventName::Wheel,
         scroll: CursorPoint::new(0.0, -100.0),
@@ -2242,7 +2241,10 @@ fn history_wheel_run(flat: bool) -> Vec<(f32, f32, f32)> {
     for _ in 0..24 {
         shot.shot.settle(Duration::from_millis(16));
         let y = top(&mut shot);
-        moved.push((start - y, began.elapsed().as_secs_f32() * 1000.0 * SPEED));
+        moved.push((
+            start - y,
+            crate::clock::elapsed(began).as_secs_f32() * 1000.0 * SPEED,
+        ));
     }
     shot.shot.settle(Duration::from_millis(3000));
     let end = start - top(&mut shot);
@@ -8182,16 +8184,28 @@ fn the_horizontal_wheel_moves_a_wide_table_sideways_and_stops_at_both_ends() {
 /// A wheel turn of `dx` and `dy` notches as a host delivers it: a line event, which the host has scaled to
 /// `wheel_step()` px a notch (`embed::core::scroll`). The sign is winit's: a notch away from the person is `dy = +1`.
 fn notch(shot: &mut Shot, dx: f64, dy: f64) {
+    notch_at(shot, WHEEL_AT, dx, dy);
+}
+
+/// [`notch`] with the pointer at `at`, in logical pixels.
+fn notch_at(shot: &mut Shot, at: (f64, f64), dx: f64, dy: f64) {
     let step = freya_core::bingux_input::wheel_step();
     shot.shot.runner().send_event(PlatformEvent::Wheel {
         name: WheelEventName::Wheel,
         scroll: (dx * step, dy * step).into(),
-        cursor: WHEEL_AT.into(),
+        cursor: at.into(),
         source: WheelSource::Line,
     });
     shot.shot.runner().sync_and_update();
     // A line notch glides to its distance.
     shot.shot.settle(Duration::from_millis(500));
+}
+
+/// `times` sideways notches of `notches` each, with the pointer at `at`.
+fn line_wheel_at(shot: &mut Shot, at: (f64, f64), notches: f64, times: usize) {
+    for _ in 0..times {
+        notch_at(shot, at, notches, 0.0);
+    }
 }
 
 /// Holds Shift down (or lets it go), as the keyboard tells a scroll view.
