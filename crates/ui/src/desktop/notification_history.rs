@@ -389,7 +389,7 @@ impl Component for NotificationHistory {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
         let mut content_height = use_state(|| 0.0_f32);
-        let mut controller = use_hook(|| ScrollController::new(0, 0));
+        let controller = use_hook(|| ScrollController::new(0, 0));
         let make = |key: &str, data: &CardData| {
             let (activate, action) = (self.on_activate.clone(), self.on_action.clone());
             let (card_key, action_key) = (key.to_owned(), key.to_owned());
@@ -537,14 +537,39 @@ impl Component for NotificationHistory {
                 })
                 .child(list);
             match self.max_height {
-                Some(max) => ScrollView::new()
-                    .width(Size::px(VIEWPORT_WIDTH))
-                    .height(Size::auto())
-                    .max_height(Size::px(max))
-                    .show_scrollbar(true)
-                    .wheel_steps(super::notification_list::notification_wheel_steps())
-                    .child(sliding)
-                    .into_element(),
+                Some(max) => {
+                    // The bottom 64 px fade out while more of the list is below (`NotificationStack.qml:346-377`: a gradient
+                    // mask, `bottomFade = min(1, (contentHeight - bottomInset - height - scrolled) / 64)`), on the glass look
+                    // only (`layer.enabled: bottomFade > 0 && !Theme.softwareRendering`).
+                    let (_, offset): (i32, i32) = controller.into();
+                    let scrolled = (-offset).max(0) as f32;
+                    let viewport = content_height().min(max);
+                    let below = (content_height() - LIST_INSET - viewport - scrolled).max(0.0);
+                    let strength = (below / BOTTOM_FADE).min(1.0);
+                    let fade = (content_height() > max + 1.0
+                        && !tokens.reduce_transparency
+                        && strength > 0.0)
+                        .then_some(EdgeFade {
+                            top: 0.0,
+                            top_strength: 0.0,
+                            bottom: BOTTOM_FADE,
+                            bottom_strength: strength,
+                            bottom_shift: 0.0,
+                        });
+                    rect()
+                        .width(Size::px(VIEWPORT_WIDTH))
+                        .edge_fade(fade)
+                        .child(
+                            ScrollView::new_controlled(controller)
+                                .width(Size::px(VIEWPORT_WIDTH))
+                                .height(Size::auto())
+                                .max_height(Size::px(max))
+                                .show_scrollbar(true)
+                                .wheel_steps(super::notification_list::notification_wheel_steps())
+                                .child(sliding),
+                        )
+                        .into_element()
+                }
                 None => sliding.into_element(),
             }
         };
