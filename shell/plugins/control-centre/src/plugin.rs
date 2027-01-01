@@ -17,7 +17,7 @@ use bingux_shell_host::dock_edge::{self, Edge};
 use bingux_shell_host::embed::{EmbedContent, menu_look};
 use bingux_shell_host::{
     Attach, Band, Caps, Content, Cursor, Curve, Damage, Frame, Handle, Hooks, Input, Motion, Nid,
-    Placeholder, PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, Stop, SurfaceSpec, Waker,
+    PopupId, PopupMotion, PopupSpec, Rect, Rgba, Size, Stop, SurfaceSpec, Waker,
 };
 use bingux_ui::desktop::{desktop_scope, flat_desktop_scope};
 use bingux_ui::embed::Appearance;
@@ -296,7 +296,8 @@ impl Plugin {
         let caps = Caps::read(shell.stage());
         self.flat.set(!caps.program);
         self.hub.attach(shell.waker());
-        // The black overlay of a session action: one per output, clear until it is asked to fade in.
+        // The black overlay of a session action, one per output, clear until a session action fades it in. The compositor
+        // fills it (a `background` effect) over a one pixel picture, so no picture of the output's size is held.
         let mut spec = SurfaceSpec::new(
             "bingux-session-fade",
             Band::Overlay,
@@ -309,19 +310,15 @@ impl Plugin {
             Size::default(),
         );
         spec.input = false;
+        spec.draws = false;
+        spec.look.background = Some(Rgba::new(0, 0, 0, 255));
         let plugin = Rc::clone(self);
         shell.add_surface(
             spec,
             Box::new(move |attach: &Attach| -> Box<dyn Content> {
                 plugin.fades.borrow_mut().push((attach.node, attach.stack));
                 attach.handle.set_number(attach.node, "opacity", 0.0);
-                Box::new(Placeholder::new(
-                    Rgba::new(0, 0, 0, 255),
-                    Vec::new(),
-                    "Session fade",
-                    |_| {},
-                    |_| {},
-                ))
+                Box::new(SessionFade)
             }),
         );
     }
@@ -1511,6 +1508,27 @@ pub enum KeyPlan {
     Row(RowMove),
     /// Choose the row the arrows are on.
     Choose,
+}
+
+/// The overlay's content: no picture and no input, since the black is the node's own fill.
+struct SessionFade;
+
+impl Content for SessionFade {
+    fn resize(&mut self, _: f64, _: f64, _: f64, _: &Caps) {}
+
+    fn input(&mut self, _: &Input) {}
+
+    fn next_frame_due(&self) -> Option<Instant> {
+        None
+    }
+
+    fn render(&mut self, _: &mut Frame) -> Damage {
+        Damage::none()
+    }
+
+    fn label(&self) -> String {
+        "Session fade".to_owned()
+    }
 }
 
 /// What to do once the content has seen a key (decided from the state before it did).

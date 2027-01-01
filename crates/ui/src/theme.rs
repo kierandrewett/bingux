@@ -1191,18 +1191,29 @@ pub fn font_family() -> &'static str {
     })
 }
 
-/// The interface font's files, read from the system once for the whole process: every core of every thread builds its
-/// typefaces from them, and `fc-list` and the file reads are not repeated.
-pub(crate) fn interface_font_files() -> &'static [std::sync::Arc<[u8]>] {
-    static FILES: crate::computed::Computed<Vec<std::sync::Arc<[u8]>>> =
-        crate::computed::Computed::new();
-    FILES.get_or_compute(|| {
+/// The paths of the interface font's files, asked of fontconfig once for the whole process: `fc-list` is not run again for each
+/// core of each thread. Only files that can be opened are listed, so an empty list means the family has no file to draw from.
+pub(crate) fn interface_font_paths() -> &'static [String] {
+    static PATHS: crate::computed::Computed<Vec<String>> = crate::computed::Computed::new();
+    PATHS.get_or_compute(|| {
         crate::computed::diagnostic_pause();
-        font_files(font_family(), 4)
+        let family = font_family();
+        pick_font_files(&fontconfig_listing(family), family, 4)
             .into_iter()
-            .map(std::sync::Arc::from)
+            .filter(|file| std::fs::File::open(file).is_ok())
+            .map(str::to_owned)
             .collect()
     })
+}
+
+/// What the files of [`interface_font_paths`] hold, read now. Nothing keeps it: a caller that needs the bytes for more than a
+/// moment maps the file instead (the text engine does, see `embed::core::interface_faces`), because every plugin library of the
+/// compositor's process has its own copy of this crate, and a copy of the font read into memory is paid for once for each.
+pub(crate) fn interface_font_bytes() -> Vec<Vec<u8>> {
+    interface_font_paths()
+        .iter()
+        .filter_map(|file| std::fs::read(file).ok())
+        .collect()
 }
 
 /// The families a label tries after the ones its own style names: the interface font when its files are loaded (the hosts
@@ -1210,7 +1221,7 @@ pub(crate) fn interface_font_files() -> &'static [std::sync::Arc<[u8]>] {
 /// What a label draws with and what [`crate::controls::path_label::text_width`] measures with, so a measurement never
 /// asks the system for a family the label does not use.
 pub(crate) fn fallback_families() -> Vec<std::borrow::Cow<'static, str>> {
-    if interface_font_files().is_empty() {
+    if interface_font_paths().is_empty() {
         freya_core::style::default_fonts::default_fonts()
     } else {
         vec![std::borrow::Cow::Borrowed(font_family())]
@@ -1355,8 +1366,8 @@ pub(crate) fn with_font(config: LaunchConfig) -> LaunchConfig {
     let family = font_family();
     let mut config = config;
     let mut found = false;
-    for bytes in interface_font_files() {
-        config = config.with_font(family, bytes.to_vec());
+    for bytes in interface_font_bytes() {
+        config = config.with_font(family, bytes);
         found = true;
     }
     if found {

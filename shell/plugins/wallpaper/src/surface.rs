@@ -240,6 +240,10 @@ pub struct TileContent {
     scale: f64,
     /// What was last drawn: the picture's version and the frame's size.
     drawn: Option<(u64, (u32, u32))>,
+    /// The size of the frame the host last gave this content, to tell a frame it has just made (all zero) from one it drew in.
+    frame_size: Option<(u32, u32)>,
+    /// Whether the frame may hold anything but zeros.
+    dirty: bool,
 }
 
 impl TileContent {
@@ -252,6 +256,8 @@ impl TileContent {
             tile: attach.tile,
             scale: attach.output.scale,
             drawn: None,
+            frame_size: None,
+            dirty: false,
         }
     }
 }
@@ -303,13 +309,23 @@ fn tile_key(tile: Rect) -> (i64, i64) {
 }
 
 impl TileContent {
-    /// Copies this tile's piece of the layer's picture into `frame`.
-    fn draw(&self, frame: &mut Frame) -> Damage {
+    /// Copies this tile's piece of the layer's picture into `frame`. A frame the host just made is all zero and stays so when the
+    /// layer has no picture: the layer that is not showing has one of the output's size for as long as the output lives, and
+    /// clearing it would make every page of it resident for nothing.
+    fn draw(&mut self, frame: &mut Frame) -> Damage {
+        let fresh = self.frame_size != Some((frame.width(), frame.height()));
+        self.frame_size = Some((frame.width(), frame.height()));
+        if fresh {
+            self.dirty = false;
+        }
         let shared = self.shared.borrow();
         let layer = shared.stage.layer(self.layer);
         let (frame_width, frame_height) = (frame.width() as usize, frame.height() as usize);
         let rows = frame.rows_mut();
-        rows.fill(0);
+        if self.dirty || layer.picture.is_some() {
+            rows.fill(0);
+        }
+        self.dirty = layer.picture.is_some();
         if let Some(picture) = &layer.picture {
             let left = (self.tile.x * self.scale).round().max(0.0) as usize;
             let top = (self.tile.y * self.scale).round().max(0.0) as usize;

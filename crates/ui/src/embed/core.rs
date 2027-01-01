@@ -252,10 +252,13 @@ fn wake_waiting() {
 /// itself rather than wait for the warm-up thread (see [`crate::computed`]); [`interface_faces_ready`] says whether it would.
 fn interface_faces() -> &'static [SharedFace] {
     INTERFACE_FACES.get_or_compute(|| {
-        crate::theme::interface_font_files()
+        crate::theme::interface_font_paths()
             .iter()
-            .filter_map(|bytes| {
-                let made = FontMgr::default().new_from_data(SkData::new_copy(bytes), None);
+            .filter_map(|path| {
+                // The file is mapped, not read: the pages are the page cache's, shared by every plugin library of the process
+                // (each has its own copy of this crate, so a copy in memory would be paid for once for each).
+                let made = SkData::from_filename(path)
+                    .and_then(|data| FontMgr::default().new_from_data(data, None));
                 if made.is_none() {
                     note(format!(
                         "[embed] could not load the font {}",
@@ -491,7 +494,23 @@ pub fn warm_process_caches_with(mut done: impl FnMut(&'static str)) {
     done("system fonts");
     warm_other_scripts(&SharedFonts::new());
     done("other scripts");
+    release_free_memory();
 }
+
+/// Gives the allocator's free pages back to the kernel. The warm-up is the process's largest burst of short-lived allocations
+/// (parsing the catalogue, laying text out, reading font tables), made on a thread of its own: glibc keeps what that thread
+/// freed in its arena, resident, after the thread has ended, and a compositor with a plugin library for each surface has a
+/// warm-up thread for each. `malloc_trim` walks every arena of the process, so the last warm-up to end releases what all left.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn release_free_memory() {
+    // SAFETY: `malloc_trim` takes no pointer and may be called from any thread at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn release_free_memory() {}
 
 /// Lays `text` out in `size` and `weight` with `engine` and drops the paragraph: what the engine and the text libraries keep of it
 /// (the typeface of the style, its glyph caches, the libraries' tables) is what a later layout of the style does not make again.
@@ -649,8 +668,8 @@ pub(crate) struct Core {
     /// Tab or Shift+Tab wrapped the focus round to the other end of the tree: `true` past the last node, `false` past the first.
     pub(crate) focus_left: Option<bool>,
     pressed_keys: Vec<(Key, Code)>,
-    /// What the buffer held after the last frame, for the damage.
-    last: Vec<u8>,
+    /// What the buffer looked like after the last frame (a hash of each tile), for the damage.
+    last: super::damage::Tiles,
     last_render: Option<Instant>,
     /// The shortest time between the start of one frame and the start of the next ([`FRAME`] until the host says the refresh).
     frame: std::time::Duration,
@@ -777,7 +796,7 @@ impl Core {
             refresh_hover: false,
             focus_left: None,
             pressed_keys: Vec::new(),
-            last: Vec::new(),
+            last: super::damage::Tiles::default(),
             last_render: None,
             frame: FRAME,
             clock: crate::clock::now(),

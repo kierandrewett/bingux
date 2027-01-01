@@ -25,8 +25,6 @@
 //!
 //! [`natural_line`] is the one place that computes it. The face is read once for the process; a size is two multiplications.
 
-use std::sync::Arc;
-
 use freya::engine::prelude::{FontMgr, FontStyle};
 
 use crate::computed::Computed;
@@ -166,10 +164,9 @@ fn face(mono: bool) -> Option<FaceLines> {
         } else {
             // The file the labels are drawn from: the first of the interface font's, the regular one (a variable font's
             // weights share their tables).
-            crate::theme::interface_font_files()
+            crate::theme::interface_font_bytes()
                 .first()
-                .map(Arc::clone)
-                .and_then(|file| FaceLines::from_font_file(&file))
+                .and_then(|file| FaceLines::from_font_file(file))
                 .or_else(|| FaceLines::from_system(crate::theme::font_family()))
         }
     })
