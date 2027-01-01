@@ -111,6 +111,10 @@ ms, ease)` scrolls over a duration along a curve, from where the content is draw
   interrupted. Turning the wheel the other way drops the pending travel and
   starts from the content's current position. `BINGUX_SCROLL_DEBUG=1` prints
   every wheel event and animation frame to stderr.
+- `freya-components/src/scrollviews/scrollview.rs`: `wheel_glide(duration_ms, ease)` makes a wheel notch glide over a
+  duration along a curve (`ScrollController::glide_to_y`) in place of the adaptive spring; a new notch restarts the glide
+  from where the content is drawn, and a duration of 0 lands the notch at once. A touchpad's pixel delta is unchanged.
+  Held by `bingux-ui`'s `desktop::tests` (the notification history's wheel test, with and without reduced motion).
 - `freya-winit/src/bingux_scroll.rs` (now `pub`) and `renderer.rs`: a raw wheel
   tap. The `MouseWheel` arm hands winit's event (`LineDelta` or `PixelDelta`,
   the phase and the window scale, before Freya drops every phase but `Moved`)

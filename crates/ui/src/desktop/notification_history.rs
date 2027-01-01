@@ -26,6 +26,14 @@ const LIST_INSET: f32 = 16.0;
 const VIEWPORT_WIDTH: f32 = CARD_WIDTH + 12.0;
 /// How far the list's bottom edge fades while more of it is below (`NotificationStack.qml:357`: 64 px).
 const BOTTOM_FADE: f32 = 64.0;
+/// How long a wheel notch takes to move the list, out cubic (`NotificationStack.qml:400-401`); none under reduced motion.
+const WHEEL_MS: u64 = 110;
+
+/// The curve of the list's wheel glide, as the plain function the scroll view takes.
+fn wheel_ease(t: f32) -> f32 {
+    Curve::OutCubic.at(t)
+}
+
 /// The width of a card in an expanded group: the card's width less the group backdrop's padding on both sides.
 const GROUP_CARD_WIDTH: f32 = CARD_WIDTH - 2.0 * GROUP_PAD;
 
@@ -566,6 +574,7 @@ impl Component for NotificationHistory {
                                 .max_height(Size::px(max))
                                 .show_scrollbar(true)
                                 .wheel_steps(super::notification_list::notification_wheel_steps())
+                                .wheel_glide(tokens.motion(WHEEL_MS), wheel_ease)
                                 .child(sliding),
                         )
                         .into_element()
