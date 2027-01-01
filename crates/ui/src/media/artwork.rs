@@ -15,8 +15,10 @@ use freya::prelude::*;
 
 use crate::component::ComponentName;
 use crate::icons::{self, Icon};
+use crate::motion::use_tween_with;
 use crate::style::*;
 use crate::surface::use_tokens;
+use crate::theme::Tokens;
 
 /// What the picture stands for: its fallback glyph and its shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +53,7 @@ pub struct Artwork {
     size: Dim,
     side: Option<f32>,
     label: Option<String>,
+    cross_fade: bool,
 }
 
 /// The picture at `source`, or the fallback made from `seed` (the album's or
@@ -63,6 +66,7 @@ pub fn artwork(source: Option<PathBuf>, seed: impl Into<String>) -> Artwork {
         size: Dim::Box24,
         side: None,
         label: None,
+        cross_fade: false,
     }
 }
 
@@ -83,6 +87,14 @@ impl Artwork {
     /// from the room it has.
     pub fn side(mut self, side: f32) -> Self {
         self.side = Some(side.max(1.0));
+        self
+    }
+
+    /// A new `source` fades in over the one it replaces, over 220 ms along a straight line (`AlbumArtwork.qml`: two images whose
+    /// opacities run to 1 and 0 together, `Theme.mediaArtMotion`), where it would otherwise replace it at once. The fallback
+    /// takes part as a picture of its own.
+    pub fn cross_fade(mut self, cross_fade: bool) -> Self {
+        self.cross_fade = cross_fade;
         self
     }
 
@@ -124,9 +136,142 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
     Color::from_rgb(channel(r), channel(g), channel(b))
 }
 
+/// A picture in the stack of a cross-fading [`Artwork`]. `id` keeps its layer (and the fade the layer is in) apart from the ones
+/// that come and go above and below it.
+#[derive(Clone, PartialEq)]
+struct Cover {
+    id: u64,
+    source: Option<PathBuf>,
+}
+
+/// The pictures of a cross-fading [`Artwork`], the newest last. Only the first one is there from the start.
+#[derive(Clone, PartialEq)]
+struct Stack {
+    covers: Vec<Cover>,
+    next: u64,
+}
+
+/// What shows for a cover that is missing, still loading or unreadable: a gradient from the name and the kind's glyph.
+fn fallback_view(tokens: &Tokens, seed: &str, kind: ArtworkKind, glyph_size: IconSize) -> Element {
+    let (top, bottom) = fallback_colours(seed);
+    // ui-lint: allow(the glyph sits on the fallback's own data colours, white reads on both)
+    let glyph_colour = Color::from_af32rgb(0.85, 255, 255, 255);
+    gradient_fill(
+        rect()
+            .width(Size::fill())
+            .height(Size::fill())
+            .tw(tokens, &[center()]),
+        LinearGradient::new()
+            .angle(315.0)
+            .stop(GradientStop::new(top, 0.0))
+            .stop(GradientStop::new(bottom, 100.0)),
+    )
+    .child(icons::icon(kind.glyph(), glyph_size, glyph_colour))
+    .into()
+}
+
+/// `source` as a picture: the file, cropped to fill, with `loading` up while it is decoded; or the fallback.
+fn picture_of(source: &Option<PathBuf>, fallback: &Element, loading: Element) -> Element {
+    match source {
+        Some(path) => {
+            let error = fallback.clone();
+            ImageViewer::new(path.clone())
+                .width(Size::fill())
+                .height(Size::fill())
+                .aspect_ratio(AspectRatio::Max)
+                .image_cover(ImageCover::Center)
+                .loading_placeholder(loading)
+                .error_renderer(move |_: String| error.clone())
+                .into()
+        }
+        None => fallback.clone(),
+    }
+}
+
+/// One picture of a cross-fading [`Artwork`] with an opacity of its own (`AlbumArtwork.qml`: the new image's opacity runs to 1 and
+/// the old one's to 0 together, along a straight line over `Theme.mediaArtMotion`). The top layer runs towards 1 and every layer
+/// under it towards 0, each from where it stands: a cover that comes while another is still fading in carries on from what is on
+/// screen (the old ones go on down, the new one comes in from 0 over them), and nothing jumps. A layer that has reached 0 is dropped.
+#[derive(PartialEq)]
+struct CoverLayer {
+    stack: State<Stack>,
+    cover: Cover,
+    top: bool,
+    seed: String,
+    kind: ArtworkKind,
+    glyph_size: IconSize,
+}
+
+impl Component for CoverLayer {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let ms = DeskMotion::MediaArt.duration(&tokens);
+        // The picture the artwork opened with is there from the start, and under reduced motion every one is.
+        let start = if self.cover.id == 0 || ms == 0 {
+            1.0
+        } else {
+            0.0
+        };
+        let opacity = use_tween_with(
+            start,
+            if self.top { 1.0 } else { 0.0 },
+            ms,
+            Curve::Linear.function(),
+        );
+        let gone = !self.top && opacity <= 0.0;
+        let mut stack = self.stack;
+        let id = self.cover.id;
+        use_side_effect_with_deps(&gone, move |gone: &bool| {
+            if *gone {
+                stack.write().covers.retain(|cover| cover.id != id);
+            }
+        });
+        let fallback = fallback_view(&tokens, &self.seed, self.kind, self.glyph_size);
+        // The picture that opened the artwork waits on the fallback. One that comes later waits on nothing: the old cover stays
+        // up while it is decoded, and the gradient never shows through the fade.
+        let loading = if self.cover.id == 0 {
+            fallback.clone()
+        } else {
+            rect().into()
+        };
+        rect()
+            .width(Size::fill())
+            .height(Size::fill())
+            .opacity(opacity)
+            .child(picture_of(&self.cover.source, &fallback, loading))
+    }
+}
+
 impl Component for Artwork {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
+        // A new source goes on top of the pictures there are (`AlbumArtwork.qml`); each layer fades by itself (see [`CoverLayer`]).
+        let mut stack = use_state(|| Stack {
+            covers: vec![Cover {
+                id: 0,
+                source: self.source.clone(),
+            }],
+            next: 1,
+        });
+        use_side_effect_with_deps(
+            &(self.source.clone(), self.cross_fade),
+            move |deps: &(Option<PathBuf>, bool)| {
+                let (source, cross_fade) = deps;
+                if !cross_fade {
+                    return;
+                }
+                let mut stack = stack.write();
+                if stack.covers.last().is_some_and(|top| &top.source == source) {
+                    return;
+                }
+                let id = stack.next;
+                stack.next += 1;
+                stack.covers.push(Cover {
+                    id,
+                    source: source.clone(),
+                });
+            },
+        );
         let width = self.side.unwrap_or_else(|| self.size.px());
         let height = if self.kind == ArtworkKind::Video {
             (width * 9.0 / 16.0).round()
@@ -138,7 +283,6 @@ impl Component for Artwork {
             _ if width >= 96.0 => Radius::Card,
             _ => Radius::Control,
         };
-        let (top, bottom) = fallback_colours(&self.seed);
         let glyph_size = if width >= 96.0 {
             IconSize::Hero
         } else if width >= 40.0 {
@@ -146,33 +290,31 @@ impl Component for Artwork {
         } else {
             IconSize::Control
         };
-        // ui-lint: allow(the glyph sits on the fallback's own data colours, white reads on both)
-        let glyph_colour = Color::from_af32rgb(0.85, 255, 255, 255);
-        let fallback: Element = gradient_fill(
-            rect()
-                .width(Size::fill())
-                .height(Size::fill())
-                .tw(&tokens, &[center()]),
-            LinearGradient::new()
-                .angle(315.0)
-                .stop(GradientStop::new(top, 0.0))
-                .stop(GradientStop::new(bottom, 100.0)),
-        )
-        .child(icons::icon(self.kind.glyph(), glyph_size, glyph_colour))
-        .into();
-        let picture: Element = match &self.source {
-            Some(path) => {
-                let error = fallback.clone();
-                ImageViewer::new(path.clone())
-                    .width(Size::fill())
-                    .height(Size::fill())
-                    .aspect_ratio(AspectRatio::Max)
-                    .image_cover(ImageCover::Center)
-                    .loading_placeholder(fallback.clone())
-                    .error_renderer(move |_: String| error.clone())
-                    .into()
+        let picture: Element = if self.cross_fade {
+            let covers = stack.read().covers.clone();
+            let top = covers.last().map(|cover| cover.id);
+            let mut layers = rect().width(Size::fill()).height(Size::fill());
+            for cover in covers {
+                layers = layers.child(
+                    rect()
+                        .key(cover.id)
+                        .position(Position::new_absolute().top(0.0).left(0.0))
+                        .width(Size::fill())
+                        .height(Size::fill())
+                        .child(CoverLayer {
+                            stack,
+                            top: Some(cover.id) == top,
+                            cover,
+                            seed: self.seed.clone(),
+                            kind: self.kind,
+                            glyph_size,
+                        }),
+                );
             }
-            None => fallback,
+            layers.into()
+        } else {
+            let fallback = fallback_view(&tokens, &self.seed, self.kind, glyph_size);
+            picture_of(&self.source, &fallback, fallback.clone())
         };
         rect()
             .component("Artwork")

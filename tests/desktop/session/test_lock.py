@@ -15,21 +15,24 @@ compositor refuses `grim` while the session is locked, see `Screen`):
 - every output is covered and has its own field;
 - killing the program leaves the session locked;
 - the bar's system monitor pill shows the readings of the status daemon's records, and its graph after 10 s of history;
-- the keyboard layout selector on the bar lists the layouts of the status daemon's records, opens a menu under it and changes the
-  layout through `gnoblinctl input select`;
+- the keyboard layout selector on the bar lists the seat's layouts (asked of the top-bar plugin, with the real `gnoblinctl`), opens
+  a menu under it, and a row changes the compositor's layout; Super+Space on the lock surface cycles them;
 - on a renderer with effects the field shows the wallpaper behind it blurred, and on software rendering it does not;
 - a test password appears in no log.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
 import pytest
 from bxdesktop import imaging
-from bxdesktop.kdl import Block
+from bxdesktop.kdl import Block, native_plugin
 from bxdesktop.session import SessionError
+from test_notifications import PLUGIN as NOTIFICATIONS_PLUGIN
+from test_notifications import HEIGHT, WIDTH, baseline, history, notify, serving, state, wait_cards
 
 # needs_lock_build: the program is a test build with a scripted PAM stack; tests/desktop/lock-session.sh builds both and runs this file.
 pytestmark = [pytest.mark.needs_gnoblin, pytest.mark.needs_lock_build]
@@ -41,9 +44,8 @@ CODE = "424242"
 DANGER = (0xFF, 0x7B, 0x63)
 
 
-# What the program asks of its neighbours, stood in for: `gnoblinctl input select` is logged, and `bingux-session` answers with
-# a wallpaper and no account picture. They are found first on the program's PATH.
-FAKE_GNOBLINCTL = '#!/bin/sh\necho "$@" >> /tmp/lock/ctl.log\n'
+# What the program asks of its neighbours, stood in for: `bingux-session` answers with a wallpaper and no account picture. It is
+# found first on the program's PATH.
 FAKE_SESSION = r"""#!/bin/sh
 case "$1" in
     wallpaper) [ -f /tmp/lock/wallpaper.png ] && echo '{"wallpaper":"/tmp/lock/wallpaper.png"}' ;;
@@ -61,7 +63,7 @@ case "$*" in
 esac
 """
 
-# The status daemon's metrics stream, with the readings and the keyboard layouts of one record sent every second to each client:
+# The status daemon's metrics stream, with the readings of one record sent every second to each client:
 # the processor at 42 %, 4 of 8 GiB of memory used, the monitor pill's "CPU 42%" and "RAM 4.0G".
 METRICS_SERVER = r"""
 import json, os, socket, threading, time
@@ -69,12 +71,9 @@ path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "bingux", "metrics-v1.sock")
 os.makedirs(os.path.dirname(path), exist_ok=True)
 if os.path.exists(path):
     os.unlink(path)
-source = lambda id, short, name: {"type": "xkb", "id": id, "shortName": short, "displayName": name}
 record = {
     "protocolVersion": 1, "type": "metrics", "cpuPercent": 42.0, "memoryTotalBytes": 8 << 30, "memoryUsedBytes": 4 << 30,
-    "networkReceiveBytesPerSecond": None, "networkTransmitBytesPerSecond": None, "desktopStateAvailable": True,
-    "inputSources": [source("gb", "en", "English (UK)"), source("de", "de", "German")],
-    "currentInputSource": source("gb", "en", "English (UK)"),
+    "networkReceiveBytesPerSecond": None, "networkTransmitBytesPerSecond": None,
 }
 line = (json.dumps(record) + "\n").encode()
 server = socket.socket(socket.AF_UNIX)
@@ -228,20 +227,19 @@ class Rig:
         return env
 
     def neighbours(self, *, wallpaper=None):
-        """Puts the stand-ins for `gnoblinctl` and `bingux-session` on the program's PATH, with a wallpaper when given."""
+        """Puts the stand-in for `bingux-session` on the program's PATH, with a wallpaper when given. `gnoblinctl` is the session's
+        own: the lock asks the compositor's plugins through it."""
         bin_dir = self.dir / "bin"
         bin_dir.mkdir(exist_ok=True)
-        for name, text in (("gnoblinctl", FAKE_GNOBLINCTL), ("bingux-session", FAKE_SESSION)):
-            (bin_dir / name).write_text(text)
-            (bin_dir / name).chmod(0o755)
-        (self.dir / "ctl.log").unlink(missing_ok=True)
+        (bin_dir / "bingux-session").write_text(FAKE_SESSION)
+        (bin_dir / "bingux-session").chmod(0o755)
         picture = self.dir / "wallpaper.png"
         picture.unlink(missing_ok=True)
         if wallpaper is not None:
             wallpaper.save(picture)
 
-    def layouts(self):
-        """Starts the stand-in for the status daemon's stream of records, which carries the keyboard layouts."""
+    def feed(self):
+        """Starts the stand-in for the status daemon's metrics stream, which the monitor pill reads."""
         self.session.run(["pkill", "-f", "metrics-v1-stand-in"], check=False)
         self.session.spawn(["python3", "-c", METRICS_SERVER, "metrics-v1-stand-in"], name="metrics")
         socket_path = f"{self.session.runtime}/bingux/metrics-v1.sock"
@@ -585,34 +583,110 @@ def test_a_typed_password_is_in_no_log(rig):
         assert WRONG not in text, f"a typed guess is in {log.name}"
 
 
-def test_the_keyboard_layout_selector_lists_the_layouts_and_changes_one(rig):
-    desktop = rig.session
+TOP_BAR = "bingux-shell-top-bar"
+LAYOUTS = ("gb", "de", "fr")
+
+
+def exports_of(session, plugin):
+    """The names a running plugin exports, from `gnoblinctl plugin list`; empty while it is not running."""
+    for row in session._gnoblin_json("plugin", "list"):
+        if row["name"] == plugin and row.get("state") == "running":
+            for line in str(row.get("status", "")).splitlines():
+                if line.startswith("exports:"):
+                    return {word.strip().split(" ")[0] for word in line[len("exports:") :].split(",") if word.strip()}
+    return set()
+
+
+def seat(session):
+    """What the seat tells, as the top-bar plugin answers `top-bar::keyboard`: the layouts and the one in use. The lock screen asks
+    the plugin the same way, so this is the compositor's own state and not the lock's picture of it."""
+    answer = session._gnoblin_json("plugin", "call", "--", "top-bar::keyboard")["answer"]
+    return json.loads(answer) if isinstance(answer, str) else answer
+
+
+def seat_layout(session):
+    return seat(session)["currentInputSource"]["id"]
+
+
+def layout_rig(start_lock, plugin_stack):
+    """A session with the top-bar plugin and three layouts configured, where the lock program finds the seat's layouts through the
+    plugin as it does on a desktop. Nothing stands in for the compositor, the plugin or `gnoblinctl`."""
+    binary = plugin_stack.shell_plugin(TOP_BAR)
+    if binary is None:
+        pytest.skip("bingux-shell-top-bar is not built: `cargo build --manifest-path shell/Cargo.toml`")
+    layouts = Block("input-sources", children=tuple(Block(f'source "{id}"', (("type", "xkb"),)) for id in LAYOUTS))
+    session = start_lock(plugins=(native_plugin("top-bar", binary, metrics=False),), blocks=(layouts,))
+    session.wait_until(lambda: bool(exports_of(session, "top-bar")), 30, "the top-bar plugin to run")
+    if "top-bar::keyboard" not in exports_of(session, "top-bar"):
+        pytest.skip(
+            "this tree's top-bar plugin has no top-bar::keyboard export (the lock reads the layouts through it)"
+        )
+    session.wait_until(
+        lambda: len(seat(session)["inputSources"]) == len(LAYOUTS), 30, "the plugin to read the seat's layouts"
+    )
+    rig = Rig(session)
+    rig.stack()
+    rig.clear_frames()
     rig.neighbours()
-    rig.layouts()
+    return rig
+
+
+def selector_box(desktop):
+    """The bar's right zone ends with the 32 px bell; the selector is the control before it (no cluster in the session)."""
+    left, top, width, _ = desktop.size
+    return (left + width - 32 - 40, top, left + width - 32, top + 32)
+
+
+def wait_for_selector(rig):
+    desktop = rig.session
+    desktop.wait_until(
+        lambda: not desktop.capture().is_blank(selector_box(desktop), spread=30),
+        30,
+        "the selector to show the layout in the bar",
+    )
+
+
+def menu_card(desktop, rows):
+    """Where the layout menu is: 260 px wide with its right edge on the selector's, which is inside the bar's 8 px and the bell
+    (read 300 px), under the bar, a heading and a 40 px row for each layout."""
+    left, top, width, _ = desktop.size
+    return (left + width - 300, top + 32, left + width, top + 32 + 8 + 28 + rows * 40 + 8 + 16)
+
+
+def assert_layouts_were_asked_without_trouble(desktop):
+    log = desktop.log_path("lock.log").read_text(errors="replace")
+    assert "keyboard layouts:" not in log, "the lock program logged a failure to ask for the layouts"
+
+
+def test_the_keyboard_layout_menu_lists_the_seats_layouts_and_a_row_changes_the_seats_layout(start_lock, plugin_stack):
+    rig = layout_rig(start_lock, plugin_stack)
+    desktop = rig.session
+    names = [source["displayName"] for source in seat(desktop)["inputSources"]]
+    assert seat_layout(desktop) == "gb"
     rig.lock()
     left, top, width, height = desktop.size
-    # The bar's right zone ends with the 32 px bell; the selector is the control before it (no cluster in the session).
-    pill = (left + width - 32 - 40, top, left + width - 32, top + 32)
-    desktop.wait_until(
-        lambda: not desktop.capture().is_blank(pill, spread=30), 30, "the selector to show the layout in the bar"
-    )
+    wait_for_selector(rig)
+    before = desktop.capture().region(selector_box(desktop)).astype(int)
     desktop.click(left + width - 32 - 20, top + 16)
-    # The card is 260 px wide with its right edge on the selector's, which is inside the bar's 8 px and the bell: read 300 px.
-    card = (left + width - 300, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
+    card = menu_card(desktop, rows=len(LAYOUTS))
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is not None, 20, "the layout menu to open"
     )
     shot = desktop.screenshot("layout-menu")
-    assert shot.find_text("English (UK)", box=card), "a row for the layout in use"
-    german = shot.find_text("German", box=card)
-    assert german, "a row for the other layout"
+    for name in names:
+        assert shot.find_text(name, box=card), f"a row for {name}"
     assert rig.state() == "locked", "a menu on the lock screen does not unlock it"
+    # Pressing a row of the menu is a click on the lock surface: the lock asks the plugin, the plugin asks the seat.
+    german = shot.find_text(names[1], box=card)
     desktop.click((german[0] + german[2]) // 2, (german[1] + german[3]) // 2)
-    log = rig.dir / "ctl.log"
-    desktop.wait_until(lambda: log.exists() and "input select xkb de" in log.read_text(), 20, "gnoblinctl to be asked")
+    desktop.wait_until(lambda: seat_layout(desktop) == "de", 20, "the seat to switch to the layout of the row")
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close"
     )
+    after = desktop.capture().region(selector_box(desktop)).astype(int)
+    assert (abs(after - before) > 12).any(), "the selector's label follows the seat"
+    assert rig.state() == "locked"
+    assert_layouts_were_asked_without_trouble(desktop)
 
 
 def accent_pixels(shot, box):
@@ -629,10 +703,11 @@ def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig
     # The program's history starts with its first record, so the stream starts once the lock is up: however long the lock took on
     # a slow machine, the pill is read within a few seconds of its first record (the program retries a missing socket, 5 s at most).
     fed = time.monotonic()
-    rig.layouts()
+    rig.feed()
     left, top, width, height = desktop.size
-    # The right zone, before the layout selector and the bell: the pill is about 140 px wide, the selector about 50.
-    bar = (left + width - 420, top, left + width - 90, top + 32)
+    # The right zone, up to the bell: the pill is about 140 px wide. A seat that tells no layouts draws no selector, as here, so
+    # the pill sits beside the bell.
+    bar = (left + width - 420, top, left + width - 40, top + 32)
     desktop.wait_until(
         lambda: desktop.capture().find_text("42%", box=bar) is not None, 30, "the processor's reading in the bar"
     )
@@ -651,16 +726,13 @@ def test_the_system_monitor_pill_shows_the_feeds_readings_and_then_the_graph(rig
     assert rig.state() == "locked", "a pill on the lock screen does not unlock it"
 
 
-def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_up(rig):
+def test_a_resting_pointer_on_the_selector_names_the_layout_in_use_and_the_hint(start_lock, plugin_stack):
+    rig = layout_rig(start_lock, plugin_stack)
     desktop = rig.session
-    rig.neighbours()
-    rig.layouts()
+    english = seat(desktop)["currentInputSource"]["displayName"]
     rig.lock()
     left, top, width, height = desktop.size
-    pill = (left + width - 32 - 40, top, left + width - 32, top + 32)
-    desktop.wait_until(
-        lambda: not desktop.capture().is_blank(pill, spread=30), 30, "the selector to show the layout in the bar"
-    )
+    wait_for_selector(rig)
     # A pointer resting on the selector brings the bubble: the layout's name and the hint, 8 px under the bar's control.
     desktop.move(left + width - 32 - 20, top + 16)
     bubble = (left + width - 8 - 340, top + 32, left + width, top + 32 + 8 + 80)
@@ -669,31 +741,53 @@ def test_the_layout_selector_has_a_tooltip_and_super_space_cycles_with_the_menu_
         20,
         "the selector's tooltip",
     )
-    assert desktop.screenshot("layout-tooltip").find_text("English (UK)", box=bubble), "the bubble names the layout"
+    assert desktop.screenshot("layout-tooltip").find_text(english, box=bubble), "the bubble names the layout"
     desktop.move(left + 200, top + 300)
     desktop.wait_until(
         lambda: desktop.capture().find_text("Super + Space to switch", box=bubble) is None, 20, "the tooltip to go"
     )
-    # Super+Space changes the layout with the menu up; letting go of Super closes it.
-    # The card is 260 px wide with its right edge on the selector's, which is inside the bar's 8 px and the bell: read 300 px.
-    card = (left + width - 300, top + 32, left + width, top + 32 + 8 + 28 + 2 * 40 + 8 + 16)
-    log = rig.dir / "ctl.log"
+    assert rig.state() == "locked"
+    assert_layouts_were_asked_without_trouble(desktop)
+
+
+def test_super_space_on_the_lock_surface_cycles_the_seats_layouts_with_the_menu_up(start_lock, plugin_stack):
+    """Super+Space steps to the next layout and Super+Shift+Space to the one before, wrapping, each change made in the compositor's
+    seat; the menu shows while Super is held and closes when it is let go. The compositor gives a locked session's keys to the
+    lock surface, so no plugin hears the chord."""
+    rig = layout_rig(start_lock, plugin_stack)
+    desktop = rig.session
+    assert seat_layout(desktop) == "gb"
+    rig.lock()
+    left, top, width, height = desktop.size
+    wait_for_selector(rig)
+    card = menu_card(desktop, rows=3)
     desktop.key_down("Super_L")
     try:
         desktop.key_tap("space", settle=0.4)
         desktop.wait_until(
             lambda: desktop.capture().find_text("Keyboard layout", box=card) is not None, 20, "the cycling menu"
         )
-        desktop.wait_until(
-            lambda: log.exists() and "input select xkb de" in log.read_text(), 20, "gnoblinctl to be asked for German"
-        )
+        desktop.wait_until(lambda: seat_layout(desktop) == "de", 20, "the seat to move to the second layout")
         desktop.screenshot("layout-cycling")
+        desktop.key_tap("space", settle=0.4)
+        desktop.wait_until(lambda: seat_layout(desktop) == "fr", 20, "the seat to move to the third layout")
+        desktop.key_down("Shift_L")
+        try:
+            desktop.key_tap("space", settle=0.4)
+        finally:
+            desktop.key_up("Shift_L")
+        desktop.wait_until(lambda: seat_layout(desktop) == "de", 20, "Shift to move the seat back one layout")
+        desktop.key_tap("space", settle=0.4)
+        desktop.key_tap("space", settle=0.4)
+        desktop.wait_until(lambda: seat_layout(desktop) == "gb", 20, "the cycle to wrap round to the first layout")
     finally:
         desktop.key_up("Super_L")
     desktop.wait_until(
         lambda: desktop.capture().find_text("Keyboard layout", box=card) is None, 20, "the menu to close on release"
     )
+    assert seat_layout(desktop) == "gb", "letting go of Super keeps the layout"
     assert rig.state() == "locked"
+    assert_layouts_were_asked_without_trouble(desktop)
 
 
 def statusd_rig(start_lock, *, plugins=()):
@@ -857,7 +951,7 @@ def test_the_monitor_pill_is_captured_at_1920_by_1080_for_the_parity_pair(rig):
     picture = os.environ.get("BINGUX_LOCK_PARITY_WALLPAPER")
     rig.neighbours(wallpaper=Image.open(picture) if picture else None)
     desktop.move(1900, 1070)
-    rig.layouts()
+    rig.feed()
     rig.lock()
     bar = (1500, 0, 1840, 32)
     desktop.wait_until(lambda: accent_pixels(desktop.capture(), bar) > 8, 60, "the processor's graph")
@@ -939,3 +1033,43 @@ def test_the_screen_follows_the_accent_and_the_scheme_chosen_while_it_is_locked(
     assert max(backdrop()) < 140, "the lock never goes light"
     assert rig.state() == "locked"
     unlocked_by_password(rig)
+
+
+def test_the_toasts_are_held_while_the_session_is_locked_and_come_back_on_unlock(start_lock, plugin_stack):
+    """`NotificationSurface.qml:54-55` (`visible: !inputSuspended`): a hold puts the cards away, keeps what arrives meanwhile, and
+    the toasts whose time has not run out show again when it lets go.
+
+    The compositor refuses screen capture while it is locked, so the hold is read from the plugin's status export and the toasts'
+    return from the screen after the unlock.
+    """
+    binary = plugin_stack.shell_plugin("bingux-shell-notifications")
+    if binary is None:
+        pytest.skip("bingux-shell-notifications is not built: `cargo build --manifest-path shell/Cargo.toml`")
+    session = start_lock(plugins=(native_plugin(NOTIFICATIONS_PLUGIN, binary),))
+    session.wait_until(lambda: state(session) == "running", 30, "the notifications plugin to run")
+    output = session._objects("output")[0]["id"]
+    session.gnoblinctl("output", "call", str(output), "apply", f"mode={WIDTH}x{HEIGHT}@60.000", "scale=1")
+    session.relayout()
+    time.sleep(1.0)
+    session.wait_until(lambda: serving(session), 30, "Gnoblin to serve the notification name")
+    session.move(WIDTH // 2, HEIGHT - 20)
+    base = baseline(session)
+    notify(session, "Before the lock", "", app="Files")
+    wait_cards(session, base, 1, name="toast")
+    assert not history(session)["suspended"]
+
+    rig = Rig(session)
+    rig.stack()
+    rig.clear_frames()
+    rig.lock()
+    assert history(rig.session)["suspended"], "the lock puts the cards away"
+    notify(rig.session, "During the lock", "", app="Files")
+    time.sleep(1.0)
+    assert history(rig.session)["suspended"]
+    assert rig.state() == "locked"
+
+    rig.type(PASSWORD)
+    rig.submit()
+    session.wait_until(rig.unlocked, 30, "the session to unlock")
+    session.wait_until(lambda: not history(session)["suspended"], 20, "the cards to come back")
+    wait_cards(session, base, 2, name="toasts")

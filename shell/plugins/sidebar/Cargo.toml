@@ -23,6 +23,8 @@ bingux-statusd-client = { path = "../../../crates/statusd-client" }
 bingux-config = { path = "../../../crates/config" }
 gnoblin = { workspace = true, features = ["services"] }
 serde_json = "1"
+# The covers a player names by web address (`covers.rs`), fetched as the workspace's other crates do.
+ureq = "3"
 
 [dev-dependencies]
 bingux-ui = { workspace = true, features = ["testing"] }

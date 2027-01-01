@@ -869,7 +869,9 @@ struct EmojiRoot {
 
 impl Component for EmojiRoot {
     fn render(&self) -> impl IntoElement {
-        use crate::desktop::{EmojiActions, EmojiFocus, EmojiView, desktop_scope, emoji_picker};
+        use crate::desktop::{
+            EmojiActions, EmojiFocus, EmojiTip, EmojiView, desktop_scope, emoji_picker,
+        };
         let _tokens = provide_tokens();
         let table = std::sync::Arc::new(RouteTable::new("tips").index("Tips", |_| rect().into()));
         crate::nav::provide_router(table, &Location::new("tips"));
@@ -896,6 +898,9 @@ impl Component for EmojiRoot {
             on_tone_button: none.clone(),
             on_tone: EventHandler::new(|_: usize| {}),
             on_outside: none,
+            on_tip: EventHandler::new(|tip: Option<EmojiTip>| {
+                TIPS.with(|tips| tips.borrow_mut().push(tip));
+            }),
         };
         WindowHost::new(OverlayHost::new(desktop_scope(emoji_picker(view, actions))))
     }
@@ -905,38 +910,60 @@ impl Component for EmojiRoot {
 /// at the right of the search row.
 const TONE_BUTTON: (f32, f32) = (404.0, 36.0);
 
-/// `EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone"; visible: toneButton.hovered && !tonePopup.opened }`, shown on 500 ms
-/// of rest. Counted in the frames of the headless app, not in wall time: nothing before 25 frames (400 ms), the bubble by 80, and none
-/// while the tone row is open.
+thread_local! {
+    /// What the picker's tooltip requests said, in order.
+    static TIPS: std::cell::RefCell<Vec<Option<crate::desktop::EmojiTip>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn tips_heard() -> Vec<Option<crate::desktop::EmojiTip>> {
+    TIPS.with(|tips| std::mem::take(&mut *tips.borrow_mut()))
+}
+
+/// `EmojiPicker.qml:566-570`: `ShellTooltip { text: "Skin tone"; visible: toneButton.hovered && !tonePopup.opened }`. The picker draws no
+/// bubble of its own: the pointer coming to the button asks the owner for one, saying where the button is, and leaving it takes the
+/// request back. None is asked for while the tone row is open.
 #[test]
-fn the_emoji_tone_buttons_tip_shows_after_500_ms_of_rest_and_not_while_the_row_is_open() {
+fn the_emoji_tone_button_asks_for_a_tip_over_itself_and_not_while_the_row_is_open() {
     let mut shot = Snapshot::new(
         || EmojiRoot { tone_open: false }.into_element(),
         (440.0, 408.0),
     );
     shot.settle(Duration::from_millis(300));
+    let _ = tips_heard();
     shot.hover(TONE_BUTTON.0, TONE_BUTTON.1);
-    let early = watch(&mut shot, &["Skin tone"], 25);
+    shot.settle(Duration::from_millis(100));
+    let asked = tips_heard();
+    assert_eq!(asked.len(), 1, "one request on entering: {asked:?}");
+    let tip = asked[0].clone().expect("a request, not a withdrawal");
+    assert_eq!((tip.key.as_str(), tip.text.as_str()), ("tone", "Skin tone"));
+    let anchor = tip.anchor;
     assert!(
-        early.iter().all(Vec::is_empty),
-        "a tip opened before the 500 ms rest: {:?}",
-        early.iter().find(|seen| !seen.is_empty())
+        anchor.x <= TONE_BUTTON.0
+            && TONE_BUTTON.0 <= anchor.x + anchor.width
+            && anchor.y <= TONE_BUTTON.1
+            && TONE_BUTTON.1 <= anchor.y + anchor.height,
+        "the box is the button's, round the pointer: {anchor:?}"
     );
-    let seen = until_shown(&mut shot, &["Skin tone"]);
     assert!(
-        seen.area.width() > 60.0 || seen.area.height() > 20.0,
-        "the bubble is larger than its text: {seen:?}"
+        (anchor.width - 40.0).abs() < 1.0 && (anchor.height - 40.0).abs() < 1.0,
+        "the button is 40 px square: {anchor:?}"
     );
+    shot.hover(200.0, 300.0);
+    shot.settle(Duration::from_millis(100));
+    assert_eq!(tips_heard(), vec![None], "leaving takes the request back");
 
     let mut open = Snapshot::new(
         || EmojiRoot { tone_open: true }.into_element(),
         (440.0, 408.0),
     );
     open.settle(Duration::from_millis(300));
+    let _ = tips_heard();
     open.hover(TONE_BUTTON.0, TONE_BUTTON.1);
-    let rested = watch(&mut open, &["Skin tone"], 80);
-    assert!(
-        rested.iter().all(Vec::is_empty),
-        "no tip over the button while the tone row is open"
+    open.settle(Duration::from_millis(100));
+    assert_eq!(
+        tips_heard(),
+        Vec::<Option<crate::desktop::EmojiTip>>::new(),
+        "no request over the button while the tone row is open"
     );
 }

@@ -14,7 +14,8 @@ use crate::app_icon::app_icon;
 use crate::component::ComponentName;
 
 use super::accent::icon_accent;
-use super::count::animated_count;
+use super::badge::{badge_cut, text_badge_width};
+use super::count::{animated_count, count_style, label as count_label};
 use super::symbolic::symbolic_icon;
 use crate::style::desktop::{DESK_CAPTION, DESK_TEXT_STRONG, Desk, ICON_SHADOW};
 use crate::style::*;
@@ -397,6 +398,12 @@ fn badge(
         .child(content)
 }
 
+/// How wide the notification badge is for `count`: its text and 12 px of padding, at least a circle (`DockBadge.qml:17`,
+/// `implicitWidth + Theme.padding`).
+fn count_badge_width(count: i64) -> f32 {
+    text_badge_width(&count_label(count), count_style(), None, 12.0, BADGE)
+}
+
 fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Tokens) -> Rect {
     let margin = (item - icon) / 2.0;
     let body_height = if app.label.is_some() && app.show_icon {
@@ -408,9 +415,7 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     let icon_right = margin + icon;
     let icon_bottom = margin + icon;
     // Each badge's box and how visible it is, in the tile's coordinates: what the icon is cut round and where the badges are.
-    let wide = (f32::from(i64::from(badges.notifications.0.max(1)).to_string().len() as u16) * 8.0
-        + 12.0)
-        .max(BADGE);
+    let wide = count_badge_width(i64::from(badges.notifications.0.max(1)));
     let spots = [
         (
             badges.notifications.1,
@@ -435,13 +440,13 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
                 spots
                     .iter()
                     .filter(|(strength, ..)| *strength > 0.0)
-                    .map(|(strength, left, top, width)| CutOut {
-                        x: left - margin - CUT_OUT_MARGIN,
-                        y: top - margin - CUT_OUT_MARGIN,
-                        width: width + CUT_OUT_MARGIN * 2.0,
-                        height: BADGE + CUT_OUT_MARGIN * 2.0,
-                        radius: BADGE / 2.0 + CUT_OUT_MARGIN,
-                        strength: *strength,
+                    .map(|(strength, left, top, width)| {
+                        badge_cut(
+                            (left - margin, top - margin),
+                            (*width, BADGE),
+                            CUT_OUT_MARGIN,
+                            *strength,
+                        )
                     })
                     .collect(),
             );
@@ -462,7 +467,7 @@ fn app_element(app: &AppBody, icon: f32, item: f32, accent: Color, tokens: &Toke
     });
     let notification = (badges.notifications.1 > 0.0).then(|| {
         let count = i64::from(badges.notifications.0.max(1));
-        let wide = (f32::from(count.to_string().len() as u16) * 8.0 + 12.0).max(BADGE);
+        let wide = count_badge_width(count);
         badge(
             tokens,
             icon_right - wide + 4.0,

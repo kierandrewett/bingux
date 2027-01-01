@@ -31,12 +31,12 @@ use std::rc::Rc;
 
 use freya::prelude::*;
 
+use super::AnchorRect;
 use super::control::{ControlState, control_surface};
 use super::paint;
 use super::symbolic::symbolic_icon;
 use crate::component::ComponentName;
 use crate::controls::press::use_press;
-use crate::controls::tooltip::hover_tip;
 use crate::i18n_id;
 use crate::style::desktop::DESK_SMALL;
 use crate::style::*;
@@ -229,6 +229,71 @@ pub struct EmojiActions {
     pub on_tone: EventHandler<usize>,
     /// A press landed outside the open tone row.
     pub on_outside: EventHandler<()>,
+    /// The pointer came to a control that has a tooltip, or left it (`None`). The owner draws the card, over the control and outside
+    /// the picker's own surface (`EmojiPicker.qml:566-570,677-681`: the tips are popups, which a card's edge does not cut).
+    pub on_tip: EventHandler<Option<EmojiTip>>,
+}
+
+/// A control of the picker that has a tooltip, as the pointer rests on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmojiTip {
+    /// Names the control: `tone`, or `category:` and the category's id.
+    pub key: String,
+    /// What the tooltip says.
+    pub text: String,
+    /// The control's box in the picker's pixels.
+    pub anchor: AnchorRect,
+}
+
+/// A control that asks for a tooltip: the pointer coming to it says where it is and what to say, and leaving it takes the request
+/// back. `fill` makes the box as wide as the share a flexing parent gives it.
+#[derive(PartialEq)]
+struct TipSource {
+    key: String,
+    text: String,
+    child: Element,
+    fill: bool,
+    on_tip: EventHandler<Option<EmojiTip>>,
+}
+
+impl Component for TipSource {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        // The control's box in the picker's pixels, as it last laid out.
+        let mut area = use_state(|| (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32));
+        let (enter, leave) = (self.on_tip.clone(), self.on_tip.clone());
+        let (key, text) = (self.key.clone(), self.text.clone());
+        let host = rect()
+            .on_sized(move |event: Event<SizedEventData>| {
+                area.set_if_modified((
+                    event.area.min_x(),
+                    event.area.min_y(),
+                    event.area.width(),
+                    event.area.height(),
+                ));
+            })
+            // Over and out, as the tooltip of the other controls: they also fire for the control's own children.
+            .on_pointer_over(move |_: Event<PointerEventData>| {
+                let (x, y, width, height) = *area.peek();
+                enter.call(Some(EmojiTip {
+                    key: key.clone(),
+                    text: text.clone(),
+                    anchor: AnchorRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                }));
+            })
+            .on_pointer_out(move |_: Event<PointerEventData>| leave.call(None));
+        let host = if self.fill {
+            host.tw(&tokens, &[w_full()])
+        } else {
+            host
+        };
+        host.child(self.child.clone())
+    }
 }
 
 /// The picker over `view`.
@@ -518,12 +583,26 @@ impl Component for EmojiPicker {
             .tw(&tokens, &[flex_row(), gap(S2), w_full()])
             .height(Size::px(FIELD_HEIGHT))
             .child(field)
+            // `ShellTooltip { text: "Skin tone" }` on the button, 500 ms of rest, `visible: toneButton.hovered && !tonePopup.opened`
+            // (`EmojiPicker.qml:566-570`): none while the tone row is open. The wrapper measures the button, which the row's
+            // outside-click test reads.
             .child(
                 rect()
                     .on_sized(move |event: Event<SizedEventData>| {
                         button_area.set_if_modified(event.area)
                     })
-                    .child(tone_button),
+                    .child(if view.tone_open {
+                        tone_button.into_element()
+                    } else {
+                        TipSource {
+                            key: "tone".to_owned(),
+                            text: crate::tr!("ui-emoji-tone-tip"),
+                            child: tone_button.into_element(),
+                            fill: false,
+                            on_tip: actions.on_tip.clone(),
+                        }
+                        .into_element()
+                    }),
             );
 
         // The category strip: eleven buttons that share the width, 2 px apart.
@@ -546,9 +625,12 @@ impl Component for EmojiPicker {
                     .key(category.id)
                     .tw(&tokens, &[w_flex()])
                     .height(Size::px(CATEGORY_HEIGHT))
-                    .child(hover_tip(
+                    .child(TipSource {
+                        key: format!("category:{}", category.id),
+                        // The category's name on 500 ms of rest (`EmojiPicker.qml:677-681`).
+                        text: crate::i18n::text(category.label),
                         // A flexing child has no width of its own to give the button: it fills the share.
-                        GlyphButtonFill {
+                        child: GlyphButtonFill {
                             label: category.label,
                             glyph: category.glyph,
                             icon: match category.id {
@@ -559,10 +641,11 @@ impl Component for EmojiPicker {
                             selected: chosen,
                             ring: chosen && view.focus == EmojiFocus::Category,
                             on_press: EventHandler::new(move |()| on_category.call(id.clone())),
-                        },
-                        // The category's name on 500 ms of rest (`EmojiPicker.qml:677-681`).
-                        crate::i18n::text(category.label),
-                    ))
+                        }
+                        .into_element(),
+                        fill: true,
+                        on_tip: actions.on_tip.clone(),
+                    })
                     .into_element()
             }));
 

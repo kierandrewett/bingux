@@ -18,6 +18,7 @@ pub mod art;
 pub mod bodies;
 pub mod content;
 pub mod core;
+pub mod covers;
 pub mod face;
 pub mod geometry;
 pub mod gesture;

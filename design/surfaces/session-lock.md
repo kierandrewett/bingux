@@ -225,7 +225,7 @@ plugin's page):
 | Wallpaper        | the user's desktop wallpaper setting, an absolute path read once at start (LA:101-114)    |
 | Name and picture | the accounts catalogue entry of the user (LA:85-99); the login name until it is read      |
 | Clock            | the system clock, locale for 12 or 24 hour                                                |
-| Keyboard layouts | the compositor's input sources; selecting one runs the input select command               |
+| Keyboard layouts | the seat's input sources, asked of the top-bar plugin; a choice is sent through it too    |
 | Biometrics       | whether fingerprint or face is available for the lock's authentication stack (LA:116-134) |
 
 ## Open and close
@@ -255,18 +255,31 @@ keyboard, pointer, unlock with a `wl_display.sync`), `crates/pam` (the conversat
 - **The field's glass:** on the glass palette the field draws the wallpaper behind it blurred (Gaussian, sigma 19 px: `blur 1`,
   `blurMax 48`, `blurMultiplier 1.2` of `MultiEffect`) and 15 % more saturated (`saturation 0.15`) under the tint, and the flat
   palette (software rendering) draws the tint alone, as `SessionGlass.qml` does.
-- **The system monitor pill and the keyboard layout selector:** both read `bingux-statusd`'s metrics stream (`metrics-v1.sock`) through one connection (`shell/lock/src/statusd.rs`, `crates/statusd-client`). A record that breaks the contract in its readings drops the connection, and a feed silent for 5 s takes both pills away, as `Metrics.qml` does. A malformed layout list costs the selector only: the record's readings are still read, so a bad layout field cannot take the monitor pill away. **The keyboard layout selector:** the layouts came in the same stream. The selector is as
-  wide as its widest label plus 32 px, and its label rolls to the new layout as `AnimatedCount` does. A pointer that rests on it
-  brings the bubble with the layout's name and "Super + Space to switch" after 500 ms (at once soon after another bubble). A press
-  opens a 260 px menu under it inside the lock surface (lock surfaces cannot parent popups) with the row of the layout in use lit
-  in the selection fill; the arrows move the light, and the menu keeps the keys while it is up. A row runs `gnoblinctl input
-select TYPE ID`. A failure opens the menu again with "Could not change keyboard layout" under the rows. Super+Space (with
-  Shift, backwards) steps to the next layout with the menu up and its row lit, and letting go of Super closes it. The selector is
-  absent while no record has arrived for 5 s. **Gap on Gnoblin 0.2:** both ends were Gnoblin 0.1's. The daemon no longer carries
-  layouts (`services/statusd/README.md`), and `gnoblinctl input select` does not exist. The seat's switch method that Gnoblin's
-  pull request 878 adds is callable only by a plugin, so a lock client can neither read nor change the layout, and the selector
-  never appears. It needs a way for a client to list the layouts and switch while the session is locked, such as a `gnoblinctl`
-  verb, which is Gnoblin's owner's decision.
+- **The system monitor pill:** reads `bingux-statusd`'s metrics stream (`metrics-v1.sock`) (`shell/lock/src/statusd.rs`,
+  `crates/statusd-client`). A record that breaks the contract in its readings drops the connection, and a feed silent for 5 s
+  takes the pill away, as `Metrics.qml` does. The stream carries no keyboard layouts on Gnoblin 0.2.
+- **The keyboard layout selector:** the selector is as wide as its widest label plus 32 px, and its label rolls to the new layout
+  as `AnimatedCount` does. A pointer that rests on it brings the bubble with the layout's name and "Super + Space to switch" after
+  500 ms (at once soon after another bubble). A press opens a 260 px menu under it inside the lock surface (lock surfaces cannot
+  parent popups) with the row of the layout in use lit in the selection fill; the arrows move the light, which slides to the row it
+  reaches in 120 ms along out cubic once the card has opened (`Behavior on y`, `DeskMenuSelection`), and the menu keeps the keys
+  while it is up. Super+Space (with Shift, backwards) steps to the next layout with the menu up and its row lit, and letting go of
+  Super closes it. The compositor keeps the chord for the lock surface while the session is locked, so the lock is the only
+  program that hears it.
+  **Where the layouts come from.** Only a plugin can read the seat's `input_sources` and `active_input_source` or call its
+  `select_input_source` (the seat's tree is the session owner's, and `gnoblinctl` has no verb for it), and the top-bar plugin
+  already holds them for its own selector. The lock therefore asks that plugin, with `gnoblinctl plugin call`, which the compositor
+  serves to the session's owner while the session is locked (`shell/lock/src/layouts.rs`):
+    - `top-bar::keyboard` lists the layouts and the one in use. The lock calls it when the program starts and when the keyboard
+      first reaches a lock surface (a layout kept for each window may have changed with the focus), and after each choice.
+    - A row calls `top-bar::keyboard-select TYPE ID`. The call is sent, not awaited, so the lock lists the layouts again every 40 ms
+      for up to 2 s until the one it asked for is in use, which is also how it knows the choice worked. Nothing polls otherwise.
+    - A choice that is refused, or that the seat does not show within 2 s, opens the menu again with "Could not change keyboard
+      layout" under the rows. The reason goes to the program's log.
+    - With no `top-bar` plugin running (it is switched off, or has not started) the call fails, the failure is logged, and the bar
+      has no selector. A seat with no `input-sources` in the configuration lists none, so the selector reads `--` and chooses
+      nothing. No daemon, socket or plugin of its own runs for the lock, and the lock stays a separate client of
+      `ext-session-lock-v1`.
 - **The Gnoblin lock screen:** `gnoblin/bingux.kdl` turns Gnoblin's bundled `lock-screen` plugin off with `lock-screen false`.
   A session's `config.kdl` reads it with `include "/usr/share/gnoblin/conf.d/*.kdl"` (Gnoblin's `include` takes absolute paths
   and globs, and a line written after it wins). `scripts/check-lock-binary.py` fails a package whose `bingux-lock` is a test
@@ -277,9 +290,8 @@ select TYPE ID`. A failure opens the menu again with "Could not change keyboard 
 Each is accepted for the reason given; the box session tests (`tests/desktop/session/test_lock.py`) and the parity pairs say which
 are visible.
 
-| Difference                                                                                                         | Reason                                                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Super+Space also works with the menu closed, and letting go of Super closes the menu it opened                     | Gnoblin isolates shortcuts while the session is locked (`docs/locking.md`), so the QML's global Super+Space never ran on the lock screen and only the open menu's own key handler did. The program reads the keys itself. |
-| The lit row of the layout menu does not slide to the next row when the arrows move it (`Behavior on y`, out cubic) | The menu component lights rows in place; the row changes at once.                                                                                                                                                         |
-| The wallpaper behind the field is blurred as a whole picture and cropped to the field; the QML blurs a crop of it  | The renderer's image blur works on the picture it draws. The edge of the field differs by a few levels.                                                                                                                   |
-| The selector shows a focus ring on the keyboard                                                                    | Added by `bar_control_surface` for every bar control; the QML shows focus as the hover layer alone.                                                                                                                       |
+| Difference                                                                                                        | Reason                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Super+Space also works with the menu closed, and letting go of Super closes the menu it opened                    | Gnoblin isolates shortcuts while the session is locked (`docs/locking.md`), so the QML's global Super+Space never ran on the lock screen and only the open menu's own key handler did. The program reads the keys itself. |
+| The wallpaper behind the field is blurred as a whole picture and cropped to the field; the QML blurs a crop of it | The renderer's image blur works on the picture it draws. The edge of the field differs by a few levels.                                                                                                                   |
+| The selector shows a focus ring on the keyboard                                                                   | Added by `bar_control_surface` for every bar control; the QML shows focus as the hover layer alone.                                                                                                                       |

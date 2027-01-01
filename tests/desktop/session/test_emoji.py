@@ -13,7 +13,6 @@ Differences from the QML shell that remain, each with its reason:
 * A choice is typed into the app that had the keyboard before the picker, by the compositor (`Seat.commit_text`), once the compositor says
   that app's text field is enabled again; the QML's two-step insertion (choose, then press the shortcut again in the field) is one step
   here (design/surfaces/emoji.md, "Insertion"). Real GTK 4 and foot windows, and the test client's field, receive it.
-* The tone button's and the categories' tooltips are drawn inside the card, below the control; the QML's are popups outside the card.
 * The card's corners and outlines are node effects, so their anti-aliasing differs from Qt's by a few levels at the corners.
 """
 

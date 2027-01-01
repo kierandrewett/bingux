@@ -19,6 +19,9 @@ bingux-ui.workspace = true
 bingux-config = { path = "../../../crates/config" }
 gnoblin = { workspace = true, features = ["services"] }
 serde_json = "1"
+# The failure notice's Retry button is a signal of the notification service, which the dock waits for on the session bus.
+zbus = "6.9"
+futures-lite = "2"
 
 [dev-dependencies]
 bingux-ui = { workspace = true, features = ["testing"] }

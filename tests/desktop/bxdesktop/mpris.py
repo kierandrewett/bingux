@@ -1,9 +1,10 @@
 """A fake media player on the session bus, for tests of what shows and does what a player's controls say.
 
-`python3 mpris.py NAME DESKTOP_ENTRY TITLE LENGTH LOG` takes the bus name `org.mpris.MediaPlayer2.NAME` and serves the two MPRIS
-interfaces over plain D-Bus (the standard library only: the test box has no D-Bus binding). It is paused at the start of a track
+`python3 mpris.py NAME DESKTOP_ENTRY TITLE LENGTH LOG [ART_URL ...]` takes the bus name `org.mpris.MediaPlayer2.NAME` and
+serves the two MPRIS interfaces over plain D-Bus (the standard library only: the test box has no D-Bus binding). It is paused at the start of a track
 of LENGTH seconds, plays and pauses when asked, moves by `Seek` and `SetPosition`, and appends one line to LOG for each call it
-heard (`Play`, `Pause`, `Next`, `Previous`, `Seek 10.0`, `SetPosition 30.0`), so a test reads what a button did.
+heard (`Play`, `Pause`, `Next`, `Previous`, `Seek 10.0`, `SetPosition 30.0`), so a test reads what a button did. With ART_URLs
+the track names the first as its cover, and each `Next` moves to the next.
 """
 
 from __future__ import annotations
@@ -207,8 +208,11 @@ class Bus:
 
 
 class Player:
-    def __init__(self, name: str, entry: str, title: str, length: float, log: str) -> None:
+    def __init__(self, name: str, entry: str, title: str, length: float, log: str, arts: tuple[str, ...] = ()) -> None:
         self.name, self.entry, self.title, self.length, self.log = name, entry, title, length, log
+        # The covers the track names (`mpris:artUrl`), the first at the start and the next after each `Next`.
+        self.arts = arts
+        self.art = 0
         self.status = "Paused"
         self.moved = 0.0
         self.since = time.monotonic()
@@ -249,6 +253,7 @@ class Player:
                     "xesam:title": ("s", self.title),
                     "xesam:artist": ("as", ["An artist"]),
                     "xesam:album": ("s", "An album"),
+                    **({"mpris:artUrl": ("s", self.arts[self.art])} if self.arts else {}),
                 },
             ),
             "Volume": ("d", 1.0),
@@ -264,9 +269,9 @@ class Player:
         }
 
 
-def run(name: str, entry: str, title: str, length: float, log: str) -> None:
+def run(name: str, entry: str, title: str, length: float, log: str, arts: tuple[str, ...] = ()) -> None:
     bus = Bus(os.environ["DBUS_SESSION_BUS_ADDRESS"])
-    player = Player(name, entry, title, length, log)
+    player = Player(name, entry, title, length, log, arts)
 
     def reply(fields: dict[int, object], serial: int, signature: str = "", body: Writer | None = None) -> None:
         answer: dict[int, tuple[str, object]] = {5: ("u", serial)}
@@ -333,7 +338,7 @@ def run(name: str, entry: str, title: str, length: float, log: str) -> None:
                 "Play": lambda: setattr(player, "status", "Playing"),
                 "Pause": lambda: setattr(player, "status", "Paused"),
                 "PlayPause": lambda: setattr(player, "status", "Paused" if player.status == "Playing" else "Playing"),
-                "Next": lambda: None,
+                "Next": lambda: setattr(player, "art", (player.art + 1) % max(1, len(player.arts))),
                 "Previous": lambda: None,
             }
             if member in heard:
@@ -357,4 +362,4 @@ def run(name: str, entry: str, title: str, length: float, log: str) -> None:
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5])
+    run(sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5], tuple(sys.argv[6:]))

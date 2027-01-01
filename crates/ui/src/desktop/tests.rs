@@ -760,6 +760,7 @@ fn the_durations_are_themes() {
         (NotificationGroup, 260),
         (NotificationStack, 320),
         (MediaArt, 220),
+        (MediaExpand, 280),
         (MediaAction, 180),
         (OsdClose, 180),
         (OsdLevel, 120),
@@ -5371,6 +5372,96 @@ fn the_switchers_sound_badge_takes_the_icons_colour_once_it_is_read() {
     let _ = std::fs::remove_file(&icon);
 }
 
+/// An icon file of one red square of its own, for the test that cuts the icon (the test above removes the file it uses).
+fn cut_icon() -> String {
+    let path = std::env::temp_dir().join(format!(
+        "bingux-switcher-cut-icon-{}.svg",
+        std::process::id()
+    ));
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#e03030"/></svg>"##,
+    )
+    .expect("the icon file is written");
+    path.to_string_lossy().into_owned()
+}
+
+fn strip_badged(effects: bool) -> Element {
+    let mut cards = strip_cards();
+    cards[0].icon = cut_icon();
+    cards[0].audio = true;
+    cards[0].notifications = 3;
+    cards[0].effects = effects;
+    let layout = switcher_layout(&WINDOWS, Some(1920.0));
+    window_switcher(cards, layout, 1)
+        .animated(false)
+        .into_element()
+}
+
+fn strip_badged_plain() -> Element {
+    strip_badged(false)
+}
+
+fn strip_badged_cut() -> Element {
+    strip_badged(true)
+}
+
+/// `AppIcon.qml:67-100`: with effects the header's icon loses its pixels under each badge and 1 px past its edge, so the card shows
+/// through the ring round the sound badge and the count. The icon is red and the card dark: what differs from the strip with no
+/// effects is a ring, and each pixel of it is darker in the cut strip.
+#[test]
+fn the_switchers_icon_is_cut_away_round_its_badges_when_the_renderer_has_effects() {
+    // Both strips draw the badge in the icon's colour: it is read first, so neither shows the desktop's accent in its place.
+    let icon = cut_icon();
+    let tokens = tokens(Scheme::PreferDark, false);
+    let (card, accent) = (
+        DeskPaint::Elevated.color(&tokens),
+        Paint::Accent.color(&tokens),
+    );
+    prefetch_icon_accent(&icon);
+    let start = std::time::Instant::now();
+    while icon_accent(&icon, card, accent).color == accent
+        && start.elapsed() < Duration::from_secs(20)
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut plain = render_whole(
+        "strip-badged-plain",
+        strip_badged_plain,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let mut cut = render_whole(
+        "strip-badged-cut",
+        strip_badged_cut,
+        (900.0, 300.0),
+        1.0,
+        Scheme::PreferDark,
+        false,
+    );
+    let (with, without) = (cut.bitmap(), plain.bitmap());
+    let mut taken = 0;
+    for y in 0..with.height {
+        for x in 0..with.width {
+            let (after, before) = (with.pixel(x, y), without.pixel(x, y));
+            if !close(after, before, 40) {
+                assert!(
+                    after.r() < before.r(),
+                    "the cut shows the card where the icon was, at {x}, {y}: {after:?} against {before:?}"
+                );
+                taken += 1;
+            }
+        }
+    }
+    assert!(
+        (8..300).contains(&taken),
+        "a ring of the icon is cut away round the two badges: {taken} pixels differ"
+    );
+    let _ = std::fs::remove_file(cut_icon());
+}
+
 /// `WindowSwitcher.qml`: the picture's frame is 120 px tall at its window's aspect (at most 320 wide), a card is 16 px wider and
 /// 44 px taller, the chosen card is on a plate of the hover fill, and the cards are 4 px apart.
 #[test]
@@ -6811,18 +6902,17 @@ fn the_notifications_of_a_menu_are_a_list_that_scrolls_past_320() {
         );
         // `NotificationStack.qml:346-380`: with more under the fold the last 64 px fade out, the cards' alpha being
         // `smoothstep(0, 1, 1 - bottomFade * t)` from 64 px above the foot (t = 0) to the foot (t = 1); `bottomFade` is 1 here
-        // (more than 64 px still to come). The fade is the menu's surface over the cards with the alpha that is taken.
-        let popup = DeskPaint::Popup.color(&tokens);
+        // (more than 64 px still to come). The host masks the viewport, so what is behind the list shows through the cards.
         let base_at = |y: f32| if y % (one + 8.0) < one { card } else { stage };
         let fade_at = |t: f32, shot: &mut Shot| {
             let y = NOTIFICATION_LIST_MAX - 64.0 * (1.0 - t);
             let seen = 1.0 - t;
             let seen = seen * seen * (3.0 - 2.0 * seen);
-            let alpha = ((1.0 - seen) * f32::from(popup.a())).round() as u8;
+            let alpha = (seen * 255.0).round() as u8;
             assert_close(
                 &format!("the fade {t} of the way down"),
                 shot.at(M + 6.0, M + y),
-                over(popup.with_a(alpha), base_at(y)),
+                over(base_at(y).with_a(alpha), stage),
             );
         };
         if flat {
@@ -7882,6 +7972,223 @@ fn the_layout_menu_opens_with_the_layout_in_use_lit() {
         colour_to_hex(other)
     );
     shot.show("menu-lit");
+}
+
+/// `InputSourceSelector.qml:328-334`: the selection fill slides to the row the keyboard reaches (`Behavior on y`, 120 ms out
+/// cubic) and does not jump.
+#[test]
+fn the_layout_menus_selection_slides_to_the_row_the_arrow_reaches() {
+    let mut shot = render_bare("lock-bar", lock_bar, (640.0, 320.0), Scheme::PreferDark);
+    let tree = shot.tree();
+    let pill = area_of(&tree, Some("SessionLayoutPill"), None);
+    let (x, y) = (pill.min_x() + pill.width() / 2.0, pill.min_y() + 16.0);
+    shot.press(x, y);
+    shot.release(x, y);
+    shot.shot.settle(Duration::from_millis(400));
+    let selection_top = |tree: crate::inspector::snapshot::Snapshot| {
+        area_of(&tree, Some("DeskMenuSelection"), None).min_y()
+    };
+    let start = selection_top(shot.tree());
+    shot.shot.key(Key::Named(NamedKey::ArrowDown));
+    shot.shot.settle(Duration::from_millis(40));
+    let during = selection_top(shot.tree());
+    shot.shot.settle(Duration::from_millis(400));
+    let end = selection_top(shot.tree());
+    assert!(
+        end > start + 20.0,
+        "the fill reached the next row: {start} to {end}"
+    );
+    assert!(
+        during > start + 1.0 && during < end - 1.0,
+        "and was on its way after 40 ms: {start}, {during}, {end}"
+    );
+}
+
+/// A PNG of one colour, `side` pixels square, written by hand (stored deflate blocks) for the tests of a picture's loading.
+fn solid_png(path: &std::path::Path, side: u32, rgb: [u8; 3]) {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffff_u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    0xedb8_8320 ^ (crc >> 1)
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let body: Vec<u8> = kind.iter().chain(data).copied().collect();
+        out.extend(&body);
+        out.extend(crc(&body).to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for _ in 0..side {
+        raw.push(0);
+        for _ in 0..side {
+            raw.extend(rgb);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (at, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(at + 1 == blocks.len()));
+        zlib.extend((block.len() as u16).to_le_bytes());
+        zlib.extend((!(block.len() as u16)).to_le_bytes());
+        zlib.extend(*block);
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for byte in &raw {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    zlib.extend(((b << 16) | a).to_be_bytes());
+    let mut header = Vec::new();
+    header.extend(side.to_be_bytes());
+    header.extend(side.to_be_bytes());
+    header.extend([8, 2, 0, 0, 0]);
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    chunk(&mut png, b"IHDR", &header);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).expect("the picture is written");
+}
+
+#[derive(PartialEq)]
+struct CoverSwap;
+
+const COVER_NAMES: [&str; 3] = ["red", "blue", "green"];
+
+impl Component for CoverSwap {
+    fn render(&self) -> impl IntoElement {
+        let mut step = use_state(|| 0_usize);
+        let dir = std::env::temp_dir();
+        let name = COVER_NAMES[step().min(COVER_NAMES.len() - 1)];
+        let path = dir.join(format!("bingux-cover-{}-{name}.png", std::process::id()));
+        rect()
+            .width(Size::px(200.0))
+            .height(Size::px(200.0))
+            .on_press(move |_| step.set(step() + 1))
+            .child(
+                crate::media::artwork(Some(path), "A song")
+                    .cross_fade(true)
+                    .side(96.0),
+            )
+    }
+}
+
+fn cover_swap() -> Element {
+    CoverSwap.into_element()
+}
+
+/// The three covers, each one colour, written where [`CoverSwap`] reads them.
+fn write_covers() {
+    let dir = std::env::temp_dir();
+    let id = std::process::id();
+    for (name, rgb) in COVER_NAMES
+        .iter()
+        .zip([[230, 30, 30], [30, 30, 230], [30, 230, 30]])
+    {
+        solid_png(&dir.join(format!("bingux-cover-{id}-{name}.png")), 8, rgb);
+    }
+}
+
+/// A press on the picture that moves [`CoverSwap`] to its next cover and lets no time pass: [`Shot::press`] and [`Shot::release`]
+/// settle for 400 ms each, longer than the whole fade.
+fn next_cover(shot: &mut Shot) {
+    shot.shot.press((48.0, 48.0));
+    shot.shot.release((48.0, 48.0));
+}
+
+/// `AlbumArtwork.qml`: a new cover fades in over the old one along a straight line in 220 ms; half way both show.
+#[test]
+fn a_new_cover_fades_in_over_the_old_one_in_220_ms() {
+    write_covers();
+    let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
+    shot.shot.settle(Duration::from_millis(400));
+    let at = |shot: &mut Shot| shot.at(48.0, 48.0);
+    let first = at(&mut shot);
+    assert!(
+        first.r() > 200 && first.b() < 80,
+        "the red cover: {}",
+        colour_to_hex(first)
+    );
+    next_cover(&mut shot);
+    let start = at(&mut shot);
+    assert!(
+        start.r() > 200 && start.b() < 80,
+        "the old cover is still up on the frame the new one comes: {}",
+        colour_to_hex(start)
+    );
+    shot.shot.settle(Duration::from_millis(110));
+    let middle = at(&mut shot);
+    assert!(
+        middle.r() > 60 && middle.b() > 60 && middle.r() < 200 && middle.b() < 200,
+        "half way both covers show: {}",
+        colour_to_hex(middle)
+    );
+    shot.shot.settle(Duration::from_millis(400));
+    let end = at(&mut shot);
+    assert!(
+        end.b() > 200 && end.r() < 80,
+        "the blue cover: {}",
+        colour_to_hex(end)
+    );
+}
+
+/// A cover that comes while the last one is still fading in is no jump: on the frame it comes the picture is what it was, the
+/// fade of the layers under it turns round from where they are, and the new cover comes in over them.
+#[test]
+fn a_cover_that_comes_mid_fade_carries_on_from_what_is_on_screen() {
+    write_covers();
+    let mut shot = render_bare("cover-swap", cover_swap, (200.0, 200.0), Scheme::PreferDark);
+    shot.shot.settle(Duration::from_millis(400));
+    let at = |shot: &mut Shot| shot.at(48.0, 48.0);
+    next_cover(&mut shot);
+    shot.shot.settle(Duration::from_millis(110));
+    // A crawl for the two frames that are compared: the press and the sample take wall time, in which a fade would move on.
+    shot.shot.runner().animation_clock().set_speed(0.02);
+    let before = at(&mut shot);
+    assert!(
+        before.r() > 60 && before.b() > 60,
+        "red and blue both show half way: {}",
+        colour_to_hex(before)
+    );
+    next_cover(&mut shot);
+    // Two frames, so the third cover is mounted and drawn; on the crawling clock they move the fade by about a millisecond.
+    shot.shot.settle(Duration::from_millis(32));
+    let after = at(&mut shot);
+    shot.shot.runner().animation_clock().set_speed(1.0);
+    for (name, was, is) in [
+        ("red", before.r(), after.r()),
+        ("green", before.g(), after.g()),
+        ("blue", before.b(), after.b()),
+    ] {
+        assert!(
+            was.abs_diff(is) <= 12,
+            "the {name} of the picture holds on the frame the third cover comes: {} then {}",
+            colour_to_hex(before),
+            colour_to_hex(after)
+        );
+    }
+    shot.shot.settle(Duration::from_millis(110));
+    let later = at(&mut shot);
+    assert!(
+        later.g() > 60,
+        "the third cover is coming in: {}",
+        colour_to_hex(later)
+    );
+    shot.shot.settle(Duration::from_millis(500));
+    let end = at(&mut shot);
+    assert!(
+        end.g() > 200 && end.r() < 80 && end.b() < 80,
+        "the green cover: {}",
+        colour_to_hex(end)
+    );
 }
 
 /// `BarTooltip.qml`: a pointer that rests on the selector brings a bubble with the layout's name and "Super + Space to
@@ -9061,5 +9368,133 @@ impl Component for ScopedRoot2 {
             desktop_scope(inner).into_element()
         };
         scheme_scope(self.scheme, inner)
+    }
+}
+
+// ---- The emoji picker at the sizes a card takes -----------------------------------------------------------------------------
+
+/// The picker over 40 emoji in a card of `width` by `height`, drawn by the host as the plugin draws it.
+fn emoji_card(width: f32, height: f32) -> Element {
+    let cells: Vec<EmojiCell> = (0..40)
+        .map(|index| EmojiCell {
+            emoji: "\u{1f600}".to_owned(),
+            name: format!("Emoji {index}"),
+        })
+        .collect();
+    let view = EmojiView {
+        query: String::new(),
+        cells: std::rc::Rc::new(cells),
+        selected: 0,
+        category: String::new(),
+        tone: 0,
+        tone_open: false,
+        focus: EmojiFocus::Search,
+        error: String::new(),
+        empty: String::new(),
+        hint: String::new(),
+        reveal: 0,
+        reset: 0,
+    };
+    let actions = EmojiActions {
+        on_query: EventHandler::new(|_: String| {}),
+        on_hover: EventHandler::new(|_: usize| {}),
+        on_choose: EventHandler::new(|_: usize| {}),
+        on_category: EventHandler::new(|_: String| {}),
+        on_tone_button: EventHandler::new(|()| {}),
+        on_tone: EventHandler::new(|_: usize| {}),
+        on_outside: EventHandler::new(|()| {}),
+        on_tip: EventHandler::new(|_: Option<EmojiTip>| {}),
+    };
+    popup_card(emoji_picker(view, actions).into_element())
+        .draw(ChromeDraw::Host)
+        .width_px(width)
+        .height_px(height)
+        .into_element()
+}
+
+/// What a card takes on an output 300 px wide (the plugin's `place`: the output's width less 16) and one 400 px tall (its height
+/// less the bar and the dock).
+fn emoji_card_narrow() -> Element {
+    emoji_card(284.0, 380.0)
+}
+
+fn emoji_card_wide() -> Element {
+    emoji_card(440.0, 408.0)
+}
+
+/// The first row of the grid: the buttons of the topmost row, left to right.
+fn emoji_first_row(tree: &crate::inspector::snapshot::Snapshot) -> Vec<freya::prelude::Area> {
+    let mut tiles: Vec<freya::prelude::Area> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("EmojiTile"))
+        .filter_map(|node| node.area)
+        .collect();
+    tiles.sort_by(|a, b| {
+        a.min_y()
+            .total_cmp(&b.min_y())
+            .then(a.min_x().total_cmp(&b.min_x()))
+    });
+    let top = tiles.first().map_or(0.0, |tile| tile.min_y());
+    tiles.retain(|tile| (tile.min_y() - top).abs() < 1.0);
+    tiles
+}
+
+/// `EmojiPicker.qml:688-692`: `cellWidth: width / 8`, `cellHeight: 48`, a button 2 px smaller each way. The card keeps to its
+/// output when the output is narrow (`place`: 284 by 380 on 300 wide), so the grid is the card's width less the 16 px of padding on
+/// each side, an eighth of it a cell: the eight buttons of a row end where the grid does and none is cut or wrapped.
+#[test]
+fn a_narrow_emoji_card_has_eight_cells_an_eighth_of_its_grid_wide_each() {
+    const EPS: f32 = 0.51;
+    for (scheme, flat, scale) in LOOKS {
+        for (name, build, size, content) in [
+            (
+                "emoji-narrow",
+                emoji_card_narrow as fn() -> Element,
+                (284.0, 380.0),
+                284.0 - 32.0,
+            ),
+            (
+                "emoji-wide",
+                emoji_card_wide as fn() -> Element,
+                (440.0, 408.0),
+                EMOJI_CONTENT_WIDTH,
+            ),
+        ] {
+            let mut shot = render_bare_scaled(name, build, size, scale, scheme, flat);
+            let tree = shot.tree();
+            let row = emoji_first_row(&tree);
+            let cell = content / EMOJI_COLUMNS as f32;
+            assert_eq!(
+                row.len(),
+                EMOJI_COLUMNS,
+                "{name} {scheme:?} x{scale}: eight buttons in the first row, not {}",
+                row.len()
+            );
+            for (index, tile) in row.iter().enumerate() {
+                assert!(
+                    (tile.width() - (cell - 2.0)).abs() < EPS,
+                    "{name} {scheme:?} x{scale}: button {index} is {} wide, a cell less 2 px is {}",
+                    tile.width(),
+                    cell - 2.0
+                );
+                assert!(
+                    (tile.height() - (EMOJI_CELL_HEIGHT - 2.0)).abs() < EPS,
+                    "{name} {scheme:?} x{scale}: button {index} is {} high",
+                    tile.height()
+                );
+                assert!(
+                    (tile.min_x() - (row[0].min_x() + cell * index as f32)).abs() < EPS,
+                    "{name} {scheme:?} x{scale}: button {index} starts at {}, a cell after the one before",
+                    tile.min_x()
+                );
+            }
+            let last = row.last().expect("a last button");
+            assert!(
+                last.max_x() <= size.0 - 16.0 + EPS,
+                "{name} {scheme:?} x{scale}: the row ends at {}, inside the card's padding",
+                last.max_x()
+            );
+        }
     }
 }

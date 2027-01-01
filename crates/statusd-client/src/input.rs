@@ -1,29 +1,29 @@
-//! The keyboard layouts a record of the feed may carry (`Metrics.qml`: `inputSources`, `currentInputSource`).
+//! The keyboard layouts the top-bar plugin's `top-bar::keyboard` export answers, as the lock screen reads them.
 //!
-//! A record says whether the daemon could read the desktop's state (`desktopStateAvailable`); only then does it list the
-//! layouts on offer and the one in use. The bar's selector is drawn only while a record does.
+//! The answer says whether the seat tells its layouts (`desktopStateAvailable`); only then does it list the layouts on offer and
+//! the one in use. The field names are those the status daemon's records carried on Gnoblin 0.1 (`Metrics.qml`).
 
 use serde_json::Value;
 
-/// Most layouts a record may list (`Metrics.qml:17`).
+/// Most layouts an answer may list (`Metrics.qml:17`).
 pub const MOST_SOURCES: usize = 32;
 /// Most bytes in a field of a layout (`Metrics.qml:18`).
 pub const MOST_FIELD: usize = 128;
 
-/// One layout of a record, with the words the compositor and the bar know it by.
+/// One layout of an answer, with the words the compositor and the bar know it by.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
     /// `xkb` or `ibus`.
     pub kind: String,
     /// The layout's id in that kind.
     pub id: String,
-    /// The few letters of its face; empty when the daemon gave none.
+    /// The few letters of its face; empty when the answer gave none.
     pub short_name: String,
     /// What the menu and the tooltip say ("English (US)").
     pub display_name: String,
 }
 
-/// The layouts of one record and the one in use.
+/// The layouts of one answer and the one in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layouts {
     pub sources: Vec<Source>,
@@ -44,22 +44,22 @@ fn source(value: &Value) -> Option<Source> {
     })
 }
 
-/// Reads the layouts out of a record whose envelope has been checked. `Some(None)` is a record that says the desktop state is
-/// not available (or an older daemon's, which has no such field): the selector is absent then. `None` is a record whose
-/// layouts break the contract: the caller keeps no layouts and still reads the rest of the record.
-pub fn layouts_of(record: &Value) -> Option<Option<Layouts>> {
-    let Some(available) = record.get("desktopStateAvailable") else {
+/// Reads the layouts out of the JSON the `top-bar::keyboard` export answers (`Keyboard::answer` of the top-bar plugin). `Some(None)`
+/// is an answer that says the seat's state is not available (or has no such field): the selector is absent then. `None` is an
+/// answer whose layouts break the contract: the caller keeps no layouts.
+pub fn layouts_of(answer: &Value) -> Option<Option<Layouts>> {
+    let Some(available) = answer.get("desktopStateAvailable") else {
         return Some(None);
     };
     if !available.as_bool()? {
         return Some(None);
     }
-    let listed = record.get("inputSources")?.as_array()?;
+    let listed = answer.get("inputSources")?.as_array()?;
     if listed.len() > MOST_SOURCES {
         return None;
     }
     let sources = listed.iter().map(source).collect::<Option<Vec<_>>>()?;
-    let current = match record.get("currentInputSource")? {
+    let current = match answer.get("currentInputSource")? {
         Value::Null => None,
         one => {
             let current = source(one)?;

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use bingux_shell_host::dock_edge::Edge;
 use bingux_shell_host::{Caps, Rect, Stage};
-use bingux_shell_notifications::hub::{Backend, Hub, Out};
+use bingux_shell_notifications::hub::{Backend, Hold, Hub, Out};
 use bingux_shell_notifications::model::{Action, Entry, Incoming};
 use bingux_shell_notifications::view::Cmd;
 use bingux_ui::embed::Appearance;
@@ -192,7 +192,7 @@ fn while_the_capture_selector_is_open_the_toasts_are_hidden_and_come_back_as_the
     let before = s.rig.shell.open_popups()[0];
     assert!(shown(&s, before));
 
-    s.hub.set_suspended(true);
+    s.hub.set_suspended(Hold::Capture, true);
     s.rig.advance(Duration::from_millis(10));
     assert!(s.hub.suspended());
     assert!(!shown(&s, before), "the card is neither drawn nor hit");
@@ -206,9 +206,31 @@ fn while_the_capture_selector_is_open_the_toasts_are_hidden_and_come_back_as_the
         "and it is hidden as well"
     );
 
-    s.hub.set_suspended(false);
+    s.hub.set_suspended(Hold::Capture, false);
     s.rig.advance(Duration::from_millis(10));
     assert!(popups.iter().all(|popup| shown(&s, *popup)));
+    assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
+}
+
+#[test]
+fn a_toast_stays_hidden_until_the_capture_selector_and_the_lock_have_both_let_go() {
+    let mut s = setup();
+    s.hub.received(message(1, "Before"), 0, s.rig.now);
+    s.rig.advance(Duration::from_millis(10));
+    let card = s.rig.shell.open_popups()[0];
+
+    s.hub.set_suspended(Hold::Lock, true);
+    s.hub.set_suspended(Hold::Capture, true);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(!shown(&s, card));
+    s.hub.set_suspended(Hold::Capture, false);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(s.hub.suspended());
+    assert!(!shown(&s, card), "the lock still holds it");
+    s.hub.set_suspended(Hold::Lock, false);
+    s.rig.advance(Duration::from_millis(10));
+    assert!(!s.hub.suspended());
+    assert!(shown(&s, card));
     assert!(s.rig.warnings().is_empty(), "{:?}", s.rig.warnings());
 }
 

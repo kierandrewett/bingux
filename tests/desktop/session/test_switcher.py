@@ -1048,3 +1048,41 @@ def test_a_window_that_closed_is_not_listed_and_a_window_that_opened_comes_first
     )
     assert opened["selected"] == other
     end_session(session)
+
+
+MAGENTA = (255, 0, 255)  # no window's colour, and no part of the strip's chrome
+MAGENTA_ICON = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#ff00ff"/></svg>'
+)
+# An entry that no window's app id names: its file id is not `red`, and its name is not either. Its `StartupWMClass` is the class the
+# red window carries, so the lookup finds it by that (`heuristicLookup`), and the card shows the entry's icon.
+CLASS_ENTRY = "[Desktop Entry]\nType=Application\nName=Magenta Viewer\nExec=true\nIcon=bx-magenta\nStartupWMClass=red\n"
+
+
+def magenta_pixels(shot, box) -> int:
+    left, top, right, bottom = box
+    region = shot.pixels[top:bottom, left:right, :3].astype(np.int16)
+    return int((np.abs(region - np.array(MAGENTA)).max(axis=2) <= 40).sum())
+
+
+def test_a_windows_card_takes_the_icon_of_the_entry_that_names_its_class(start):
+    """A window's app id is its class. An entry that lists it as `StartupWMClass` gives the card its icon, though the entry's id and
+    name are other words; the strip is opened with Alt+Tab, the keys a person presses."""
+    session = start(
+        windows=("red", "green"),
+        files={
+            ".local/share/applications/magenta-viewer.desktop": CLASS_ENTRY,
+            ".local/share/icons/hicolor/scalable/apps/bx-magenta.svg": MAGENTA_ICON,
+        },
+    )
+    baseline, box, shot, pictures = open_strip(session, "startup-class")
+    assert sorted(pictures) == ["green", "red"], pictures
+    # The header's icon is 24 px square: a card whose application has no entry shows the generic icon and none of this colour.
+    session.wait_until(
+        lambda: magenta_pixels(session.capture(), strip_box(session, baseline) or box) >= 300,
+        20,
+        "the magenta icon of the entry in the red window's card",
+    )
+    release_alt(session)
+    session.wait_until(lambda: status(session)["active"] is False, 10, "the session to end on the release of Alt")
+    session.log_report().assert_clean()

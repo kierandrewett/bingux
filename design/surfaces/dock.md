@@ -302,7 +302,7 @@ Each is a decision or a gap; none is hidden.
   The dock sets them as `AppIcon.qml:30-95` and `Dock.qml:2284-2289` do, and only with a renderer that draws the glass palette
   (`layer.enabled: !Theme.softwareRendering`): a shadow of the icon's shape (`desktop::ICON_SHADOW`, derived below), a clear ring 2 px
   wide round each badge (the badge's circle and `cutoutMargin`, scaled by the badge's opacity, so a badge fading in clears its ring
-  as it comes) and the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
+  as it comes; the notification badge is as wide as its count's drawn text and 12 px of padding, at least the circle, measured with the count's own style as `DockBadge.qml:17` does, and the switcher's cut shares the code, `desktop/badge.rs`) and the icon grey (Rec. 601 weights) while its launch has failed, with the half strength the failure also has.
 - The shadow's blur is not a Gaussian: `AppIcon.qml:36-39` is a `MultiEffect` with `shadowBlur: 0.28` and `blurMax` left at its default of 32
   (`qquickmultieffect_p_p.h:160`, `blurMultiplier` 0 at `:161`; Qt 6.9.3, `qtdeclarative/src/effects`). The effect draws a pyramid, not a
   kernel:
@@ -334,9 +334,8 @@ Each is a decision or a gap; none is hidden.
   a viewport of at most 320 px that scrolls, as `DockNotifications.qml:35` does; the menu does not grow with them. A small picture
   stretches a short card to the header, the gap and the picture (`NotificationStack.qml:539`). While there is more under the fold, and the palette is not the flat one of software
   rendering, the list's bottom 64 px fade (`NotificationStack.qml:346-380`: a mask whose alpha runs from 1 to `1 - bottomFade`
-  through `smoothstep`; `layer.enabled` is off under the QML's software rendering). The engine has no mask layer, so the fade is
-  the menu's surface (`DeskPaint::Popup`) painted over the foot with the alpha the mask takes away; where the QML lets the glass
-  show through the cards, the surface lies over them instead.
+  through `smoothstep`; `layer.enabled` is off under the QML's software rendering). The fade is the host's
+  mask over the viewport (`EdgeFade`, 64 px, the strength `bottomFade`), so the menu's surface shows through the cards as the QML's does.
 - The window-actions menu offers Restore or Minimise, Maximise, Fullscreen, "Move to <workspace>" for every other workspace (when
   there is more than one) and Close. The "..." button of a window row opens it at the button's place as the layout
   arithmetic gives it, within a few pixels of the QML's (the menu component does not report where a row's button is).

@@ -9,12 +9,15 @@ use std::path::PathBuf;
 
 use bingux_shell_host::Say;
 use bingux_shell_host::launch::{failure_of, helper_program, launch_command};
+use futures_lite::StreamExt;
 use gnoblin::process::Stream;
 use gnoblin::services::media::{Media, MediaPlayer, PlaybackState};
 use gnoblin::services::prelude::ObjectsServicesExt as _;
 use gnoblin::stdlib::prelude::*;
 use gnoblin::stdlib::{ShowOptions, WindowState, Workspace};
 use gnoblin::{Client, Gnoblin, Host, LaunchOptions, LogLevel, Poster, Val};
+use zbus::{Connection, MessageStream, Variant, block_on};
+use zbus::{MatchRule, message::Type};
 
 use crate::launch::Notice;
 use crate::media::{Command, Player};
@@ -57,6 +60,91 @@ pub trait Backend {
     fn media_command(&self, bus: &str, command: Command);
     /// Logs a line.
     fn warn(&self, message: &str);
+}
+
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_OBJECT: &str = "/org/freedesktop/Notifications";
+/// How long the failure notice stays open for a press of Retry, in milliseconds: the ten minutes `shell_notify.py` waited
+/// (`RETRY_WAIT_SECONDS`) before it closed the notice. The service closes it at that time as `expired`.
+const RETRY_WAIT_MS: i32 = 600_000;
+
+/// What the body of a notice needs for the notification server, which reads markup (`html.escape` in `shell_notify.py`).
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Sends "Could not open <name>" with a Retry button and answers the button, as `shell_notify.py` does: a press of Retry starts the
+/// app's group again, and the wait ends when the notification closes, whoever closes it (the service closes it when its time is
+/// over, so the thread of a notice nobody answers ends with it). Listening starts before the notice is sent, so that the press of
+/// a button is never missed. Blocks: it runs on a thread of its own.
+fn announce(notice: &Notice, poster: Poster) -> Result<(), String> {
+    let connection =
+        block_on(Connection::session()).map_err(|error| format!("no session bus: {error}"))?;
+    let rule = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(NOTIFICATIONS)
+        .path(NOTIFICATIONS_OBJECT)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut signals = block_on(MessageStream::for_match_rule(rule, &connection, None))
+        .map_err(|error| error.to_string())?;
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    hints.insert("category", Variant::from("device.error"));
+    let summary = format!("Could not open {}", notice.name);
+    let body = escaped(&notice.message);
+    let reply = block_on(connection.call_method(
+        Some(NOTIFICATIONS),
+        NOTIFICATIONS_OBJECT,
+        Some(NOTIFICATIONS),
+        "Notify",
+        &(
+            "Bingux",
+            0_u32,
+            "dialog-error-symbolic",
+            summary.as_str(),
+            body.as_str(),
+            vec!["retry", "Retry"],
+            hints,
+            RETRY_WAIT_MS,
+        ),
+    ))
+    .map_err(|error| format!("the server rejected the notice: {error}"))?;
+    let id = reply
+        .body()
+        .deserialize::<u32>()
+        .map_err(|error| error.to_string())?;
+    while let Some(message) = block_on(signals.next()) {
+        let Ok(message) = message else {
+            break;
+        };
+        let header = message.header();
+        let Some(member) = header.member().map(|member| member.as_str().to_owned()) else {
+            continue;
+        };
+        match member.as_str() {
+            "ActionInvoked" => {
+                if let Ok((notice_id, action)) = message.body().deserialize::<(u32, String)>()
+                    && notice_id == id
+                    && action == "retry"
+                {
+                    let group = notice.group.clone();
+                    let _ = poster.post(move |_| crate::plugin::retry_launch(&group));
+                    break;
+                }
+            }
+            "NotificationClosed" => {
+                if let Ok((closed, _)) = message.body().deserialize::<(u32, u32)>()
+                    && closed == id
+                {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The dock in a Gnoblin session.
@@ -361,20 +449,12 @@ impl Backend for Live {
     }
 
     fn notify(&self, notice: &Notice) {
-        let notification = bingux_ui::platform::notify::Notification::new(format!(
-            "Could not open {}",
-            notice.name
-        ))
-        .body(notice.message.clone())
-        .app_name("Bingux")
-        .icon("dialog-error-symbolic")
-        .category("device.error")
-        .action("retry", "Retry");
         let poster = self.poster;
+        let notice = notice.clone();
         let spawned = std::thread::Builder::new()
             .name("dock-notify".to_owned())
             .spawn(move || {
-                if let Err(error) = bingux_ui::platform::notify::send(&notification) {
+                if let Err(error) = announce(&notice, poster) {
                     poster.log_at(
                         LogLevel::Warn,
                         &format!("dock: the notification was not delivered: {error}"),

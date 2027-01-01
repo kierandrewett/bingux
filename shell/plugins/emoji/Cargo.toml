@@ -14,6 +14,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bingux-shell-host = { path = "../../host", features = ["embed"] }
+# The tooltip card the tone button and the categories ask for is the one the top bar and the sidebar drive.
+bingux-shell-panes = { path = "../../panes" }
 bingux-ui.workspace = true
 gnoblin.workspace = true
 serde_json = "1"

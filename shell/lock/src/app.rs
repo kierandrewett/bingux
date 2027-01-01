@@ -57,15 +57,17 @@ pub enum Msg {
     ExitPlayed,
     /// The icons of the controls cluster were read.
     Indicators(Vec<String>),
-    /// The status daemon's feed said something: a record, which carries the readings of the monitor pill and the keyboard layouts,
-    /// or that it went quiet.
+    /// The status daemon's feed said something: a record with the readings of the monitor pill, or that it went quiet.
     Statusd(FeedMessage),
     /// The graphs of the monitor pill move their end (every 2 s).
     Tick,
+    /// The layouts the seat tells and the one in use, read through the top-bar plugin; none when it could not be asked or the seat
+    /// tells none.
+    Layouts(Option<Layouts>),
     /// A row of the layout menu was chosen.
     LayoutChosen(usize),
-    /// The change of layout ended: whether `gnoblinctl` did it.
-    LayoutChanged(bool),
+    /// The change of layout ended: the layouts once the seat showed the choice, or none when it did not.
+    LayoutChanged(Option<Layouts>),
     /// The layout menu of an output opened (`true`) or went.
     LayoutMenu(String, bool),
     /// The volume card's daemon sent a request.
@@ -121,6 +123,8 @@ pub struct Lock {
     last_sampled: Option<i64>,
     monitors: Vec<Monitor>,
     layouts: Option<Layouts>,
+    /// The thread that reads the layouts from the top-bar plugin and asks it to switch one; started with the program.
+    layout_worker: Option<layouts::Worker>,
     layout_busy: bool,
     layout_error: Option<String>,
     /// The layout a cycle asked for while another change ran, and the one the cycle has reached while Super is held.
@@ -195,6 +199,7 @@ impl Lock {
             last_sampled: None,
             monitors: statusd::monitors(),
             layouts: None,
+            layout_worker: None,
             layout_busy: false,
             layout_error: None,
             layout_next: None,
@@ -243,14 +248,9 @@ impl Lock {
         }
     }
 
-    /// The status daemon's feed said something at `now_ms`. A record says whether the desktop state is available and lists the
-    /// layouts if it is; a feed that went quiet takes the selector with it, as the pill (`Metrics.qml`: `desktopStateAvailable`
-    /// needs `available`).
+    /// The status daemon's feed said something at `now_ms`. The monitor pill reads it; the keyboard layouts do not come from it,
+    /// so a feed that went quiet leaves the selector as the seat last told it.
     fn on_statusd(&mut self, message: FeedMessage, now_ms: i64) {
-        self.layouts = match &message {
-            FeedMessage::Record(record) => record.layouts.clone(),
-            FeedMessage::Down => None,
-        };
         self.metrics.apply(message, &mut self.last_sampled, now_ms);
     }
 
@@ -451,23 +451,26 @@ impl Lock {
     }
 
     /// Asks for layout `index`, or keeps it for when the change under way is done.
-    fn choose_layout(&mut self, index: usize, control: &mut Control<Msg>) {
+    fn choose_layout(&mut self, index: usize) {
         let source = self
             .layouts
             .as_ref()
-            .and_then(|layouts| layouts.sources.get(index));
-        let Some(source) = source else { return };
+            .and_then(|layouts| layouts.sources.get(index))
+            .cloned();
+        let (Some(source), Some(worker)) = (source, &self.layout_worker) else {
+            return;
+        };
         if self.layout_busy {
             self.layout_next = Some(index);
             return;
         }
+        worker.select(&source);
         self.layout_busy = true;
         self.layout_error = None;
-        layouts::select(source, control.poster());
     }
 
     /// Super+Space (Shift: backwards): the next layout from the one the cycle has reached, or from the one in use.
-    fn cycle_layout(&mut self, backward: bool, control: &mut Control<Msg>) {
+    fn cycle_layout(&mut self, backward: bool) {
         let Some(layouts) = &self.layouts else { return };
         let count = layouts.sources.len();
         if count == 0 {
@@ -476,7 +479,7 @@ impl Lock {
         let from = self.layout_cycle.or(layouts.current).unwrap_or(0);
         let next = (from + if backward { count - 1 } else { 1 }) % count;
         self.layout_cycle = Some(next);
-        self.choose_layout(next, control);
+        self.choose_layout(next);
     }
 }
 
@@ -579,6 +582,9 @@ impl LockApp for Lock {
         osd::listen(control.poster());
         indicators::watch(control.poster());
         statusd::listen(control.poster());
+        let worker = layouts::Worker::start(control.poster());
+        worker.read();
+        self.layout_worker = Some(worker);
         control.after(statusd::TICK, Msg::Tick);
     }
 
@@ -595,7 +601,7 @@ impl LockApp for Lock {
         self.publish();
     }
 
-    fn key(&mut self, key: &KeyEvent<'_>, control: &mut Control<Msg>) -> bool {
+    fn key(&mut self, key: &KeyEvent<'_>, _control: &mut Control<Msg>) -> bool {
         use bingux_ui::embed::KeyState;
         // Super+Space cycles the layouts with the menu up while Super is held (`InputSourceSelector.qml`: the shortcut session
         // and the menu's own key handler), and letting go of Super closes it.
@@ -608,7 +614,7 @@ impl LockApp for Lock {
             return false;
         }
         if key.keysym == "space" && key.modifiers.logo {
-            self.cycle_layout(key.modifiers.shift, control);
+            self.cycle_layout(key.modifiers.shift);
             self.publish();
             return true;
         }
@@ -630,6 +636,13 @@ impl LockApp for Lock {
     }
 
     fn keyboard_focus(&mut self, output: Option<&str>, _control: &mut Control<Msg>) {
+        // The keyboard arrives: the seat may have moved to another layout with it (a layout kept for each window), so read it again.
+        if self.focus.is_none()
+            && output.is_some()
+            && let Some(worker) = &self.layout_worker
+        {
+            worker.read();
+        }
         self.focus = output.map(str::to_owned);
         if self.focus.is_none() {
             // Whoever has the keyboard is not this program: what is half typed goes.
@@ -661,14 +674,24 @@ impl LockApp for Lock {
                 self.on_tick(statusd::now_ms());
                 control.after(statusd::TICK, Msg::Tick);
             }
-            Msg::LayoutChosen(index) => self.choose_layout(index, control),
-            Msg::LayoutChanged(worked) => {
+            Msg::Layouts(layouts) => self.layouts = layouts,
+            Msg::LayoutChosen(index) => self.choose_layout(index),
+            Msg::LayoutChanged(changed) => {
                 self.layout_busy = false;
-                self.layout_error =
-                    (!worked).then(|| "Could not change keyboard layout".to_owned());
+                let worked = changed.is_some();
+                match changed {
+                    // The seat's own list, read after it showed the choice: the pill follows it.
+                    Some(layouts) => {
+                        self.layouts = Some(layouts);
+                        self.layout_error = None;
+                    }
+                    None => {
+                        self.layout_error = Some("Could not change keyboard layout".to_owned());
+                    }
+                }
                 // The change a cycle asked for while this one ran goes next (`dispatchSelection`); a failure drops it.
                 if let Some(next) = self.layout_next.take().filter(|_| worked) {
-                    self.choose_layout(next, control);
+                    self.choose_layout(next);
                 }
             }
             Msg::LayoutMenu(output, open) => {
@@ -711,8 +734,8 @@ mod tests {
     use bingux_statusd_client::monitor::DEFAULT_MONITORS;
     use bingux_statusd_client::record::parse;
 
-    /// A record of the shape the daemon writes: the processor at 42 %, 4 of 8 GiB of memory, one layout.
-    const RECORD: &str = r#"{"protocolVersion":1,"type":"metrics","cpuPercent":42.0,"memoryTotalBytes":8589934592,"memoryUsedBytes":4294967296,"networkReceiveBytesPerSecond":null,"networkTransmitBytesPerSecond":null,"desktopStateAvailable":true,"inputSources":[{"type":"xkb","id":"gb","shortName":"en","displayName":"English (UK)"}],"currentInputSource":{"type":"xkb","id":"gb","shortName":"en","displayName":"English (UK)"},"extra":{"sampledAtMs":1}}"#;
+    /// A record of the shape the daemon writes: the processor at 42 %, 4 of 8 GiB of memory.
+    const RECORD: &str = r#"{"protocolVersion":1,"type":"metrics","cpuPercent":42.0,"memoryTotalBytes":8589934592,"memoryUsedBytes":4294967296,"networkReceiveBytesPerSecond":null,"networkTransmitBytesPerSecond":null,"extra":{"sampledAtMs":1}}"#;
 
     fn lock() -> Lock {
         let mut lock = Lock::new(Settings {
@@ -743,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_gives_the_pill_its_readings_and_the_selector_its_layouts() {
+    fn a_record_gives_the_pill_its_readings() {
         let mut lock = lock();
         lock.on_statusd(record(), 5_000);
         let bar = lock.bar(Moment::now());
@@ -753,22 +776,42 @@ mod tests {
             .map(|readout| (readout.caption.as_str(), readout.value.as_str()))
             .collect();
         assert_eq!(shown, [("CPU", "42%"), ("RAM", "4.0G")]);
-        assert_eq!(bar.keyboard.expect("the selector").choices.len(), 1);
+        assert_eq!(bar.keyboard, None, "the feed carries no layouts");
     }
 
     #[test]
-    fn a_feed_that_went_quiet_takes_the_pill_and_the_selector_away_and_a_record_brings_them_back() {
+    fn the_layouts_the_seat_tells_give_the_selector_its_rows_and_the_feed_does_not_take_them_away()
+    {
+        let mut lock = lock();
+        let source = |id: &str| bingux_statusd_client::input::Source {
+            kind: "xkb".to_owned(),
+            id: id.to_owned(),
+            short_name: id.to_uppercase(),
+            display_name: id.to_owned(),
+        };
+        lock.layouts = Some(Layouts {
+            sources: vec![source("gb"), source("de")],
+            current: Some(1),
+        });
+        let keyboard = lock.bar(Moment::now()).keyboard.expect("the selector");
+        assert_eq!(keyboard.choices.len(), 2);
+        assert_eq!(keyboard.current, Some(1));
+        lock.on_statusd(FeedMessage::Down, 11_000);
+        assert!(
+            lock.bar(Moment::now()).keyboard.is_some(),
+            "a quiet feed is no reason to hide what the seat said"
+        );
+    }
+
+    #[test]
+    fn a_feed_that_went_quiet_takes_the_pill_away_and_a_record_brings_it_back() {
         let mut lock = lock();
         lock.on_statusd(record(), 5_000);
         assert!(lock.bar(Moment::now()).metrics.is_some());
         lock.on_statusd(FeedMessage::Down, 11_000);
-        let bar = lock.bar(Moment::now());
-        assert_eq!(bar.metrics, None);
-        assert_eq!(bar.keyboard, None);
+        assert_eq!(lock.bar(Moment::now()).metrics, None);
         lock.on_statusd(next_record(), 13_000);
-        let bar = lock.bar(Moment::now());
-        assert!(bar.metrics.is_some());
-        assert!(bar.keyboard.is_some());
+        assert!(lock.bar(Moment::now()).metrics.is_some());
     }
 
     #[test]

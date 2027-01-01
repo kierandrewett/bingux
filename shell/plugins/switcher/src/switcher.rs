@@ -369,7 +369,7 @@ impl Switcher {
                         radius: PICTURE_RADIUS,
                     });
                 }
-                self.card_of(window, !has_size)
+                self.card_of(window, !has_size, !flat)
             })
             .collect();
         let (width, height) = layout.size();
@@ -389,7 +389,7 @@ impl Switcher {
         (view, views, rect)
     }
 
-    fn card_of(&self, window: &Window, placeholder: bool) -> SwitcherCard {
+    fn card_of(&self, window: &Window, placeholder: bool, effects: bool) -> SwitcherCard {
         let info = self.wiring.apps.get(&window.app_id);
         let names = identities(&window.app_id, info.as_ref());
         let entry_name = info.as_ref().map_or("", |info| info.name.as_str());
@@ -414,6 +414,7 @@ impl Switcher {
         card.placeholder = placeholder;
         card.audio = audio;
         card.notifications = notifications;
+        card.effects = effects;
         card
     }
 

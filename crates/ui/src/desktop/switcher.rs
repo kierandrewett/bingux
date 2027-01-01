@@ -14,6 +14,7 @@
 use freya::prelude::*;
 
 use super::accent::icon_accent;
+use super::badge::{badge_cut, text_badge_width};
 use super::paint;
 use super::{ChromeDraw, popup_card};
 use crate::app_icon::app_icon;
@@ -48,6 +49,13 @@ const HEADER_ICON: f32 = 24.0;
 const PLACEHOLDER_OPACITY: f32 = 0.3;
 /// The size of a badge on the header icon (`:605`).
 const BADGE: f32 = 12.0;
+/// How far the icon is cut away past a badge's edge (`DockBadge.cutoutMargin`: `max(1, round(2 * 12 / 24))` at the header's badge).
+const CUT_OUT_MARGIN: f32 = 1.0;
+/// The font size of the count in a badge (`AppIcon.qml` draws it at 8 px, below the type scale).
+const COUNT_SIZE: f32 = 8.0;
+/// How many layers over the icon's own nodes a badge is painted: the icon's effects may nest it deeper than its badges, which are
+/// siblings after it (`desktop::dock`'s `BADGE_LAYER`).
+const BADGE_LAYER: i16 = 8;
 
 /// A rectangle in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -222,6 +230,9 @@ pub struct SwitcherCard {
     pub notifications: u32,
     /// Show the application's icon in the picture's frame, because the picture is not there (yet).
     pub placeholder: bool,
+    /// The renderer draws icon effects (the dock's `AppBody::effects`): the icon is cut away round each badge, as `AppIcon.qml:67-100`
+    /// masks it. Without them, the flat palette, the badge covers the icon's pixels.
+    pub effects: bool,
 }
 
 impl SwitcherCard {
@@ -233,6 +244,7 @@ impl SwitcherCard {
             audio: false,
             notifications: 0,
             placeholder: false,
+            effects: false,
         }
     }
 
@@ -433,11 +445,7 @@ impl Component for CardView {
 fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
     let size = IconSize::Large.px().max(HEADER_ICON);
     let notification = (card.notifications > 0).then(|| {
-        let text = if card.notifications > 99 {
-            "99+".to_owned()
-        } else {
-            card.notifications.to_string()
-        };
+        let text = count_text(card.notifications);
         rect()
             .position(
                 Position::new_absolute()
@@ -455,12 +463,13 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             // ui-lint: allow(a badge is 12 px high and as wide as its count)
             .height(Size::px(BADGE))
             .min_width(Size::px(BADGE))
+            .layer(Layer::Relative(BADGE_LAYER))
             .child(
                 DESK_TEXT_STRONG
                     .in_ink(Ink::OnDanger)
                     .label(tokens, text)
                     // ui-lint: allow(the count is 8 px, below the type scale: AppIcon.qml draws it so)
-                    .font_size(8.0)
+                    .font_size(COUNT_SIZE)
                     .max_lines(1),
             )
     });
@@ -486,19 +495,65 @@ fn header_icon(card: &SwitcherCard, tokens: &crate::theme::Tokens) -> Element {
             // ui-lint: allow(a badge is 12 px)
             .width(Size::px(BADGE))
             .height(Size::px(BADGE))
+            .layer(Layer::Relative(BADGE_LAYER))
             .child(icon(
                 Icon::AudioVolumeHigh,
                 IconSize::Mark,
                 colours.foreground,
             ))
     });
+    let mut face = app_icon(card.icon.clone(), IconSize::Large);
+    let mut cuts = Vec::new();
+    if card.effects {
+        let (edge, lift) = (size + GRID_GAP / 2.0, -GRID_GAP / 2.0);
+        if card.notifications > 0 {
+            let wide = count_width(card.notifications);
+            cuts.push(badge_cut(
+                (edge - wide, lift),
+                (wide, BADGE),
+                CUT_OUT_MARGIN,
+                1.0,
+            ));
+        }
+        if card.audio {
+            cuts.push(badge_cut(
+                (edge - BADGE, edge - BADGE),
+                (BADGE, BADGE),
+                CUT_OUT_MARGIN,
+                1.0,
+            ));
+        }
+    }
+    if !cuts.is_empty() {
+        face = face.cut_outs(cuts);
+    }
     rect()
         .component("SwitcherIcon")
         // ui-lint: allow(the icon slot is 24 px)
         .width(Size::px(size))
         .height(Size::px(size))
-        .child(app_icon(card.icon.clone(), IconSize::Large))
+        .child(face)
         .maybe_child(notification)
         .maybe_child(audio)
         .into_element()
+}
+
+/// The count a badge shows: "99+" past 99.
+fn count_text(count: u32) -> String {
+    if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    }
+}
+
+/// How wide the count badge is: as wide as its drawn text, at least a circle.
+fn count_width(count: u32) -> f32 {
+    text_badge_width(
+        &count_text(count),
+        DESK_TEXT_STRONG,
+        Some(COUNT_SIZE),
+        0.0,
+        BADGE,
+    )
 }

@@ -31,6 +31,8 @@ if [ -z "${LOCK_SESSION_NO_BUILD:-}" ]; then
     CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/shell/Cargo.toml" -p bingux-test-output
     # The daemon that answers Gnoblin's lock requests (idle, before sleep, `gnoblinctl lock`), found by the tests in the Cargo target.
     CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/services/statusd/Cargo.toml"
+    # The plugin that holds the seat's keyboard layouts for the lock (`top-bar::keyboard`), loaded by the layout tests.
+    CARGO_TARGET_DIR=$target cargo build --locked --release --manifest-path "$repo/shell/Cargo.toml" -p bingux-shell-top-bar
 fi
 # Linked against libpam (`pam_get_item` is its): the program opens libpam privately, so a module that leaves the symbol undefined
 # is refused by libpam with PAM_MODULE_UNKNOWN, as every real module links the library.

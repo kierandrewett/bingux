@@ -14,7 +14,7 @@ use crate::controls::press::use_press;
 use crate::controls::{SpinnerSize, spinner};
 use crate::desktop::{ChromeDraw, popup_card, symbolic_icon};
 use crate::focus::ring_check::{Drawn, marker as focus_marker};
-use crate::motion::use_tween_with;
+use crate::motion::{use_tween_curve, use_tween_with};
 use crate::style::desktop::{DESK_CAPTION_STRONG, DESK_TEXT, DESK_TEXT_MEDIUM, qt_lighter};
 use crate::style::*;
 use crate::surface::use_tokens;
@@ -354,10 +354,11 @@ impl Component for PageView {
             .iter()
             .map(|row| self.menu.row_height_of(row))
             .collect();
+        let scroll_heights = heights.clone();
         use_side_effect_with_deps(&lit_row, move |&row: &Option<usize>| {
             let Some(row) = row else { return };
-            let top: f32 = heights.iter().take(row).map(|h| h + dim::GAP).sum();
-            let bottom = top + heights.get(row).copied().unwrap_or(0.0);
+            let top: f32 = scroll_heights.iter().take(row).map(|h| h + dim::GAP).sum();
+            let bottom = top + scroll_heights.get(row).copied().unwrap_or(0.0);
             let mut scroll = seek;
             // The offset is read without listening, so a wheel turn does not run the effect again and snap the page to the lit row.
             let shown = -(scroll.offset().1 as f32);
@@ -370,9 +371,47 @@ impl Component for PageView {
             };
             scroll.scroll_to_y(-(want.max(0.0) as i32));
         });
+        // A choice's selection fill is one rectangle under the rows that slides to the row the keyboard reaches
+        // (`InputSourceSelector.qml:328-334`, `Behavior on y`: `Theme.motion`, out cubic). It is enabled once the card has
+        // finished opening (`inputMenu.revealScale === 1`), so the first place it takes does not slide.
+        let slides = self.menu.choice.is_some() && self.menu.layout != MenuLayout::Stack;
+        let revealed = use_tween_with(
+            0.0,
+            1.0,
+            DeskMotion::PopupOpen.duration(&tokens),
+            Curve::OutCubic.function(),
+        ) >= 1.0;
+        let lit_place = lit_row.filter(|_| slides).map(|row| {
+            let top: f32 = heights.iter().take(row).map(|h| h + dim::GAP).sum();
+            (top, heights.get(row).copied().unwrap_or(0.0))
+        });
+        let selection_y = use_tween_curve(
+            lit_place.map_or(0.0, |(top, _)| top),
+            if revealed {
+                DeskMotion::Quick.duration(&tokens)
+            } else {
+                0
+            },
+            Curve::OutCubic,
+        );
         let rows = rect()
             .width(Size::fill())
             .tw(&tokens, &[flex_col(), gap(Space::new(dim::GAP, dim::GAP))])
+            .maybe_child(lit_place.filter(|_| !self.sliding).map(|(_, height)| {
+                rect()
+                    .component("DeskMenuSelection")
+                    .interactive(false)
+                    .position(Position::new_absolute().top(selection_y).left(0.0))
+                    .width(Size::fill())
+                    .height(Size::px(height))
+                    .tw(
+                        &tokens,
+                        &[
+                            rounded(Radius::Control),
+                            fill(DeskPaint::Selection.color(&tokens)),
+                        ],
+                    )
+            }))
             .children(page.iter().enumerate().map(|(index, item)| {
                 Element::from(RowView {
                     item: item.clone(),
@@ -488,7 +527,6 @@ impl Component for RowView {
         // draws a ring (`ActionButton.qml:37`).
         // A choice's lit row is the selection fill with the pointer's fill laid over it (`InputSourceSelector.qml`: the
         // selection rectangle sits under the rows, whose own fills are the pointer's).
-        let selected_row = self.choice && !stack && live && lit_row;
         let pointer_fill = if live && pressing() {
             Some(DeskPaint::Pressed)
         } else if live && (hovering() || (!stack && lit_row && !self.choice)) {
@@ -496,15 +534,10 @@ impl Component for RowView {
         } else {
             None
         };
-        let row_fill = if selected_row {
-            DeskPaint::Selection.color(&tokens)
-        } else {
-            pointer_fill.map_or_else(
-                || Paint::Transparent.color(&tokens),
-                |paint| paint.color(&tokens),
-            )
-        };
-        let pointer_over_selection = selected_row.then_some(pointer_fill).flatten();
+        let row_fill = pointer_fill.map_or_else(
+            || Paint::Transparent.color(&tokens),
+            |paint| paint.color(&tokens),
+        );
         let accent = Paint::Accent.color(&tokens);
         let ink = if item.selected {
             accent
@@ -643,18 +676,7 @@ impl Component for RowView {
                 row.tw(&tokens, &[border(Line::Ring(Paint::Accent))])
                     .child(focus_marker(Drawn::Border))
             })
-            .maybe(shaded, |row| row.child(focus_marker(Drawn::Fill)))
-            .maybe_child(pointer_over_selection.map(|paint| {
-                rect()
-                    .interactive(false)
-                    .position(Position::new_absolute().top(0.0).left(0.0))
-                    .width(Size::fill())
-                    .height(Size::fill())
-                    .tw(
-                        &tokens,
-                        &[rounded(Radius::Control), fill(paint.color(&tokens))],
-                    )
-            }));
+            .maybe(shaded, |row| row.child(focus_marker(Drawn::Fill)));
         if live {
             // Over and out, not enter and leave: those belong to the deepest element that
             // listens, so the pointer on a button of the row would take the row's light away,

@@ -45,6 +45,7 @@ use std::rc::{Rc, Weak};
 use bingux_shell_host::Say;
 use bingux_shell_host::panels;
 use bingux_shell_host::text_input::{self, Caret};
+use bingux_shell_panes::ui::Tip;
 
 use gnoblin::process::Stream;
 use gnoblin::{Gnoblin, LogLevel, Val};
@@ -52,7 +53,7 @@ use gnoblin::{Gnoblin, LogLevel, Val};
 use crate::catalogue::Catalogue;
 use crate::model::Picker;
 use crate::store::Store;
-use crate::surface::{Core, Outside};
+use crate::surface::{Core, Outside, TipChange};
 
 /// The chord that opens the picker and closes it again (`<Super>period`).
 const KEY: &str = "Super+period";
@@ -62,6 +63,8 @@ struct Events {
     host: gnoblin::Host,
     /// The program that tells the person a choice was not typed.
     client: String,
+    /// The card of the tooltips the tone button and the categories ask for, over the picker and outside its surface.
+    tooltips: bingux_shell_panes::tooltip::Tooltips<String>,
 }
 
 impl Outside for Events {
@@ -118,6 +121,28 @@ impl Outside for Events {
 
     fn warn(&self, text: &str) {
         self.host.say(LogLevel::Warn, text);
+    }
+
+    fn tip(&self, change: TipChange) {
+        match change {
+            TipChange::Ask {
+                key,
+                text,
+                anchor,
+                place,
+            } => {
+                self.tooltips.place(place);
+                self.tooltips.request(
+                    key,
+                    anchor,
+                    Tip::new(text)
+                        .above()
+                        .timeout(Some(std::time::Duration::from_secs(8))),
+                );
+            }
+            TipChange::Release(key) => self.tooltips.release(key),
+            TipChange::Clear => self.tooltips.clear(),
+        }
     }
 }
 
@@ -220,6 +245,7 @@ pub fn run(g: &Gnoblin) -> gnoblin::Result<()> {
             Box::new(move || caps_handle.caps()),
             Rc::new(Events {
                 host: host.clone(),
+                tooltips: bingux_shell_panes::tooltip::Tooltips::new(host.clone(), "emoji"),
                 client: bingux_shell_host::install::libexec_program(
                     "BINGUX_SHELL_CLIENT",
                     "bingux-shell-client",

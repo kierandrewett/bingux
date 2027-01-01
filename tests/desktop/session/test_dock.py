@@ -29,6 +29,7 @@ import pytest
 from bxdesktop import Session, dock_dots
 from bxdesktop.dock_dots import saturation
 from bxdesktop.kdl import Block, SessionConfig, native_plugin
+from test_notifications import buttons_in, cards
 
 pytestmark = pytest.mark.needs_gnoblin
 
@@ -1648,3 +1649,59 @@ def test_the_helper_hands_an_activation_token_and_a_new_window_request_to_an_app
     assert done.returncode == 0, done.stdout + done.stderr
     session.wait_until(lambda: len(apps_windows(session, FAKE_ID)) == 2, 20, "the second window")
     assert [row["event"] for row in fake_log(session)] == ["started", "new-window", "activate"]
+
+
+# A launch helper that starts nothing: it says why, as `launch-application.py` does when it fails, and exits non-zero.
+FAILING_LAUNCHER = """#!/bin/sh
+echo "$@" >> /tmp/launches
+echo 'BINGUX_LAUNCH_ERROR {"message": "The test launcher refused to start the application."}'
+exit 1
+"""
+
+
+def launch_lines(session: Session) -> list[str]:
+    path = session.root / "tmp" / "launches"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_the_retry_button_of_the_failure_notice_starts_the_app_again(start):
+    """`shell_notify.py`: the notice of a failed launch has a Retry button, and a press of it starts the app again. The dock
+    sends the notice itself, so it listens for the button on the session bus; the notifications plugin draws the card, and the
+    click on its button is a real pointer click."""
+    session = start(
+        preferences(pinned=("alpha",)),
+        apps=("alpha",),
+        notifications=True,
+        programs={"failing-launcher": FAILING_LAUNCHER},
+        env={"BINGUX_APP_LAUNCHER_HELPER": "/tmp/bin/failing-launcher"},
+    )
+    geometry = Geometry(session, 1)
+    wait_dock(session, geometry)
+    width, height = session.size[2], session.size[3]
+    column = (width - 440, 0, width, height)
+    base = session.settled(column)
+    session.click(geometry.tile_x(0), geometry.y)
+    session.wait_until(lambda: len(launch_lines(session)) == 1, 30, "the launcher to be asked once")
+    seen: dict = {}
+
+    def toast() -> bool:
+        boxes = cards(session.capture(), base, column)
+        if boxes:
+            seen["card"] = boxes[0]
+        return bool(boxes)
+
+    # The notice asks for ten minutes, and its toast is on screen for the 20 s a toast lasts at most (`timeoutFor`, clamped): the
+    # click comes a second or so after the card stops, well inside that.
+    session.wait_until(toast, 20, "the toast of the failure notice")
+    time.sleep(0.4)
+    shot = session.capture()
+    boxes = cards(shot, base, column)
+    assert boxes, "the toast is still up"
+    left, top, right, bottom = boxes[0]
+    session.screenshot("the-failure-notice")
+    found = buttons_in(shot, boxes[0], (bottom - top - 44, bottom - top - 20))
+    assert len(found) == 1, f"one button, Retry: {found} in {boxes[0]}"
+    session.click((found[0][0] + found[0][1]) // 2, bottom - 28)
+    session.wait_until(lambda: len(launch_lines(session)) == 2, 20, "the launcher to be asked again after Retry")
+    lines = launch_lines(session)
+    assert all("alpha" in line for line in lines), lines

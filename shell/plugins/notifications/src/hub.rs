@@ -58,6 +58,15 @@ const STACK_ROOM: f64 = 52.0;
 /// [`NOTIFICATION_WHEEL`].
 pub const WHEEL_MOTION: Duration = Duration::from_millis(110);
 
+/// Who has the cards put away. Either one alone does it, and they come back when both are done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// The capture selector is open (`shell.qml:163`, `inputSuspended: captureTool.opened`).
+    Capture,
+    /// The session is covered, locked or failed safe: anything but `unlocked`.
+    Lock,
+}
+
 /// What the hub tells the rest of the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
@@ -163,6 +172,12 @@ struct History {
     ready: bool,
 }
 
+impl Core {
+    fn suspended(&self) -> bool {
+        self.held.iter().any(|held| *held)
+    }
+}
+
 struct Core {
     model: Model,
     handle: Option<Handle>,
@@ -187,9 +202,9 @@ struct Core {
     clearing_until: Option<Instant>,
     /// What [`Hub::senders`] answered when the senders last heard of a change.
     senders_told: String,
-    /// The capture selector is open: the cards are hidden and take no input (`NotificationSurface.qml:54-63`,
+    /// Who has the cards put away, by [`Hold`]: they are hidden and take no input (`NotificationSurface.qml:54-63`,
     /// `inputSuspended`). They keep their state and their time.
-    suspended: bool,
+    held: [bool; 2],
     /// What the dock keeps clear under the history, from the dock's edge.
     dock: f64,
     me: std::rc::Weak<Hub>,
@@ -261,7 +276,7 @@ impl Hub {
                 clip: None,
                 clearing_until: None,
                 senders_told: crate::senders::answer(&[], &|_| false),
-                suspended: false,
+                held: [false; 2],
                 dock: Edge::absent().popup_inset(),
                 me: me.clone(),
             }),
@@ -437,16 +452,20 @@ impl Hub {
         self.core.borrow().model.do_not_disturb
     }
 
-    /// The capture selector came or went (`shell.qml:343`: `inputSuspended: captureTool.opened`). While it is open the toasts
-    /// and the history are neither drawn nor hit (`NotificationSurface.qml:54-55`, `visible: !inputSuspended && ...`); what they
-    /// held is as it was when they come back. The toasts' deadlines are absolute times and run on while they are hidden, as the QML's
-    /// `Date.now()` ones do (`NotificationState.qml:435-444`): a toast whose time passes meanwhile goes to the history.
-    pub fn set_suspended(&self, on: bool) {
+    /// The capture selector came or went (`shell.qml:163`: `inputSuspended: captureTool.opened`), or the session's lock did. While
+    /// either holds the cards, the toasts and the history are neither drawn nor hit (`NotificationSurface.qml:54-55`,
+    /// `visible: !inputSuspended && ...`); what they held is as it was when the last hold lets go, and a notification that
+    /// arrives meanwhile is kept and hidden the same way. The toasts' deadlines are absolute times and run on while they are
+    /// hidden, as the QML's `Date.now()` ones do (`NotificationState.qml:435-444`): a toast whose time passes meanwhile goes
+    /// to the history, and one that is still running shows again.
+    pub fn set_suspended(&self, by: Hold, on: bool) {
         let mut core = self.core.borrow_mut();
-        if core.suspended == on {
+        let before = core.suspended();
+        core.held[by as usize] = on;
+        let now = core.suspended();
+        if before == now {
             return;
         }
-        core.suspended = on;
         if let Some(handle) = core.handle.clone() {
             for popup in core
                 .toasts
@@ -454,16 +473,16 @@ impl Hub {
                 .map(|t| t.popup)
                 .chain(core.history.iter().map(|h| h.popup))
             {
-                handle.set_popup_visible(popup, !on);
+                handle.set_popup_visible(popup, !now);
             }
         }
         drop(core);
         self.wake();
     }
 
-    /// Whether the capture selector has the cards put away.
+    /// Whether the capture selector or the lock has the cards put away.
     pub fn suspended(&self) -> bool {
-        self.core.borrow().suspended
+        self.core.borrow().suspended()
     }
 
     /// The user has been idle for two minutes, or is back: what arrives while they are away stays on screen.
@@ -741,7 +760,7 @@ impl Hub {
         );
         // The new card is cut to the whole room until the next layout narrows every card to the column.
         core.clip = None;
-        if core.suspended {
+        if core.suspended() {
             handle.set_popup_visible(popup, false);
         }
     }
@@ -1569,7 +1588,7 @@ impl Hub {
             );
         }
         asked_as.set(Some(popup));
-        if core.suspended {
+        if core.suspended() {
             handle.set_popup_visible(popup, false);
         }
         core.history = Some(History {

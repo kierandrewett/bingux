@@ -214,14 +214,14 @@ def start_lock(request, plugin_stack, artifact_root, host_before):
         pytest.skip("the lock test build is missing: run tests/desktop/lock-session.sh")
     sessions: list[Session] = []
 
-    def start(*, plugins=(), services=(), name="", home_files=None) -> Session:
+    def start(*, plugins=(), services=(), name="", home_files=None, blocks=()) -> Session:
         config = SessionConfig(
             renderer=request.config.getoption("--renderer"),
             drop_ins=(REPO / "gnoblin" / "bingux.kdl",),
             plugins=plugins,
             # The wayland component's debug records say what the compositor did with each lock surface (made, configured,
             # mapped), which a failing scenario needs and the lock program cannot know.
-            blocks=(Block("logging", (("level", "wayland:debug,*:info"),)),),
+            blocks=(Block("logging", (("level", "wayland:debug,*:info"),)), *blocks),
         )
         label = f"lock-{request.node.name}{name}"
         session = Session(

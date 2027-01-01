@@ -8,9 +8,8 @@
 //! While there is more under the fold, and the palette is not the flat one of software rendering, the viewport's bottom
 //! 64 px fade out (`NotificationStack.qml:346-380`: a mask of the
 //! viewport whose alpha runs from 1 at 64 px above the foot to `1 - bottomFade` at it, passed through `MultiEffect`'s
-//! `smoothstep`). The engine has no mask layer, so the fade is the menu's own surface painted over the foot with the
-//! alpha the mask takes away: the same picture on a surface that is opaque (flat), and on glass a surface laid over the
-//! cards where the QML lets the surface itself show through them.
+//! `smoothstep`). The fade is the host's mask over the viewport ([`EdgeFade`]), so the menu's surface shows through the
+//! cards as the QML's does.
 
 use freya::prelude::*;
 
@@ -44,13 +43,6 @@ const FADE: f32 = 64.0;
 /// 0 when the list is at its end, 1 when 64 px or more is still to come.
 pub(crate) fn bottom_fade(natural: f32, height: f32, scrolled: f32) -> f32 {
     ((natural - height - scrolled) / FADE).clamp(0.0, 1.0)
-}
-
-/// The fraction of the cards still seen `at` (0 at the top of the fade, 1 at the foot) of a fade whose foot is `fade` strong:
-/// the mask's alpha `1 - fade * at` through `smoothstep(0, 1, alpha)` (`maskThresholdMin: 0.5`, `maskSpreadAtMin: 1`).
-pub(crate) fn seen(fade: f32, at: f32) -> f32 {
-    let alpha = 1.0 - fade * at;
-    alpha * alpha * (3.0 - 2.0 * alpha)
 }
 
 /// How tall the list of `cards` is when each is `width` wide: the cards and the gaps between them, at most `max`
@@ -98,31 +90,6 @@ impl NotificationList {
     }
 }
 
-impl NotificationList {
-    /// The fade over the foot: the menu's surface, clear at 64 px above the foot and as strong as the mask is weak at it.
-    fn fade(&self, tokens: &crate::theme::Tokens, fade: f32, height: f32) -> Rect {
-        let surface = DeskPaint::Popup.color(tokens);
-        let reach = FADE.min(height);
-        let gradient = (0..=8).fold(LinearGradient::new().angle(0.0), |gradient, step| {
-            let at = step as f32 / 8.0;
-            let alpha = (1.0 - seen(fade, at)) * f32::from(surface.a());
-            gradient.stop(GradientStop::new(
-                surface.with_a(alpha.round() as u8),
-                at * 100.0,
-            ))
-        });
-        gradient_fill(
-            rect()
-                .position(Position::new_absolute().bottom(0.0).left(0.0))
-                .layer(Layer::Relative(1))
-                .interactive(false)
-                .width(Size::px(self.width))
-                .height(Size::px(reach)),
-            gradient,
-        )
-    }
-}
-
 impl Component for NotificationList {
     fn render(&self) -> impl IntoElement {
         let tokens = use_tokens();
@@ -136,6 +103,14 @@ impl Component for NotificationList {
         } else {
             bottom_fade(natural, height, (-offset).max(0) as f32)
         };
+        // The host masks the viewport's foot (`EdgeFade`), as `layer.effect: MultiEffect` does, along a smoothstep.
+        let edge = (fade > 0.0).then_some(EdgeFade {
+            top: 0.0,
+            top_strength: 0.0,
+            bottom: FADE.min(height),
+            bottom_strength: fade,
+            bottom_shift: 0.0,
+        });
         let column = rect()
             .width(Size::px(self.width))
             .tw(&tokens, &[flex_col(), gap(Space::new(GAP, GAP))])
@@ -162,9 +137,7 @@ impl Component for NotificationList {
             .width(Size::px(self.width))
             .height(Size::px(height))
             .tw(&tokens, &[clip()])
+            .edge_fade(edge)
             .child(body)
-            .maybe(fade > 0.0, |list| {
-                list.child(self.fade(&tokens, fade, height))
-            })
     }
 }
