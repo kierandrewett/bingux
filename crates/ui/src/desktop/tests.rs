@@ -2083,6 +2083,62 @@ fn the_head_of_a_stack_let_go_past_48_px_is_dismissed() {
     );
 }
 
+thread_local! {
+    static SWIPED: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A card whose frame moves 12 px to the left as soon as the pointer goes down on it. Nothing in the tree does that; it stands for
+/// what a session showed, the head of a history stack reading 12 px further along than the pointer had moved, and it tells what
+/// the swipe reads the pointer in: the window's coordinates do not move with the frame, the frame's own do.
+#[derive(PartialEq)]
+struct FrameMovesOnPress;
+
+impl Component for FrameMovesOnPress {
+    fn render(&self) -> impl IntoElement {
+        let mut moved = use_state(|| false);
+        let card = notification_card(note(false)).on_swipe(move |swipe: Swipe| match swipe {
+            Swipe::Pressed => moved.set(true),
+            Swipe::Moved(offset) => SWIPED.with(|swiped| swiped.borrow_mut().push(offset)),
+            Swipe::Released => {}
+        });
+        rect()
+            .margin((0.0, 0.0, 0.0, if moved() { 0.0 } else { 12.0 }))
+            .child(card)
+    }
+}
+
+fn card_whose_frame_moves_on_press() -> Element {
+    FrameMovesOnPress.into_element()
+}
+
+/// The swipe of a notification card reads the pointer in the window's coordinates: when the card's frame moves under the pointer
+/// between the press and the first move, a 40 px drag is still 40 px, and not 52.
+#[test]
+fn the_swipe_of_a_notification_card_is_measured_in_the_window_and_not_in_the_frame_of_the_card() {
+    SWIPED.with(|swiped| swiped.borrow_mut().clear());
+    let mut shot = render_bare(
+        "card-frame-moves",
+        card_whose_frame_moves_on_press,
+        (420.0, 300.0),
+        Scheme::PreferDark,
+    );
+    let (x, y) = (72.0, 60.0);
+    shot.shot.hover(x, y);
+    shot.shot.settle(Duration::from_millis(100));
+    shot.shot.press((x, y));
+    shot.shot.settle(Duration::from_millis(100));
+    for step in 1..=8 {
+        shot.shot.move_to((x + 5.0 * step as f32, y));
+        shot.shot.settle(Duration::from_millis(50));
+    }
+    let swiped = SWIPED.with(|swiped| swiped.borrow().clone());
+    let last = swiped.last().copied().unwrap_or_default();
+    assert!(
+        (last - 40.0).abs() < 1.5,
+        "the card is 40 px along after the pointer moved 40 px, not {last}: {swiped:?}"
+    );
+}
+
 /// `NotificationStack.qml`: a card is filled with the opaque popup surface, 16 px in from the stage's edge there is
 /// padding, and hovering a card a click does something to lays the press colour over it at 0.4.
 #[test]
