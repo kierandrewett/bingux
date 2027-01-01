@@ -63,6 +63,30 @@ fn each_output_has_a_clear_session_overlay_on_the_overlay_band() {
             0.0,
             "{output}: clear at rest"
         );
+        // The black is the compositor's fill over a one pixel picture, not a picture of the output's size.
+        let Some(MirrorValue::Effects(list)) = rig.comp.value(node.0, "effects") else {
+            panic!("{output}: no effects on the overlay");
+        };
+        assert_eq!(
+            list.iter()
+                .map(|fx| (fx.kind.as_str(), fx.colour.as_str()))
+                .collect::<Vec<_>>(),
+            [("background", "#000000ff")],
+            "{output}: filled black"
+        );
+        let Some(MirrorValue::Bytes(bytes)) = rig.comp.value(node.0, "pixels") else {
+            panic!("{output}: no picture");
+        };
+        // The picture's header: the magic, then its width and height in pixels.
+        let word = |at: usize| {
+            u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().expect("four bytes"))
+        };
+        assert_eq!((word(1), word(2)), (1, 1), "{output}: one pixel, stretched");
+        assert_eq!(
+            rig.comp.value(node.0, "input"),
+            Some(MirrorValue::Bool(false)),
+            "{output}: takes no input"
+        );
     }
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }

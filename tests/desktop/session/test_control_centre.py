@@ -506,8 +506,8 @@ RESTART_ROW = (200, 168)
 CONFIRM_ROW = (200, 138)
 
 
-def confirm_restart(session: Session):
-    """Opens the card, the power options and the Restart confirmation, and presses its Restart row; returns the card box and the confirmation screen."""
+def confirm_restart(session: Session, press_restart: bool = True):
+    """Opens the card, the power options and the Restart confirmation, and presses its Restart row (unless `press_restart` is false); returns the card box and the confirmation screen."""
     box = card_box(session)
     empty = session.settled()
     request(session, "open")
@@ -519,7 +519,8 @@ def confirm_restart(session: Session):
     confirm = later(session, box, options)
     session.screenshot("confirm")
     assert confirm.changed_fraction(options, box) > 0.05, "the confirmation replaces the list"
-    press(session, CONFIRM_ROW)
+    if press_restart:
+        press(session, CONFIRM_ROW)
     return box, confirm
 
 
@@ -560,6 +561,31 @@ def test_a_session_action_asks_to_confirm_asks_the_compositor_and_says_when_it_i
             "the card says the request could not be completed"
         )
     time.sleep(0.2)
+    session.log_report().assert_clean()
+
+
+def test_a_session_action_fades_the_whole_screen_to_black_with_the_compositors_fill(start):
+    """The overlay of a session action is a `background` fill the compositor draws over a one pixel picture: confirming Restart
+    darkens every pixel of the screen, the card's included, in the frames the compositor presents, and the screen comes back after
+    the refusal. A loaded machine presents few frames of the 300 ms fade, so the test asks for a frame well below the brightness of the
+    confirmation, not for the black at the end of the fade (the contract tests pin the fill's colour)."""
+    session = start(motion=True)
+    confirm_restart(session, press_restart=False)
+    recorder = session.frame_recorder()
+    recorder.start()
+    try:
+        time.sleep(0.25)
+        press(session, CONFIRM_ROW)
+        time.sleep(1.2)
+    finally:
+        presented = recorder.stop()
+    brightest = [int(frame.shot.pixels[..., :3].max()) for frame in presented]
+    assert len(brightest) >= 3, f"the compositor presented {len(brightest)} frames"
+    assert min(brightest) < 0.7 * brightest[0], (
+        f"no frame is darker than the confirmation: the brightest pixel of each is {brightest}"
+    )
+    time.sleep(0.5)
+    assert not black(session.capture()), "the screen is back"
     session.log_report().assert_clean()
 
 
