@@ -30,6 +30,19 @@ fn debug_ms() -> f64 {
 /// Bingux patch: the most a wheel scroll may trail its target, in pixels.
 pub(super) const MAX_WHEEL_LAG: f32 = 1200.0;
 
+/// Bingux patch: the duration and curve of a wheel notch's glide, see [`ScrollView::wheel_glide`].
+#[derive(Clone, Copy)]
+struct WheelGlide {
+    ms: u64,
+    ease: fn(f32) -> f32,
+}
+
+impl PartialEq for WheelGlide {
+    fn eq(&self, other: &Self) -> bool {
+        self.ms == other.ms && self.ease as usize == other.ease as usize
+    }
+}
+
 /// Scrollable area with bidirectional support and scrollbars.
 ///
 /// It renders all of its children and scrolls over them, which makes it a good fit for small or
@@ -66,6 +79,8 @@ pub struct ScrollView {
     /// Bingux patch: how far a wheel notch and a touchpad's delta move the content, see
     /// [`ScrollView::wheel_steps`].
     wheel_steps: freya_core::bingux_input::WheelSteps,
+    /// Bingux patch: the timed glide a wheel notch runs, see [`ScrollView::wheel_glide`].
+    wheel_glide: Option<WheelGlide>,
     drag_scrolling: bool,
     on_sized: Option<EventHandler<Event<SizedEventData>>>,
     scrollbar: Callback<ScrollBarContext, Element>,
@@ -102,6 +117,7 @@ impl Default for ScrollView {
             scroll_controller: None,
             invert_scroll_wheel: false,
             wheel_steps: freya_core::bingux_input::WheelSteps::default(),
+            wheel_glide: None,
             drag_scrolling: true,
             on_sized: None,
             scrollbar: ScrollBar::default_renderer(),
@@ -153,6 +169,18 @@ impl ScrollView {
     /// axis (`WheelSteps`). The default is the global `wheel_step()` px a notch and the touchpad's own pixels.
     pub fn wheel_steps(mut self, wheel_steps: freya_core::bingux_input::WheelSteps) -> Self {
         self.wheel_steps = wheel_steps;
+        self
+    }
+
+    /// Bingux patch: makes a wheel notch glide over `duration_ms` along `ease` (progress from 0 to 1 at time 0 to 1) in place of
+    /// the adaptive spring, for a view whose design names a duration and a curve. A new notch restarts the glide from where the
+    /// content is drawn, towards the target the notches so far add up to. A duration of 0 (reduced motion) lands the notch at
+    /// once. A touchpad's pixel delta moves the content as it is.
+    pub fn wheel_glide(mut self, duration_ms: u64, ease: fn(f32) -> f32) -> Self {
+        self.wheel_glide = Some(WheelGlide {
+            ms: duration_ms,
+            ease,
+        });
         self
     }
 
@@ -240,6 +268,7 @@ impl Component for ScrollView {
             ))
         });
         let wheel_steps = self.wheel_steps;
+        let wheel_glide = self.wheel_glide;
         let mut clicking_scrollbar = use_state::<Option<(Axis, f64)>>(|| None);
         let mut size = use_state(SizedEventData::default);
         let mut scroll_controller = self
@@ -384,6 +413,8 @@ impl Component for ScrollView {
                 y_movement,
                 per_detent,
             );
+            // A glide of no duration is a jump: the notch lands at once, with no spring.
+            let animate = animate && wheel_glide.is_none_or(|glide| glide.ms > 0);
             if std::env::var_os("BINGUX_SCROLL_DEBUG").is_some() {
                 eprintln!(
                     "[scroll] t={:.0}ms wheel src={:?} dy={:.1} rendered_y={:.1} target_y={:.1}",
@@ -423,8 +454,14 @@ impl Component for ScrollView {
                 size.read().area.height(),
                 base_y,
             );
-            let moved_y = scroll_controller
-                .scroll_to_y(scroll_position_y)
+            let changed_y = match wheel_glide {
+                // A notch glides along the view's own curve, restarting from where the content is drawn.
+                Some(glide) if animate => {
+                    scroll_controller.glide_to_y(scroll_position_y, glide.ms, glide.ease)
+                }
+                _ => scroll_controller.scroll_to_y(scroll_position_y),
+            };
+            let moved_y = changed_y
                 .then(|| {
                     e.stop_propagation();
                 })
