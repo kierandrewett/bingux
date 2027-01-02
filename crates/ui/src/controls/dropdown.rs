@@ -774,7 +774,6 @@ fn option_icon(icon: OptionIcon, colour: Color, tokens: Tokens) -> Element {
 mod geometry_tests {
     use std::time::Duration;
 
-    use freya::prelude::*;
     use freya_core::elements::image::Image;
     use torin::prelude::Area;
 

@@ -7,8 +7,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::kiosk::{LEAD_LINE_HEIGHT, TITLE_LINE_HEIGHT};
 use super::*;
 use crate::component::ComponentName;
+use crate::line_height::{natural_ascent, natural_line, skia_lift};
 use crate::style::desktop::DeskMotion;
 
 /// The size of the display of a specimen: a laptop's.
@@ -96,6 +98,11 @@ fn the_wide_card_has_the_geometry_of_the_qml() {
     assert_eq!(big.pad(), 58.0);
     assert_eq!(big.footer(), 66.0);
     assert_eq!(big.origin(), (105.0, 75.0));
+    // The header: the title's natural line (62 px at 51 px, 48 at 39) times 1.05, the gap of 21, the lead's (32 at 26 px) times 1.25.
+    assert!((big.header(false, 0) - 65.1).abs() < 1e-3);
+    assert!((big.header(false, 1) - 126.1).abs() < 1e-3);
+    assert!((big.header(false, 3) - 206.1).abs() < 1e-3);
+    assert!((big.header(true, 1) - 111.4).abs() < 1e-3);
     // 1280 by 800: 90% of the width wins, and the scale is 1.08.
     let small = KioskMetrics::wide(DISPLAY, BAR);
     assert_eq!(small.frame(), (1152.0, 648.0));
@@ -189,12 +196,91 @@ fn the_wide_card_puts_its_parts_where_the_qml_does() {
             "the back button is round(40 x 1.08) square at the top left: {back:?}"
         );
         let title = area_of(&tree, None, Some("Welcome to Bingux"));
-        let expected_top = y + pad + (metrics.inner().1 * 0.2).round();
+        // Qt's text top is at 20% of the inner height; the paragraph is drawn `skia_lift` higher (`px_qml_paragraph`).
+        let lift = skia_lift(
+            (34.0 * metrics.ui_scale()).round(),
+            TITLE_LINE_HEIGHT,
+            false,
+        );
+        let expected_top = y + pad + (metrics.inner().1 * 0.2).round() - lift;
         assert!(
             (title.min_y() - expected_top).abs() < 1.5 && (title.min_x() - (x + pad)).abs() < 0.5,
             "the title starts at 20% of the inner height: {title:?} against {expected_top}"
         );
         shot.show("wide");
+    }
+}
+
+fn capitals_card() -> Element {
+    card_for(
+        KioskChrome {
+            title: "HHHH".to_owned(),
+            lead: "HHHH HHHH".to_owned(),
+            ..chrome(false)
+        },
+        true,
+    )
+}
+
+/// `KioskCard.qml:152-180`: the title (`lineHeight: 1.05`) and the lead (`1.25`) are Qt `Text`s, which put a line's baseline one
+/// ascent under the line's top, and the lead's top under the title's line (the natural line times 1.05) and the gap. Read from
+/// the pixels: the bottom of the capitals of a title and a lead of one line each is the baseline.
+#[test]
+fn the_title_and_the_lead_stand_on_the_baselines_qt_gives_them() {
+    let metrics = KioskMetrics::wide(DISPLAY, BAR);
+    let (x, y) = metrics.origin();
+    let pad = metrics.pad();
+    let ui = metrics.ui_scale();
+    let title_px = (34.0 * ui).round();
+    let lead_px = (17.0 * ui).round();
+    let gap = (14.0 * ui).round();
+    let title_top = y + pad + (metrics.inner().1 * 0.2).round();
+    let lead_top = title_top + natural_line(title_px, false) * TITLE_LINE_HEIGHT + gap;
+    let (left, right) = (x + pad, x + pad + metrics.left_width());
+    for (scheme, flat, scale) in [
+        (Scheme::PreferDark, true, 1.0),
+        (Scheme::PreferDark, false, 1.0),
+        (Scheme::PreferDark, true, 2.0),
+    ] {
+        let mut shot = render_lock_bare(
+            "kiosk-baselines",
+            capitals_card,
+            DISPLAY,
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let mut baseline = |paint: DeskPaint, top: f32, bottom: f32| {
+            shot.bounds(paint.color(&tokens), 10, (left, top, right, bottom))
+                .expect("the capitals have ink")
+                .3
+        };
+        let title = baseline(DeskPaint::Text, title_top - 8.0, title_top + 44.0);
+        let lead = baseline(DeskPaint::Muted, lead_top - 8.0, lead_top + 30.0);
+        let wanted = title_top + natural_ascent(title_px, false);
+        assert!(
+            (title - wanted).abs() < 1.5,
+            "{scale}x, flat {flat}: the title stands on {title}, Qt's baseline is {wanted}"
+        );
+        let wanted = lead_top + natural_ascent(lead_px, false);
+        assert!(
+            (lead - wanted).abs() < 1.5,
+            "{scale}x, flat {flat}: the lead stands on {lead}, Qt's baseline is {wanted}"
+        );
+        // The header of one title line and one lead line is as tall as `header` says, which is what the Time zone page sizes
+        // itself by before the card has laid it out: from the top of the title's text to the bottom of the lead's.
+        let tree = shot.tree();
+        let title_box = area_of(&tree, None, Some("HHHH"));
+        let lead_box = area_of(&tree, None, Some("HHHH HHHH"));
+        let lifted = |px: f32, multiple: f32| skia_lift(px, multiple, false);
+        let header = (lead_box.max_y() + lifted(lead_px, LEAD_LINE_HEIGHT))
+            - (title_box.min_y() + lifted(title_px, TITLE_LINE_HEIGHT));
+        assert!(
+            (header - metrics.header(false, 1)).abs() < 1.0,
+            "{scale}x, flat {flat}: the header is {header} high, `header` says {}",
+            metrics.header(false, 1)
+        );
     }
 }
 
@@ -215,8 +301,14 @@ fn a_full_body_card_runs_its_title_across_the_top_past_the_back_button() {
     let pad = metrics.pad();
     let title = area_of(&tree, None, Some("Welcome to Bingux"));
     let indent = (44.0 * metrics.ui_scale()).round();
+    let lift = skia_lift(
+        (26.0 * metrics.ui_scale()).round(),
+        TITLE_LINE_HEIGHT,
+        false,
+    );
     assert!(
-        (title.min_x() - (x + pad + indent)).abs() < 0.5 && (title.min_y() - (y + pad)).abs() < 1.5,
+        (title.min_x() - (x + pad + indent)).abs() < 0.5
+            && (title.min_y() - (y + pad - lift)).abs() < 1.5,
         "the title is at the top, indented: {title:?}"
     );
     shot.show("full");
@@ -524,7 +616,6 @@ fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
         false,
     );
     assert_near("the first page", shot.at(100.0, 60.0), red, 2);
-    shot.shot.use_manual_time();
     shot.shot.click(20.0, 175.0);
     // The frames are 16 ms each: frame `n` is the picture after `n + 1` of them.
     let frames: Vec<Color> = (0..16)
@@ -617,6 +708,101 @@ fn a_notice_is_a_tinted_box_with_an_edge_of_its_tone() {
             8,
         );
         shot.show("danger");
+    }
+}
+
+fn pill_rows() -> Element {
+    rect()
+        .width(Size::px(520.0))
+        .direction(Direction::Vertical)
+        .spacing(8.0)
+        .child(kiosk_badge("Selected", 1.5))
+        .child(kiosk_chip("sda2  ntfs  200 GiB  Windows 11", 1.5))
+        .child(
+            kiosk_chip("free 150 GiB", 1.5)
+                .tone(KioskTone::Muted)
+                .outlined(),
+        )
+        .into_element()
+}
+
+/// `selectedPill` and the chips of `InstallerDiskPage.qml`: a badge is 28 high and a chip 26 (times the scale), each as wide as its
+/// word and the inset at both sides (10 for the badge, 8 for a chip) and never a dot with the word cut off; the badge is the accent,
+/// a chip the white at 0.10, and an outlined chip has no fill and an edge of the white at 0.30.
+#[test]
+fn a_badge_and_a_chip_are_as_wide_as_their_words() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "kiosk-pills",
+            pill_rows,
+            (560.0, 200.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tokens = shot.tokens();
+        let tree = shot.tree();
+        let pills: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("KioskPill"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(pills.len(), 3, "a badge and two chips:\n{}", tree.outline());
+        let ui: f32 = 1.5;
+        for (pill, text, height, inset) in [
+            (pills[0], "Selected", 28.0_f32, 10.0_f32),
+            (pills[1], "sda2  ntfs  200 GiB  Windows 11", 26.0, 8.0),
+            (pills[2], "free 150 GiB", 26.0, 8.0),
+        ] {
+            let words = area_of(&tree, None, Some(text));
+            assert!(
+                (pill.height() - (height * ui).round()).abs() < 0.5,
+                "{text:?}: round({height} x {ui}) high: {pill:?}"
+            );
+            assert!(
+                words.width() > 20.0,
+                "{text:?}: the word has its room: {words:?}"
+            );
+            assert!(
+                (pill.width() - words.width() - 2.0 * (inset * ui).round()).abs() < 2.0,
+                "{text:?}: as wide as the word and {inset} x {ui} at each side: {pill:?} {words:?}"
+            );
+            assert!(
+                words.min_x() >= pill.min_x() && words.max_x() <= pill.max_x() + 0.5,
+                "{text:?}: the word is inside the pill: {words:?} {pill:?}"
+            );
+        }
+        let stage = DeskPaint::Stage.color(&tokens);
+        let accent = Paint::Accent.color(&tokens);
+        let badge = shot.at(
+            pills[0].min_x() + 6.0,
+            pills[0].min_y() + pills[0].height() / 2.0,
+        );
+        assert_near("the badge", badge, accent, 6);
+        let chip = shot.at(
+            pills[1].min_x() + 6.0,
+            pills[1].min_y() + pills[1].height() / 2.0,
+        );
+        assert_near("a chip", chip, over(white_at(0.10), stage), 4);
+        let open = shot.at(
+            pills[2].min_x() + 6.0,
+            pills[2].min_y() + pills[2].height() / 2.0,
+        );
+        assert_near("an outlined chip has no fill", open, stage, 4);
+        // The 1 px line is the white at 0.30 over the stage: it is found in the strip along the chip's top, above its text.
+        let edge = shot.bounds(
+            over(white_at(0.30), stage),
+            14,
+            (
+                pills[2].min_x() - 1.0,
+                pills[2].min_y() - 1.0,
+                pills[2].max_x() + 1.0,
+                pills[2].min_y() + 2.0,
+            ),
+        );
+        assert!(edge.is_some(), "an outlined chip has an edge");
+        shot.show("pills");
     }
 }
 

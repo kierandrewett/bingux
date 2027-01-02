@@ -93,7 +93,7 @@ work belongs in Git history and does not stay here as a second changelog.
       busy socket and Gnoblin shows "bingux-statusd exited with status 1"). Checked
       in the booted ISO by replacing the file and restarting the compositor: the
       installer card paints, with no error panel. Test:
-      `tests/installer-gnoblin-config.py` (Gnoblin's own loader).
+      `tests/desktop/session/test_installer.py` (`gnoblinctl config validate`).
 - [ ] Gnoblin (owner): a fallback configuration leaves the screen black. With the
       broken config the compositor paints two frames and stops: last
       `BACKEND: Unclipped stage paint` at 02:15:34.468, page flip presented at
@@ -204,8 +204,8 @@ work belongs in Git history and does not stay here as a second changelog.
 - [ ] The installer's first frame is the bright, unblurred gradient for about 0.1 s
       (frame mean 53.7, then 37.9) before the dimmed background; seen on every
       installer start.
-      installer.lua now names the packaged blurred wallpaper before the drop-ins load
-      (not yet seen in a boot; `tests/installer-gnoblin-config.py` did not build its probe
+      installer.kdl now names the packaged blurred wallpaper before the drop-ins load
+      (not yet seen in a boot; the removed Lua loader test did not build its probe
       against the current Gnoblin build tree). Verify on the next ISO.
       ISO rebuilt with 6a9ecd7: `tests/distro-boot.py` passes (boot menu 6.3 s, installer
       interactive 52.4 s, live desktop bar 56.2 s after Try). The first-frame brightness

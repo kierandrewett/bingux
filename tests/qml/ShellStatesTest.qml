@@ -4,8 +4,8 @@ import Quickshell
 
 // A gallery of the shared shell states for a human to look at, run under a
 // compositor: tests/qml/run.sh ShellStatesTest.qml. It draws StateMessage,
-// ShellNotice, ShellDialogCard, SessionRow, ControlSwitch, ActionButton tones,
-// SessionSlider and the period picker, and prints SHELL_STATES_DONE.
+// ShellDialogCard, ControlSwitch, ActionButton tones and the period picker,
+// and prints SHELL_STATES_DONE.
 ShellRoot {
     FloatingWindow {
         implicitWidth: 1280
@@ -75,26 +75,6 @@ ShellRoot {
                     anchors.fill: parent
                     anchors.margins: 12
                     spacing: 8
-                    ShellNotice {
-                        tone: "danger"
-                        title: "This erases data"
-                        body: "Installing erases /dev/vda completely."
-                    }
-                    ShellNotice {
-                        tone: "warning"
-                        title: "Check the cable"
-                        body: "The display is not connected."
-                    }
-                    ShellNotice {
-                        tone: "info"
-                        title: "Existing data is kept"
-                        body: "Install into the free space."
-                    }
-                    ShellNotice {
-                        tone: "success"
-                        title: "Saved"
-                        body: "Log saved to /tmp/x.log"
-                    }
                     Row {
                         spacing: 12
                         ControlSwitch {
@@ -122,13 +102,6 @@ ShellRoot {
                             tone: "danger"
                         }
                     }
-                    SessionSlider {
-                        Layout.fillWidth: true
-                        value: 0.4
-                        fillColor: Theme.accent
-                        caption: "New size"
-                        valueText: "40 GiB"
-                    }
                     ControlRow {
                         Layout.fillWidth: true
                         title: "Shut Down"
@@ -139,39 +112,6 @@ ShellRoot {
                         Layout.fillWidth: true
                         title: "Cancel"
                         iconName: "window-close-symbolic"
-                    }
-                }
-            }
-            Rectangle {
-                width: 300
-                height: 560
-                radius: 16
-                color: "#3a4a6a"
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 12
-                    spacing: 4
-                    SessionRow {
-                        Layout.fillWidth: true
-                        text: "Rest"
-                    }
-                    SessionRow {
-                        Layout.fillWidth: true
-                        text: "Selected"
-                        selected: true
-                        ticked: true
-                    }
-                    SessionRow {
-                        Layout.fillWidth: true
-                        text: "Restart"
-                        iconName: "system-reboot-symbolic"
-                        destructive: true
-                    }
-                    SessionRow {
-                        id: focused
-                        Layout.fillWidth: true
-                        text: "Focused"
-                        Component.onCompleted: forceActiveFocus(Qt.TabFocusReason)
                     }
                 }
             }

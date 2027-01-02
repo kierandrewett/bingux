@@ -1,6 +1,6 @@
 # bingux-installer
 
-Disk installer backend for the Bingux OS live ISO. Two console scripts:
+Disk installer for the Bingux OS live ISO: the backend, and the wizard that drives it. The backend is two console scripts:
 
 - `bingux-installer-daemon`: root daemon, socket-activated on `/run/bingux-installer.sock`.
 - `bingux-installer`: client CLI (`probe`, `version`, `install --plan FILE|-`, `cancel`).
@@ -9,16 +9,25 @@ Disk installer backend for the Bingux OS live ISO. Two console scripts:
 
 The live image's greetd `initial_session` runs `bingux-live-session` as the
 `live` account, so it boots straight into the installer. The session loop runs one
-Gnoblin compositor at a time: the installer (`gnoblin/installer.lua`, which
-autostarts `bingux-installer-ui`) or the normal live desktop.
+Gnoblin compositor at a time: the installer (`gnoblin/installer.kdl`) or the
+normal live desktop.
 
 - `bingux-live-switch installer` opens the installer. `bingux-live-switch live`
   is "Try Bingux": it stops the installer and opens the live desktop.
 - The desktop entry `bingux-install-live` runs `bingux-live-switch installer`.
 - Exiting the compositor with no pending switch ends the login, and greetd shows
   the greeter as usual.
-- `bingux-installer-ui` runs `InstallerShell.qml` from `/usr/lib/bingux/bingux-installer.sxa`,
-  packed by `scripts/pack-shell.py` from `shell/bingux` with `installer/shell` overlaid.
+
+The wizard is the Gnoblin plugin `shell/plugins/installer` (`libbingux_shell_installer.so`).
+`installer.kdl` loads it with the wallpaper and the top bar, and names the daemon's
+socket; `gnoblinctl config validate` checks the file. The plugin draws one card on
+the primary output and talks to the daemon on a worker thread, one request per
+connection: `probe` at the start and each time the Disk page opens, `install` with
+the plan, and `cancel` on a connection of its own. `nmcli`, `bingux-live-switch` and
+`systemctl reboot` run as child processes. Its pages, geometry, motion and the
+differences from the Quickshell installer it replaced are in
+`design/surfaces/installer.md`; the pages as the user sees them are in
+`docs/installer.md`.
 
 `tests/live-session.test.py` runs the loop and switch against a fake compositor.
 
@@ -114,8 +123,8 @@ Probe result data (protocol 1; the fields below are additive, so a client that i
 - `disks[].partitions`: each entry `{"path","fstype","label","size_bytes","mountpoint","used_bytes","free_bytes","os","shrinkable","min_bytes"}`. `label` is the filesystem label or `null`. `used_bytes` and `free_bytes` are the filesystem usage or `null`. `os` is the OS name found on the filesystem (as `other_os`) or `null`. `shrinkable` is `true` when the installer can shrink the filesystem for `alongside`; `min_bytes` is then the smallest size it can shrink to, otherwise `null`. A value the probe cannot read is `null`; it is never guessed.
 - `capabilities`: what this installer build implements end to end, matching the Status section. A choice is listed only when its install is implemented and covered by the install matrix. Shape: `{"storage_modes":["erase","free_space","alongside","manual"],"filesystems":["ext4","btrfs","xfs"],"swap":["none","zram","file","partition"],"encryption":{"uefi":true,"bios":true},"dual_boot":false}`. The UI offers a choice only when it is listed. When `capabilities` is missing, the UI assumes exactly that Shape, so an older daemon still gets the Status list.
 
-Install phases, in order: `validate`, `preflight`, `partition` (the commit point, the first destructive write), `mount`, `copy`, `strip`, `configure`, `bootloader`, `finish`.
-Cancel is honoured only before the commit point. Only one install runs at a time.
+Install phases, in order: `validate`, `preflight`, `commit` (sent just before the commit point, so a client stops offering Cancel), `shrink` (only for `alongside`), `partition` (the first destructive write unless a shrink came first), `mount`, `copy`, `strip`, `configure`, `bootloader`, `finish`.
+Cancel is honoured only before the commit point; one that arrives after the `commit` event but before the point is still honoured. Only one install runs at a time.
 
 Install result data: `{"disk":...,"firmware":...,"filesystem":...}`. The daemon never reboots.
 

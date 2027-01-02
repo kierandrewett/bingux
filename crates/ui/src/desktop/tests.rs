@@ -28,6 +28,7 @@ mod greeter_tests;
 
 #[path = "emoji_tests.rs"]
 mod emoji_tests;
+
 #[path = "kiosk_tests.rs"]
 mod kiosk_tests;
 

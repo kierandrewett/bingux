@@ -1,7 +1,8 @@
-//! The pieces a kiosk page is made of, beside the card of [`super::kiosk`]: wrapped body text, a boxed notice, a large choice row,
-//! a labelled switch, a pill text field with its caption and message, a scrolling body with a fade and a bar, and a log.
-//! `InstallerText.qml`, `InstallerNotice.qml` (`ShellNotice.qml`), `InstallerOption.qml` (`SessionRow.qml`),
-//! `InstallerSwitchRow.qml`, `InstallerField.qml`, `InstallerScroll.qml` and `InstallerLog.qml`.
+//! The pieces a kiosk page is made of, beside the card of [`super::kiosk`]: wrapped body text, a boxed notice, a pill (the badge of a
+//! chosen card, the chips of what it holds), a large choice row, a labelled switch, a pill text field with its caption and message, a
+//! scrolling body with a fade and a bar, and a log. `InstallerText.qml`, `InstallerNotice.qml` (`ShellNotice.qml`), the pills of
+//! `InstallerDiskPage.qml`, `InstallerOption.qml` (`SessionRow.qml`), `InstallerSwitchRow.qml`, `InstallerField.qml`,
+//! `InstallerScroll.qml` and `InstallerLog.qml`.
 //!
 //! Each takes `ui`, the scale of the card it sits on ([`KioskMetrics::ui_scale`](super::KioskMetrics::ui_scale)): every size
 //! below is `round(px * ui)`, so the pieces grow with the card as the QML's do. They are general: a first-run setup or a login
@@ -21,11 +22,12 @@ use crate::controls::press::use_press;
 use crate::motion::use_tween_with;
 use crate::style::desktop::{
     CLEAR, DESK_TEXT, DeskMotion, clipped, filled_round, inner_ring, outlined_frame, px_inherit,
-    px_label, px_paragraph, white,
+    px_label, px_paragraph, px_qml_paragraph, white,
 };
 use crate::style::*;
 use crate::surface::{is_activation_key, use_tokens};
 use crate::theme::Tokens;
+use crate::typography::Leading;
 
 fn scaled(px: f32, ui: f32) -> f32 {
     (px * ui).round()
@@ -72,7 +74,6 @@ pub fn kiosk_text(text: impl Into<String>, ui: f32) -> KioskText {
         fit: false,
         centre: false,
         mono: false,
-        leading: 1.21,
     }
 }
 
@@ -88,7 +89,6 @@ pub struct KioskText {
     fit: bool,
     centre: bool,
     mono: bool,
-    leading: f32,
 }
 
 impl KioskText {
@@ -130,12 +130,6 @@ impl KioskText {
         self.mono = true;
         self
     }
-
-    /// The line height as a multiple of the size.
-    pub fn leading(mut self, leading: f32) -> Self {
-        self.leading = leading;
-        self
-    }
 }
 
 impl Component for KioskText {
@@ -159,8 +153,14 @@ impl Component for KioskText {
                 label.width(Size::fill()).into_element()
             }
         } else {
-            let paragraph =
-                px_paragraph(style, &tokens, self.text.clone(), px, self.leading, colour);
+            let paragraph = px_paragraph(
+                style,
+                &tokens,
+                self.text.clone(),
+                px,
+                Leading::NATURAL,
+                colour,
+            );
             let paragraph = if self.centre {
                 paragraph.text_align(TextAlign::Center)
             } else {
@@ -236,13 +236,14 @@ impl Component for KioskNotice {
                 &tokens,
                 self.title.clone(),
                 scaled(18.0, ui),
-                1.21,
+                Leading::NATURAL,
                 colour,
             )
             .width(Size::fill())
         });
+        // `ShellNotice.qml:74`: the body has `lineHeight: 1.2`.
         let body = (!self.body.is_empty()).then(|| {
-            px_paragraph(
+            px_qml_paragraph(
                 DESK_TEXT,
                 &tokens,
                 self.body.clone(),
@@ -250,7 +251,6 @@ impl Component for KioskNotice {
                 1.2,
                 DeskPaint::Text.color(&tokens),
             )
-            .width(Size::fill())
         });
         let text = rect()
             .width(Size::flex(1.0))
@@ -291,6 +291,112 @@ impl Component for KioskNotice {
                 _ => AccessibilityRole::Label,
             })
             .a11y_alt(spoken)
+    }
+}
+
+// ---- Pill ----------------------------------------------------------------------------------------------------------------
+
+/// The accent badge of a chosen card (`selectedPill` of `InstallerDiskPage.qml`): 28 px high at scale 1, as wide as its word and
+/// 10 px at each side, the word white, 14 px, semibold, on the accent. A card puts it at the trailing end of its title row.
+pub fn kiosk_badge(text: impl Into<String>, ui: f32) -> KioskPill {
+    KioskPill {
+        text: text.into(),
+        ui,
+        look: PillLook::Badge,
+        tone: KioskTone::Text,
+        outlined: false,
+    }
+}
+
+/// A chip: what a card holds, as a rounded label (the partition chips of `InstallerDiskPage.qml`): 26 px high at scale 1, as wide as
+/// its text and 8 px at each side, 14 px, on the white at 0.10 or, [outlined](KioskPill::outlined), on nothing with a 1 px edge of
+/// the white at 0.30.
+pub fn kiosk_chip(text: impl Into<String>, ui: f32) -> KioskPill {
+    KioskPill {
+        text: text.into(),
+        ui,
+        look: PillLook::Chip,
+        tone: KioskTone::Text,
+        outlined: false,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PillLook {
+    Badge,
+    Chip,
+}
+
+/// See [`kiosk_badge`] and [`kiosk_chip`].
+#[derive(PartialEq)]
+pub struct KioskPill {
+    text: String,
+    ui: f32,
+    look: PillLook,
+    tone: KioskTone,
+    outlined: bool,
+}
+
+impl KioskPill {
+    /// The colour of a chip's text (the text colour unless this says otherwise); a badge's word is always white.
+    pub fn tone(mut self, tone: KioskTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// A chip with an edge and no fill: what a card does not hold yet, such as its free space.
+    pub fn outlined(mut self) -> Self {
+        self.outlined = true;
+        self
+    }
+}
+
+impl Component for KioskPill {
+    fn render(&self) -> impl IntoElement {
+        let tokens = use_tokens();
+        let ui = self.ui;
+        let badge = self.look == PillLook::Badge;
+        let height = scaled(if badge { 28.0 } else { 26.0 }, ui);
+        let inset = scaled(if badge { 10.0 } else { 8.0 }, ui);
+        let label = px_label(
+            if badge {
+                DESK_TEXT.semibold()
+            } else {
+                DESK_TEXT
+            },
+            &tokens,
+            self.text.clone(),
+            scaled(14.0, ui),
+            if badge {
+                white(1.0)
+            } else {
+                self.tone.colour(&tokens)
+            },
+        )
+        .max_lines(1);
+        let frame = rect()
+            .height(Size::px(height))
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    justify(Align::Center),
+                    px(Space::new(inset, inset)),
+                ],
+            )
+            .child(label);
+        let frame = if badge {
+            filled_round(frame, height / 2.0, Paint::Accent.color(&tokens))
+        } else if self.outlined {
+            outlined_frame(frame, height / 2.0, white(0.30), None)
+        } else {
+            filled_round(frame, height / 2.0, white(0.10))
+        };
+        frame
+            .component("KioskPill")
+            .a11y_role(AccessibilityRole::Label)
+            .a11y_alt(self.text.clone())
     }
 }
 
@@ -338,13 +444,13 @@ pub struct KioskOption {
     exact_height: Option<f32>,
     label_px: f32,
     inset: f32,
-    leading: Option<Leading>,
+    leading: Option<RowLeading>,
     on_press: EventHandler<()>,
 }
 
 /// What stands before a row's label (`SessionRow.qml:63-83`): an account's picture or a symbol in a disc.
 #[derive(PartialEq)]
-enum Leading {
+enum RowLeading {
     Avatar {
         name: String,
         picture: Option<PathBuf>,
@@ -390,7 +496,7 @@ impl KioskOption {
 
     /// An account's round picture (a monogram where it has none), 24 px, before the label.
     pub fn avatar(mut self, name: impl Into<String>, picture: Option<PathBuf>) -> Self {
-        self.leading = Some(Leading::Avatar {
+        self.leading = Some(RowLeading::Avatar {
             name: name.into(),
             picture,
         });
@@ -399,7 +505,7 @@ impl KioskOption {
 
     /// A symbol in a 24 px disc of white at 0.16 before the label.
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
-        self.leading = Some(Leading::Icon(icon.into()));
+        self.leading = Some(RowLeading::Icon(icon.into()));
         self
     }
 
@@ -501,10 +607,10 @@ impl Component for KioskOption {
         });
         // The avatar or the symbol before the label: 24 px, 10 px from the text (`SessionRow.qml:58-83`).
         let leading = self.leading.as_ref().map(|leading| match leading {
-            Leading::Avatar { name, picture } => session_avatar(name.clone(), picture.clone())
+            RowLeading::Avatar { name, picture } => session_avatar(name.clone(), picture.clone())
                 .size(LEADING)
                 .into_element(),
-            Leading::Icon(name) => filled_round(
+            RowLeading::Icon(name) => filled_round(
                 rect()
                     // ui-lint: allow(the symbol's disc is 24 px, SessionRow.qml:70-76)
                     .width(Size::px(LEADING))
@@ -658,7 +764,7 @@ impl Component for KioskSwitchRow {
                         &tokens,
                         self.label.clone(),
                         scaled(18.0, ui),
-                        1.21,
+                        Leading::NATURAL,
                         ink,
                     )
                     .width(Size::fill()),
@@ -676,7 +782,7 @@ impl Component for KioskSwitchRow {
                     &tokens,
                     self.note.clone(),
                     scaled(15.0, ui),
-                    1.21,
+                    Leading::NATURAL,
                     DeskPaint::Muted.color(&tokens),
                 )
                 .width(Size::fill())
@@ -970,7 +1076,7 @@ impl Component for KioskField {
                 &tokens,
                 self.message.clone(),
                 scaled(15.0, ui),
-                1.21,
+                Leading::NATURAL,
                 if self.invalid {
                     DeskPaint::Danger.color(&tokens)
                 } else {

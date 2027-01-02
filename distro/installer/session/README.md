@@ -33,7 +33,7 @@ The loop starts the compositor again (three tries in all) when it:
 The second try starts in 2 to 3 s (measured in a booted ISO under load). The last try is
 never stopped by the watch. A clean exit (status 0, for example a logout) and an
 exit after the start window are not restarted. `bingux-live-switch` resets the count.
-A real error in `installer.lua` also writes the `defaults` note, so it costs three
+A real error in `installer.kdl` also writes the `defaults` note, so it costs three
 tries before the error panel stays.
 
 Settings (whole seconds; for tests and support work): `BINGUX_LIVE_MAX_ATTEMPTS` (3),
