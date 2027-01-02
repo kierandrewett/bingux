@@ -3,9 +3,10 @@
 The wizard the live image boots into. It collects the language, keyboard, network, time zone, computer name, disk and layout,
 storage options and the first account, shows a summary, and drives `bingux-installer-daemon` to install. It is the native Gnoblin
 plugin `shell/plugins/installer` (a library the compositor loads), and it replaces `distro/installer/shell/*.qml` of the Quickshell
-shell. File and line numbers below are from that QML at the commit before its removal; `IS` is `InstallerShell.qml`, `IW`
+shell. File and line numbers below are from that QML at the commit before its removal (the installer's own files, and with them
+the `Kiosk*.qml` files of `shell/bingux` that only the greeter and the installer used); `IS` is `InstallerShell.qml`, `IW`
 `InstallerWizard.qml`, `ST` `InstallerState.qml`, `SC` `InstallerSchema.js`, `IC` `InstallerClient.qml`, `ISc`
-`InstallerScroll.qml`, `KS`, `KC`, `KP` and `KPS` the `Kiosk*.qml` files of `shell/bingux`, and the pages are `Installer<Name>Page.qml`.
+`InstallerScroll.qml`, `KS`, `KC`, `KP` and `KPS` the `Kiosk*.qml` files, and the pages are `Installer<Name>Page.qml`.
 
 ## Why it is a plugin, and what stays a program
 

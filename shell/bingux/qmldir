@@ -53,7 +53,6 @@ PopupScroll 1.0 PopupScroll.qml
 ShellPopup 1.0 ShellPopup.qml
 ShellDialog 1.0 ShellDialog.qml
 ShellDialogCard 1.0 ShellDialogCard.qml
-ShellNotice 1.0 ShellNotice.qml
 StateMessage 1.0 StateMessage.qml
 SymbolicIcon 1.0 SymbolicIcon.qml
 SystemIndicators 1.0 SystemIndicators.qml
@@ -150,16 +149,7 @@ singleton BinguxPreferences 1.0 BinguxPreferences.qml
 singleton CompositorEnvironment 1.0 CompositorEnvironment.qml
 singleton SessionContext 1.0 SessionContext.qml
 singleton SessionServices 1.0 SessionServices.qml
-KioskScreen 1.0 KioskScreen.qml
-KioskCard 1.0 KioskCard.qml
-KioskPage 1.0 KioskPage.qml
-KioskPageStack 1.0 KioskPageStack.qml
-SessionLink 1.0 SessionLink.qml
-SessionGlass 1.0 SessionGlass.qml
-SessionRow 1.0 SessionRow.qml
-SessionShadow 1.0 SessionShadow.qml
 StatusBar 1.0 StatusBar.qml
-SessionSlider 1.0 SessionSlider.qml
 NotesSlashMenu 1.0 NotesSlashMenu.qml
 
 

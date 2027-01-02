@@ -2,9 +2,7 @@
 """Check that every QML directory has a complete, accurate qmldir.
 
 For each tree (default: shell/bingux; a tree relative to the repo, or an absolute
-directory such as the merged tree from scripts/pack-shell.py --tree-out, with
---entry for any extra entry file that tree's archive manifest names) and each
-directory under it that contains .qml files:
+directory) and each directory under it that contains .qml files:
 
 - the directory has a qmldir;
 - every .qml file is listed, unless it is a scripts/pack-shell.py ENTRIES entry
@@ -185,14 +183,13 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("trees", nargs="*", help="QML trees to check (default: shell/bingux)")
-    parser.add_argument("--entry", action="append", default=[], help="extra entry file name, e.g. InstallerShell.qml")
     parser.add_argument("--committed", action="store_true", help="check the HEAD tree, not the working tree")
     parser.add_argument("--self-test", action="store_true", help="prove the checks fail on deliberate breaks")
     arguments = parser.parse_args()
     if arguments.self_test:
         self_test()
         return
-    entries = entry_files(REPO) | set(arguments.entry)
+    entries = entry_files(REPO)
     pairs = targets(arguments.trees)
     if arguments.committed:
         if any(root != REPO for root, _ in pairs):
