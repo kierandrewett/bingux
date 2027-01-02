@@ -524,7 +524,6 @@ fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
         false,
     );
     assert_near("the first page", shot.at(100.0, 60.0), red, 2);
-    shot.shot.use_manual_time();
     shot.shot.click(20.0, 175.0);
     // The frames are 16 ms each: frame `n` is the picture after `n + 1` of them.
     let frames: Vec<Color> = (0..16)
