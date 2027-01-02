@@ -5,7 +5,7 @@ It is the login screen and the lock screen in one. It is the port of the Quicksh
 `BsmGreeterScreen.qml` and the `auth/` pieces it used), which is gone from the tree: the file and line numbers cited below are
 those of the QML at the last commit that had it (`git log --diff-filter=D -- shell/bingux/BsmGreeterShell.qml`).
 
-The greeter that greetd starts on an image without bsm is a separate surface and is not covered here.
+The greeter that greetd starts on an image without bsm is a separate surface: the `greetd-greeter` plugin (`design/surfaces/greetd-greeter.md`).
 
 ## Why the greeter is a program
 

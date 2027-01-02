@@ -4,13 +4,13 @@
 //   bingux-shell -p FILE.qml ...      (plain Quickshell, for tests and tools)
 //   bingux-shell --shell-dir [--archive FILE]   (print the unpacked shell path)
 //
-// MODE selects which Bingux shell to start: desktop, greeter, popouts,
+// MODE selects which Bingux shell to start: desktop, popouts,
 // wallpaper, search, switcher. (The lock screen is not one: it is
 // `bingux-lock`, a program of its own, shell/lock.) The QML for every mode comes
 // from the packed shell archive next to the binary's install prefix, unpacked
 // into the user's cache on first use; --source runs it from a checkout
 // instead. The binary also answers to its old names (bingux,
-// bingux-greeter, ...) through argv[0], so greetd, systemd units and user
+// bingux-popouts, ...) through argv[0], so systemd units and user
 // configurations written for the wrappers keep working.
 //
 // The environment the wrappers used to set is set here: the Bingux QML

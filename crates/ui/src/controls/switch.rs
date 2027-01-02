@@ -205,7 +205,15 @@ impl Component for Switch {
                         }
                     })
                     .on_key_down(move |event: Event<KeyboardEventData>| {
-                        if is_activation_key(&event.key) {
+                        // `ControlSwitch.qml` is a Qt Quick Switch: Space flips it and Return goes on to the page, whose primary
+                        // action it is (the installer's Summary has the consent switch focused after a click). An app's switch
+                        // takes Enter too.
+                        let flips = if desktop {
+                            matches!(&event.key, Key::Character(text) if text == " ")
+                        } else {
+                            is_activation_key(&event.key)
+                        };
+                        if flips {
                             event.stop_propagation();
                             on_toggle.call(!on);
                         }

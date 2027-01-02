@@ -412,7 +412,10 @@ The session log policy (`tests/desktop/bxdesktop/logs.py`) fails a test, through
 switches (`MACHINE_SWITCHES`) and read no page from the disk, so the machine took the time (76 of 78 slow callbacks in three runs of
 one suite on the shared build machine had two or fewer); a watchdog that looked at least every 25 ms and found such a thread asleep
 for 50 ms or more overrides it, because that thread waited. The second: the watchdog looked at least every 25 ms and found the
-thread asleep for less than 50 ms. A watchdog that went longer without a look clears nothing. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
+thread asleep for less than 50 ms. A watchdog that went longer without a look clears nothing. The compositor's own line for a callback that held the thread for over 2 s
+(`the callback post of generation N ran past its 2s budget`, a strike) is `allowed` when the `slow callback` line of that callback,
+a few lines on, shows no sleep by these rules: a callback that spent its 2 s in the run queue was held by the load of the machine,
+and the sleep, if there was one, is already its own finding. `BINGUX_TEST_SLOW_PROGRAMS=name:ms,...` makes the programs it names
 (`fc-list:1500`) wait that long before they run, in every session of the run: a child process that a callback waits for then shows as
 time asleep, whatever the load of the machine. `Session(programs={name: script})` puts a script of a test's own first on the session's
 `PATH`. `Session(dbus_services={name: text})` puts service files in the session bus's own service directory (`/tmp/dbus-services`), so

@@ -265,6 +265,21 @@ pub fn greeter_background_lua(wallpaper: &str) -> String {
     )
 }
 
+/// KDL for the greeter compositor (`gnoblin/greeter.kdl` is included before it): the remembered account's exported wallpaper in
+/// Gnoblin's bundled `wallpaper` plugin, so the login screen's compositor paints it before the greeter plugin has drawn its first
+/// frame, over the colour. With no picture, only the colour.
+pub fn greeter_background_kdl(wallpaper: &str) -> String {
+    let image = if wallpaper.is_empty() || !Path::new(wallpaper).is_file() {
+        String::new()
+    } else {
+        format!(
+            "    image \"{}\"\n",
+            wallpaper.replace('\\', "\\\\").replace('"', "\\\"")
+        )
+    };
+    format!("wallpaper {{\n{image}    colour \"{BACKGROUND_COLOR}\"\n}}\n")
+}
+
 pub fn config_home() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -322,6 +337,24 @@ mod tests {
     }
 
     #[test]
+    fn greeter_background_is_a_wallpaper_block_that_quotes_the_path_and_drops_a_missing_image() {
+        let root = std::env::temp_dir().join(format!("bingux-session-kdl-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let image = root.join("odd \"name\".png");
+        fs::write(&image, b"png").unwrap();
+        let text = greeter_background_kdl(image.to_str().unwrap());
+        assert!(text.starts_with("wallpaper {\n    image \""));
+        assert!(text.contains(&format!("{}/odd \\\"name\\\".png", root.display())));
+        assert!(text.ends_with("    colour \"#161616\"\n}\n"));
+        assert_eq!(
+            greeter_background_kdl("/does/not/exist.png"),
+            "wallpaper {\n    colour \"#161616\"\n}\n"
+        );
+        assert_eq!(greeter_background_kdl(""), greeter_background_kdl("/nope"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn background_dropin_quotes_the_path_and_drops_missing_images() {
         let root =
             std::env::temp_dir().join(format!("bingux-session-dropin-{}", std::process::id()));
@@ -343,7 +376,8 @@ mod tests {
 
     #[test]
     fn handover_image_names_the_twin_the_greeter_shows() {
-        let root = std::env::temp_dir().join(format!("bingux-session-handover-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("bingux-session-handover-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let plain = root.join("wallpaper");
         fs::write(&plain, b"plain").unwrap();
@@ -351,7 +385,10 @@ mod tests {
         let twin = root.join(BLURRED_WALLPAPER_FILE);
         fs::write(&twin, b"blur").unwrap();
         assert_eq!(handover_image(&root), twin.display().to_string());
-        assert_eq!(greeter_image(&plain.display().to_string()), handover_image(&root));
+        assert_eq!(
+            greeter_image(&plain.display().to_string()),
+            handover_image(&root)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -61,6 +61,9 @@ pub const SESSION_CARD_WIDTH: f32 = 480.0;
 const LINK_HEIGHT: f32 = 28.0;
 /// The room a link's label has to itself: 10 px each side (`SessionLink.qml:349`).
 const LINK_PAD: f32 = 20.0;
+/// A link's icon (`Theme.iconSize`) and the gap between the icon and the text (`SessionLink.qml:142, 146`).
+const LINK_ICON: f32 = 16.0;
+const LINK_GAP: f32 = 6.0;
 /// The blink of the caret: a whole period, as Qt's default cursor flash time (`QStyleHints::cursorFlashTime`).
 const CARET_PERIOD_MS: u64 = 1060;
 
@@ -486,11 +489,13 @@ impl Component for SessionAvatar {
 
 // ---- The link ------------------------------------------------------------------------------------------------------------
 
-/// A quiet text button for the lock (`SessionLink.qml`): no surface at rest, a translucent white pill on hover, keyboard
-/// focus and press.
+/// A quiet text button for the lock and the login (`SessionLink.qml`): no surface at rest, a translucent white pill on hover,
+/// keyboard focus and press. It may carry an icon before its text (the login's session link).
 pub fn session_link(text: impl Into<String>, on_press: impl Into<EventHandler<()>>) -> SessionLink {
     SessionLink {
         text: text.into(),
+        icon: None,
+        enabled: true,
         on_press: on_press.into(),
     }
 }
@@ -499,7 +504,23 @@ pub fn session_link(text: impl Into<String>, on_press: impl Into<EventHandler<()
 #[derive(PartialEq)]
 pub struct SessionLink {
     text: String,
+    icon: Option<String>,
+    enabled: bool,
     on_press: EventHandler<()>,
+}
+
+impl SessionLink {
+    /// The icon before the text, by name (`SessionLink.qml:144-151`: 16 px, 6 px from the text).
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// A link that is not enabled takes no press and no keyboard, and looks as it does at rest.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
 }
 
 impl Component for SessionLink {
@@ -511,10 +532,13 @@ impl Component for SessionLink {
         let a11y_id = use_a11y();
         let focus = use_focus(a11y_id);
         let press = use_press();
+        let enabled = self.enabled;
         let on_press = self.on_press.clone();
         let key_press = self.on_press.clone();
-        let focused = focus() == Focus::Keyboard;
-        let fill_colour = if pressing() {
+        let focused = enabled && focus() == Focus::Keyboard;
+        let fill_colour = if !enabled {
+            palette.link_rest
+        } else if pressing() {
             palette.link_pressed
         } else if hovering() || focused {
             palette.link_hover
@@ -524,14 +548,37 @@ impl Component for SessionLink {
         let label = DESK_SMALL
             .label_filled(&tokens, self.text.clone(), palette.ink)
             .max_lines(1);
+        // The icon sits 6 px before the text, in a row that is centred in the face (`SessionLink.qml:140-171`).
+        let icon_room = if self.icon.is_some() {
+            LINK_ICON + LINK_GAP
+        } else {
+            0.0
+        };
+        let content = rect()
+            .tw(
+                &tokens,
+                &[
+                    flex_row(),
+                    items(Align::Center),
+                    gap(Space::new(LINK_GAP, LINK_GAP)),
+                ],
+            )
+            .maybe_child(self.icon.as_ref().map(|name| {
+                symbolic_icon(name.clone())
+                    .size(IconSize::Control)
+                    .colour(palette.ink)
+            }))
+            .child(label);
         let face = rect()
-            .width(Size::px(text_width(&self.text, DESK_SMALL) + LINK_PAD))
+            .width(Size::px(
+                text_width(&self.text, DESK_SMALL) + LINK_PAD + icon_room,
+            ))
             .height(Size::px(LINK_HEIGHT))
             .tw(
                 &tokens,
                 &[center(), rounded(Radius::Pill), fill(fill_colour)],
             )
-            .child(label);
+            .child(content);
         let face = if focused {
             outlined_frame(face, LINK_HEIGHT / 2.0, palette.link_ring, None)
         } else {
@@ -539,7 +586,8 @@ impl Component for SessionLink {
         };
         face.component("SessionLink")
             .a11y_id(a11y_id)
-            .a11y_focusable(use_enabled(true))
+            .a11y_focusable(use_enabled(enabled))
+            .a11y_enabled(enabled)
             .a11y_role(AccessibilityRole::Button)
             .a11y_alt(self.text.clone())
             .on_pointer_enter(move |_| hovering.set(true))
@@ -559,13 +607,13 @@ impl Component for SessionLink {
             })
             .on_press(move |event: Event<PressEventData>| {
                 event.stop_propagation();
-                if press.tap(&event) {
+                if enabled && press.tap(&event) {
                     on_press.call(());
                 }
             })
             .on_key_down(move |event: Event<KeyboardEventData>| {
                 // `SessionLink.qml` is an `AbstractButton`: Space activates it and Return does not.
-                if matches!(&event.key, Key::Character(text) if text == " ") {
+                if enabled && matches!(&event.key, Key::Character(text) if text == " ") {
                     event.stop_propagation();
                     key_press.call(());
                 }

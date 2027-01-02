@@ -160,10 +160,13 @@ pub fn consume_root_context<T: Clone + 'static>() -> T {
     }
 }
 
+/// Bingux patch: `None` when there is no current context at all (code that runs outside a component, such as a plugin sizing a
+/// popup from the same widths the bar draws), where `with` panicked. A lookup that may fail must not panic for the one case a
+/// caller cannot tell beforehand.
 pub fn try_consume_context_from_scope_id<T: Clone + 'static>(
     scope_id: Option<ScopeId>,
 ) -> Option<T> {
-    CurrentContext::with(|context| {
+    CurrentContext::try_with(|context| {
         let scopes_storages = context.scopes_storages.borrow_mut();
 
         let mut ladder = vec![scope_id.unwrap_or(context.scope_id)];
@@ -182,6 +185,7 @@ pub fn try_consume_context_from_scope_id<T: Clone + 'static>(
 
         None
     })
+    .flatten()
 }
 
 /// Store the given value in this component instance.
