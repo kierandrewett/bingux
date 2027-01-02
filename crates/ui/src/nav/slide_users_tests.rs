@@ -49,6 +49,11 @@ const USERS: &[(&str, &str)] = &[
         "the calendar's month pages: one 240 ms out-cubic move of its own SLIDE_MS, the old page out and the new one in on the \
          same clock; going back a month is going forward mirrored (`the_other_direction_mirrors_it`)",
     ),
+    (
+        "motion/slide_frames.rs",
+        "the same month pages frame by frame on the test clock: the out cubic of `motion/slide.rs` at 1/60 s a frame, and a page \
+         that comes mid-slide is taken on from where it stands",
+    ),
 ];
 
 /// Constant pairs with two values that are meant to differ, and why.

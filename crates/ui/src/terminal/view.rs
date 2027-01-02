@@ -297,7 +297,7 @@ impl Component for TerminalView {
                 _ => TerminalMouseButton::Left,
             };
             let mut state = down_presses.borrow_mut();
-            let now = Instant::now();
+            let now = crate::clock::now();
             let count = match state.last {
                 Some((when, (x, y), count))
                     if now.duration_since(when) < MULTI_CLICK

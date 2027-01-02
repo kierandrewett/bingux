@@ -288,11 +288,9 @@ fn out_cubic(t: f32) -> f32 {
     t * t * t + 1.0
 }
 
-/// A picker on manual time, the choice on the first row, nothing scrolled.
+/// A picker on the test clock, the choice on the first row, nothing scrolled.
 fn on_manual_time() -> Shot {
-    let mut shot = picker(1.0, Scheme::PreferDark, false);
-    shot.shot.use_manual_time();
-    shot
+    picker(1.0, Scheme::PreferDark, false)
 }
 
 /// Draws `frames` frames of 16 ms each and gives how far the content is drawn up after each.
@@ -393,7 +391,6 @@ fn a_key_pressed_mid_glide_carries_on_from_the_screen() {
 #[test]
 fn a_key_jumps_under_reduced_motion() {
     let mut shot = picker(1.0, Scheme::PreferDark, true);
-    shot.shot.use_manual_time();
     let from = drawn_scroll(&mut shot);
     shot.shot.key(Key::Named(NamedKey::PageDown));
     let frames = frames_of_scroll(&mut shot, 2);

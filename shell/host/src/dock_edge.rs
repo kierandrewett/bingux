@@ -40,15 +40,26 @@ pub const DEFAULT_TOP: f64 = 96.0;
 /// Where the dock's top edge is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edge {
-    /// The output the dock is on (its connector); empty before it has one.
+    /// The output the dock is on (its connector); empty before it has one. A dock with no output is not shown, so an edge with
+    /// an empty output is not [`visible`](Self::visible) (see [`Edge::measured`]).
     pub output: String,
     /// Logical pixels from the bottom of the output to the top of the dock's surface (`dockTopFromBottom`).
     pub top: f64,
-    /// Whether the dock is shown (`dock.visible`: its first data is in, and `desktop.dock` is on).
+    /// Whether the dock is shown (`dock.visible`: its first data is in, `desktop.dock` is on, and it is on an output).
     pub visible: bool,
 }
 
 impl Edge {
+    /// The edge of a dock that measured `top`. `shown` is whether its first data is in and `desktop.dock` is on; with no `output`
+    /// yet the dock has nowhere to be, so it is not visible, and a reader that sees a visible edge also sees the output it is on.
+    pub fn measured(output: &str, top: f64, shown: bool) -> Self {
+        Self {
+            output: output.to_owned(),
+            top,
+            visible: shown && !output.is_empty(),
+        }
+    }
+
     /// What a plugin takes while no dock reports (the plugin is not loaded, has not answered yet, or has gone): the QML session
     /// with `desktop.dock` off, the only state the QML had without a dock. There `Dock` is not visible (`shell.qml:1324`,
     /// `dock.startupReady && profileSettings.dockEnabled`), and its `dockTopFromBottom` (`Dock.qml:446`) is still what it is for a
@@ -253,6 +264,21 @@ mod tests {
         assert_eq!(small.card_inset(), 80.0);
         assert_eq!(small.popup_inset(), 104.0);
         assert_eq!(small.search_inset(), 104.0);
+    }
+
+    #[test]
+    fn a_dock_with_no_output_is_not_visible_and_one_on_an_output_names_it() {
+        let before = Edge::measured("", 96.0, true);
+        assert!(!before.visible, "a dock that is on no output is not shown");
+        assert_eq!(before.output, "");
+        assert_eq!(before.search_inset(), 0.0);
+        let on = Edge::measured("DP-1", 96.0, true);
+        assert!(on.visible);
+        assert_eq!(on.output, "DP-1");
+        assert!(
+            !Edge::measured("DP-1", 96.0, false).visible,
+            "a dock that is off stays hidden on its output"
+        );
     }
 
     #[test]

@@ -201,7 +201,7 @@ pub(super) fn use_hover_feed() -> HoverFeed {
 impl HoverFeed {
     /// The pointer entered `hover.row`.
     pub fn enter(mut self, hover: Hover) {
-        let now = Instant::now();
+        let now = crate::clock::now();
         if self.track.write().enter(hover, now) && !self.scrolling_now() {
             self.settle(now);
         }
@@ -209,7 +209,7 @@ impl HoverFeed {
 
     /// The pointer left `row`.
     pub fn leave(mut self, row: usize) {
-        let now = Instant::now();
+        let now = crate::clock::now();
         if self.track.write().leave(row) && !self.scrolling_now() {
             self.settle(now);
         }
@@ -235,7 +235,7 @@ impl HoverFeed {
     /// notch is from the middle of it), so the row at the pointer is looked
     /// up again from the geometry by `row_at`, and the card waits for it.
     pub fn refresh(mut self, row_at: impl FnOnce((f32, f32)) -> Option<usize>) {
-        let now = Instant::now();
+        let now = crate::clock::now();
         let scrolling = self.scrolling_now();
         let (was, pointer) = {
             let track = self.track.peek();
@@ -299,7 +299,7 @@ impl HoverFeed {
     fn fired(mut self) {
         // The task is the one that is running: let it go without cancelling.
         let _ = self.pending.take();
-        let now = Instant::now();
+        let now = crate::clock::now();
         let shown = self.track.write().commit(now);
         self.shown.set_if_modified(shown);
         self.settle(now);

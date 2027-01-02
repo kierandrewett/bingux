@@ -259,3 +259,48 @@ fn the_overflow_plan_with_the_privacy_and_recording_marks_needs_no_component() {
     let wide = bingux_shell_top_bar::ui::bar::overflowed(&model, &config, WIDTH);
     assert!(wide.len() <= narrow.len());
 }
+
+impl Rig {
+    /// The colour of the pixel at (`x`, `y`) as the buffer holds it.
+    fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let at = (y * WIDTH as usize + x) * 4;
+        [
+            self.pixels[at],
+            self.pixels[at + 1],
+            self.pixels[at + 2],
+            self.pixels[at + 3],
+        ]
+    }
+}
+
+/// Where no control is: between the search button and the clock, in the middle of the bar's height and on its bottom row, where
+/// the divider is.
+const EMPTY: [(usize, usize); 2] = [(700, 16), (700, 31)];
+
+#[test]
+fn the_desktop_and_the_lock_screen_draw_the_bars_glass_and_divider() {
+    for context in [Context::Desktop, Context::Locked] {
+        let rig = rig(context);
+        for (x, y) in EMPTY {
+            assert_ne!(
+                rig.pixel(x, y),
+                [0, 0, 0, 255],
+                "{context:?}: the bar's glass is over the clear colour at ({x}, {y})"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_greeter_and_the_kiosk_bar_leaves_the_picture_behind_to_show() {
+    for context in [Context::Greeter, Context::Kiosk] {
+        let rig = rig(context);
+        for (x, y) in EMPTY {
+            assert_eq!(
+                rig.pixel(x, y),
+                [0, 0, 0, 255],
+                "{context:?}: nothing is drawn behind the controls at ({x}, {y})"
+            );
+        }
+    }
+}

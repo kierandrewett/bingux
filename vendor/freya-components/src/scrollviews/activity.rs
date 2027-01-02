@@ -32,7 +32,7 @@ impl ScrollActivity {
     pub fn new() -> Self {
         Self {
             scrolling: State::create(false),
-            last: State::create(Instant::now()),
+            last: State::create(freya_core::clock::now()),
             waiting: State::create(false),
             scope: current_scope_id(),
         }
@@ -55,7 +55,7 @@ impl ScrollActivity {
     /// only when it was clear.
     pub fn pulse(mut self) {
         if let Some(mut last) = self.last.try_write() {
-            *last = Instant::now();
+            *last = freya_core::clock::now();
         }
         if !self.is_scrolling()
             && let Some(mut scrolling) = self.scrolling.try_write()
@@ -75,7 +75,7 @@ impl ScrollActivity {
         spawn_in_scope(
             async move {
                 loop {
-                    let left = SCROLL_STILL.saturating_sub(last.peek().elapsed());
+                    let left = SCROLL_STILL.saturating_sub(freya_core::clock::elapsed(*last.peek()));
                     if left.is_zero() {
                         scrolling.set_if_modified(false);
                         waiting.set(false);

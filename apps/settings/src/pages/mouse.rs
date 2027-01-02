@@ -673,7 +673,7 @@ impl Component for ClickTest {
         let mut hit = use_state::<bool>(|| false);
         let window = Duration::from_millis(u64::from(self.within_ms));
         let on_press = move |()| {
-            let now = Instant::now();
+            let now = bingux_ui::clock::now();
             let previous = *last.read();
             let double = previous.is_some_and(|at| now.duration_since(at) <= window);
             if double {

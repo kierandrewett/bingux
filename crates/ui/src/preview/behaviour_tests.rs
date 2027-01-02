@@ -23,7 +23,9 @@ use crate::style::*;
 
 const POPUP: (f32, f32) = (1100.0, 820.0);
 const PANE: (f32, f32) = (380.0, 640.0);
-const PATIENCE: Duration = Duration::from_secs(25);
+/// How long a test waits for the helper to start and decode: a cap on real time, not a pace (a test goes on as soon as
+/// what it waits for is there), so a machine under load costs a slow test and not a failed one.
+const PATIENCE: Duration = Duration::from_secs(180);
 
 // ---------------------------------------------------------------------------
 // Fixtures

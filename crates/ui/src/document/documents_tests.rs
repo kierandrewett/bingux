@@ -355,7 +355,7 @@ impl Session {
     /// content and its record).
     fn wait_drafts(&mut self, count: usize) {
         self.wait_until(&format!("{count} draft files"), |probe| {
-            probe.drafts().len() == count
+            super::removals_in_flight() == 0 && probe.drafts().len() == count
         });
     }
 
@@ -378,6 +378,17 @@ impl Session {
         let wanted = document;
         self.wait_until("the file is read", |_| {
             wanted.phase() == Phase::Ready || !wanted.is_open()
+        });
+        // The watch is made on a worker after the file is read, and sees only what is written after it exists: a test that
+        // changes the file next must not do it before, as a person's editor never does within a blink of the file opening.
+        if wanted.is_open() && wanted.path().is_some() {
+            self.wait_until("the file is watched", |_| {
+                wanted.is_watched() || !wanted.is_open()
+            });
+        }
+        // Opening discards whatever draft the document held, on a worker: a draft written before that ends can go with it.
+        self.wait_until("the opening's draft removal is done", |_| {
+            super::removals_in_flight() == 0
         });
         document
     }

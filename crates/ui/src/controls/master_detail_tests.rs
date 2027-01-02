@@ -20,7 +20,7 @@ use crate::surface::use_tokens;
 use crate::theme::provide_tokens;
 use crate::window::WindowHost;
 
-/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+/// A frame at 60 Hz on the test clock: every frame moves every animation by exactly 16 ms.
 const STEP: Duration = Duration::from_millis(16);
 const DESKTOP: (f32, f32) = (1000.0, 560.0);
 const FOOTER: &str = "Using Linux Studio Plugins";
@@ -105,7 +105,6 @@ impl Component for Root {
 fn start() -> Snapshot {
     let mut shot = Snapshot::new(|| Root.into_element(), DESKTOP);
     shot.settle(Duration::from_millis(400));
-    shot.use_manual_time();
     shot
 }
 
@@ -151,7 +150,7 @@ fn footer(shot: &mut Snapshot) -> (f32, f32) {
     (area.min_x(), area.min_y())
 }
 
-/// `count` frames of [`STEP`] on the manual time, each one 16 ms of motion whatever the load of the machine.
+/// `count` frames of [`STEP`] on the test clock, each one 16 ms of motion whatever the load of the machine.
 fn frames(shot: &mut Snapshot, count: u32) {
     for _ in 0..count {
         shot.frame(STEP);

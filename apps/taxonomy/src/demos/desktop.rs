@@ -1572,7 +1572,7 @@ pub const KIOSK: &[Spec] = &[
                     .note("Uses the network."),
                 )
                 .child(
-                    kiosk_field(name(), 1.0, move |text: String| name.set(text))
+                    kiosk_field(name.read().clone(), 1.0, move |text: String| name.set(text))
                         .caption("Computer name")
                         .placeholder("bingux"),
                 ),

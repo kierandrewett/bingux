@@ -79,6 +79,43 @@ fn worker() {
     }
 }
 
+#[cfg(feature = "testing")]
+thread_local! {
+    /// Testing builds: the jobs this thread has submitted that have not finished, for a harness that waits for the
+    /// work of the window under test and not for the jobs of the tests running beside it.
+    static IN_FLIGHT: Arc<std::sync::atomic::AtomicUsize> = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+}
+
+/// Testing builds: how many jobs the calling thread has submitted that have not finished (their result is delivered
+/// as they end, and the awaiting task takes it on its next poll).
+#[cfg(feature = "testing")]
+pub(crate) fn jobs_in_flight() -> usize {
+    IN_FLIGHT.with(|count| count.load(Ordering::Acquire))
+}
+
+/// Counts `job` as in flight for the calling thread until it has run, in testing builds. Only jobs that deliver a result
+/// to an awaiting task are counted (`try_spawn_blocking`), not detached ones, which may run for as long as the app does.
+fn counted(job: Job) -> Job {
+    #[cfg(feature = "testing")]
+    {
+        struct Ended(Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for Ended {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let count = IN_FLIGHT.with(Arc::clone);
+        count.fetch_add(1, Ordering::AcqRel);
+        let ended = Ended(count);
+        return Box::new(move || {
+            let _ended = ended;
+            job();
+        });
+    }
+    #[cfg(not(feature = "testing"))]
+    job
+}
+
 fn submit(job: Job) {
     LazyLock::force(&WORKERS);
     lock(&QUEUE).push_back(job);
@@ -147,7 +184,11 @@ thread_local! {
 const SLIDE_HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 
 fn sliding() -> bool {
-    SLIDE_SINCE.with(|since| since.get().is_some_and(|at| at.elapsed() < SLIDE_HOLD))
+    SLIDE_SINCE.with(|since| {
+        since
+            .get()
+            .is_some_and(|at| crate::clock::elapsed(at) < SLIDE_HOLD)
+    })
 }
 
 fn defer_until_settled(waker: Waker) {
@@ -180,7 +221,7 @@ pub fn set_sliding(active: bool) {
         return;
     }
     let active = active && !expired;
-    SLIDE_SINCE.with(|since| since.set(active.then(std::time::Instant::now)));
+    SLIDE_SINCE.with(|since| since.set(active.then(crate::clock::now)));
     if !active {
         let jobs = SLIDE_JOBS.with(|jobs| std::mem::take(&mut *jobs.borrow_mut()));
         for job in jobs {
@@ -288,7 +329,7 @@ pub fn try_spawn_blocking<T: Send + 'static>(
     let cancelled = Arc::new(AtomicBool::new(false));
     let job_slot = Arc::clone(&slot);
     let job_cancelled = Arc::clone(&cancelled);
-    submit_after_slide(Box::new(move || {
+    submit_after_slide(counted(Box::new(move || {
         if job_cancelled.load(Ordering::Acquire) {
             return;
         }
@@ -308,7 +349,7 @@ pub fn try_spawn_blocking<T: Send + 'static>(
             return;
         }
         deliver();
-    }));
+    })));
     JobFuture { slot, cancelled }
 }
 

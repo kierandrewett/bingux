@@ -32,7 +32,6 @@ import tarfile
 
 ENTRIES = {
     "desktop": "shell.qml",
-    "greeter": "GreeterShell.qml",
     "popouts": "PopoutsShell.qml",
     "search": "SearchShell.qml",
     "switcher": "SwitcherShell.qml",

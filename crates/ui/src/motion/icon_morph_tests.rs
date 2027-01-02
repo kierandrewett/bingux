@@ -16,7 +16,7 @@ use crate::snapshot::Snapshot;
 use crate::style::*;
 use crate::theme::{Scheme, SharedTokens, Tokens};
 
-/// A frame at 60 Hz on the manual time: every frame moves every animation by exactly 16 ms.
+/// A frame at 60 Hz on the test clock: every frame moves every animation by exactly 16 ms.
 const STEP: Duration = Duration::from_millis(16);
 const SIZE: (f32, f32) = (120.0, 80.0);
 /// The frames a morph of [`MOVE_MS`] needs, and a few more.
@@ -61,7 +61,6 @@ impl Component for Scene {
 fn shot(scene: Scene) -> Snapshot {
     let mut shot = Snapshot::new(move || scene.clone().into(), SIZE);
     shot.settle(Duration::from_millis(300));
-    shot.use_manual_time();
     shot
 }
 
@@ -338,7 +337,6 @@ fn record(name: &str, flips: &[usize], frames: usize, hover: bool) {
         6.0,
     );
     shot.settle(Duration::from_millis(300));
-    shot.use_manual_time();
     if hover {
         // The runner's pointer units are physical pixels at this scale.
         let (area, _) = button(&mut shot);

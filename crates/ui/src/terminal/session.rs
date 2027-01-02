@@ -21,7 +21,6 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Instant;
 
 use freya::prelude::Modifiers;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -936,21 +935,23 @@ fn parse_loop(shared: &Arc<Shared>, events: &Receiver<Event>) {
         // A program that began a synchronized update has a deadline to end it by.
         let deadline = lock(&shared.core).processor.sync_timeout().sync_timeout();
         let event = match deadline {
-            Some(at) => match events.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                Ok(event) => event,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    {
-                        let mut core = lock(&shared.core);
-                        let Core {
-                            term, processor, ..
-                        } = &mut *core;
-                        processor.stop_sync(term);
+            Some(at) => {
+                match events.recv_timeout(at.saturating_duration_since(crate::clock::real_now())) {
+                    Ok(event) => event,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        {
+                            let mut core = lock(&shared.core);
+                            let Core {
+                                term, processor, ..
+                            } = &mut *core;
+                            processor.stop_sync(term);
+                        }
+                        shared.changed();
+                        continue;
                     }
-                    shared.changed();
-                    continue;
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-            },
+            }
             None => match events.recv() {
                 Ok(event) => event,
                 Err(_) => return,

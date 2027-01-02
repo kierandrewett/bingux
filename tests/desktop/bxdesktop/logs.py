@@ -33,6 +33,10 @@ again and again. `judge_sessions` fails a kind of turn (a plugin and the part of
 entry are kinds of their own) that is slow more often than that rate explains, a kind or a plugin that is slow in most of its turns,
 and a turn too long for any stall the canary saw. On an idle machine (`BINGUX_BUDGET_GATE=1`) it fails any turn over the budget.
 
+The compositor's own error for a callback that held the plugin thread for over 2 s (`ran past its 2s budget`, a strike) is allowed
+when the `slow callback` line of that same callback, a few lines on, is no finding by the rules above: the callback spent its time on
+a CPU or in the run queue, and a loaded machine struck it, not the plugin.
+
 A rule is a regular expression and a reason. There is no blanket "ignore
 warnings" and no rule without a reason; add the narrowest pattern that works.
 """
@@ -104,6 +108,18 @@ WATCH_GAP_LIMIT_MS = ASLEEP_LIMIT_US // 1000 // 4
 SLEPT_IN = re.compile(r"\bslept_in=\[([^\]]*)\] sample_ms=(\d+)")
 # The most voluntary switches a callback may have had for its asleep time to be put down to the machine (see `asleep_finding`).
 MACHINE_SWITCHES = 2
+# The compositor's strike on a plugin callback that ran past its budget, and the host's line for that callback when it ended.
+STRIKE = re.compile(
+    r"the plugin (?P<plugin>\S+): the callback \S+ of generation (?P<generation>\d+) ran past its 2s budget"
+)
+SLOW_CALLBACK = re.compile(
+    r"shell: slow callback\b.*?\bwall_us=(?P<wall>\d+)\b.*\bgeneration=(?P<generation>\d+) plugin=\"(?P<plugin>[^\"]+)\""
+)
+STRIKE_LIMIT_US = 2_000_000
+CPU_US = re.compile(r"\bcpu_us=(\d+)\b")
+RUNNABLE_WAIT_US = re.compile(r"\brunnable_wait_us=(\d+)\b")
+# How many lines after a strike the line of the callback it struck can be: the compositor's own lines and the host's turn line come between.
+STRIKE_LOOKAHEAD = 40
 # The field a turn line carries in place of `runnable_wait_us`, `voluntary_switches` and `forced_switches` when the host could not read
 # the thread's scheduler figures (`bingux_shell_host::timing::UNMEASURED_FIELD`).
 UNMEASURED_FIELD = "scheduler_unmeasured"
@@ -1127,6 +1143,37 @@ def classify(line: str, source: str) -> Finding | None:
     return Finding("error", source, line)
 
 
+def machine_strike(finding: Finding, following: list[str]) -> Finding | None:
+    """The finding turned `allowed` when `finding` is the compositor's strike on a callback that ran past 2 s and its `slow callback`
+    line (one of the next lines of the log) shows the time went to the run queue: the callback waited for a CPU for nine tenths of its
+    wall time and used little of one. A callback that was on a CPU the whole time (a decode, a layout loop) stays an error. The strike is the same stretch of time as the line that follows it, and that line has its own rule above."""
+    strike = STRIKE.search(finding.line)
+    if not strike:
+        return None
+    for line in following:
+        slow = SLOW_CALLBACK.search(line)
+        if (
+            slow
+            and slow.group("generation") == strike.group("generation")
+            and slow.group("plugin") == strike.group("plugin")
+            and int(slow.group("wall")) >= STRIKE_LIMIT_US
+        ):
+            if asleep_finding(line, finding.source):
+                return None
+            wall = int(slow.group("wall"))
+            cpu, waited = CPU_US.search(line), RUNNABLE_WAIT_US.search(line)
+            if not cpu or not waited or int(waited.group(1)) * 10 < wall * 9 or int(cpu.group(1)) * 10 > wall:
+                return None
+            return Finding(
+                "allowed",
+                finding.source,
+                finding.line,
+                "the compositor struck a callback that held the plugin thread for over 2 s, and its own slow-callback line shows the "
+                "time went to the run queue (nine tenths of it waiting for a CPU, little used): a loaded machine, not a plugin",
+            )
+    return None
+
+
 def scan_logs(sources: dict[str, Path], since: dict[str, int] | None = None) -> LogReport:
     """Classify the lines of each log. `since` maps a log name to the byte offset to start from."""
     report = LogReport()
@@ -1138,10 +1185,13 @@ def scan_logs(sources: dict[str, Path], since: dict[str, int] | None = None) -> 
                 text = handle.read().decode(errors="replace")
         except OSError:
             continue
-        for line in text.splitlines():
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
             report.lines += 1
             report.turns.add(line)
             finding = classify(line, name)
+            if finding and finding.kind == "error":
+                finding = machine_strike(finding, lines[index + 1 : index + 1 + STRIKE_LOOKAHEAD]) or finding
             if finding:
                 report.findings.append(finding)
                 if finding.kind == "known":

@@ -29,8 +29,12 @@ pub fn overview(data: &Data, actions: &Rc<dyn Actions>) -> Element {
             "controls-audio" => content.maybe_child(audio(data, actions)),
             "control-divider" => content.child(separator(0.5)),
             "controls-tiles" => content.child(tiles(data, actions)),
-            "control-media" => content.child(media(data, actions)),
-            "control-customise" => content.child(customise(actions)),
+            "control-media" => {
+                content.maybe_child((!data.restricted).then(|| media(data, actions)))
+            }
+            "control-customise" => {
+                content.maybe_child((!data.restricted).then(|| customise(actions)))
+            }
             // A name the card does not draw (an extension's widget) takes no row.
             _ => content,
         };
@@ -83,6 +87,10 @@ fn header(data: &Data, actions: &Rc<dyn Actions>) -> Element {
 
 fn header_member(id: &str, data: &Data, actions: &Rc<dyn Actions>) -> Option<Element> {
     let act = Rc::clone(actions);
+    // A restricted card (the greeter's) keeps no entry that opens the account, Settings or the lock.
+    if data.restricted && matches!(id, "control-account" | "control-settings" | "control-lock") {
+        return None;
+    }
     Some(match id {
         "control-account" => {
             desk_icon_button("avatar-default-symbolic", "User account", move |()| {

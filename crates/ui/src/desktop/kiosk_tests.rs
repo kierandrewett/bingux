@@ -411,6 +411,20 @@ fn a_page_in_the_stack_ends_above_the_footer() {
     );
 }
 
+/// `KioskCard.qml:60-125`: a footer row with no button shown is 0 high and its gap stays, so the card is 36 px shorter and still
+/// centred, 4% lower.
+#[test]
+fn a_footer_without_buttons_makes_the_compact_card_36_px_shorter() {
+    let with = KioskMetrics::compact((1920.0, 1080.0), BAR, 232.0);
+    let without = with.with_footer(false);
+    assert_eq!(with.frame(), (420.0, 360.0));
+    assert_eq!(without.frame(), (420.0, 324.0));
+    assert_eq!(
+        without.origin().1,
+        ((1080.0_f32 - 324.0) / 2.0 + 43.0).round()
+    );
+}
+
 /// `KioskCard.qml:60-125`: a title row of 36 px with the title centred, the body slot, the footer row.
 #[test]
 fn the_compact_card_is_a_title_row_a_body_and_a_footer() {
@@ -432,6 +446,11 @@ fn the_compact_card_is_a_title_row_a_body_and_a_footer() {
         assert!(
             (title.min_x() + title.width() / 2.0 - (x + 210.0)).abs() < 1.0,
             "the title is centred: {title:?}"
+        );
+        // The title row is 36 high from the card's padding; the title is centred in it (`KioskCard.qml:68-98`).
+        assert!(
+            (title.min_y() + title.height() / 2.0 - (y + 20.0 + 18.0)).abs() < 1.5,
+            "the title is centred in its row: {title:?}"
         );
         shot.show("compact");
     }
@@ -580,17 +599,9 @@ fn pages() -> Element {
     Pages.into_element()
 }
 
-/// How long one step of a test's clock is (`Snapshot`'s own, which it does not export).
-const FRAME: Duration = Duration::from_millis(16);
-/// The most steps a test takes to see a fade of 120 ms: it moves by at least 16 ms in each, so eight show the end, and the rest
-/// is room for the steps in which the change has not started.
-const FADE_FRAMES: u32 = 40;
-
 /// `KioskPage.qml:14-33`: the leaving page fades out over 120 ms and the entering one fades in; reduced motion (the flat palette)
-/// cuts. Read from a pixel of two solid pages frame by frame until it is neither, and at the end: a test that waits for a
-/// time reads whatever frame the machine got to in it (an animation's first tick counts for nothing, and a motion moves by
-/// at most 34 ms in a step however long the step took), so it sees the old page on a machine that is slow and the fade over
-/// on one that is fast; the frames it steps through are the same on both.
+/// cuts. Read from a pixel of two solid pages frame by frame on the manual time: a frame of the real time takes as long as the
+/// machine takes over it, and a loaded machine needs more than the 120 ms of the fade for two.
 #[test]
 fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
     let red = Color::from_rgb(255, 0, 0);
@@ -606,24 +617,28 @@ fn a_page_change_fades_in_120_ms_and_cuts_under_reduced_motion() {
     );
     assert_near("the first page", shot.at(100.0, 60.0), red, 2);
     shot.shot.click(20.0, 175.0);
-    let mut mid = None;
-    for _ in 0..FADE_FRAMES {
-        shot.shot.settle(FRAME);
-        let now = shot.at(100.0, 60.0);
-        if close(now, blue, 4) {
-            break;
-        }
-        if !close(now, red, 4) {
-            mid = Some(now);
-            break;
-        }
-    }
+    // The frames are 16 ms each: frame `n` is the picture after `n + 1` of them.
+    let frames: Vec<Color> = (0..16)
+        .map(|_| {
+            shot.shot.frame(Duration::from_millis(16));
+            shot.at(100.0, 60.0)
+        })
+        .collect();
+    let trace = || frames.iter().map(|c| colour_to_hex(*c)).collect::<Vec<_>>();
     assert!(
-        mid.is_some(),
-        "a frame of the change shows the page mid-fade, neither the first page nor the second"
+        !close(frames[3], red, 4) && !close(frames[3], blue, 4),
+        "four frames (64 ms) into the change the page is mid-fade: {:?}",
+        trace()
     );
-    shot.shot.settle(Duration::from_millis(400));
-    assert_near("the second page", shot.at(100.0, 60.0), blue, 2);
+    let done = frames
+        .iter()
+        .position(|colour| close(*colour, blue, 2))
+        .expect("the second page comes in");
+    assert!(
+        (6..=10).contains(&done),
+        "the fade takes 120 ms, 7 to 8 frames of 16 ms, and the second page is whole at frame {done}: {:?}",
+        trace()
+    );
 
     // Flat: motion is off, the page is there at once.
     let mut flat = render_lock_bare(
@@ -1255,4 +1270,269 @@ fn body_text_wraps_and_takes_its_tone() {
         "it wraps onto several lines: {words:?}"
     );
     shot.show("danger");
+}
+
+fn login_rows() -> Element {
+    rect()
+        .width(Size::px(380.0))
+        .child(
+            kiosk_option("Luna Lovegood", 1.0, |()| {
+                PRESSES.with(|presses| presses.set(presses.get() + 1));
+            })
+            .row_height(36.0)
+            .label_px(13.0)
+            .inset(6.0)
+            .avatar("Luna Lovegood", None)
+            .selected(true),
+        )
+        .child(
+            kiosk_option("Other...", 1.0, |()| {})
+                .row_height(36.0)
+                .label_px(13.0)
+                .inset(6.0)
+                .icon("avatar-default-symbolic"),
+        )
+        .child(
+            kiosk_option("Gnoblin", 1.0, |()| {})
+                .row_height(36.0)
+                .label_px(13.0)
+                .inset(6.0)
+                .selected(true)
+                .ticked(true),
+        )
+        .into_element()
+}
+
+/// `SessionRow.qml:25-83` at its own size: a row 36 high with a 24 px picture or symbol disc 6 px from the edge and the label
+/// 10 px after it; a row with neither starts its label at the inset.
+#[test]
+fn a_login_row_has_a_24_px_picture_or_symbol_before_a_13_px_label() {
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render(
+            "kiosk-login-rows",
+            login_rows,
+            (420.0, 160.0),
+            scale,
+            scheme,
+            flat,
+        );
+        let tree = shot.tree();
+        let rows: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.a11y.component.as_deref() == Some("KioskOption"))
+            .filter_map(|node| node.area)
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter().all(|row| (row.height() - 36.0).abs() < 0.5),
+            "a login row is 36 high: {rows:?}"
+        );
+        let avatar = area_of(&tree, Some("SessionAvatar"), None);
+        assert!((avatar.width() - 24.0).abs() < 0.5, "{avatar:?}");
+        assert!(
+            (avatar.min_x() - (rows[0].min_x() + 6.0)).abs() < 0.5,
+            "the picture is 6 px from the row's edge: {avatar:?} {:?}",
+            rows[0]
+        );
+        let first = area_of(&tree, None, Some("Luna Lovegood"));
+        assert!(
+            (first.min_x() - (avatar.max_x() + 10.0)).abs() < 1.0,
+            "the label is 10 px after the picture: {first:?} {avatar:?}"
+        );
+        let plain = area_of(&tree, None, Some("Gnoblin"));
+        assert!(
+            (plain.min_x() - (rows[2].min_x() + 6.0)).abs() < 1.0,
+            "a row with no picture starts its label at the inset: {plain:?}"
+        );
+        shot.show("login-rows");
+    }
+}
+
+/// `SessionLink.qml`: an icon of 16 px and 6 px of gap come before the text, and the link grows by both; a link that is not enabled
+/// takes no press.
+#[test]
+fn a_link_with_an_icon_is_wider_by_the_icon_and_its_gap_and_a_disabled_one_takes_no_press() {
+    fn links() -> Element {
+        rect()
+            .width(Size::px(300.0))
+            .child(session_link("Gnoblin", |()| {}))
+            .child(
+                session_link("Gnoblin", |()| {
+                    PRESSES.with(|presses| presses.set(presses.get() + 1));
+                })
+                .icon("emblem-system-symbolic"),
+            )
+            .child(
+                session_link("Gnoblin", |()| {
+                    PRESSES.with(|presses| presses.set(presses.get() + 1));
+                })
+                .enabled(false),
+            )
+            .into_element()
+    }
+    PRESSES.with(|presses| presses.set(0));
+    let mut shot = render(
+        "kiosk-links",
+        links,
+        (320.0, 140.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let found: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.a11y.component.as_deref() == Some("SessionLink"))
+        .filter_map(|node| node.area)
+        .collect();
+    assert_eq!(found.len(), 3);
+    assert!(
+        (found[1].width() - found[0].width() - 22.0).abs() < 0.5,
+        "the icon and its gap add 22: {found:?}"
+    );
+    shot.press(found[2].min_x() + 10.0, found[2].min_y() + 8.0);
+    shot.release(found[2].min_x() + 10.0, found[2].min_y() + 8.0);
+    assert_eq!(PRESSES.with(Cell::get), 0, "a disabled link takes no press");
+    shot.press(found[1].min_x() + 10.0, found[1].min_y() + 8.0);
+    shot.release(found[1].min_x() + 10.0, found[1].min_y() + 8.0);
+    assert_eq!(PRESSES.with(Cell::get), 1);
+}
+
+fn login_field() -> Element {
+    rect()
+        .width(Size::px(380.0))
+        .child(
+            kiosk_field("", 1.0, |text: String| {
+                TEXTS.with(|texts| texts.borrow_mut().push(text));
+            })
+            .placeholder("Password")
+            .password()
+            .sizes(36.0, 13.0)
+            .padding(12.0)
+            .enabled(false),
+        )
+        .into_element()
+}
+
+/// `GreeterScreen.qml:241-279`: the response field is 36 high, and while no answer is asked for it is drawn at 0.55 and takes no
+/// key.
+#[test]
+fn a_disabled_login_field_is_36_high_and_takes_no_key() {
+    TEXTS.with(|texts| texts.borrow_mut().clear());
+    let mut shot = render(
+        "kiosk-login-field",
+        login_field,
+        (400.0, 80.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let input = tree
+        .nodes
+        .iter()
+        .filter_map(|node| node.area)
+        .find(|area| (area.height() - 36.0).abs() < 0.5 && area.width() > 360.0)
+        .expect("an input 36 px high");
+    shot.press(input.min_x() + 100.0, input.min_y() + 10.0);
+    shot.release(input.min_x() + 100.0, input.min_y() + 10.0);
+    shot.shot.key(Key::Character("x".to_owned()));
+    assert_eq!(last_text(), None, "a disabled field takes no key");
+}
+
+/// The shake of a refused answer: left 8, right 8, back, each third of the time (`GreeterScreen.qml:292-313`).
+#[test]
+fn a_refused_answer_shakes_the_field_left_right_and_back() {
+    use super::kiosk_form::refusal_shake;
+    assert_eq!(refusal_shake(0.0), 0.0);
+    assert!((refusal_shake(1.0 / 3.0) + 8.0).abs() < 1e-4);
+    assert!((refusal_shake(2.0 / 3.0) - 8.0).abs() < 1e-4);
+    assert_eq!(refusal_shake(1.0), 0.0);
+    assert!((refusal_shake(1.0 / 6.0) + 4.0).abs() < 1e-4);
+}
+
+/// A stray Escape does not take the keyboard from a field: the next character still lands in it.
+#[test]
+fn escape_leaves_the_keyboard_in_the_field() {
+    TEXTS.with(|texts| texts.borrow_mut().clear());
+    let mut shot = render(
+        "kiosk-field-escape",
+        field,
+        (440.0, 240.0),
+        1.0,
+        Scheme::PreferDark,
+        true,
+    );
+    let tree = shot.tree();
+    let input = tree
+        .nodes
+        .iter()
+        .filter_map(|node| node.area)
+        .find(|area| (area.height() - 69.0).abs() < 0.5 && area.width() > 380.0)
+        .expect("an input 69 px high");
+    shot.press(input.min_x() + 100.0, input.min_y() + 20.0);
+    shot.release(input.min_x() + 100.0, input.min_y() + 20.0);
+    shot.shot.key(Key::Named(NamedKey::Escape));
+    shot.shot.key(Key::Character("x".to_owned()));
+    assert_eq!(last_text(), Some("binguxx".to_owned()));
+}
+
+// ---- The backdrop under the scrim --------------------------------------------------------------------------------------------
+
+/// The picture the backdrop tests draw: one flat colour, so any pixel of it is the same.
+const BACKDROP_PICTURE: (u8, u8, u8) = (200, 100, 50);
+
+fn backdrop_picture_path() -> &'static std::path::Path {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        use freya::engine::prelude::{EncodedImageFormat, raster_n32_premul};
+        let mut surface = raster_n32_premul((64, 48)).expect("a surface");
+        let (r, g, b) = BACKDROP_PICTURE;
+        surface.canvas().clear(Color::from_rgb(r, g, b));
+        #[allow(deprecated)]
+        let png = surface
+            .image_snapshot()
+            .encode_to_data(EncodedImageFormat::PNG)
+            .expect("a PNG");
+        let path =
+            std::env::temp_dir().join(format!("bingux-kiosk-backdrop-{}.png", std::process::id()));
+        std::fs::write(&path, png.as_bytes()).expect("write the picture");
+        path
+    })
+}
+
+fn backdrop_with_picture() -> Element {
+    kiosk_backdrop(KioskMetrics::wide(DISPLAY, BAR))
+        .picture(Some(backdrop_picture_path().to_path_buf()))
+        .pre_blurred(true)
+        .into_element()
+}
+
+/// `KioskScreen.qml`: the picture is under a black scrim at 0.18, so a pixel of it reads the picture times 0.82. The same scrim
+/// darkens the tint where there is no picture; the picture must not sit above it.
+#[test]
+fn the_picture_behind_the_card_is_under_the_scrim() {
+    let (r, g, b) = BACKDROP_PICTURE;
+    let want = over(Color::from_af32rgb(0.18, 0, 0, 0), Color::from_rgb(r, g, b));
+    for (scheme, flat, scale) in LOOKS {
+        let mut shot = render_lock_bare(
+            "kiosk-picture",
+            backdrop_with_picture,
+            DISPLAY,
+            scale,
+            scheme,
+            flat,
+        );
+        // The picture loads and decodes after the first frames.
+        shot.shot.settle(Duration::from_millis(800));
+        assert_near("the picture under the scrim", shot.at(8.0, 400.0), want, 3);
+        assert_near(
+            "the picture under the scrim, low down",
+            shot.at(640.0, 790.0),
+            want,
+            3,
+        );
+    }
 }

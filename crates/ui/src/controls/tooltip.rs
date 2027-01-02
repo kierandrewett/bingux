@@ -235,7 +235,7 @@ impl TipHub {
                 .hid_at
                 .try_peek()
                 .and_then(|at| *at)
-                .is_some_and(|at| at.elapsed() < TOOLTIP_GRACE)
+                .is_some_and(|at| crate::clock::elapsed(at) < TOOLTIP_GRACE)
     }
 
     /// Whether the window is scrolling. Reading it subscribes the reader.
@@ -277,7 +277,7 @@ impl TipHub {
         }
         let mut hid_at = self.hid_at;
         if let Some(mut at) = hid_at.try_write() {
-            *at = grace.then(Instant::now);
+            *at = grace.then(crate::clock::now);
         }
     }
 }

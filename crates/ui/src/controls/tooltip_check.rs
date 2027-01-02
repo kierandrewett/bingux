@@ -137,7 +137,7 @@ impl Snapshot {
                 .move_cursor((centre.x as f64, centre.y as f64));
             let mut found = None;
             for _ in 0..FRAMES_TO_SHOW {
-                self.runner().poll_n(FRAME, 1);
+                self.poll_n(FRAME, 1);
                 let now = labels(self, &name);
                 found = now
                     .into_iter()
@@ -208,7 +208,7 @@ impl Snapshot {
             // like a person's pointer arriving, and no bubble is left to confuse it.
             self.runner()
                 .move_cursor(((width - 1.0) as f64, (height - 1.0) as f64));
-            self.runner().poll(FRAME, Duration::from_millis(450));
+            self.poll(FRAME, Duration::from_millis(450));
         }
         report
     }

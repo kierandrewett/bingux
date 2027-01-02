@@ -120,7 +120,7 @@ impl Presenter {
             size,
             scale,
         );
-        let started = super::stats::timing().then(std::time::Instant::now);
+        let started = super::stats::timing().then(crate::clock::real_now);
         canvas.save();
         canvas.reset_matrix();
         canvas.clip_rect(to_sk(&placement.bounds), ClipOp::Intersect, false);
@@ -133,7 +133,7 @@ impl Presenter {
         draw_image(canvas, shown, to_sk(&placement.dest), placement.exact);
         canvas.restore();
         if let Some(started) = started {
-            super::stats::painted(started.elapsed());
+            super::stats::painted(crate::clock::real_elapsed(started));
         }
     }
 }

@@ -850,12 +850,15 @@ impl Component for Bar {
                 ],
             )
             .children(right);
-        let divider = self.divider(&tokens);
+        let chrome = self.ctx.config().context.chrome();
+        let divider = chrome.then(|| self.divider(&tokens));
         rect()
             .width(bingux_ui::embed::view::Size::fill())
             .height(bingux_ui::embed::view::Size::fill())
-            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
-            .child(divider)
+            .maybe(chrome, |bar| {
+                bar.tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
+            })
+            .maybe_child(divider)
             .child(super::menus::MenuHost {
                 ctx: self.ctx.clone(),
             })
@@ -984,11 +987,14 @@ impl Bar {
                 &[flex_row(), bingux_ui::style::center(), h(Dim::Box8)],
             )
             .child(middle);
+        let chrome = self.ctx.config().context.chrome();
         rect()
             .width(Size::fill())
             .height(Size::fill())
-            .tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
-            .child(self.divider(&tokens))
+            .maybe(chrome, |bar| {
+                bar.tw(&tokens, &[bg(Paint::Desk(DeskPaint::Bar))])
+            })
+            .maybe_child(chrome.then(|| self.divider(&tokens)))
             .child(super::menus::MenuHost {
                 ctx: self.ctx.clone(),
             })

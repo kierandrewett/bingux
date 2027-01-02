@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use bingux_files::{Entry, Kind, Listing, Selection};
 use freya::prelude::*;
@@ -78,7 +78,7 @@ fn open(owner: u64) -> Snapshot {
 }
 
 fn frame(shot: &mut Snapshot) {
-    shot.runner().poll_n(FRAME, 1);
+    shot.poll_n(FRAME, 1);
 }
 
 /// Every label that is a file name or a card line, with where it is drawn.
@@ -151,10 +151,10 @@ fn until_card(shot: &mut Snapshot, within: usize) -> usize {
 #[test]
 fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_still() {
     let mut shot = open(1);
-    let rested = Instant::now();
+    let rested = crate::clock::now();
     shot.hover(POINTER.0, POINTER.1);
     until_card(&mut shot, 90);
-    let waited = rested.elapsed();
+    let waited = crate::clock::elapsed(rested);
     assert!(
         waited >= Duration::from_millis(600),
         "the card waits for the pointer to rest ({waited:?})"
@@ -186,7 +186,7 @@ fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_s
     }
 
     // Still: not at once, and not before the content has been still a while.
-    let still = Instant::now();
+    let still = crate::clock::now();
     let mut quiet = 0;
     let appeared = loop {
         frame(&mut shot);
@@ -196,7 +196,7 @@ fn a_scroll_takes_the_card_down_at_once_and_keeps_it_down_until_the_content_is_s
         }
         assert!(quiet < 120, "the card never came back");
     };
-    let stillness = still.elapsed();
+    let stillness = crate::clock::elapsed(still);
     assert!(
         stillness >= Duration::from_millis(400),
         "the card came back after only {stillness:?} of stillness"
